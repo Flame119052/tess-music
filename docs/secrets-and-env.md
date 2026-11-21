@@ -11,7 +11,7 @@ How Tess Music stores, loads, and backs up secrets across **local development**,
 | Mirror deploy key | *(uses local `gh` / git auth)* | GitHub Actions `TESS_MIRROR_KEY` | Pushes builds to `Flame119052/tess-releases` |
 | Rescue key (Ed25519) | `~/.config/tess-signing/rescue.pem` (**Mac only**) | **Never in GitHub / CI** | Signs emergency rescue orders via [`tools/rescue.mjs`](../tools/rescue.mjs) |
 | Inbox IP hash salt | `inbox/.dev.vars` (if running locally) | Cloudflare Worker secret `SALT`, **required** (`wrangler secret put SALT`; at least 16 characters) | Salts hashed IPs in [`inbox/worker.js`](../inbox/worker.js). With no usable salt the Worker answers 503 and stores nothing, because an unsalted hash of an IPv4 address is reversible |
-| the provider key for support chat | Not on a person's Mac. A local wrangler test can put a fake value in `inbox/.dev.vars` (gitignored) | Cloudflare Worker secret `OPENCODE_GO_API_KEY` (`npx wrangler@4 secret put OPENCODE_GO_API_KEY` from `inbox/`). Never a `[vars]` entry and never in git | Attached only to the Worker's own request to `https://the provider.ai/zen/go/v1/chat/completions`. `POST /v1/support/chat/completions` answers 503 and does not call upstream when this secret is missing (D-103) |
+| the provider key for support chat | Not on a person's Mac. A local wrangler test can put a fake value in `inbox/.dev.vars` (gitignored) | Cloudflare Worker secret `OPENCODE_GO_API_KEY` (`npx wrangler@4 secret put OPENCODE_GO_API_KEY` from `inbox/`). Never a `[vars]` entry and never in git | Attached only to the Worker's own request to the allowlisted the provider endpoint selected by `SUPPORT_UPSTREAM` (`go` → `https://the provider.ai/zen/go/v1/chat/completions`, `zen` → `https://the provider.ai/zen/v1/chat/completions`), together with a client-supplied or daily-rotating fallback `x-the provider-session` header (`tess-support-<hash>`). `POST /v1/support/chat/completions` answers 503 and does not call upstream when this secret is missing or `SUPPORT_UPSTREAM` is invalid (D-103, D-113) |
 | Cloudflare auth | `npx wrangler@4 login` session | Cloudflare dashboard / API | Deploys `inbox/` and reads D1/KV reports |
 | Reviewer plan logins | `~/.config/tess-assistant-ci/auth.json` (assistant only; do not upload it while the refresh schedule is on) | Actions secrets `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON`, `OPENCODE_API_KEY`, `ZHIPU_API_KEY` | The hosted AI reviewer. Every one is a subscription login; no pay-per-use API key is used (D-71, D-73). `CODEX_AUTH_JSON` is renewed by the scheduled workflow (D-111). Setup: [`tools/runner-setup.md`](../tools/runner-setup.md) |
 
@@ -47,7 +47,10 @@ How Tess Music stores, loads, and backs up secrets across **local development**,
   counters per person and shared. `TESS_D1_LOCAL=<absolute folder>` points `tools/reports.mjs` at a local
   `wrangler dev --persist-to` database instead of the live one; it is for tests only.
 - **Support chat settings (inbox vars, not secrets):** set in [`inbox/wrangler.toml`](../inbox/wrangler.toml).
-  `SUPPORT_MODEL` is `the model`. `SUPPORT_CHAT_PERSON_REQUESTS` is 80 and `SUPPORT_CHAT_SHARED_REQUESTS` is
+  `SUPPORT_UPSTREAM` picks strictly between `"go"` (`https://the provider.ai/zen/go/v1/chat/completions`, default when
+  unset) and `"zen"` (`https://the provider.ai/zen/v1/chat/completions`); any other value answers 503 before spending a
+  cap slot. `SUPPORT_MODEL` names the model sent upstream (currently `the model`; clients may send any
+  syntactically valid model name and the Worker always substitutes `SUPPORT_MODEL`, D-113). `SUPPORT_CHAT_PERSON_REQUESTS` is 80 and `SUPPORT_CHAT_SHARED_REQUESTS` is
   400 per UTC day. `SUPPORT_CHAT_PERSON_TOKENS` is 300000 and `SUPPORT_CHAT_SHARED_TOKENS` is 2000000; a token var of
   `0` turns that budget off. Counters live in the existing `limits` table. A normal reply moves token totals only
   when the upstream body includes a usable `usage` object, and a malformed body does not write them back to zero.
