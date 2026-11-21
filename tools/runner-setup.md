@@ -18,8 +18,10 @@ not bill by the token, so `CODEX_API_KEY` and `CURSOR_API_KEY` are gone and must
 | --- | --- | --- |
 | `CLAUDE_CODE_OAUTH_TOKEN` | assistant (plan) | Run `assistant setup-token` on a machine signed in to the assistant account and paste the token it prints. It is a long-lived headless sign-in (about a year); run it again when it expires. <https://code.assistant.com/docs/en/authentication> |
 | `CODEX_AUTH_JSON` | assistant (ChatGPT plan) | `node tools/assistant-ci-login.mjs` — see below. Never an assistant API key. |
-| `OPENCODE_API_KEY` | the provider (plan) | Subscribe to the provider (or Go Plus) in the the provider console, then copy the key. Both the `the provider` and `the provider-go` providers read this one variable. <https://the provider.ai/docs/console/go> |
-| `ZHIPU_API_KEY` | the provider, Z.ai coding plan only (plan) | The GLM Coding Plan key from the Z.ai console. The `zai-coding-plan` provider reads `ZHIPU_API_KEY` (models.dev). Optional: without it the Z.ai connector is refused by name and the provider still reviews. |
+| `OPENCODE_API_KEY` | the provider only (`the provider-go/*`) | Subscribe to the provider (or Go Plus) in the the provider console, then copy the key. Passed only when the model starts with `the provider-go/`. Zen free models (`the provider/*`) get no key. <https://the provider.ai/docs/console/go> |
+| `ZHIPU_API_KEY` | the provider, Z.ai coding plan only (`zai-coding-plan/*`) | The GLM Coding Plan key from the Z.ai console. Passed only when the model starts with `zai-coding-plan/`. Without it a Z.ai model is refused by name and the other connectors still review. |
+| `NVIDIA_API_KEY` | Nvidia NIM (`nvidia/*`) | The Nvidia NIM key already connected in the provider. Passed only when the model starts with `nvidia/`. |
+| `SARVAM_API_KEY` | Sarvam (`sarvam/*`) | The Sarvam key for the free/subscription plan Krish confirmed (D-112). Passed only when the model starts with `sarvam/`. `tools/the provider-config.json` stores `{env:SARVAM_API_KEY}`, never the key itself. |
 
 Each secret is a repository secret, never an environment or a job-level variable: the review step is the only place it
 is used, and the workflow gives it a value only when that provider is the one the tag named. `tools/agent-review.mjs`
@@ -83,6 +85,8 @@ gh secret set CODEX_AUTH_JSON -R Flame119052/tess-music   # the schedule writes 
 gh secret set CODEX_SECRET_ROTATOR_TOKEN --env assistant-refresh -R Flame119052/tess-music   # fine-grained PAT in main-only env
 gh secret set OPENCODE_API_KEY -R Flame119052/tess-music
 gh secret set ZHIPU_API_KEY -R Flame119052/tess-music
+gh secret set NVIDIA_API_KEY -R Flame119052/tess-music
+gh secret set SARVAM_API_KEY -R Flame119052/tess-music
 ```
 
 ## Variables Krish sets (Settings → Secrets and variables → Actions → Variables)
