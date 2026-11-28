@@ -775,26 +775,26 @@
   }
   q(np, '.tn-close').onclick = closeNP;
   q(np, '.tn-mini').onclick = () => { closeNP(); openMini(); };
-  // Cover or Vinyl, remembered
   // Artwork / Video (the song's Canvas) / Vinyl, remembered
   const npLook = () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover');
   const applyNpStyle = () => {
-    np.classList.toggle('vinyl', npLook() === 'vinyl');
-    np.classList.toggle('look-canvas', npLook() === 'canvas');
-    document.querySelector('.tess-cover-wrap')?.classList.toggle('look-canvas', npLook() === 'canvas');
+    const look = npLook();
+    np.classList.toggle('vinyl', look === 'vinyl');
+    np.classList.toggle('look-canvas', look === 'canvas');
+    document.querySelector('.tess-cover-wrap')?.classList.toggle('look-canvas', look === 'canvas');
     armMeasured = false;
-    document.querySelector('.tess-cover-wrap')?.classList.toggle('vinyl', npLook() === 'vinyl');
-    np.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === npLook())));
+    document.querySelector('.tess-cover-wrap')?.classList.toggle('vinyl', look === 'vinyl');
+    document.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look)));
   };
-  np.querySelectorAll('.tn-look button').forEach((b) => {
-    b.onclick = () => {
-      settings.npStyle = b.dataset.look === 'vinyl' ? 'vinyl' : 'cover';
-      if (b.dataset.look !== 'vinyl') settings.coverVideo = b.dataset.look === 'canvas';
-      saveSettings();
-      applyNpStyle();
-      syncTrack();
-    };
-  });
+  const setNpLook = (look) => {
+    settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
+    if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    saveSettings();
+    applyNpStyle();
+    syncTrack();
+  };
+  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look); });
+  bindLookButtons(np);
   applyNpStyle();
 
   // Vinyl tonearm: its angle is the track position (outer groove at the start, inner groove at the end), it rests
@@ -1174,7 +1174,7 @@
     glassCache.set(key, id);
     return id;
   }
-  const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel';
+  const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
   const glassed = new WeakMap();
   const glassObserver = new ResizeObserver((entries) => {
     for (const { target } of entries) {
@@ -1643,20 +1643,31 @@
   }
 
   // Spotify swaps its cover for a tall Canvas it often can't play here; Tess always shows the square cover,
-  // with the Canvas looping inside it when the setting is on, like Apple Music's animated artwork.
-  const coverWrap = el(`<div class="tess-cover-wrap"><button class="tess-side-cover" aria-label="Open full screen player"><img alt=""><video class="tess-video" muted loop playsinline></video></button></div>`);
+  // with the Canvas looping inside it in Video mode when the setting is on, like Apple Music's animated artwork.
+  const coverWrap = el(`
+    <div class="tess-cover-wrap">
+      <button class="tess-side-cover" aria-label="Open full screen player"><img alt=""><video class="tess-video" muted loop playsinline></video></button>
+      <div class="tn-look tess-side-look" role="radiogroup" aria-label="Now Playing panel look"><button data-look="cover">Artwork</button><button data-look="canvas">Video</button><button data-look="vinyl">Vinyl</button></div>
+    </div>`);
   const sideCover = q(coverWrap, '.tess-side-cover');
+  bindLookButtons(coverWrap);
   onDispose(() => coverWrap.remove());
   onDispose(() => document.querySelectorAll('.tess-npv-root, .tess-npv-col').forEach((n) => n.classList.remove('tess-npv-root', 'tess-npv-col')));
+  let sideCoverSync = 0;
   function syncSideCover() {
+    const syncId = ++sideCoverSync;
     q(sideCover, 'img').src = artUrl();
     const uri = item()?.uri;
     const v = q(sideCover, 'video');
     sideCover.classList.remove('has-canvas');
     if (!sideCover.isConnected) return;
-    (settings.panelVideo ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (item()?.uri !== uri) return;
-      playCanvas(v, fileId).then((ok) => sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId));
+    const wantsCanvas = settings.panelVideo && npLook() === 'canvas';
+    (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
+      if (syncId !== sideCoverSync || item()?.uri !== uri) return;
+      playCanvas(v, fileId).then((ok) => {
+        if (syncId !== sideCoverSync) return;
+        sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId);
+      });
     });
   }
   // Music videos (copy-protected, so they play in Spotify's own video view): "Switch to video" goes straight to the
@@ -1722,7 +1733,7 @@
       const root = column.parentElement;
       column.classList.add('tess-npv-col');
       root.classList.add('tess-npv-root');
-      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); coverWrap.classList.toggle('vinyl', settings.npStyle === 'vinyl'); syncSideCover(); }
+      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); applyNpStyle(); applyGlass(); syncSideCover(); }
       // after "Switch to video" Spotify plays the music video here; let it show, framed like the cover
       const videoMode = [...column.querySelectorAll('button')].some((b) => /switch to audio/i.test(b.textContent || b.getAttribute('aria-label') || ''));
       root.classList.toggle('tess-mv-mode', videoMode);
@@ -1824,8 +1835,9 @@
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
     np.classList.remove('has-canvas');
-    (settings.coverVideo ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (item()?.uri !== uri) return;
+    const wantsCanvas = npLook() === 'canvas';
+    (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
+      if (item()?.uri !== uri || wantsCanvas !== (npLook() === 'canvas')) return;
       playCanvas(video, fileId).then((ok) => {
         np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId);
         if (!npOpen) video.pause();
