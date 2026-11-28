@@ -1825,7 +1825,7 @@
     const uri = item()?.uri;
     np.classList.remove('has-canvas');
     (settings.coverVideo ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (item()?.uri !== uri) return;
+      if (item()?.uri !== uri || (fileId && !settings.coverVideo)) return;
       playCanvas(video, fileId).then((ok) => {
         np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId);
         if (!npOpen) video.pause();
