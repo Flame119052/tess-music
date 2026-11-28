@@ -1306,6 +1306,7 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
 }
 /* clear of the panel's header row, which floats over the top */
 .tess-cover-wrap {
+  position: relative;
   padding: 64px 0 16px;
 }
 .tess-side-cover {
@@ -1340,6 +1341,37 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
 }
 .tess-side-cover.has-canvas video {
   opacity: 1;
+}
+
+/* the same look control floats over the panel cover, glass because it has no pill around it here */
+.tess-cover-wrap .tess-side-look {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  z-index: 2;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: rgba(20, 20, 24, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 8px 24px rgba(0, 0, 0, 0.32);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+}
+.tess-side-look button {
+  all: unset;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  transition: transform 160ms var(--tess-ease-out), background-color 160ms var(--tess-ease-out), color 160ms var(--tess-ease-out), opacity 160ms var(--tess-ease-out);
+}
+.tess-side-look button:active {
+  transform: scale(0.96);
+}
+.tess-side-look button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--tess-accent, #1ed760) 80%, white);
+  outline-offset: 2px;
 }
 
 /* Settings: the bar steps aside so it never covers a row */
@@ -2610,20 +2642,22 @@ html.tess #global-nav-bar form[role="search"] input::placeholder {
   color: rgba(255, 255, 255, 0.7);
 }
 
-/* Artwork / Video / Vinyl segmented control in the top-right pill */
-#tess-np .tn-look {
+/* Artwork / Video / Vinyl segmented control */
+.tn-look {
   display: flex;
   gap: 2px;
   padding: 2px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.18);
 }
+.tn-look button,
 #tess-np .tn-look button {
   padding: 4px 10px;
   border-radius: 999px;
   font: 600 12px/1 var(--tess-font);
   color: rgba(255, 255, 255, 0.78);
 }
+.tn-look button[aria-checked="true"],
 #tess-np .tn-look button[aria-checked="true"] {
   background: rgba(255, 255, 255, 0.92);
   color: #111;
