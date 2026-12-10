@@ -13,7 +13,9 @@
 //   (f) an ACL deny on the Apps folder: the kernel refuses the probe, and the updater refuses on whichever branch
 //       macOS's answer maps to, with Spotify byte-identical and no swap leftovers;
 //   (g) the real installer against an immutable Spotify: it refuses up front with the App Management wording,
-//       nothing half-written is recorded, and the same install succeeds once the block lifts;
+//       nothing half-written is recorded, and the same install succeeds once the block lifts; with the Apps
+//       folder missing entirely but Tess's safety copy present, it puts the copy back and installs (there is
+//       no folder for its can-write probe to ask about, and the signed swap handles a missing folder);
 //   (h) the real doctor against an immutable Spotify: its health report names appmgmt=blocked.
 //
 // Never touches /Applications: the app comes from the caller's copy, and every run happens in a scratch box.
@@ -395,8 +397,8 @@ try {
     };
     // Async, unlike the updater runs above: a synchronous spawn would freeze this process's event loop, and with it
     // the local dist server the installer downloads from (its curl would time out after 60s with 0 bytes received).
-    const runInstaller = () => new Promise((resolve) => {
-      const child = spawn('/bin/sh', [join(root, 'installer', 'tess-install.sh')], { env: installerEnv });
+    const runInstaller = (runEnv = installerEnv) => new Promise((resolve) => {
+      const child = spawn('/bin/sh', [join(root, 'installer', 'tess-install.sh')], { env: runEnv });
       let out = '';
       child.stdout.on('data', (d) => { out += d; });
       child.stderr.on('data', (d) => { out += d; });
@@ -428,6 +430,29 @@ try {
     assert.match(readFileSync(join(ib.apps, 'xpui', 'extensions', 'theme.js'), 'utf8'), /TESS_BASELINE/, 'the theme reached Spotify');
     assert.ok(!existsSync(`${ib.apps}.tess-new`) && !existsSync(`${ib.apps}.tess-old`), 'no swap leftovers after the allowed install');
     console.log('installer: clean App Management refusal while blocked, untouched Spotify, applies when allowed');
+
+    // ---- (g2) Apps missing entirely, but Tess's safety copy for this version is present -------------------------------
+    // The installer's early can-write probe has no folder to ask about here (the patcher answers a meaningless
+    // code 1 for a missing folder); the checked swap that puts the safety copy back is the safe step, exactly as
+    // the updater and doctor only ever probe an Apps folder that is there.
+    const rb = makeBox(source, patcherBinary);
+    const rbVersion = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleShortVersionString', join(rb.spotify, 'Contents', 'Info.plist')], { encoding: 'utf8' }).trim();
+    clone(rb.pristine, join(rb.tess, `original-${rbVersion}`));
+    rmSync(rb.apps, { recursive: true, force: true });
+    assert.ok(!existsSync(rb.apps), 'the repair sandbox starts with no Apps folder at all');
+    const rbHome = join(rb.box, 'home');
+    mkdirSync(join(rbHome, 'Library', 'Application Support', 'Spotify'), { recursive: true });
+    writeFileSync(join(rbHome, 'Library', 'Application Support', 'Spotify', 'prefs'), '');
+    const repairInstall = await runInstaller({
+      ...rb.env, HOME: rbHome, TESS_VERIFY: verifier, TESS_DIST_BASE: distOrigin, TESS_CHANNEL: 'stable',
+      NO_PROXY: `${process.env.NO_PROXY || ''},127.0.0.1,localhost`, no_proxy: `${process.env.no_proxy || ''},127.0.0.1,localhost`,
+    });
+    writeFileSync(join(rb.box, 'installer-repair.log'), repairInstall.output);
+    assert.equal(repairInstall.status, 0, `a missing Apps folder with a safety copy is repaired and installed\n${repairInstall.output}`);
+    assert.match(readFileSync(join(rb.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'Spotify now runs Tess');
+    assert.match(readFileSync(join(rb.apps, 'xpui', 'extensions', 'theme.js'), 'utf8'), /TESS_BASELINE/, 'the theme reached Spotify');
+    assert.ok(!existsSync(`${rb.apps}.tess-new`) && !existsSync(`${rb.apps}.tess-old`), 'no swap leftovers after the repair install');
+    console.log('installer repair: missing Apps restored from the safety copy and installed');
   } finally {
     if (distServer) await new Promise((resolve) => distServer.close(resolve));
   }
@@ -458,12 +483,12 @@ try {
   assert.ok(!existsSync(`${db.apps}.tess-new`) && !existsSync(`${db.apps}.tess-old`), 'no swap leftovers from the doctor run');
   console.log('doctor: health report names appmgmt=blocked, Spotify untouched');
 
-  console.log('App Management simulation passed (#28): ask once, no loop, untouched while blocked (immutable, root-owned and ACL), installer refuses cleanly, doctor reports the block, applies when allowed, survives updates');
+  console.log('App Management simulation passed (#28): ask once, no loop, untouched while blocked (immutable, root-owned and ACL), installer refuses cleanly and repairs a missing Apps folder, doctor reports the block, applies when allowed, survives updates');
 } catch (error) {
   failed = true;
   console.error(error?.stack || error);
   for (const box of boxes) {
-    const files = ['guard.log', 'prompts.log', 'permissions.log', 'patcher.log', 'osascript.log', 'doctor.log', 'installer-blocked.log', 'installer-allowed.log', 'open.log'];
+    const files = ['guard.log', 'prompts.log', 'permissions.log', 'patcher.log', 'osascript.log', 'doctor.log', 'installer-blocked.log', 'installer-allowed.log', 'installer-repair.log', 'open.log'];
     for (const file of files) {
       const path = join(box, file);
       if (existsSync(path)) console.error(`--- ${path} ---\n${readFileSync(path, 'utf8')}`);
