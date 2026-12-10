@@ -71,7 +71,7 @@ export const issueCommand = (r) => {
   if (!Number.isInteger(id) || id < 1) throw new Error(`not a report number: ${r.id}`);
   const areas = String(r.areas || '').split(/,\s*/).filter(Boolean);
   const labels = [LABEL[r.priority], ...areas, r.kind].filter(Boolean);
-  return `node tools/reports.mjs support body ${id} | gh issue create -R Flame119052/tess-music --title ${shellQuote(r.title)} ${labels.map((l) => `--label ${shellQuote(l)}`).join(' ')} --body-file -`;
+  return `node tools/reports.mjs support body ${id} | gh issue create -R Flame119052/tess-music --title ${shellQuote(clean(r.title))} ${labels.map((l) => `--label ${shellQuote(l)}`).join(' ')} --body-file -`;
 };
 
 // `support show 12`: the subcommand is argv[1], so the number is argv[2]. Reading the module-level `arg` here handed
@@ -148,7 +148,7 @@ function support() {
     if (!rows.length) { console.log('no support reports'); return; }
     // Unfiled first: those are the ones waiting on somebody.
     for (const r of rows) {
-      console.log(`${String(r.id).padStart(5)}  ${when(r.at)}  ${PRI(r.priority)}  ${(r.areas || '').padEnd(28)}  ${(r.issue ? 'filed' : 'UNFILED').padEnd(7)}  ${r.title}${r.install ? `  [${r.install.slice(0, 8)}]` : ''}`);
+      console.log(`${String(r.id).padStart(5)}  ${when(r.at)}  ${PRI(r.priority)}  ${clean(r.areas).padEnd(28)}  ${(r.issue ? 'filed' : 'UNFILED').padEnd(7)}  ${clean(r.title)}${r.install ? `  [${r.install.slice(0, 8)}]` : ''}`);
     }
     return;
   }
@@ -158,14 +158,14 @@ function support() {
     const [r] = q(`SELECT * FROM support_reports WHERE id = ${n}`);
     if (!r) { console.log('no such support report'); return; }
     const areas = (r.areas || '').split(/,\s*/).filter(Boolean);
-    console.log(`support report ${r.id} · ${when(r.at)} · from ${r.person || '?'}`);
-    console.log(`suggested labels: ${[r.priority, ...areas, r.kind].filter(Boolean).join(', ')}`);
-    console.log(`tess ${r.tess || '?'} · spotify ${r.spotify || '?'} · macOS ${r.macos || '?'}${r.install ? ` · install ${r.install}` : ''}`);
+    console.log(`support report ${r.id} · ${when(r.at)} · from ${clean(r.person) || '?'}`);
+    console.log(`suggested labels: ${[r.priority, ...areas.map(clean), r.kind].filter(Boolean).join(', ')}`);
+    console.log(`tess ${clean(r.tess) || '?'} · spotify ${clean(r.spotify) || '?'} · macOS ${clean(r.macos) || '?'}${r.install ? ` · install ${r.install}` : ''}`);
     console.log(r.issue ? `filed as ${r.issue}` : 'not filed yet');
     // The recording is in R2 and never served back; this is the only place it is named.
-    console.log(r.recording ? `recording in R2: ${r.recording} (deleted when filed, or at 14 days)` : 'no recording');
-    console.log(r.image ? `image in R2: ${r.image} (deleted when filed, or at 14 days)` : 'no image');
-    console.log(`\n--- what they said\n${r.words || '(nothing)'}\n\n--- what the bot worked out\n${r.diagnosis || '(nothing)'}\n\n--- the finished write-up\n${r.body || '(nothing)'}`);
+    console.log(r.recording ? `recording in R2: ${clean(r.recording)} (deleted when filed, or at 14 days)` : 'no recording');
+    console.log(r.image ? `image in R2: ${clean(r.image)} (deleted when filed, or at 14 days)` : 'no image');
+    console.log(`\n--- what they said\n${clean(r.words) || '(nothing)'}\n\n--- what the bot worked out\n${clean(r.diagnosis) || '(nothing)'}\n\n--- the finished write-up\n${clean(r.body) || '(nothing)'}`);
     console.log(`\nfile it with:\n  ${issueCommand(r)}`);
     console.log(`then record it: node tools/reports.mjs support filed ${r.id} --issue <url>`);
     return;
@@ -175,7 +175,7 @@ function support() {
     // Only the write-up, so it can be piped straight into `gh issue create --body-file -`.
     const [r] = q(`SELECT body FROM support_reports WHERE id = ${num(arg)}`);
     if (!r) { console.error('no such support report'); process.exit(1); }
-    process.stdout.write(r.body || '');
+    process.stdout.write(clean(r.body));
     return;
   }
 
