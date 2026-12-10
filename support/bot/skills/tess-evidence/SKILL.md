@@ -46,7 +46,7 @@ If they say they don't want to, that's fine and final. Take a screenshot instead
 Everything below is done by the skill's own script, which enforces the caps rather than trusting the conversation:
 
 ```sh
-SKILLS="${HERMES_HOME:-$HOME/.hermes}/profiles/tess-support/skills"
+SKILLS="${TESS_PROFILE_DIR:-$HOME/.hermes/profiles/tess-support}/skills"
 node "$SKILLS/tess-support/scripts/session.mjs" new          # the one folder for this visit
 node "$SKILLS/tess-support/scripts/session.mjs" add <dir> <file> --record
 ```

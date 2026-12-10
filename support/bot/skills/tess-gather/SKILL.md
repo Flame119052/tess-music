@@ -39,6 +39,9 @@ zsh "$HOME/Library/Application Support/Tess/doctor.sh" --report
 | `tess status` | paste it | what the helper thinks it is doing |
 | Last update-log lines | see below | the only place a real error appears |
 
+Pass the Tess version to triage from a file, not as an argument: write it to `"<dir>/version.txt"` in the visit's
+session folder and use `--tess-file "<dir>/version.txt"`. It keeps every value in the conversation out of the shell.
+
 The update log, only if the report shows nothing useful:
 
 ```

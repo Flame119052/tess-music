@@ -56,6 +56,14 @@ try {
   assert.match(lyrics, /^LABELS: P2: medium, area: theme, bug$/m);
   assert.match(lyrics, /- Spotify: 1\.3\.9/);
 
+  // 3b. The Tess version can come from a file, so the model writes the value it read in Tess Settings to the session
+  // folder instead of quoting it on a command line.
+  const tessFile = join(box, 'tess-version.txt');
+  writeFileSync(tessFile, '0.2.7\n');
+  const fromTessFile = JSON.parse(out(process.execPath, [TRIAGE, '--report', fix('report-clean.txt'), '--words', fix('words-lyrics.txt'), '--also', 'area:theme', '--title', 'Lyrics drift about half a second behind the song', '--tess-file', tessFile, '--mode', 'inbox']));
+  assert.equal(fromTessFile.tess, '0.2.7', '--tess-file supplies the version, trimmed');
+  refuses([TRIAGE, '--report', fix('report-clean.txt'), '--words', fix('words-lyrics.txt'), '--also', 'area:theme', '--title', 'Lyrics drift about half a second behind the song', '--tess-file', join(box, 'no-such-version.txt')], /ENOENT|no such file/);
+
   // 4. A four-part Spotify version is a version, not a phone number.
   const four = tri('report-four-part-version.txt', 'words-lyrics.txt', ['--title', 'Tess stops updating and the update helper has to be reinstalled']);
   assert.match(four, /Spotify 1\.2\.52\.442/, 'the four-part version survives the scrub');
@@ -392,12 +400,31 @@ try {
   assert.match(readFileSync(envFile, 'utf8'), /^TELEGRAM_ALLOWED_USERS=111111111$/m, 'the gateway list is rewritten');
   assert.match(readFileSync(envFile, 'utf8'), /^TELEGRAM_BOT_TOKEN=test$/m, 'the rest of .env is untouched');
   assert.equal(statSync(envFile).mode & 0o777, 0o600, '.env is 600');
+  assert.equal(statSync(listFile).mode & 0o777, 0o600, 'allow.txt is 600 too, so the bot process cannot read it from the group or world');
   // Who may run this is decided by shell access and by the unit's read-only files, not by an argument, so there is
   // deliberately no "wrong caller" case here any more — asserting one would be claiming a gate that does not exist.
   denied('add', '*', '--as', '900000001');             // allow-all
   denied('add', '+447700900123', '--as', '900000001'); // a phone number is not a user id
   denied('remove', '900000001', '--as', '900000001');  // he cannot lock himself out
   assert.ok(!readFileSync(listFile, 'utf8').includes('333333333'), 'nothing refused was written');
+
+  // 11a. The allowlist is changed over SSH (D-73): there is no in-chat /allow, /deny or /who command, and the docs must
+  // not invent one. Names only in support/env.example, which the README points at; and every skill spells the profile
+  // path the one way, so a bot following two skills never ends up looking in two folders.
+  for (const [name, text] of [
+    ['support/README.md', readFileSync(join(root, 'support/README.md'), 'utf8')],
+    ['support/setup.sh', readFileSync(join(root, 'support/setup.sh'), 'utf8')],
+  ]) {
+    assert.doesNotMatch(text, /(?:^|\s)\/(?:allow|deny|who)(?=\s|$)/m, `${name} documents a chat command that does not exist`);
+  }
+  assert.ok(existsSync(join(root, 'support/env.example')), 'the README names support/env.example, so it must exist');
+  assert.doesNotMatch(readFileSync(join(root, 'support/env.example'), 'utf8'), /^[A-Z_]+=\S/m, 'env.example carries names only, never a value');
+  for (const skill of ['tess-support', 'tess-evidence', 'tess-handoff', 'tess-duplicate', 'tess-gather', 'tess-triage', 'tess-repro']) {
+    const text = readFileSync(join(SKILL, '..', skill, 'SKILL.md'), 'utf8');
+    assert.doesNotMatch(text, /HERMES_HOME/, `${skill}/SKILL.md still derives its path from HERMES_HOME`);
+  }
+  assert.match(readFileSync(join(SKILL, 'SKILL.md'), 'utf8'), /install id is the one exception/,
+    'the install id rule says where the id is allowed to go, matching the payload and the private note');
 
   // 11. The payload the bot posts is exactly what the Worker accepts, and carries no secret.
   const inboxPayload = out(process.execPath, [TRIAGE, '--report', fix('report-blank-spotify.txt'), '--words', fix('words-blank-spotify.txt'), '--tess', '0.1.9', '--title', 'Spotify opens as a black window and nothing loads', '--mode', 'inbox']);
@@ -785,7 +812,8 @@ exec "$@"
   assert.match(symPluginOut, /symlink/i);
   assert.equal(readFileSync(join(outsideDir, 'sentinel.txt'), 'utf8'), 'keep', 'symlinked plugin target untouched');
 
-  // Non-root on a systemd+useradd machine without TESS_TEST refuses and directs operator to sudo -E sh.
+  // Non-root on a systemd+useradd machine without TESS_TEST refuses and directs the operator to sudo sh (no -E:
+  // the script prompts for every value at /dev/tty, so nothing has to be exported first).
   const linuxBin = join(box, 'linux-bin');
   mkdirSync(linuxBin, { recursive: true });
   stub('useradd', 'exit 0', linuxBin);
@@ -796,7 +824,8 @@ exec "$@"
     out('/bin/sh', [SETUP], { ...senv, TESS_TEST: '0', PATH: `${linuxBin}:${senv.PATH}` });
     assert.fail('expected non-root Linux systemd refusal');
   } catch (e) { if (e.code === 'ERR_ASSERTION') throw e; nonRootLinux = String(e.stderr) + String(e.stdout); }
-  assert.match(nonRootLinux, /sudo -E sh/);
+  assert.match(nonRootLinux, /sudo sh support\/setup.sh/);
+  assert.ok(!nonRootLinux.includes("sudo -E"), "and never tells anyone to export a secret first");
 
   // 7b. No advice to grant the bot passwordless sudo, and never two gateways: when a unit is generated non-root (TESS_TEST=1),
   // setup does not start a standalone gateway.
