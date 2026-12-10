@@ -313,10 +313,10 @@ esac
   assert.ok(gone(reuseLeader.pid), 'the leader whose number the later readings reuse has exited');
   assert.ok(alive(reuseChild), 'its child kept running');
   assert.match(run('rescue', 'on'), /rescue line is on/i);
-  const fakePs = (stat, startTime, etimes) => {
+  const fakePs = (stat, startTime, etime) => {
     writeFileSync(join(bin, 'ps'), `#!/bin/sh
 case " $* " in
-  *"etimes="*) echo "${reuseLeader.pid} S+ ${etimes} /bin/sh ${reuseChildScript}"; exit 0 ;;
+  *"etime="*) echo "${reuseLeader.pid} S+ ${etime} /bin/sh ${reuseChildScript}"; exit 0 ;;
 esac
 case " $* " in
   *" -p ${reuseLeader.pid} "*)
@@ -332,15 +332,15 @@ exec /bin/ps "$@"
     chmodSync(join(bin, 'ps'), 0o755);
   };
   // Gone leader, and the member carrying the number started long after any order could still be running.
-  fakePs('', 'Thu Jan  1 00:00:00 2026', 99999);
+  fakePs('', 'Thu Jan  1 00:00:00 2026', '1-03:46:39');
   writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
   assert.doesNotMatch(run('status'), /an order is running now/, 'a member older than the longest order is not read as the order');
   assert.ok(alive(reuseChild), 'and is left alone');
   // Gone leader, young member: still the order the leader left behind.
-  fakePs('', 'Thu Jan  1 00:00:00 2026', 10);
+  fakePs('', 'Thu Jan  1 00:00:00 2026', '00:10');
   assert.match(run('status'), /an order is running now/, 'a young member left by a gone leader is still the order');
   // Zombie leader whose recorded start does not match is a number that moved on, not the order.
-  fakePs('Z+', 'Thu Jan  1 00:00:00 2026', 10);
+  fakePs('Z+', 'Thu Jan  1 00:00:00 2026', '00:10');
   writeOrderPid(reuseLeader.pid, 'Fri Jan  2 00:00:00 2026');
   assert.doesNotMatch(run('status'), /an order is running now/, 'a zombie whose start does not match the record is not the order');
   // Zombie leader with the recorded start: the order, as before.

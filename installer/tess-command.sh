@@ -108,11 +108,14 @@ order_group() {  # <rescue folder>
       # the number may name a later group, so a member counts only while it is young enough to be the order's: it
       # started during the order, and no order runs past rescue.sh's 3600 s limit (4500 s here leaves grace for the
       # stop), and it must still name Tess's own folder (#116).
-      ps -axo pgid=,stat=,etimes=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
+      ps -axo pgid=,stat=,etime=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
         $1 == g {
           c = $0
-          sub(/^ *[0-9]+ +[^ ]+ +[0-9]+ +/, "", c)
-          if ($2 !~ /^Z/ && $3+0 <= 4500 && index(c, t)) found = 1
+          sub(/^ *[0-9]+ +[^ ]+ +[^ ]+ +/, "", c)
+          e = $3; d = 0
+          if (i = index(e, "-")) { d = substr(e, 1, i - 1); e = substr(e, i + 1) }
+          n = split(e, a, ":"); s = d * 86400 + (n == 3 ? a[1] * 3600 + a[2] * 60 + a[3] : a[1] * 60 + a[2])
+          if ($2 !~ /^Z/ && s <= 4500 && index(c, t)) found = 1
         }
         END { exit !found }' && echo "$_op"
       return 0 ;;
