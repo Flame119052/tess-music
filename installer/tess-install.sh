@@ -665,6 +665,22 @@ order_group() {  # <rescue folder>
   _started=$(sed -n '2p' "$_og" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   case $_op in ''|*[!0-9]*) return 0 ;; esac
   [ -n "$_started" ] || return 0
+  _stat=$(ps -o stat= -p "$_op" 2>/dev/null | tr -d ' ')
+  case $_stat in
+    ''|Z*|*Z*)
+      # The leader can exit while a child of the order is still working (the patcher, ditto, curl). The group outlives
+      # it then, and it is the only handle left: a group id stays taken while any member lives, and a number can name
+      # only its own group, so members carrying this group id are the order's own. One of them must still name Tess's
+      # own folder, or a number that has moved on to something unrelated would be signalled (#116).
+      ps -axo pgid=,stat=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
+        $1 == g {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +/, "", c)
+          if ($2 !~ /^Z/ && index(c, t)) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+  esac
   [ "$(ps -o pgid= -p "$_op" 2>/dev/null | tr -d ' ')" = "$_op" ] || return 0
   _now=$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   [ "$_now" = "$_started" ] || return 0
@@ -712,7 +728,13 @@ case "$1" in
         lctl disable "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         # Stop the order while rescue.sh (the job's main process) is still alive to log and report it; bootout TERMs it.
         STOPPED=$(stop_order "$T/rescue")
-        if [ -n "$STOPPED" ]; then _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done; fi
+        if [ -n "$STOPPED" ]; then
+          # Only a running rescue.sh can log the stop and clear the file. When it has already died the wait would run
+          # its whole 40 s for a file nobody will read; the next order clears it before it runs (#116).
+          if pgrep -f "$T/rescue/rescue.sh" >/dev/null 2>&1; then
+            _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done
+          fi
+        fi
         lctl bootout "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         rm -f "$LA/music.tess.rescue.plist"
         [ -n "$STOPPED" ] && echo "An order that had already started was stopped."
@@ -789,7 +811,9 @@ case "$1" in
     [ -f "$T/reports-off" ] && echo "Reports: off" || echo "Reports: on"
     # Pending means the update did not pop the notice up (a test, or the popup did not run). Print it once.
     # An older script is not limited to the five actions, so it gets the same words the installer uses.
-    if [ -f "$T/state/rescue-notice-pending" ]; then
+    # Only a line that is on and installed has anything to tell: after `rescue off`, or with no verifier, the text would
+    # be false, and marking it seen would mean a Mac was never told when the line came back (#116).
+    if [ -f "$T/state/rescue-notice-pending" ] && [ ! -f "$T/rescue-off" ] && [ -x "$T/rescue/tess-rescue-verify" ]; then
       rm -f "$T/state/rescue-notice-pending"
       touch "$T/state/rescue-notice-shown"
       if [ -f "$T/rescue/rescue.sh" ] && ! grep -q 'grep -qx "tess-rescue 2"' "$T/rescue/rescue.sh"; then
