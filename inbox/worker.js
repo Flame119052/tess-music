@@ -649,11 +649,17 @@ function allowedMessages(messages) {
     if (Array.isArray(message.tool_calls)) {
       out.tool_calls = message.tool_calls.map((call) => {
         const one = allowedFields(call, CHAT_CALL_KEYS);
-        if (call.function && typeof call.function === 'object' && !Array.isArray(call.function)) {
-          one.function = allowedFields(call.function, CHAT_FUNCTION_KEYS);
+        const fn = call && typeof call === 'object' ? call.function : undefined;
+        if (fn && typeof fn === 'object' && !Array.isArray(fn)) {
+          one.function = allowedFields(fn, CHAT_FUNCTION_KEYS);
+        } else {
+          delete one.function;
         }
         return one;
       });
+    } else {
+      // A tool_calls that is not a list has no shape this route forwards; drop it rather than pass it through.
+      delete out.tool_calls;
     }
     return out;
   });
@@ -662,8 +668,11 @@ function allowedMessages(messages) {
 function allowedTools(tools) {
   return tools.map((tool) => {
     const out = allowedFields(tool, TOOL_KEYS);
-    if (tool.function && typeof tool.function === 'object' && !Array.isArray(tool.function)) {
-      out.function = allowedFields(tool.function, TOOL_FUNCTION_KEYS);
+    const fn = tool && typeof tool === 'object' ? tool.function : undefined;
+    if (fn && typeof fn === 'object' && !Array.isArray(fn)) {
+      out.function = allowedFields(fn, TOOL_FUNCTION_KEYS);
+    } else {
+      delete out.function;
     }
     return out;
   });
