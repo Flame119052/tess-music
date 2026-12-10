@@ -544,9 +544,20 @@ html.tess .main-view-container__scroll-node-child {
 .tn-line:hover { color: rgba(255, 255, 255, 0.6); }
 .tn-line.past { color: rgba(255, 255, 255, 0.3); }
 .tn-line.on {
-  /* line-synced lyrics light the whole line, as Apple Music does; word timing is ticket #2 */
+  /* line-synced lyrics light the whole line, as Apple Music does; the words fill in a moment later */
   color: #fff;
   transform: scale(1.02);
+}
+/* word-by-word: each syllable/word lights as it is sung, with a quick fade so it lands on time */
+.tn-line .tn-word {
+  color: inherit;
+  transition: color 0.12s linear;
+}
+.tn-line.on .tn-word {
+  color: rgba(255, 255, 255, 0.45);
+}
+.tn-line.on .tn-word.sung {
+  color: #fff;
 }
 .tn-line.gap { letter-spacing: 0.25em; font-size: 28px; }
 /* the inline fixer for fallback lyrics: words field, timing nudge, save — one compact row on the line */
