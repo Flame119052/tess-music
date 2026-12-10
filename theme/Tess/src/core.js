@@ -334,8 +334,10 @@
         const head = sec.querySelector('[class*="nowPlayingView-sectionHeaderText"]');
         if (!head || !/video/i.test(head.textContent || '')) continue;
         const hasCard = sec.querySelector('[class*="nowPlayingView-musicVideo"]:not([class*="musicVideoHeader"])');
-        if (hasCard) sec.removeAttribute('data-tess-videos-empty');
-        else sec.setAttribute('data-tess-videos-empty', '');
+        // only write on a real change: markLayout runs on every draw, and an unconditional
+        // setAttribute would feed the mutation observer that triggered it
+        if (hasCard) { if (sec.hasAttribute('data-tess-videos-empty')) sec.removeAttribute('data-tess-videos-empty'); }
+        else if (!sec.hasAttribute('data-tess-videos-empty')) sec.setAttribute('data-tess-videos-empty', '');
       }
     }
     // library: the row that is playing (Spotify colours its title)
