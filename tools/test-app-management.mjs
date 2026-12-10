@@ -8,7 +8,13 @@
 //   (a) blocked: one prompt, no retry loop, the Apps folder byte-identical after every attempt;
 //   (b) a simulated Spotify update (bumped Info.plist version) while still blocked: still one prompt per version;
 //   (c) the block lifted while the card waits (the person turns tess-patcher on and clicks Apply): the patch applies;
-//   (d) a later Spotify update after that approval: the patch applies again with no prompt at all.
+//   (d) a later Spotify update after that approval: the patch applies again with no prompt at all;
+//   (e) a root-owned Apps folder (sudo chown on the runner): the another-user branch (can-write 4), no card, no apply;
+//   (f) an ACL deny on the Apps folder: the kernel refuses the probe, and the updater refuses on whichever branch
+//       macOS's answer maps to, with Spotify byte-identical and no swap leftovers;
+//   (g) the real installer against an immutable Spotify: it refuses up front with the App Management wording,
+//       nothing half-written is recorded, and the same install succeeds once the block lifts;
+//   (h) the real doctor against an immutable Spotify: its health report names appmgmt=blocked.
 //
 // Never touches /Applications: the app comes from the caller's copy, and every run happens in a scratch box.
 // Usage: TESS_TEST_SPOTIFY_SOURCE=<Spotify.app> TESS_TEST_PATCHER=<tess-patcher> node tools/test-app-management.mjs
@@ -16,9 +22,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync,
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -285,7 +292,158 @@ try {
   assert.equal(ran('backup apply'), 2, 'and does not re-apply an already patched Spotify');
   console.log('after approval: later Spotify update patched with no prompt');
 
-  console.log('App Management simulation passed (#28): ask once, no loop, untouched while blocked, applies when allowed, survives updates');
+  // ---- (e) root-owned Apps: another user's files (can-write 4), the managed-Mac shape ------------------------------
+  spotifyUpdate(b, '1.3.16.3020');
+  assert.equal(treeDigest(b.apps), stock, 'the simulated update put stock files back');
+  const me = execFileSync('/usr/bin/id', ['-un'], { encoding: 'utf8' }).trim();
+  execFileSync('/usr/bin/sudo', ['-n', 'chown', 'root', b.apps]);
+  chmodSync(b.apps, 0o755);
+  assert.equal(probe(b.apps), 4, 'a root-owned Apps folder answers 4 (another user), not the App Management 3');
+  const applyBeforeRoot = ran('backup apply');
+  const promptsBeforeRoot = prompts().length;
+  const doctorAutoBeforeRoot = lines(join(b.box, 'doctor.log')).filter((line) => line === '--auto').length;
+  b.run();
+  assert.match(guardLog(), /its files belong to another user; Spotify left stock/, 'the another-user block is named in the log');
+  assert.equal(prompts().length, promptsBeforeRoot, 'another-user block opens no permission card');
+  assert.equal(ran('backup apply'), applyBeforeRoot, 'another-user block never applies');
+  assert.equal(lines(join(b.box, 'doctor.log')).filter((line) => line === '--auto').length, doctorAutoBeforeRoot + 1, 'the doctor is asked to look at the blocked Spotify');
+  assert.equal(treeDigest(b.apps), stock, 'the root-owned blocked attempt left Spotify byte-identical');
+  assert.ok(!existsSync(`${b.apps}.tess-new`) && !existsSync(`${b.apps}.tess-old`), 'no half-written swap is left behind');
+  execFileSync('/usr/bin/sudo', ['-n', 'chown', me, b.apps]);
+  assert.equal(probe(b.apps), 0, 'ownership restored for the next phase');
+  console.log('root-owned: another-user refusal, no card, Spotify untouched');
+
+  // ---- (f) an ACL deny on Apps: the kernel refuses the probe, the updater refuses on the matching branch -------------
+  spotifyUpdate(b, '1.3.17.3030');
+  assert.equal(treeDigest(b.apps), stock, 'the simulated update put stock files back');
+  let aclCode = 0;
+  const aclTried = [];
+  for (const spec of [`${me} deny add_file,add_subdirectory,delete_child`, `${me} deny write_data,append_data,delete_child`]) {
+    try {
+      execFileSync('/bin/chmod', ['+a', spec, b.apps]);
+    } catch {
+      aclTried.push(`${spec} (chmod refused)`);
+      continue;
+    }
+    aclCode = probe(b.apps);
+    if (aclCode !== 0) break;
+    aclTried.push(`${spec} (applied but did not deny)`);
+    spawnSync('/bin/chmod', ['-N', b.apps]);
+  }
+  assert.ok(aclCode === 3 || aclCode === 4, `an ACL deny must refuse the can-write probe (tried: ${aclTried.join('; ') || 'none'}), got ${aclCode}`);
+  const applyBeforeAcl = ran('backup apply');
+  const promptsBeforeAcl = prompts().length;
+  b.run();
+  assert.equal(ran('backup apply'), applyBeforeAcl, 'ACL-blocked run never applies');
+  assert.equal(treeDigest(b.apps), stock, 'the ACL-blocked attempt left Spotify byte-identical');
+  assert.ok(!existsSync(`${b.apps}.tess-new`) && !existsSync(`${b.apps}.tess-old`), 'no half-written swap is left behind');
+  if (aclCode === 3) {
+    assert.equal(prompts().length, promptsBeforeAcl + 1, 'an EPERM ACL denial takes the App Management branch: one prompt');
+    assert.match(guardLog(), /macOS App Management is blocking tess-patcher/, 'and the log names App Management');
+  } else {
+    assert.equal(prompts().length, promptsBeforeAcl, 'an EACCES ACL denial takes the another-user branch: no card');
+    assert.match(guardLog(), /its files belong to another user; Spotify left stock/, 'and the log names the other user');
+  }
+  execFileSync('/bin/chmod', ['-N', b.apps]);
+  assert.equal(probe(b.apps), 0, 'the ACL is cleared for the next phase');
+  console.log(`ACL deny: probe ${aclCode}, refused cleanly, Spotify untouched`);
+
+  // ---- (g) the real installer against an immutable Spotify, then the same install allowed ---------------------------
+  let distServer;
+  try {
+    const ib = makeBox(source, patcherBinary);
+    const ibStock = treeDigest(ib.apps);
+    const ibHome = join(ib.box, 'home');
+    mkdirSync(join(ibHome, 'Library', 'Application Support', 'Spotify'), { recursive: true });
+    writeFileSync(join(ibHome, 'Library', 'Application Support', 'Spotify', 'prefs'), '');
+    const www = join(ib.box, 'www');
+    const distDir = join(www, 'stable', 'dist');
+    mkdirSync(distDir, { recursive: true });
+    const pdir = join(ib.box, 'patcher-dist');
+    mkdirSync(pdir, { recursive: true });
+    copyFileSync(patcherBinary, join(pdir, 'tess-patcher'));
+    chmodSync(join(pdir, 'tess-patcher'), 0o755);
+    writeFileSync(join(pdir, 'tess-verify'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    execFileSync('/usr/bin/tar', ['-czf', join(distDir, 'patcher.tgz'), '-C', pdir, '.']);
+    execFileSync('/usr/bin/tar', ['-czf', join(distDir, 'theme.tgz'), '-C', join(ib.config, 'Themes'), 'Tess']);
+    writeFileSync(join(distDir, 'updater.sh'), readFileSync(join(root, 'installer', 'updater.sh')));
+    writeFileSync(join(distDir, 'doctor.sh'), readFileSync(join(root, 'installer', 'doctor.sh')));
+    distServer = createServer((req, res) => {
+      const urlPath = decodeURIComponent(new URL(req.url || '/', 'http://127.0.0.1').pathname);
+      const file = join(www, urlPath);
+      if (!file.startsWith(`${www}/`) || !existsSync(file)) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200); res.end(readFileSync(file));
+    });
+    await new Promise((resolve) => distServer.listen(0, '127.0.0.1', resolve));
+    const distOrigin = `http://127.0.0.1:${distServer.address().port}`;
+    const shaFile = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+    writeFileSync(join(distDir, 'components.txt'), [
+      `patcher ${shaFile(join(distDir, 'patcher.tgz'))} ${distOrigin}/stable/dist/patcher.tgz src`,
+      `theme ${shaFile(join(distDir, 'theme.tgz'))} ${distOrigin}/stable/dist/theme.tgz src`,
+      `updater ${shaFile(join(distDir, 'updater.sh'))} ${distOrigin}/stable/dist/updater.sh src`,
+      `doctor ${shaFile(join(distDir, 'doctor.sh'))} ${distOrigin}/stable/dist/doctor.sh src`,
+      'version 9.9.9',
+      'rev 1',
+      '',
+    ].join('\n'));
+    writeFileSync(join(distDir, 'components.sig'), 'test-signature\n');
+    const verifier = join(ib.box, 'verify-stub');
+    writeFileSync(verifier, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const installerEnv = { ...ib.env, HOME: ibHome, TESS_VERIFY: verifier, TESS_DIST_BASE: distOrigin, TESS_CHANNEL: 'stable' };
+    const runInstaller = () => spawnSync('/bin/sh', [join(root, 'installer', 'tess-install.sh')], { env: installerEnv, encoding: 'utf8', timeout: 180000 });
+    const resources = join(ib.spotify, 'Contents', 'Resources');
+    const resourcesBefore = readdirSync(resources).sort().join('\n');
+    chflags('uchg', ib.apps);
+    assert.equal(probe(ib.apps), 3, 'the installer sandbox is denied like App Management');
+    const blockedInstall = runInstaller();
+    const blockedOut = `${blockedInstall.stdout || ''}${blockedInstall.stderr || ''}`;
+    assert.notEqual(blockedInstall.status, 0, `a blocked installer must refuse, not succeed\n${blockedOut}`);
+    assert.match(blockedOut, /macOS blocked Tess from updating Spotify\. Open System Settings > Privacy & Security > App Management, turn on tess-patcher/, 'the installer names the permission and where to turn it on');
+    assert.doesNotMatch(blockedOut, /may not open|couldn't put Spotify's files back/, 'and does not scare the person with a put-back failure it never attempted');
+    assert.equal(treeDigest(ib.apps), ibStock, 'the blocked install left Spotify byte-identical');
+    assert.equal(readdirSync(resources).sort().join('\n'), resourcesBefore, 'nothing beside Apps was left behind');
+    assert.ok(!existsSync(join(ib.tess, '.installing')), 'no install lock is left behind');
+    assert.ok(!existsSync(join(ib.tess, 'state', 'version')), 'a refused install records no success');
+    assert.ok(!existsSync(join(ib.apps, 'xpui')), 'and never unpacked Spotify');
+    chflags('nouchg', ib.apps);
+    const allowedInstall = runInstaller();
+    const allowedOut = `${allowedInstall.stdout || ''}${allowedInstall.stderr || ''}`;
+    assert.equal(allowedInstall.status, 0, `the same install succeeds once the block lifts\n${allowedOut}`);
+    assert.match(readFileSync(join(ib.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'Spotify now runs Tess');
+    assert.match(readFileSync(join(ib.apps, 'xpui', 'extensions', 'theme.js'), 'utf8'), /TESS_BASELINE/, 'the theme reached Spotify');
+    assert.ok(!existsSync(`${ib.apps}.tess-new`) && !existsSync(`${ib.apps}.tess-old`), 'no swap leftovers after the allowed install');
+    console.log('installer: clean App Management refusal while blocked, untouched Spotify, applies when allowed');
+  } finally {
+    if (distServer) await new Promise((resolve) => distServer.close(resolve));
+  }
+
+  // ---- (h) the real doctor: its health report names the block ---------------------------------------------------------
+  const db = makeBox(source, patcherBinary);
+  const dbStock = treeDigest(db.apps);
+  chflags('uchg', db.apps);
+  assert.equal(probe(db.apps), 3, 'the doctor sandbox is denied like App Management');
+  db.run({ TESS_FAKE_PERM_RC: '1' });
+  assert.equal(lines(join(db.box, 'prompts.log')).length, 1, 'the blocked updater asked once');
+  assert.match(readFileSync(join(db.tess, 'guard.log'), 'utf8'), /macOS App Management is blocking tess-patcher; Spotify left stock/, 'the helper log names the block');
+  // The real doctor and a stub verifier go in only now: with a verifier present the updater above would have
+  // fetched live release parts, which is not what this phase is about.
+  writeFileSync(join(db.tess, 'doctor.sh'), readFileSync(join(root, 'installer', 'doctor.sh')), { mode: 0o755 });
+  writeFileSync(join(db.tess, 'bin', 'patcher', 'tess-verify'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const doctorRun = spawnSync('/bin/zsh', [join(db.tess, 'doctor.sh'), '--report'], { env: db.env, encoding: 'utf8', timeout: 180000 });
+  const doctorOut = `${doctorRun.stdout || ''}${doctorRun.stderr || ''}`;
+  assert.equal(doctorRun.status, 0, `the doctor report run finishes\n${doctorOut}`);
+  assert.match(doctorOut, /macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher/, 'the doctor names the block for the person');
+  const reportPath = join(db.tess, 'last-report.json');
+  assert.ok(existsSync(reportPath), 'the sandbox doctor writes its health report where the test can read it');
+  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+  assert.match(report.status, /appmgmt=blocked/, 'the health report status names the block');
+  assert.match(report.body, /macOS is blocking tess-patcher/, 'the health report body names the block');
+  assert.match(report.body, /macOS App Management is blocking tess-patcher; Spotify left stock/, 'and carries the helper log line that names it');
+  assert.equal(treeDigest(db.apps), dbStock, 'the doctor left Spotify byte-identical');
+  assert.ok(!existsSync(`${db.apps}.tess-new`) && !existsSync(`${db.apps}.tess-old`), 'no swap leftovers from the doctor run');
+  console.log('doctor: health report names appmgmt=blocked, Spotify untouched');
+
+  console.log('App Management simulation passed (#28): ask once, no loop, untouched while blocked (immutable, root-owned and ACL), installer refuses cleanly, doctor reports the block, applies when allowed, survives updates');
 } catch (error) {
   failed = true;
   console.error(error?.stack || error);

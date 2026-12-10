@@ -347,6 +347,17 @@ rm -rf "$HOME_TESS/bin/patcher"; ditto "$TMP/p" "$HOME_TESS/bin/patcher"
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
 chmod +x "$PATCHER" "$HOME_TESS/bin/patcher/tess-verify"
 
+# Ask the patcher itself before touching anything: macOS App Management judges the patcher, so a blocked install
+# must say so plainly and leave Spotify exactly as it was, not fail halfway through putting files back (the
+# put-back swap is blocked too). This is the same check the updater makes before it re-applies Tess.
+cw=0; "$PATCHER" can-write "$A0" >/dev/null 2>&1 || cw=$?
+case $cw in
+  0) ;;
+  3) fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on tess-patcher (and your terminal app), then run this again." ;;
+  4) fail "Spotify's files belong to another user on this Mac, so Tess can't change them. If Spotify was put there by an organisation, ask who manages this Mac, then run this again." ;;
+  *) fail "Tess couldn't check whether it may change Spotify (code $cw), so nothing was changed. Run this again." ;;
+esac
+
 # --- pause the update helper while we work (it must never run at the same time) --------------------------------------
 real_launchctl || launchctl bootout "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 || true
 mkdir -p "$HOME_TESS"; touch "$HOME_TESS/.installing"; PAUSED=1
