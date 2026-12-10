@@ -2083,6 +2083,7 @@
   const ttSearch = q(timeline, 'input');
   let libItems = [];
   let libSig = '';
+  let libLoadGen = 0;
 
   const libImage = (it) => {
     const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
@@ -2115,6 +2116,7 @@
   };
 
   async function loadLibrary() {
+    const gen = ++libLoadGen;
     try {
       const L = Spicetify.Platform.LibraryAPI;
       let all = [], off = 0, total = 1;
@@ -2135,7 +2137,7 @@
           try {
             const ctxs = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
             for (const c of ctxs || []) {
-              if (!c?.uri) continue;
+              if (!c?.uri || recent.has(c.uri)) continue;
               const ms = c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : 0;
               recent.set(c.uri, { at: ms ? new Date(ms).toISOString() : null, img: c.images?.[0]?.url || c.images?.[0]?.uri || '' });
             }
@@ -2156,6 +2158,7 @@
           }
         } catch {}
       }
+      if (gen !== libLoadGen) return; // a newer reload started meanwhile; don't let this older read overwrite it
       const sig = all.map((i) => i.uri + i.lastPlayedAt + i.pinned + i.name).join('|');
       if (sig === libSig) return;
       libSig = sig;
@@ -2170,6 +2173,8 @@
   // the row when it lands. Folders and local files legitimately have no cover and keep their icon.
   const libCoverCache = new Map();
   let libCoverBusy = false;
+  let libCoverDeferred = false;
+  listen(document, 'visibilitychange', () => { if (!document.hidden && libCoverDeferred) { libCoverDeferred = false; resolveMissingCovers(); } });
   const COVER_DEF = { playlist: 'fetchExtractedColorAndImageForPlaylistEntity', album: 'fetchExtractedColorAndImageForAlbumEntity', artist: 'fetchExtractedColorAndImageForArtistEntity', show: 'fetchExtractedColorAndImageForPodcastEntity', podcast: 'fetchExtractedColorAndImageForPodcastEntity', episode: 'fetchExtractedColorAndImageForEpisodeEntity', track: 'fetchExtractedColorAndImageForTrackEntity' };
   const coverUrlIn = (node, depth = 0) => {
     if (!node || depth > 6 || typeof node !== 'object') return '';
@@ -2182,27 +2187,45 @@
     const def = COVER_DEF[it.uri?.split(':')[1]] && Spicetify.GraphQL?.Definitions?.[COVER_DEF[it.uri.split(':')[1]]];
     let url = '';
     if (def) {
-      try { url = coverUrlIn(await Spicetify.GraphQL.Request(def, { uri: it.uri })); } catch {}
+      try {
+        const r = await Spicetify.GraphQL.Request(def, { uri: it.uri });
+        const ent = r?.data && Object.values(r.data)[0];
+        url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
+      } catch {}
     }
     libCoverCache.set(it.uri, url);
     return url;
   }
   async function resolveMissingCovers() {
     if (libCoverBusy) return;
+    if (document.hidden) { libCoverDeferred = true; return; }
+    const startedItems = libItems;
     const todo = libItems.filter((it) => it.uri && /:(playlist|album|artist|show|episode|track):/.test(it.uri) && !libImage(it) && !libCoverCache.get(it.uri));
     if (!todo.length) return;
     libCoverBusy = true;
     try {
       for (let i = 0; i < todo.length; i += 6) {
+        if (document.hidden) { libCoverDeferred = true; break; }
         await Promise.all(todo.slice(i, i + 6).map(async (it) => {
           const url = await resolveLibCover(it);
           if (!url) return;
-          it.images = [{ url }];
-          const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"] .tt-art`);
-          if (row) { row.style.backgroundImage = `url("${url}")`; row.classList.remove('tt-local'); }
+          // paint the current item, not the one captured when the batch started: a LibraryAPI
+          // swap in between replaces libItems, and the stale objects would lose their covers
+          // on the next render
+          const cur = libItems.find((x) => x.uri === it.uri) || it;
+          cur.images = [{ url }];
+          const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"]`);
+          if (!row) return;
+          for (const n of row.querySelectorAll('.tt-art, .ts-cover, .ts-thumb, .ts-face')) n.style.backgroundImage = `url("${url}")`;
+          row.querySelector('.tt-art')?.classList.remove('tt-local');
+          row.classList.remove('ts-local');
+          if (row.classList.contains('ts-sleeve')) spineColor(url, (c) => row.style.setProperty('--spine', c.join(',')));
         }));
       }
-    } finally { libCoverBusy = false; }
+    } finally {
+      libCoverBusy = false;
+      if (libItems !== startedItems) resolveMissingCovers();
+    }
   }
 
   function renderChips() {
