@@ -11,7 +11,8 @@ How Tess Music stores, loads, and backs up secrets across **local development**,
 | Mirror deploy key | *(uses local `gh` / git auth)* | GitHub Actions `TESS_MIRROR_KEY` | Pushes builds to `Flame119052/tess-releases` |
 | Rescue key (Ed25519) | `~/.config/tess-signing/rescue.pem` (**Mac only**) | **Never in GitHub / CI** | Signs emergency rescue orders via [`tools/rescue.mjs`](../tools/rescue.mjs) |
 | Inbox IP hash salt | `inbox/.dev.vars` (if running locally) | Cloudflare Worker secret `SALT`, **required** (`wrangler secret put SALT`; at least 16 characters) | Salts hashed IPs in [`inbox/worker.js`](../inbox/worker.js). With no usable salt the Worker answers 503 and stores nothing, because an unsalted hash of an IPv4 address is reversible |
-| the provider key for support chat | Not on a person's Mac. A local wrangler test can put a fake value in `inbox/.dev.vars` (gitignored) | Cloudflare Worker secret `OPENCODE_GO_API_KEY` (`npx wrangler@4 secret put OPENCODE_GO_API_KEY` from `inbox/`). Never a `[vars]` entry and never in git | Attached only to the Worker's own request to the allowlisted the provider endpoint selected by `SUPPORT_UPSTREAM` (`go` → `https://the provider.ai/zen/go/v1/chat/completions`, `zen` → `https://the provider.ai/zen/v1/chat/completions`), together with a client-supplied or daily-rotating fallback `x-the provider-session` header (`tess-support-<hash>`). `POST /v1/support/chat/completions` answers 503 and does not call upstream when this secret is missing or `SUPPORT_UPSTREAM` is invalid (D-103, D-113) |
+| the provider key for support chat | Not on a person's Mac. A local wrangler test can put a fake value in `inbox/.dev.vars` (gitignored) | Cloudflare Worker secret `OPENCODE_GO_API_KEY` (`npx wrangler@4 secret put OPENCODE_GO_API_KEY` from `inbox/`). Never a `[vars]` entry and never in git | Attached only to the Worker's own request to the allowlisted the provider endpoint selected by `SUPPORT_UPSTREAM` (`go` → `https://the provider.ai/zen/go/v1/chat/completions`, `zen` → `https://the provider.ai/zen/v1/chat/completions`), together with a client-supplied or daily-rotating fallback `x-the provider-session` header (`tess-support-<hash>`). `POST /v1/support/chat/completions` answers 503 and does not call upstream when this secret is missing or `SUPPORT_UPSTREAM` is invalid (D-103, D-113). `SUPPORT_UPSTREAM = "opendesign"` uses the key below instead |
+| OpenDesign key for support chat | Not on a person's Mac. A local wrangler test can put a fake value in `inbox/.dev.vars` (gitignored) | Cloudflare Worker secret `OPENDESIGN_API_KEY` (`npx wrangler@4 secret put OPENDESIGN_API_KEY` from `inbox/`). Never a `[vars]` entry and never in git | Used only when `SUPPORT_UPSTREAM` is `"opendesign"` (D-123): attached to `https://amr-link.open-design.ai/v1/chat/completions` alone, with model `the model`. It never goes to the provider or to a client, and no `x-the provider-session` header goes to this host. Missing it answers 503 before a cap slot is spent |
 | Cloudflare auth | `npx wrangler@4 login` session | Cloudflare dashboard / API | Deploys `inbox/` and reads D1/KV reports |
 
 ## 2. Repo safeguards (`.gitignore`)
@@ -47,9 +48,13 @@ How Tess Music stores, loads, and backs up secrets across **local development**,
   `wrangler dev --persist-to` database instead of the live one; it is for tests only.
 - **Support chat settings (inbox vars, not secrets):** set in [`inbox/wrangler.toml`](../inbox/wrangler.toml).
   `SUPPORT_UPSTREAM` picks strictly between `"go"` (`https://the provider.ai/zen/go/v1/chat/completions`, default when
-  unset) and `"zen"` (`https://the provider.ai/zen/v1/chat/completions`); any other value answers 503 before spending a
-  cap slot. `SUPPORT_MODEL` names the model sent upstream (currently `the model`; clients may send any
-  syntactically valid model name and the Worker always substitutes `SUPPORT_MODEL`, D-113). `SUPPORT_CHAT_PERSON_REQUESTS` is 200 and `SUPPORT_CHAT_SHARED_REQUESTS` is
+  unset), `"zen"` (`https://the provider.ai/zen/v1/chat/completions`), and `"opendesign"`
+  (`https://amr-link.open-design.ai/v1/chat/completions`, D-123); any other value answers 503 before spending a cap
+  slot, and each upstream reads its key from its own Worker secret (`OPENCODE_GO_API_KEY` for Go and Zen,
+  `OPENDESIGN_API_KEY` for OpenDesign). `SUPPORT_MODEL` names the model sent upstream and defaults to the one that
+  upstream serves (`the model` on Go and Zen, `the model` on OpenDesign); a name that belongs
+  to a different upstream is replaced with this upstream's, so changing `SUPPORT_UPSTREAM` alone is enough. Clients
+  may send any syntactically valid model name and the Worker always substitutes its own (D-113). `SUPPORT_CHAT_PERSON_REQUESTS` is 200 and `SUPPORT_CHAT_SHARED_REQUESTS` is
   600 per UTC day. `SUPPORT_CHAT_PERSON_TOKENS` is 1000000 and `SUPPORT_CHAT_SHARED_TOKENS` is 3000000; a token var of
   `0` turns that budget off. Counters live in the existing `limits` table. A normal reply moves token totals only
   when the upstream body includes a usable `usage` object, and a malformed body does not write them back to zero.

@@ -280,14 +280,25 @@ To change one, edit the number (keep the quotes), merge it through a pull reques
 
 ### Switching the model or upstream (`go` ↔ `zen`)
 
-The Worker always replaces the model name with `SUPPORT_MODEL` and only talks to the two allowlisted the provider endpoints
-(`"go"` for the provider, `"zen"` for the provider Zen), so you can switch models without updating anyone's Mac.
+The Worker always replaces the model name with its own and only talks to the three allowlisted endpoints (`"go"` for
+the provider, `"zen"` for the provider Zen, `"opendesign"` for OpenDesign Cloud), so you can switch upstreams without updating
+anyone's Mac. Each upstream defaults to the model it serves — `the model` on Go and Zen, and
+`the model` on OpenDesign — and a model name that belongs to a different upstream is replaced, so a switch
+is one variable.
 
 - **Temporary live test** (reverts on the next plain `npx wrangler@4 deploy`):
 
   ```sh
   cd ~/Developer/tess-music/inbox
   npx wrangler@4 deploy --var SUPPORT_UPSTREAM:zen --var SUPPORT_MODEL:hy4-flash-free
+  ```
+
+- **Switch to OpenDesign** (set the secret once, then one variable; D-123):
+
+  ```sh
+  cd ~/Developer/tess-music/inbox
+  npx wrangler@4 secret put OPENDESIGN_API_KEY       # paste the OpenDesign key at the prompt
+  npx wrangler@4 deploy --var SUPPORT_UPSTREAM:opendesign
   ```
 
 - **Flip back to the provider** immediately if needed:
@@ -297,8 +308,9 @@ The Worker always replaces the model name with `SUPPORT_MODEL` and only talks to
   npx wrangler@4 deploy --var SUPPORT_UPSTREAM:go --var SUPPORT_MODEL:the model
   ```
 
-- **Durable switch:** edit `SUPPORT_UPSTREAM` and `SUPPORT_MODEL` in `inbox/wrangler.toml`, merge through a pull
-  request, pull `main`, and run a plain `npx wrangler@4 deploy`.
+- **Durable switch:** edit `SUPPORT_UPSTREAM` in `inbox/wrangler.toml` (and set `SUPPORT_MODEL` only if you want a
+  different model), merge through a pull request, pull `main`, and run a plain `npx wrangler@4 deploy`. The OpenDesign
+  key is a Worker secret (`OPENDESIGN_API_KEY`), never a `[vars]` entry and never in a file.
 
 ## If something looks wrong
 
