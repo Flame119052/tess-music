@@ -69,6 +69,8 @@ jobs:
           node tools/test-support-mac-chat.mjs --gate=node
       - name: Mac support install tests
         run: node tools/test-support-mac-install.mjs
+      - name: Mac support end-to-end tests (piped install, Dock launcher, fake gate, revoke, uninstall)
+        run: node tools/test-support-mac-e2e.mjs
       - name: Support filing line tests
         run: node tools/test-reports.mjs
       - name: Trust tests (signed manifest, loader floor and cache, install stub, sandbox install)
