@@ -228,6 +228,13 @@ case "$SPOTIFY" in /*) ;; *) fail "Tess needs Spotify's full path, and found \"$
   || fail "Spotify's folder name has a line break in it, which Tess can't save. Move Spotify somewhere else and run this again."
 [ -d "$SPOTIFY/Contents/MacOS" ] && [ -f "$SPOTIFY/Contents/Info.plist" ] \
   || fail "\"$SPOTIFY\" isn't a Spotify app, so nothing was changed."
+# A copy a person dragged out of a downloaded DMG carries com.apple.quarantine. macOS re-checks that app's own
+# signature the next time it opens, and Tess's changed files fail it, so the app would stop opening for good. Stripping
+# the flag or re-signing would only hide that, so this stops before anything is read, opened or changed and sends the
+# person to Spotify's own installer (D-22, #51).
+if xattr -p com.apple.quarantine "$SPOTIFY" >/dev/null 2>&1; then
+  fail "Spotify at $SPOTIFY was dragged out of a DMG, and macOS still treats it as quarantined. Patching a quarantined Spotify stops it opening, so Tess left it alone. To fix it: quit Spotify, drag this Spotify.app to the Trash, open the Spotify installer you downloaded from https://www.spotify.com/download/mac/ (Install Spotify.app) and install Spotify again, open Spotify once and sign in, then run this again. Your account, library and downloads are kept."
+fi
 SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null || echo 0)
 if ! ver_ge "$SPV" "$MIN_SPOTIFY"; then
   open -a "$SPOTIFY" 2>/dev/null || true

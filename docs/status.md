@@ -77,7 +77,7 @@ can see one; `node tools/test-updater.mjs` runs the consent, signature-before-cl
 | #63 | `P1` | `theme` | Vinyl player: fix tonearm start/end position, proportional tracking, and playback sync | Open bug (Phase 2). |
 | #65 | `P1` | `theme` | Full-screen player: right side stays blank instead of filling the page when a song has no lyrics | Open bug (Phase 2). |
 | #59 | `P1` | `patcher`, `release-ci` | Spicetify fork: fix Spotify button lookups directly and watch upstream for new updates | Open (Phase 2). |
-| #51 | `P1` | `installer` | Installer: warn users if Spotify was dragged from a DMG (macOS blocks patching it) | Open bug (Phase 2; approach #1 confirmed: detect quarantine upfront and tell user to reinstall via Spotify's installer). |
+| #51 | `P1` | `installer` | Installer: warn users if Spotify was dragged from a DMG (macOS blocks patching it) | Fix ready: the installer refuses a quarantined Spotify copy before reading, opening or changing anything, leaves the flag alone, and names Spotify's own installer; `node tools/test-install.mjs` and `tools/check-safety.sh` cover it (D-22). Awaiting CI and reviewer acceptance; not released. |
 | #61 | `P2` | `theme` | Library: separate Blends and Playlists in the expanded view and filter | Open (Phase 2). |
 | #45 | `P2` | `theme` | Library (full size): final decision on Glass Shelves | Waiting on Krish (Phase 2). |
 | #4 | `P2` | `theme` | Album and playlist pages: review round with Krish | Waiting on Krish's review (Phase 2). |

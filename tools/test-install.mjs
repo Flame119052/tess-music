@@ -186,6 +186,22 @@ try {
   assert.equal(existsSync(join(broken, 'Contents/Resources/Apps/xpui')), false, 'Spotify was not touched');
   assert.equal(existsSync(join(box, 'tess-broken', 'updater.env')), false, 'nothing was saved');
 
+  // 3c. a copy dragged out of a DMG is quarantined, and patching it stops it opening: refused before anything is touched
+  //     and pointed at Spotify's own installer, with the flag left in place (D-22, #51)
+  if (process.platform === 'darwin') {
+    const quarantined = join(box, 'quarantined.app');
+    makeSpotify(quarantined);
+    execFileSync('xattr', ['-w', 'com.apple.quarantine', '0081;5f8d1e2c;Safari;', quarantined]);
+    const qTess = join(box, 'tess-quarantined');
+    const qRun = await install({ TESS_SPOTIFY: quarantined, TESS_HOME: qTess });
+    assert.notEqual(qRun.status, 0, 'a quarantined copy is refused');
+    assert.match(qRun.stdout, /dragged out of a DMG/, 'the refusal names the cause');
+    assert.match(qRun.stdout, /Install Spotify\.app/, "the refusal points at Spotify's own installer");
+    assert.equal(execFileSync('xattr', ['-p', 'com.apple.quarantine', quarantined], { encoding: 'utf8' }).trim(), '0081;5f8d1e2c;Safari;', 'the flag is left in place, not stripped');
+    assert.equal(installedAt(quarantined), false, 'Spotify was not touched');
+    assert.equal(existsSync(join(qTess, 'updater.env')), false, 'nothing was saved');
+  }
+
   // 4. ownership is only taken on a Spotify that Apple itself vouches for (SEC-09)
   const bin = join(box, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -323,7 +339,7 @@ exit 0
   assert.equal(await readBack2('SPOTIFY'), moved, 'the doctor stores a folder name with a quote and an & exactly');
   assert.equal(await readBack2('TESS_PARTS_CHANNEL'), 'beta', 'and does not disturb the rest of the file');
 
-  console.log('install tests passed (signed list first; lower and pre-rev refusal; fresh pre-rev; bad verifier stops before the patcher; quoted path; line break refused; verified ownership only, by team requirement and not by text in a path; a control character in the canonical path refused before codesign; real codesign refuses another team and accepts the real Spotify; doctor adoption)');
+  console.log('install tests passed (signed list first; lower and pre-rev refusal; fresh pre-rev; bad verifier stops before the patcher; quoted path; line break refused; a quarantined DMG copy refused before anything is touched; verified ownership only, by team requirement and not by text in a path; a control character in the canonical path refused before codesign; real codesign refuses another team and accepts the real Spotify; doctor adoption)');
 } finally {
   await new Promise((r) => server.close(r));
   // a refused bundle keeps the read-only settings it was given, and a sandbox that cannot be removed would hide the
