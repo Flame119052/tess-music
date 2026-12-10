@@ -14,6 +14,11 @@ curl -fsSL https://raw.githubusercontent.com/Flame119052/tess-music/main/install
 That's all. Spotify reopens with Tess and a short welcome to pick your defaults. Tess updates itself every time Spotify
 starts, and puts itself back automatically after Spotify updates.
 
+If you dragged Spotify out of a downloaded DMG, macOS keeps that copy quarantined and patching it would stop it opening.
+Tess notices and stops before changing anything; reinstall Spotify with the installer from
+[spotify.com/download/mac](https://www.spotify.com/download/mac/) (the `Install Spotify.app` inside it) and run the
+line again. Your account, library and downloads are kept.
+
 **Tess Mini**, a miniplayer that floats over every app and desktop, is installed too (macOS 13+). The first time you
 open it, macOS asks to let it control Spotify — choose **Allow**.
 
