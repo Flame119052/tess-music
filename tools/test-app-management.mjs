@@ -389,14 +389,27 @@ try {
     writeFileSync(join(distDir, 'components.sig'), 'test-signature\n');
     const verifier = join(ib.box, 'verify-stub');
     writeFileSync(verifier, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    const installerEnv = { ...ib.env, HOME: ibHome, TESS_VERIFY: verifier, TESS_DIST_BASE: distOrigin, TESS_CHANNEL: 'stable' };
-    const runInstaller = () => spawnSync('/bin/sh', [join(root, 'installer', 'tess-install.sh')], { env: installerEnv, encoding: 'utf8', timeout: 180000 });
+    const installerEnv = {
+      ...ib.env, HOME: ibHome, TESS_VERIFY: verifier, TESS_DIST_BASE: distOrigin, TESS_CHANNEL: 'stable',
+      NO_PROXY: `${process.env.NO_PROXY || ''},127.0.0.1,localhost`, no_proxy: `${process.env.no_proxy || ''},127.0.0.1,localhost`,
+    };
+    // Async, unlike the updater runs above: a synchronous spawn would freeze this process's event loop, and with it
+    // the local dist server the installer downloads from (its curl would time out after 60s with 0 bytes received).
+    const runInstaller = () => new Promise((resolve) => {
+      const child = spawn('/bin/sh', [join(root, 'installer', 'tess-install.sh')], { env: installerEnv });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { out += d; });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 180000);
+      child.on('error', (error) => { clearTimeout(timer); resolve({ status: -1, output: `${out}\n${error}` }); });
+      child.on('close', (status) => { clearTimeout(timer); resolve({ status, output: out }); });
+    });
     const resources = join(ib.spotify, 'Contents', 'Resources');
     const resourcesBefore = readdirSync(resources).sort().join('\n');
     chflags('uchg', ib.apps);
     assert.equal(probe(ib.apps), 3, 'the installer sandbox is denied like App Management');
-    const blockedInstall = runInstaller();
-    const blockedOut = `${blockedInstall.stdout || ''}${blockedInstall.stderr || ''}`;
+    const blockedInstall = await runInstaller();
+    const blockedOut = blockedInstall.output;
     writeFileSync(join(ib.box, 'installer-blocked.log'), blockedOut);
     assert.notEqual(blockedInstall.status, 0, `a blocked installer must refuse, not succeed\n${blockedOut}`);
     assert.match(blockedOut, /macOS blocked Tess from updating Spotify\. Open System Settings > Privacy & Security > App Management, turn on tess-patcher/, `the installer names the permission and where to turn it on; output was:\n${blockedOut}`);
@@ -407,8 +420,8 @@ try {
     assert.ok(!existsSync(join(ib.tess, 'state', 'version')), 'a refused install records no success');
     assert.ok(!existsSync(join(ib.apps, 'xpui')), 'and never unpacked Spotify');
     chflags('nouchg', ib.apps);
-    const allowedInstall = runInstaller();
-    const allowedOut = `${allowedInstall.stdout || ''}${allowedInstall.stderr || ''}`;
+    const allowedInstall = await runInstaller();
+    const allowedOut = allowedInstall.output;
     writeFileSync(join(ib.box, 'installer-allowed.log'), allowedOut);
     assert.equal(allowedInstall.status, 0, `the same install succeeds once the block lifts\n${allowedOut}`);
     assert.match(readFileSync(join(ib.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'Spotify now runs Tess');
