@@ -94,7 +94,7 @@ can see one; `node tools/test-updater.mjs` runs the consent, signature-before-cl
 | #6 | `P2` | `installer` | Keep downloads off the Mac when the external drive is unplugged | Open (Phase 4). |
 | #8 | `P2` | `companion` | Phone companion (PWA in `companion/`) | Waiting on Krish (Phase 5). |
 | #2 | `P3` | `theme` | Word-by-word lyric highlight | Paused / deferred by Krish (Phase 4). |
-| #70 | `P2` | `docs`, `release-ci`, `installer` | Support bot: a Hermes bot people message, that sends what broke to the inbox for Krish to file | Built in `support/` (D-76, D-77). Waiting on Krish to merge, deploy the Worker and create the bot. |
+| #70 | `P2` | `docs` | Support bot: a Hermes bot people message, that sends what broke to the inbox for Krish to file | Built in `support/` (D-76, D-77). Waiting on Krish to merge, deploy the Worker and create the bot. |
 | #34 | `P3` | `installer`, `patcher`, `theme` | Windows version | Paused by Krish (Phase 5). |
 | #1 | `P2` | `theme` | Tess Music v1 | Umbrella `spec`. |
 

@@ -9,6 +9,7 @@
 //   node scripts/triage.mjs --report <file|-> --words <file|-> [options]
 // Options:
 //   --tess <x.y.z|unknown>     the version the person runs (Tess Settings shows it)
+//   --tess-file <path>         the same, read from a file — the form the skills use, like --title-file
 //   --macos <ver|unknown>      optional; the paste doesn't carry it
 //   --title "plain English"    the model's title; checked, never trusted
 //   --title-file <path>        the same, read from a file — use this: it keeps a stranger's words off the shell
@@ -235,12 +236,12 @@ const main = () => {
   const mode = opt('mode', 'issue');
   const reportFile = opt('report'), wordsFile = opt('words');
   if (mode !== 'krish' && (!reportFile || !wordsFile)) {
-    die('usage: triage.mjs --report <file|-> --words <file|-> [--tess 0.1.9] [--title "…"] [--mode issue|krish|json]');
+    die('usage: triage.mjs --report <file|-> --words <file|-> [--tess <ver>|--tess-file <path>] [--title "…"] [--mode issue|krish|json]');
   }
   const d = decide({
     report: reportFile ? read(reportFile) : '',
     words: wordsFile ? read(wordsFile) : '',
-    tess: opt('tess', 'unknown'),
+    tess: fromFile('tess-file').trim() || opt('tess', 'unknown'),
     macos: opt('macos', 'unknown'),
     priority: opt('priority'),
     also: many('also'),
