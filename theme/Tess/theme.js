@@ -1799,6 +1799,29 @@
   }
 
   // ---------------- state sync ----------------
+  // Snapshot for the loader's instant-open shell (#58): what the next launch shows in its first frame — the last
+  // song's title, subtitle, art and progress, and which page was up. Display data only, written through the
+  // loader's validating save (colours join it once the artwork palette lands, in syncTrack below); an older
+  // loader without the API is simply skipped.
+  function saveShellSnapshot(extra) {
+    try {
+      const partial = { home: route() === '/' || route() === '/home' };
+      if (extra?.colors) partial.colors = extra.colors;
+      const m = meta();
+      const title = m.title || item()?.name || '';
+      if (title) {
+        const dur = safe(() => P.getDuration(), 0) || 0;
+        const pos = safe(() => P.getProgress(), 0) || 0;
+        partial.track = {
+          title,
+          sub: m.album_title && m.album_title.toLowerCase() !== title.toLowerCase() ? `${m.artist_name} — ${m.album_title}` : m.artist_name || '',
+          art: artUrl(),
+          prog: dur > 0 ? Math.max(0, Math.min(1, pos / dur)) : 0,
+        };
+      }
+      window.__tessShell?.save?.(partial);
+    } catch {}
+  }
   function syncTrack() {
     const m = meta();
     const art = artUrl();
@@ -1820,6 +1843,7 @@
       // the window tint is static: fade out, repaint, fade in
       songColors = paletteOf(img) || songColors;
       if (!artistColors) { auroraColors = songColors; paintAurora(); }
+      saveShellSnapshot({ colors: songColors }); // the shell's aurora takes this song's colours next launch (#58)
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
@@ -1836,6 +1860,7 @@
     syncSideCover();
     if (npOpen) renderQueue();
     syncState();
+    saveShellSnapshot();
     requestAnimationFrame(fitMarquees);
   }
 
@@ -2182,6 +2207,9 @@
     const needle = ttSearch.value.trim().toLowerCase();
     const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
     shown.sort(byRecent);
+    // the next launch's shell shows these first rows as they were last seen (#58); the loader validates and caps
+    // them. A search-filtered view is not "last seen", so it never replaces the saved rows.
+    if (!needle) { try { window.__tessShell?.save?.({ lib: shown.slice(0, 14).map((it) => ({ name: it.name, sub: subOf(it), art: libImage(it), group: groupOf(it), round: it.type === 'artist' })), sideW: libWidth }); } catch {} }
     const frag = document.createDocumentFragment();
     const wide = html.classList.contains('tess-lib-wide');
     timeline.classList.toggle('river', wide);
@@ -2825,6 +2853,7 @@
   async function onRoute() {
     const run = ++routeRun;
     const path = route();
+    saveShellSnapshot(); // the shell remembers which page was up, so its first frame matches (#58)
     // a newer run (another page, or the Photo/Video switch re-running this one) retires every earlier run:
     // without this, a run still waiting on the video fetch could finish last and put the wrong header back
     const fresh = () => run === routeRun && route() === path;
@@ -3675,6 +3704,7 @@
   sweepStale();
   placeTimeline();
   onRoute();
+  window.__tessShell?.dismiss?.(); // the real bar, timeline and pages are placed: fade the instant-open shell over them (#58)
   // tells the loader this release started cleanly, so it can be kept as the last good copy
   window.__tessReady = true;
   try { initSupport(); } catch {}
@@ -4380,6 +4410,8 @@
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
     } catch { firstName = ''; }
+    // the loader's instant-open shell greets with this name next launch (#58); display data only, validated there
+    if (firstName) { try { window.__tessShell?.save?.({ name: firstName }); } catch {} }
     render();
   })();
   const greeting = () => {
