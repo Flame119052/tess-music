@@ -1292,6 +1292,17 @@ html.tess .Root__right-sidebar-peek button[class*="legacy-button-secondary"],
 html.tess .Root__right-sidebar-peek button[data-encore-id="buttonSecondary"] {
   border-radius: 999px !important;
 }
+/* related music videos: one card fills the row, several share it, and an empty block is hidden
+   (markLayout marks the empty section). A fixed-width single card left a blank hole in the row. */
+html.tess .Root__right-sidebar-peek [class*="nowPlayingView-musicVideo"]:not([class*="musicVideoHeader"]) {
+  flex: 1 1 0 !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+html.tess .Root__right-sidebar-peek [data-tess-videos-empty] {
+  display: none !important;
+}
 
 /* the right panel's cover: always square, Canvas inside it */
 html.tess .tess-npv-root:not(.tess-mv-mode) > :not(.tess-cover-wrap):not(.tess-npv-col),
