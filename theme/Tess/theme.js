@@ -1800,12 +1800,16 @@
       await new Promise((r) => ms.addEventListener('sourceopen', r, { once: true }));
       if (video.dataset.fileId !== fileId) return false;
       const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
-      for (const u of urls) {
+      const append = async (u) => {
         const buf = await (await fetch(u)).arrayBuffer();
         if (video.dataset.fileId !== fileId) return false;
         await new Promise((r) => { sb.addEventListener('updateend', r, { once: true }); sb.appendBuffer(buf); });
-      }
-      ms.endOfStream();
+        return true;
+      };
+      // Append the init segment and the first media segment, then start: enough for a first frame, so the header
+      // no longer waits on the whole download before any picture moves. The rest streams in behind it.
+      if (!(await append(urls[0]))) return false;
+      if (urls.length > 1 && !(await append(urls[1]))) return false;
       video.loop = true;
       video.muted = true;
       // the full-screen player's video plays only while the player is open (openNP starts it)
@@ -1813,6 +1817,13 @@
       video.autoplay = wanted;
       // don't wait on play(): it can sit unresolved while the window is in the background
       if (wanted) video.play().catch(() => {});
+      // keep filling the remaining segments without holding up that first frame
+      (async () => {
+        try {
+          for (let i = 2; i < urls.length; i++) if (!(await append(urls[i]))) return;
+          if (video.dataset.fileId === fileId && ms.readyState === 'open') ms.endOfStream();
+        } catch {}
+      })();
       return true;
     } catch {
       return false;
@@ -2943,21 +2954,17 @@
     html.style.setProperty('--tess-scroll-p', '0');
     clearInterval(heroTimer);
     if (!isArtist) {
-      html.classList.remove('tess-hero-wait');
       if (artistColors) { artistColors = null; auroraColors = songColors; paintAurora(); }
       return;
     }
     setHeroHeight();
     const artistUri = 'spotify:artist:' + path.split('/')[2];
     // Start the video straight away, before Spotify has even drawn the header, into a video element that waits
-    // offstage. Until it's ready (or we know there isn't one) the header picture stays hidden, so you go
-    // straight from a dark page to the video instead of photo → cover → video.
+    // offstage. The still picture is never hidden while it loads: it shows at once and the video fades in over it
+    // once its first frame is ready, instead of a dark page that sits there while the video catches up.
     // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
     const heroPrefs = (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })();
     const wantVideo = settings.artistVideo && heroPrefs[artistUri] !== 'photo';
-    html.classList.toggle('tess-hero-wait', wantVideo);
-    const unwait = () => { if (fresh()) html.classList.remove('tess-hero-wait'); };
-    setTimeout(unwait, 3000);
     const early = wantVideo ? (async () => {
       const fileId = await artistCanvas(artistUri);
       if (!fileId) return null;
@@ -3003,7 +3010,7 @@
         bg = wrap.firstElementChild;
       }
     }
-    if (!bg || !fresh()) { unwait(); return; }
+    if (!bg || !fresh()) return;
     bg.classList.add('tess-hero-bg');
     // the Photo / Video switch, top right of the header; shown only when this artist has a video
     document.querySelectorAll('.tess-hero-switch').forEach((n) => n.remove());
@@ -3050,14 +3057,13 @@
 
     bg.querySelectorAll('video.tess-hero-video').forEach((old) => old.remove());
     bg.classList.remove('video-ready');
-    if (!wantVideo) { unwait(); return; }
+    if (!wantVideo) return;
     const v = await early;
     if (!fresh()) return;
-    if (!v) { unwait(); return; }
+    if (!v) return;
     bg.appendChild(v);
     v.classList.add('ready');
     bg.classList.add('video-ready');
-    unwait();
     {
       heroTimer = setInterval(() => {
         if (!v.isConnected) return clearInterval(heroTimer);
