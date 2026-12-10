@@ -186,7 +186,41 @@ inside() {
 }
 
 physical() {
-  (CDPATH= cd -- "$1" && pwd -P)
+  (CDPATH= cd -- "$1" 2>/dev/null && pwd -P)
+}
+
+# Collapse `.` and `..` in an absolute path, textually. Only for a symlink whose target
+# does not exist (cd cannot resolve it); the result is used to refuse a place, never to write.
+normalize_path() {
+  awk -v p="$1" 'BEGIN {
+    n = split(p, a, "/"); c = 0
+    for (i = 1; i <= n; i++) {
+      if (a[i] == "" || a[i] == ".") continue
+      if (a[i] == "..") { if (c > 0) c--; continue }
+      out[++c] = a[i]
+    }
+    if (c == 0) { print "/"; exit }
+    s = ""
+    for (i = 1; i <= c; i++) s = s "/" out[i]
+    print s
+  }'
+}
+
+# A dangling symlink cannot be resolved with cd, but its target is still where a later
+# mkdir would write. Follow the links textually so the refusal names that place: a link
+# to /Applications is refused whether or not /Applications is there to resolve.
+dangling_target() {
+  _dt_cur=$1
+  _dt_n=0
+  while [ -L "$_dt_cur" ] && [ "$_dt_n" -lt 40 ]; do
+    _dt_target=$(readlink "$_dt_cur") || break
+    case $_dt_target in
+      /*) _dt_cur=$_dt_target ;;
+      *) _dt_cur=$(dirname -- "$_dt_cur")/$_dt_target ;;
+    esac
+    _dt_n=$((_dt_n + 1))
+  done
+  normalize_path "$_dt_cur"
 }
 
 # mkdir follows a symlink in an ancestor. Resolve the part that already exists, and decide from
@@ -200,7 +234,13 @@ predict() {
     cur=$parent
   done
   if [ -d "$cur" ] || [ -L "$cur" ]; then
-    base=$(physical "$cur") || die "Could not resolve $cur."
+    if base=$(physical "$cur"); then
+      :
+    elif [ -L "$cur" ]; then
+      base=$(dangling_target "$cur")
+    else
+      die "Could not resolve $cur."
+    fi
   else
     base=$cur
   fi
