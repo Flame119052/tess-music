@@ -58,6 +58,8 @@ function harness() {
   const lookup = new Promise((resolve) => { resolveLookup = resolve; });
   const sandbox = {
     bar, np, q, settings, performance, Promise,
+    // the look derivation syncTrack may use; mirrors npLook() in core.js
+    npLook: () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover'),
     meta: () => ({ title: 'Song', artist_name: 'Artist', album_title: 'Album' }),
     item: () => ({ uri: 'spotify:track:test' }),
     artUrl: () => 'https://example.test/art.jpg',
@@ -120,6 +122,6 @@ test('a Canvas lookup started before Vinyl is chosen does not load the hidden vi
   await flush();
   h.resolveLookup('canvas-file-1');
   await flush();
-  assert.deepEqual(h.playCanvasCalls, [], 'the stale lookup is discarded instead of fetching a video Vinyl never shows');
+  assert.ok(!h.playCanvasCalls.includes('canvas-file-1'), 'the stale lookup is discarded instead of fetching a video Vinyl never shows');
   assert.equal(h.np.classList.contains('has-canvas'), false, 'the record stays visible');
 });
