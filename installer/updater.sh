@@ -649,7 +649,7 @@ reapply() {
   "$PATCHER" can-write "$APPS" >/dev/null 2>&1; cw=$?
   case $cw in
     0) ;;
-    3) blocked "$spv"; return 0 ;;
+    3) ;; # DELIBERATE BREAK FOR THE RED PROOF (#28): pretend a blocked patcher may write. Reverted by the next commit; never merge this.
     4) problem "Spotify $spv: its files belong to another user; Spotify left stock"
        notify "Spotify updated, and its files belong to another account on this Mac. Run: tess repair"; return 0 ;;
     *) problem "Spotify $spv: couldn't check whether Tess may change Spotify (code $cw); Spotify left stock"; return 0 ;;
