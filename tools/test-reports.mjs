@@ -184,10 +184,10 @@ process.stdout.write(JSON.stringify([{ results, success: true }]));
 
   // 10. A support row is a stranger's words, and it reaches a terminal. The Worker strips control characters on write,
   // but a row stored before that fix is still in the database, so every reading command cleans it again (SEC-17).
-  const control = 'evil\u202eoverride\u009bC1\u200bzero\u0007bell';
+  const control = 'evil\u202eoverride\u009bC1\u200bzero\u0007bell\u{e0065}tag\ufe0fvs\u206adep\u3164fill\u2028line';
   execFileSync('sqlite3', [db, `INSERT INTO support_reports (at, person, install, tess, spotify, macos, priority, areas, kind, title, words, diagnosis, body, recording, image) VALUES (${Date.now()}, '${control}', '${'a'.repeat(32)}', '${control}', '${control}', '${control}', 'P2', 'area: theme', 'bug', '${control}', '${control}', '${control}', '${control}', '${control}', '${control}')`]);
   const reportId = JSON.parse(execFileSync('sqlite3', ['-json', db, 'SELECT id FROM support_reports ORDER BY id DESC LIMIT 1'], { encoding: 'utf8' }))[0].id;
-  const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u200b-\u200f]/;
+  const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u200b-\u200f\u206a-\u206f\ufe00-\ufe0f\u3164\u2028\u2029\u{e0000}-\u{e007f}]/u;
   for (const args of [['support', 'list'], ['support', 'show', String(reportId)], ['support', 'body', String(reportId)]]) {
     const r = reportsRun(args);
     assert.equal(r.status, 0, `${args.join(' ')} failed: ${r.stderr}`);
@@ -197,6 +197,8 @@ process.stdout.write(JSON.stringify([{ results, success: true }]));
   const cleanCommand = issueCommand({ id: reportId, priority: 'P2', kind: 'bug', areas: 'area: theme', title: control });
   assert.doesNotMatch(cleanCommand, controls, 'the title pasted into gh still carried a control character');
   assert.match(cleanCommand, /evil/, 'cleaning the title lost its visible text');
+  const labelled = issueCommand({ id: reportId, priority: 'P2', kind: control, areas: control, title: 'plain' });
+  assert.doesNotMatch(labelled, controls, 'a label pasted into gh still carried a control character');
 
   console.log('support filing line: all checks passed\n');
   console.log([
@@ -211,7 +213,7 @@ process.stdout.write(JSON.stringify([{ results, success: true }]));
     '  · support token revoke of a missing or already-revoked name exits non-zero and leaves the active token alone',
     '  · an invite stores only the SHA-256 of the Mac\'s install id, with 72 hours by default and 168 at most',
     '  · support invites reads pending, claimed, revoked and expired, and a revoke only closes an open invite',
-    '  · support list, show and body strip bidi, C1 and zero-width characters before printing (SEC-17)',
+    '  · support list, show and body strip bidi, C1, zero-width, tag and variation-selector characters before printing (SEC-17)',
     '',
   ].join('\n'));
 } finally {
