@@ -344,6 +344,25 @@ export default function (pi: ExtensionAPI) {
     return sessionDir;
   }
 
+  // The report id this visit got back is written next to the payload as well as kept in memory, so a new tool
+  // invocation in the same visit cannot post twice after the process forgot it (#195).
+  function readReportId(dir: string): string {
+    try {
+      const raw = readPlainFile(dir, "report-id", 64).toString("utf8").trim();
+      return /^\d+$/.test(raw) ? raw : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function writeReportId(dir: string, id: string): void {
+    writeFileSync(join(realpathSync(dir), "report-id"), id + "\n", { mode: 0o600 });
+  }
+
+  function knownReportId(): string {
+    return lastReportId ?? (sessionDir && existsSync(sessionDir) ? readReportId(sessionDir) : "");
+  }
+
   function resetVisitState() {
     sessionDir = null;
     lastReportId = null;
@@ -844,19 +863,20 @@ export default function (pi: ExtensionAPI) {
     parameters: Type.Object({}),
     async execute() {
       try {
-        if (lastReportId != null) {
+        const sent = knownReportId();
+        if (sent) {
           return {
             content: [
               {
                 type: "text",
                 text: JSON.stringify({
                   ok: false,
-                  report_id: lastReportId,
-                  error: `Report #${lastReportId} was already sent this visit. Use tess_amend_report to add details instead of creating a duplicate report.`,
+                  report_id: sent,
+                  error: `Report #${sent} was already sent this visit. Use tess_amend_report to add details instead of creating a duplicate report.`,
                 }),
               },
             ],
-            details: { ok: false, report_id: lastReportId },
+            details: { ok: false, report_id: sent },
           };
         }
         const dir = requireSession();
@@ -884,6 +904,7 @@ export default function (pi: ExtensionAPI) {
         } catch {}
         if (!/^\d+$/.test(id)) throw new Error("inbox did not return a report id");
         lastReportId = id;
+        writeReportId(dir, id);
 
         // Upload optional clip or still against the stored report id.
         const real = realpathSync(dir);
@@ -930,7 +951,7 @@ export default function (pi: ExtensionAPI) {
         const origin = inboxOrigin();
         const tok = process.env.TESS_SUPPORT_TOKEN || "";
         if (!tok) throw new Error("support token is missing");
-        const reportId = params.id ? String(params.id) : (lastReportId || "");
+        const reportId = params.id ? String(params.id) : knownReportId();
         if (!/^\d+$/.test(reportId)) throw new Error("provide a valid report id (or post a report first)");
 
         const patch: Record<string, unknown> = {};
@@ -990,9 +1011,10 @@ export default function (pi: ExtensionAPI) {
     async execute() {
       try {
         const dir = requireSession();
-        if (!lastReportId) throw new Error("post the report first before calling tess_handoff");
+        const posted = knownReportId();
+        if (!posted) throw new Error("post the report first before calling tess_handoff");
         rmSync(realpathSync(dir), { recursive: true, force: true });
-        const id = lastReportId;
+        const id = posted;
         resetVisitState();
         return ok({ ok: true, cleaned: true, id });
       } catch (e) {

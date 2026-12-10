@@ -240,6 +240,45 @@ try {
   assert.equal(clean('Tess 0.2.32 on Spotify 1.2.52.442'), 'Tess 0.2.32 on Spotify 1.2.52.442', 'versions are kept');
   assert.match(deep.words, /\(private|\(token\)/);
 
+  // 3e. One visit is one row (#195). A retry of the same scrubbed report from the same token reuses the first row
+  // instead of creating a second, so a late screenshot always lands on the report the words are already in.
+  const retried = good({ title: 'Spotify opens as a black window and nothing loads' });
+  const firstTry = await worker.fetch(post('/v1/support', retried, { authorization: `Bearer ${token}` }), env());
+  assert.equal(firstTry.status, 201);
+  const firstTryId = (await firstTry.json()).id;
+  const secondTry = await worker.fetch(post('/v1/support', retried, { authorization: `Bearer ${token}` }), env());
+  assert.equal(secondTry.status, 201, 'a retry is accepted');
+  const secondTryId = (await secondTry.json()).id;
+  assert.equal(secondTryId, firstTryId, 'the retry created a second row instead of reusing the first');
+  assert.equal(query("SELECT COUNT(*) AS n FROM support_reports WHERE title = 'Spotify opens as a black window and nothing loads'")[0].n, 1,
+    'two identical posts did not make one row');
+
+  // A still that arrives after the retry attaches to the original row, not to a copy of it.
+  const latePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const lateStill = new Request(`https://inbox.test/v1/support/recording/${secondTryId}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'image/png', 'content-length': String(latePng.length), authorization: `Bearer ${token}` },
+    body: latePng,
+  });
+  assert.equal(await status(lateStill), 204, 'the late still is accepted after a retry');
+  assert.equal(query(`SELECT image FROM support_reports WHERE id = ${firstTryId}`)[0].image, `support/${firstTryId}.png`,
+    'the late still is on the original report');
+  assert.equal(query("SELECT COUNT(*) AS n FROM support_reports WHERE title = 'Spotify opens as a black window and nothing loads'")[0].n, 1,
+    'the still did not become a second report');
+
+  // The reuse is exact: different words are a different report, and the same words from a different token are a
+  // different report too. One token's retry must never swallow another poster's work.
+  const otherPngToken = 'tok_' + 'd'.repeat(40);
+  execFileSync('sqlite3', [dbFile, `INSERT INTO support_tokens (label, sha, added) VALUES ('Second bot', '${shaOf(otherPngToken)}', ${Date.now()})`]);
+  const changed = await worker.fetch(post('/v1/support', good({ title: 'Spotify opens as a black window and nothing loads', diagnosis: 'A different finding about the same window.' }), { authorization: `Bearer ${token}` }), env());
+  assert.equal(changed.status, 201);
+  assert.notEqual((await changed.json()).id, firstTryId, 'a different report reused the old row');
+  const elsewhere = await worker.fetch(post('/v1/support', retried, { authorization: `Bearer ${otherPngToken}` }), env());
+  assert.equal(elsewhere.status, 201);
+  assert.notEqual((await elsewhere.json()).id, firstTryId, 'a second token reusing one token\'s report');
+  assert.equal(query("SELECT COUNT(*) AS n FROM support_reports WHERE title = 'Spotify opens as a black window and nothing loads'")[0].n, 3,
+    'the retry reused one row; the different report and the other token each made their own');
+
   // 4. Sizes and shapes are bounded, like the health reports.
   const huge = good({ body: 'x'.repeat(60 * 1024) });
   assert.equal(await status(post('/v1/support', huge, { authorization: `Bearer ${token}` })), 413, 'an oversized body is refused');
@@ -603,6 +642,8 @@ try {
     '  · no token, a wrong token and a revoked token are all refused, and store nothing',
     '  · an approved token stores the report, labelled with the approved poster it belongs to',
     '  · a bad priority, a made-up area, a made-up kind and a missing title are refused',
+    '  · the same report posted twice by one token reuses its row, and a still uploaded after the retry lands on the original report',
+    '  · a different report, and the same report from another token, each still make their own row',
     '  · an email, a home folder, a tilde path, a Mac name, a bidi override and a zero-width character are stripped before the report is stored',
     '  · an oversized or non-JSON body is refused, and a text/plain body is refused',
     '  · there is no GET for a support report — reading stays behind the owner\'s Cloudflare login',

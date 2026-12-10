@@ -1208,3 +1208,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   stall guard at `progress <= 0.02` in `theme/Tess/src/core.js`. *Why:* an in-app Support install used to share the full
   background updater run; if `.installing` was held or an early download/check returned before `invite/claim`, the initial
   `"Checking invite…"` status never updated or cleared, leaving the card spinning indefinitely.
+
+- **D-124 · 10 Dec 2026 · Krish & Agent** — One Support visit is at most one `support_reports` row (#195). The Worker
+  fingerprints the scrubbed report fields together with the token that sent them and stores that alongside the row;
+  a second POST with the same fingerprint upserts onto the same row and returns its id, so a retry — the bot posting
+  again when a screenshot arrives late — attaches the still to the report that already holds the words. The token is
+  part of the fingerprint, so one poster's retry can never swallow another poster's report. Pi and the Mac plugin also
+  write the report id next to the session so a fresh tool invocation in the same visit posts nothing new; the Mac
+  reuses that id for the late capture instead of posting again. *Why:* live reports #6 and #7 were one visit split in
+  two 24.6 s apart, with the screenshot only on the second. *Trade-off:* an existing database needs the two statements
+  in `support/RUNBOOK-mac.md` step 1 before the guarantee applies; without them the Worker still stores reports and
+  simply keeps the old behaviour.

@@ -38,11 +38,20 @@ CREATE TABLE IF NOT EXISTS support_reports (
   -- report is filed or after 14 days. A database created before this column needs:
   -- ALTER TABLE support_reports ADD COLUMN image TEXT;
   image TEXT,
+  -- A fingerprint of this report's own scrubbed fields and the token that sent it (#195). Two identical posts from one
+  -- token upsert onto this row instead of making a second one, so a retry after a late screenshot reuses the report.
+  -- A database created before this column needs both halves of this migration, and they go together:
+  --   ALTER TABLE support_reports ADD COLUMN dedupe TEXT;
+  --   CREATE UNIQUE INDEX IF NOT EXISTS support_reports_dedupe ON support_reports(token_id, dedupe);
+  dedupe TEXT,
   -- The token that created the report. A recording may only be uploaded by the same token: labels are not unique, and
   -- a sequential id alone would let any valid poster overwrite someone else's screen.
   token_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS support_reports_at ON support_reports(at);
+-- The other half of the `dedupe` migration above: together with the column, this is what turns a repeated post into
+-- the same row. Rows written before it have a NULL fingerprint and are never merged.
+CREATE UNIQUE INDEX IF NOT EXISTS support_reports_dedupe ON support_reports(token_id, dedupe);
 -- One row per approved poster. Only the SHA-256 of a token is stored, so this table cannot leak one; revoking is a
 -- one-line update and the token stops working on the next request.
 CREATE TABLE IF NOT EXISTS support_tokens (
