@@ -571,6 +571,9 @@ install_wake
 # change Spotify's files at all; if not, Spotify is left exactly as it is (stock, working) and the user is asked once.
 SETTINGS_URL="x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
 asked=""
+# A sandbox opens no window, so a test that has to prove "asked once" cannot see the card. Setting this path records
+# every prompt that was actually put in front of a person; it is only read in a sandbox.
+prompt_made() { [ -n "$TESS_TEST" ] && [ -n "${TESS_TEST_PROMPT_LOG:-}" ] && echo "$1" >> "$TESS_TEST_PROMPT_LOG"; return 0; }
 blocked() {   # macOS's App Management protection stopped the patcher
   problem "Spotify $1: macOS App Management is blocking tess-patcher; Spotify left stock"
   [ -n "$asked" ] && return 0; asked=1
@@ -579,6 +582,7 @@ blocked() {   # macOS's App Management protection stopped the patcher
     return 0
   fi
   if perm_card_ui; then
+    prompt_made "$1"
     touch "$STATE/.perm-card-v2-$1"
     local ui_rc
     env -u TESS_SUPPORT_TOKEN "$SUPPORT_UI" permission --timeout 900 >/dev/null 2>&1 </dev/null; ui_rc=$?
