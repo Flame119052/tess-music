@@ -263,6 +263,9 @@ To change one, edit the number (keep the quotes), merge it through a pull reques
 `inbox/` on an up-to-date `main` **(Cloudflare login)**: `npx wrangler@4 deploy`.
 
 - A **token** limit of `"0"` switches that token limit off. A **request** limit of `"0"` refuses every message.
+- The token limit is soft: the budget is read before each model call and written after, and one person's IP may make
+  30 calls a minute, so a burst can overshoot the limit by up to about 30 × 2,000,000 tokens. It stops runaway use;
+  it is not an exact spending ceiling.
 - Change these values only in `wrangler.toml`. A value you change on the Cloudflare website is replaced by
   `wrangler.toml` on the next deploy.
 - **Emergency stop for everyone**, without editing anything **(Cloudflare login)**. First make sure you're on an up-to-date
