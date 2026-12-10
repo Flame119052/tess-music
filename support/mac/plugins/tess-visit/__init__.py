@@ -583,6 +583,11 @@ def visit_start(home=None):
     if child.is_symlink() or not child.is_dir() or child.resolve().parent != root:
         raise ValueError("the session folder was not created")
     _remember(home_path, name, "current-session")
+    # A new visit is a new report. Drop the previous visit's remembered id so post()
+    # cannot reuse it for this visit's payload (#195).
+    report_path = _chat_path(home_path, "report")
+    if report_path.is_file():
+        report_path.unlink()
     return {"ok": True}
 
 
