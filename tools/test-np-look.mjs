@@ -110,3 +110,16 @@ test('a Canvas lookup started before Artwork is chosen cannot cover the artwork 
   assert.deepEqual(h.playCanvasCalls, [''], 'the stale lookup is discarded instead of loading video over the artwork');
   assert.equal(h.np.classList.contains('has-canvas'), false, 'the square artwork stays visible');
 });
+
+test('a Canvas lookup started before Vinyl is chosen does not load the hidden video afterwards', async () => {
+  const h = harness();
+  h.syncTrack();
+  // Vinyl leaves coverVideo alone, so the old guard alone would let this through.
+  h.settings.npStyle = 'vinyl';
+  h.syncTrack();
+  await flush();
+  h.resolveLookup('canvas-file-1');
+  await flush();
+  assert.deepEqual(h.playCanvasCalls, [], 'the stale lookup is discarded instead of fetching a video Vinyl never shows');
+  assert.equal(h.np.classList.contains('has-canvas'), false, 'the record stays visible');
+});
