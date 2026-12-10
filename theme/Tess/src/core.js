@@ -1674,7 +1674,13 @@
           while (k < starts.length && starts[k] <= t) k++;
           if (v.wordLine !== i || v.wordK !== k) {
             const ws = node._words;
-            for (let w = 0; w < ws.length; w++) ws[w].classList.toggle('sung', w < k);
+            if (v.wordLine !== i) {
+              for (let w = 0; w < ws.length; w++) ws[w].classList.toggle('sung', w < k);
+            } else if (k > v.wordK) {
+              for (let w = Math.max(0, v.wordK); w < k; w++) ws[w].classList.add('sung');
+            } else {
+              for (let w = k; w < v.wordK; w++) ws[w].classList.remove('sung');
+            }
             v.wordLine = i;
             v.wordK = k;
           }
