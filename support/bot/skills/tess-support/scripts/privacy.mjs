@@ -60,6 +60,16 @@ const PERSONAL = [
   [/@[A-Za-z0-9_]{3,}/g, '(handle)'],
 ];
 
+// A link and a path can arrive in a shape the rules above do not read: a `file://` link with a host
+// (`file://localhost/Users/bob/...`) puts a word where only a slash is expected, and a percent-encoded path
+// (`%2FUsers%2Fbob%2F...`) has no slash for the rule to find. Both name the same folder, so they are written back into
+// the plain form before the personal rules run. Only the host and the encoded slashes are touched; nothing is decoded
+// further, so a percent-encoded secret still looks like one to the rules below.
+const UNLINK = [
+  [/\bfile:\/\/[^/\s"'`]+/gi, 'file://'],
+  [/%(?:2f|5c)/gi, '/'],
+];
+
 // Cleaned text. The placeholders use NUL, which stripInvisible has already removed from the input, so nothing the person
 // typed can be mistaken for one.
 export const clean = (text) => {
@@ -69,6 +79,7 @@ export const clean = (text) => {
     // A timestamp or a version ("0.2.32", "1.2.52.442") is not a phone number, and both are kept byte for byte. A
     // dotted 3-3-4 run ("415.555.0134") is the one version-shaped thing that is a phone number, so it is not held aside.
     .replace(/\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?|\b(?!(?:\d{1,3}\.)?\d{3}\.\d{3}\.\d{4}\b)\d+(?:\.\d+){2,}\b/g, (m) => `\u0000${keep.push(m) - 1}\u0000`);
+  for (const [re, to] of UNLINK) out = out.replace(re, to);
   for (const re of SECRET_SHAPES) out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`), '(token)');
   for (const [re, to] of PERSONAL) out = out.replace(re, to);
   return out.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[Number(i)]);
