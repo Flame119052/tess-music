@@ -104,7 +104,7 @@ HERMES_ID='com.nousresearch.hermes-bundled'
 # The same minimum distribution.yaml names. A checkout whose file disagrees is refused.
 HERMES_REQUIRES='>=0.22.0'
 # >>> support profile pins >>>
-PROFILE_COMMIT=a14cf50094a39ab6038241f5bfe2c1f994e934b5
+PROFILE_COMMIT=af4a29de409247a8b61f214707ffc462b1042a2e
 PROFILE_PINS='
 support/mac/config.yaml 7f7ed106b34a83666281084295e685d6e64c90c92cbaf3700a57f29687535341
 support/mac/distribution.yaml eadfc479acbfbba4ea2a628e2786b32e5370294e7162d185de0a8d6b06f32bd4
@@ -120,7 +120,7 @@ support/mac/skills/tess-support/SKILL.md 9f2909458989a4fb2c43ebf135b1529d8c6c610
 support/mac/plugins/tess-visit/__init__.py f41506de701641d5891d14d2b6d86cfb5d101588893045d113f49d8a288a4e5b
 support/mac/plugins/tess-visit/plugin.yaml 0bac423e3497ce06d27355aa44df5b1fa562c962aedb75d7ac302cf7aedb49fc
 support/bot/skills/tess-support/scripts/privacy.mjs 180b494458c0c984f3f62f4b10dc0a75f543a28dc681b25093e99e064de95c51
-support/bot/skills/tess-support/scripts/triage.mjs 89196e4117d2bec8052ba6d0f383f8bf62aac116c6860de8fe21f23e8aeacd77
+support/bot/skills/tess-support/scripts/triage.mjs 0fbad3af9e0a18fadfef76123ce49bb58927acc57ec3bb60c259d6ec5e9258a2
 support/bot/skills/tess-support/scripts/inbox.mjs 0914d20381b9f4655e8ffc308aaf073258e970f523691b929a3cad3ef015ed26
 support/bot/skills/tess-support/scripts/session.mjs 01e0447a8ab88163ae478dc60e3a330665ea834c275a8177dc949f5f13aebe99
 '
