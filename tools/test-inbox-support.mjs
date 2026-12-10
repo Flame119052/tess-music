@@ -207,6 +207,7 @@ try {
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
     `tess_${'D'.repeat(64)}`, 'call +1 415 555 0134', 'open file:///Users/carol/Music/a.mp3', 'or 415.555.0199',
     'open file://localhost/Users/dave/Music/b.mp3', 'and %2FUsers%2Ferin%2FMusic%2Fc.mp3',
+    'twice-encoded %252FUsers%252Ffrank%252FMusic%252Fd.mp3, an encoded scheme file%3A%2F%2F%2FUsers%2Fgrace%2FMusic, a tilde %7Eheidi/Music/x.mp3, and mail ivan%40example.com',
     '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----',
   ].join(' ');
   const deepRes = await worker.fetch(post('/v1/support', good({ title: 'Lyrics drift, second look', words: nastyText, body: nastyText }), { authorization: `Bearer ${token}` }), env());
@@ -232,6 +233,10 @@ try {
     ['a `file:///` home path', /carol/],
     ['a `file://localhost` home path', /dave/],
     ['a percent-encoded home path', /erin/],
+    ['a twice-encoded home path', /frank/],
+    ['an encoded file scheme home path', /grace/],
+    ['an encoded tilde home path', /heidi/],
+    ['a percent-encoded email', /ivan%40|ivan@/],
     ['a dotted phone number', /555\.0199/],
     ['a private key', /OPENSSH PRIVATE KEY/],
     ['the invisible character itself', /[\u180e\u034f\ufe0e\u206a]/],
