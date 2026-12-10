@@ -2085,7 +2085,7 @@
   let libSig = '';
 
   const libImage = (it) => {
-    const u = it.images?.[0]?.url || '';
+    const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
     if (u.startsWith('spotify:mosaic:')) return 'https://mosaic.scdn.co/300/' + u.split(':').slice(2).join('');
     if (u.startsWith('spotify:image:')) return imageUrl(u);
     return u.startsWith('http') ? u : '';
@@ -2096,7 +2096,8 @@
   };
   const groupOf = (it) => {
     if (it.pinned) return 'Pinned';
-    if (!it.lastPlayedAt) return 'Not played yet';
+    // fallback items with no date anywhere are undated, not unplayed (#212): one neutral group, rootlist order
+    if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'Not played yet';
     const then = new Date(it.lastPlayedAt), now = new Date();
     const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const days = Math.round((day(now) - day(then)) / 864e5);
@@ -2128,11 +2129,30 @@
         // the 60 s retry below replace these with the real items (with play dates and pins) once sync lands.
         try {
           const roots = await Spicetify.Platform.RootlistAPI.getContents();
+          // Real last-played dates (and covers) from Spotify's own recents, keyed by uri. getContexts
+          // items carry timestampMs (seconds or ms, as home.js already normalises) and images.
+          const recent = new Map();
+          try {
+            const ctxs = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
+            for (const c of ctxs || []) {
+              if (!c?.uri) continue;
+              const ms = c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : 0;
+              recent.set(c.uri, { at: ms ? new Date(ms).toISOString() : null, img: c.images?.[0]?.url || c.images?.[0]?.uri || '' });
+            }
+          } catch {}
           const seen = new Set();
           for (const it of roots?.items || roots || []) {
             if (!it?.uri || !it?.name || seen.has(it.uri)) continue;
             seen.add(it.uri);
-            all.push({ ...it, pinned: !!it.pinned });
+            const rec = recent.get(it.uri);
+            const lastPlayedAt = rec?.at || it.lastPlayedAt || null;
+            all.push({
+              ...it,
+              pinned: !!it.pinned,
+              lastPlayedAt,
+              _tessUndated: !lastPlayedAt,
+              images: libImage(it) ? it.images : (rec?.img ? [{ url: rec.img }] : it.images),
+            });
           }
         } catch {}
       }
@@ -2141,7 +2161,48 @@
       libSig = sig;
       libItems = all;
       renderTimeline();
+      resolveMissingCovers();
     } catch {}
+  }
+
+  // Covers for items that arrive without one (rootlist items often carry images: [] — #212). Spotify's
+  // own entity lookup GraphQL returns the cover for an uri; batched, cached, and painted straight onto
+  // the row when it lands. Folders and local files legitimately have no cover and keep their icon.
+  const libCoverCache = new Map();
+  let libCoverBusy = false;
+  const COVER_DEF = { playlist: 'fetchExtractedColorAndImageForPlaylistEntity', album: 'fetchExtractedColorAndImageForAlbumEntity', artist: 'fetchExtractedColorAndImageForArtistEntity', show: 'fetchExtractedColorAndImageForPodcastEntity', podcast: 'fetchExtractedColorAndImageForPodcastEntity', episode: 'fetchExtractedColorAndImageForEpisodeEntity', track: 'fetchExtractedColorAndImageForTrackEntity' };
+  const coverUrlIn = (node, depth = 0) => {
+    if (!node || depth > 6 || typeof node !== 'object') return '';
+    if (Array.isArray(node.sources)) { const u = node.sources.find((s) => s?.url?.startsWith('http'))?.url; if (u) return u; }
+    for (const v of Object.values(node)) { const u = coverUrlIn(v, depth + 1); if (u) return u; }
+    return '';
+  };
+  async function resolveLibCover(it) {
+    if (libCoverCache.has(it.uri)) return libCoverCache.get(it.uri);
+    const def = COVER_DEF[it.uri?.split(':')[1]] && Spicetify.GraphQL?.Definitions?.[COVER_DEF[it.uri.split(':')[1]]];
+    let url = '';
+    if (def) {
+      try { url = coverUrlIn(await Spicetify.GraphQL.Request(def, { uri: it.uri })); } catch {}
+    }
+    libCoverCache.set(it.uri, url);
+    return url;
+  }
+  async function resolveMissingCovers() {
+    if (libCoverBusy) return;
+    const todo = libItems.filter((it) => it.uri && /:(playlist|album|artist|show|episode|track):/.test(it.uri) && !libImage(it) && !libCoverCache.get(it.uri));
+    if (!todo.length) return;
+    libCoverBusy = true;
+    try {
+      for (let i = 0; i < todo.length; i += 6) {
+        await Promise.all(todo.slice(i, i + 6).map(async (it) => {
+          const url = await resolveLibCover(it);
+          if (!url) return;
+          it.images = [{ url }];
+          const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"] .tt-art`);
+          if (row) { row.style.backgroundImage = `url("${url}")`; row.classList.remove('tt-local'); }
+        }));
+      }
+    } finally { libCoverBusy = false; }
   }
 
   function renderChips() {
