@@ -397,8 +397,9 @@ try {
     assert.equal(probe(ib.apps), 3, 'the installer sandbox is denied like App Management');
     const blockedInstall = runInstaller();
     const blockedOut = `${blockedInstall.stdout || ''}${blockedInstall.stderr || ''}`;
+    writeFileSync(join(ib.box, 'installer-blocked.log'), blockedOut);
     assert.notEqual(blockedInstall.status, 0, `a blocked installer must refuse, not succeed\n${blockedOut}`);
-    assert.match(blockedOut, /macOS blocked Tess from updating Spotify\. Open System Settings > Privacy & Security > App Management, turn on tess-patcher/, 'the installer names the permission and where to turn it on');
+    assert.match(blockedOut, /macOS blocked Tess from updating Spotify\. Open System Settings > Privacy & Security > App Management, turn on tess-patcher/, `the installer names the permission and where to turn it on; output was:\n${blockedOut}`);
     assert.doesNotMatch(blockedOut, /may not open|couldn't put Spotify's files back/, 'and does not scare the person with a put-back failure it never attempted');
     assert.equal(treeDigest(ib.apps), ibStock, 'the blocked install left Spotify byte-identical');
     assert.equal(readdirSync(resources).sort().join('\n'), resourcesBefore, 'nothing beside Apps was left behind');
@@ -408,6 +409,7 @@ try {
     chflags('nouchg', ib.apps);
     const allowedInstall = runInstaller();
     const allowedOut = `${allowedInstall.stdout || ''}${allowedInstall.stderr || ''}`;
+    writeFileSync(join(ib.box, 'installer-allowed.log'), allowedOut);
     assert.equal(allowedInstall.status, 0, `the same install succeeds once the block lifts\n${allowedOut}`);
     assert.match(readFileSync(join(ib.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'Spotify now runs Tess');
     assert.match(readFileSync(join(ib.apps, 'xpui', 'extensions', 'theme.js'), 'utf8'), /TESS_BASELINE/, 'the theme reached Spotify');
@@ -448,7 +450,7 @@ try {
   failed = true;
   console.error(error?.stack || error);
   for (const box of boxes) {
-    const files = ['guard.log', 'prompts.log', 'permissions.log', 'patcher.log', 'osascript.log', 'doctor.log'];
+    const files = ['guard.log', 'prompts.log', 'permissions.log', 'patcher.log', 'osascript.log', 'doctor.log', 'installer-blocked.log', 'installer-allowed.log', 'open.log'];
     for (const file of files) {
       const path = join(box, file);
       if (existsSync(path)) console.error(`--- ${path} ---\n${readFileSync(path, 'utf8')}`);
