@@ -297,7 +297,7 @@ try {
   assert.equal(treeDigest(b.apps), stock, 'the simulated update put stock files back');
   const me = execFileSync('/usr/bin/id', ['-un'], { encoding: 'utf8' }).trim();
   execFileSync('/usr/bin/sudo', ['-n', 'chown', 'root', b.apps]);
-  chmodSync(b.apps, 0o755);
+  execFileSync('/usr/bin/sudo', ['-n', 'chmod', '755', b.apps]); // the runner can no longer chmod a root-owned folder itself
   assert.equal(probe(b.apps), 4, 'a root-owned Apps folder answers 4 (another user), not the App Management 3');
   const applyBeforeRoot = ran('backup apply');
   const promptsBeforeRoot = prompts().length;
