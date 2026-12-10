@@ -2121,6 +2121,21 @@
         const r = await L.getContents({ limit: 100, offset: off });
         total = r.totalLength; all = all.concat(r.items || []); off += 100;
       }
+      if (!all.length) {
+        // LibraryAPI can sit at zero for a whole session (its sync has not run: the stock sidebar grid is
+        // empty then too, measured on 1.3.11 — #200 follow-up). RootlistAPI has the account's playlists
+        // regardless, so fall back to it rather than leave the sidebar empty; the LibraryAPI events and
+        // the 60 s retry below replace these with the real items (with play dates and pins) once sync lands.
+        try {
+          const roots = await Spicetify.Platform.RootlistAPI.getContents();
+          const seen = new Set();
+          for (const it of roots?.items || roots || []) {
+            if (!it?.uri || !it?.name || seen.has(it.uri)) continue;
+            seen.add(it.uri);
+            all.push({ ...it, pinned: !!it.pinned });
+          }
+        } catch {}
+      }
       const sig = all.map((i) => i.uri + i.lastPlayedAt + i.pinned + i.name).join('|');
       if (sig === libSig) return;
       libSig = sig;
