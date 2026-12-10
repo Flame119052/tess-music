@@ -296,6 +296,59 @@ esac
   assert.ok(gone(lingeringPid), `off stops the child the leader left behind (pid ${lingeringPid} still ran)`);
   assert.ok(!existsSync(join(rescue, 'order.pid')));
 
+  // A record can outlive its whole group, and the number can then name a later group: that group must never be
+  // read as the order. A real wraparound cannot be scheduled, so ps is stood in for these readings, with a real
+  // child left alive in the group the dead leader started.
+  const reuseChildFile = join(box, 'reuse-child.pid');
+  const reuseChildScript = join(tess, 'reuse-child.sh');
+  const reuseLeaderScript = join(tess, 'reuse-leader.sh');
+  writeFileSync(reuseChildScript, '#!/bin/sh\nsleep 300\n');
+  writeFileSync(reuseLeaderScript, `#!/bin/sh\n"${reuseChildScript}" &\necho $! > "${reuseChildFile}"\nexit 0\n`);
+  chmodSync(reuseChildScript, 0o755);
+  chmodSync(reuseLeaderScript, 0o755);
+  const reuseLeader = spawn('/bin/sh', [reuseLeaderScript], { detached: true, stdio: 'ignore' });
+  kids.push(reuseLeader);
+  for (let i = 0; i < 40 && !existsSync(reuseChildFile); i++) pause(50);
+  const reuseChild = Number(readFileSync(reuseChildFile, 'utf8').trim());
+  assert.ok(gone(reuseLeader.pid), 'the leader whose number the later readings reuse has exited');
+  assert.ok(alive(reuseChild), 'its child kept running');
+  assert.match(run('rescue', 'on'), /rescue line is on/i);
+  const fakePs = (stat, startTime, etimes) => {
+    writeFileSync(join(bin, 'ps'), `#!/bin/sh
+case " $* " in
+  *"etimes="*) echo "${reuseLeader.pid} S+ ${etimes} /bin/sh ${reuseChildScript}"; exit 0 ;;
+esac
+case " $* " in
+  *" -p ${reuseLeader.pid} "*)
+    case " $* " in
+      *"stat="*) if [ -n "${stat}" ]; then echo "${stat}"; fi ;;
+      *"lstart="*) echo "${startTime}" ;;
+      *) exec /bin/ps "$@" ;;
+    esac
+    exit 0 ;;
+esac
+exec /bin/ps "$@"
+`);
+    chmodSync(join(bin, 'ps'), 0o755);
+  };
+  // Gone leader, and the member carrying the number started long after any order could still be running.
+  fakePs('', 'Thu Jan  1 00:00:00 2026', 99999);
+  writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'a member older than the longest order is not read as the order');
+  assert.ok(alive(reuseChild), 'and is left alone');
+  // Gone leader, young member: still the order the leader left behind.
+  fakePs('', 'Thu Jan  1 00:00:00 2026', 10);
+  assert.match(run('status'), /an order is running now/, 'a young member left by a gone leader is still the order');
+  // Zombie leader whose recorded start does not match is a number that moved on, not the order.
+  fakePs('Z+', 'Thu Jan  1 00:00:00 2026', 10);
+  writeOrderPid(reuseLeader.pid, 'Fri Jan  2 00:00:00 2026');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'a zombie whose start does not match the record is not the order');
+  // Zombie leader with the recorded start: the order, as before.
+  writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
+  assert.match(run('status'), /an order is running now/, 'a zombie leader with the recorded start is the order');
+  rmSync(join(bin, 'ps'), { force: true });
+  try { process.kill(reuseChild, 'SIGKILL'); } catch {}
+
   writeFileSync(join(tess, 'rescue-off'), '');
   writeFileSync(loadedRescue, '');
   writeFileSync(join(agents, 'music.tess.rescue.plist'), '<plist>music.tess.rescue</plist>\n');

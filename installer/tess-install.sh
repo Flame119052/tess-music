@@ -667,16 +667,29 @@ order_group() {  # <rescue folder>
   [ -n "$_started" ] || return 0
   _stat=$(ps -o stat= -p "$_op" 2>/dev/null | tr -d ' ')
   case $_stat in
-    ''|Z*|*Z*)
-      # The leader can exit while a child of the order is still working (the patcher, ditto, curl). The group outlives
-      # it then, and it is the only handle left: a group id stays taken while any member lives, and a number can name
-      # only its own group, so members carrying this group id are the order's own. One of them must still name Tess's
-      # own folder, or a number that has moved on to something unrelated would be signalled (#116).
+    *Z*)
+      # The leader is a zombie: it can exit while a child (the patcher, ditto, curl) is still working, and the group
+      # outlives it. Its number cannot be reused while the zombie holds it, and its start time still reads true, so
+      # the record must match it; then a member naming Tess's own folder is the order's (#116).
+      [ "$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$_started" ] || return 0
       ps -axo pgid=,stat=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
         $1 == g {
           c = $0
           sub(/^ *[0-9]+ +[^ ]+ +/, "", c)
           if ($2 !~ /^Z/ && index(c, t)) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+    '')
+      # The leader is gone but a child can keep its group. The record can also outlive the whole group, after which
+      # the number may name a later group, so a member counts only while it is young enough to be the order's: it
+      # started during the order, and no order runs past rescue.sh's 3600 s limit (4500 s here leaves grace for the
+      # stop), and it must still name Tess's own folder (#116).
+      ps -axo pgid=,stat=,etimes=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
+        $1 == g {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +[0-9]+ +/, "", c)
+          if ($2 !~ /^Z/ && $3+0 <= 4500 && index(c, t)) found = 1
         }
         END { exit !found }' && echo "$_op"
       return 0 ;;
