@@ -20,6 +20,18 @@ Skip any step that's already done.
 1. **The database tables.** Check with `node tools/reports.mjs support tokens` **(Cloudflare login)**. If it prints
    `no support tokens …` or lists people, the tables exist. If it errors, run this from the `inbox/` folder
    **(Cloudflare login)**: `npx wrangler@4 d1 execute tess-inbox --remote --file schema.sql`
+
+   A database that already exists does not get new columns from that command — `schema.sql` only creates tables that
+   are missing. Until the retry fix (#195) is on the live database, one visit can still become two reports, and the
+   Worker keeps working without it. To add it, from `inbox/` **(Cloudflare login)**:
+
+   ```sh
+   npx wrangler@4 d1 execute tess-inbox --remote --command "ALTER TABLE support_reports ADD COLUMN dedupe TEXT"
+   npx wrangler@4 d1 execute tess-inbox --remote --command "CREATE UNIQUE INDEX IF NOT EXISTS support_reports_dedupe ON support_reports(token_id, dedupe)"
+   ```
+
+   Run them once, in that order. Both are safe to run on a database that already has them: the second is
+   `IF NOT EXISTS`, and the first fails cleanly with "duplicate column name" if the column is already there.
 2. **Your OpenCode key, as a Worker secret.** From `inbox/` **(Cloudflare login)**:
    `npx wrangler@4 secret put OPENCODE_GO_API_KEY`. It asks you to paste the key. The key goes only to Cloudflare,
    not into a file, a command line or chat.

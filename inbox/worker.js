@@ -203,21 +203,35 @@ async function support(request, env) {
   if (!title) return reply(400);
   if (/[`]|\$\(/.test(title)) return reply(400);
   const install = /^[0-9a-f]{32}$/.test(r.install || '') ? r.install : null;
-  let row;
-  try {
-    row = await env.DB.prepare(
-      'INSERT INTO support_reports (at, person, install, tess, spotify, macos, priority, areas, kind, title, words, diagnosis, body, token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(
-    Date.now(), short(who.label, 60), install,
+  const fields = [
+    short(who.label, 60), install,
     short(r.tess, 40), short(r.spotify, 40), short(r.macos, 40),
     r.priority, areas.join(', '), r.kind, title,
-      short(r.words, 4000), short(r.diagnosis, 2000), short(r.body, 24 * 1024), who.id,
-    ).run();
+    short(r.words, 4000), short(r.diagnosis, 2000), short(r.body, 24 * 1024),
+  ];
+  // One visit is at most one row (#195). The same scrubbed report from the same token has one fingerprint, so a retry —
+  // the bot posting again when a screenshot arrives late, or a client that lost the id — reuses the row it already
+  // made instead of splitting the words and the picture across two. The token is in the fingerprint, so one poster's
+  // retry can never swallow another poster's report.
+  const fingerprint = await shaFull(JSON.stringify([who.id, ...fields]));
+  let id;
+  try {
+    const saved = await env.DB.prepare(
+      'INSERT INTO support_reports (at, person, install, tess, spotify, macos, priority, areas, kind, title, words, diagnosis, body, token_id, dedupe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+      'ON CONFLICT(token_id, dedupe) DO UPDATE SET at = support_reports.at RETURNING id',
+    ).bind(Date.now(), ...fields, who.id, fingerprint).first();
+    id = saved?.id ?? null;
   } catch {
-    // Most likely the schema hasn't been applied on this database yet. Say so, rather than leaking a D1 error.
-    return reply(503);
+    // A database that has not had the `dedupe` column and its unique index added yet still takes the report. The
+    // guarantee arrives with the ALTER in inbox/schema.sql; the Worker must not refuse every report until that is run.
+    try {
+      const row = await env.DB.prepare(
+        'INSERT INTO support_reports (at, person, install, tess, spotify, macos, priority, areas, kind, title, words, diagnosis, body, token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(Date.now(), ...fields, who.id).run();
+      id = row.meta?.last_row_id ?? null;
+    } catch { return reply(503); }
   }
-  return new Response(JSON.stringify({ ok: true, id: row.meta?.last_row_id ?? null }), {
+  return new Response(JSON.stringify({ ok: true, id }), {
     status: 201, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   });
 }

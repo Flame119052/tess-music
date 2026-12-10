@@ -1181,13 +1181,19 @@ def post(home=None):
     node = resolve_node(home_path)
     script = _script(home_path, "skills", "tess-support", "scripts", "inbox.mjs")
     env = _child_env(home_path, token=token, inbox=inbox or None)
-    proc = _run([node, script, "report", str(session)], env, 60)
-    if proc.returncode != 0:
-        raise ValueError(_output(proc))
-    match = re.search(r"report id:\s*([0-9]+)", proc.stdout.decode("utf-8", "replace"))
-    if not match or not REPORT_ID.fullmatch(match.group(1)):
-        raise ValueError("the inbox did not return a report id")
-    report = match.group(1)
+    # A report this chat already posted is reused, never posted again (#195). The id is remembered only after the
+    # captures are accepted, so a failed upload still stops handoff; a retry before that reaches the inbox's own
+    # fingerprint and gets the same row back.
+    report = _read_chat(home_path, "report", REPORT_ID)
+    reused = bool(report)
+    if not reused:
+        proc = _run([node, script, "report", str(session)], env, 60)
+        if proc.returncode != 0:
+            raise ValueError(_output(proc))
+        match = re.search(r"report id:\s*([0-9]+)", proc.stdout.decode("utf-8", "replace"))
+        if not match or not REPORT_ID.fullmatch(match.group(1)):
+            raise ValueError("the inbox did not return a report id")
+        report = match.group(1)
     picture = False
     clip = False
     video_path = _video_file(session)
@@ -1213,7 +1219,7 @@ def post(home=None):
     # Remember only after the capture, when there is one, has been accepted.
     # A failed upload must not let handoff delete the evidence.
     _remember(home_path, report, "report-id")
-    return {"ok": True, "id": report, "picture": picture, "clip": clip}
+    return {"ok": True, "id": report, "picture": picture, "clip": clip, "reused": reused}
 
 
 def handoff(home=None):
@@ -1455,7 +1461,8 @@ def register(ctx):
         _tool(
             "tess_post",
             "Post this visit's report. If a clip or a still exists, post that too. Takes no arguments. "
-            "The token stays in this tool. You never see it.",
+            "Running it again in the same visit reuses the report already posted, so a late capture cannot "
+            "make a second one. The token stays in this tool. You never see it.",
             {},
             [],
             lambda params: call(lambda _got: post(), params, ()),
