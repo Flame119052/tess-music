@@ -171,7 +171,7 @@
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
     ['circadian', 'Follow the time of day', 'Warm in the morning, neutral midday, golden in the evening, dim and low in blue at night.'],
   ];
-  const settingChanged = () => { saveSettings(); applySettings(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
+  const settingChanged = () => { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
 
     if (!route().startsWith('/preferences') || document.getElementById('tess-theme-settings')) return;
@@ -1032,7 +1032,7 @@
     });
     sheet.querySelectorAll('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
     const finish = () => {
-      saveSettings(); applySettings(); syncTrack(); onRoute();
+      saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
       // a brand-new user has just seen everything; don't greet them with this release's note straight after
       try { localStorage.setItem('tess:onboarded', '1'); localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
       sheet.classList.add('bye');
