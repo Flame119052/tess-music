@@ -330,6 +330,14 @@
         }
       }
       for (const c of peek.querySelectorAll('[data-testid="cover-art-image"]')) mark(c.parentElement?.parentElement, 'data-tess-cover-card');
+      // related music videos: hide the block when it has no video card, so an empty module leaves no hole
+      for (const sec of peek.querySelectorAll('[class*="nowPlayingView-section"]')) {
+        const head = sec.querySelector('[class*="nowPlayingView-sectionHeaderText"]');
+        if (!head || !/video/i.test(head.textContent || '')) continue;
+        const hasCard = sec.querySelector('[class*="nowPlayingView-musicVideo"]:not([class*="musicVideoHeader"])');
+        if (hasCard) sec.removeAttribute('data-tess-videos-empty');
+        else sec.setAttribute('data-tess-videos-empty', '');
+      }
     }
     // library: the row that is playing (Spotify colours its title)
     if (lib) {
