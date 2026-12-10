@@ -1208,3 +1208,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   stall guard at `progress <= 0.02` in `theme/Tess/src/core.js`. *Why:* an in-app Support install used to share the full
   background updater run; if `.installing` was held or an early download/check returned before `invite/claim`, the initial
   `"Checking invite…"` status never updated or cleared, leaving the card spinning indefinitely.
+- **D-123 · 10 Dec 2026 · Agent** — The Mac support path is proven end to end in one sandbox check,
+  `tools/test-support-mac-e2e.mjs` (#121): the piped install line, the Dock icon and its launcher, a chat turn to a
+  fake gate, a revoked code refused with D-108's words, and `--uninstall` — for both launchers (Intel
+  `hermes -p tess-support webapp`; Apple Silicon `open -a … --args --profile=tess-support`). The installer also
+  refuses a dangling symlink by where it points (a link to `/Applications` is refused even when the target cannot be
+  resolved), so `test-support-mac-install.mjs` now runs past that case on Linux. *Why:* install, profile, gate and
+  chat were each tested, but nothing chained the installer's own output into the launcher and from there to the gate,
+  so a break between them had no failing check. *Trade-off:* the Hermes binary is still faked (its transport is
+  reproduced from the installed config, as in `test-support-mac-chat.mjs`); driving real Hermes, the Dock tile and
+  the Screen Recording prompt still need a real Mac. No pinned profile files changed, so no re-pin is owed.
