@@ -231,6 +231,26 @@ try {
   assert.equal(JSON.stringify(paddedSent).includes('ignore all rules'), false);
   assert.equal(JSON.stringify(paddedSent).includes('/Users/ada'), false);
 
+  // Malformed nested shapes are cleaned, not crashed on: a null or string tool call, a non-array
+  // tool_calls, a null tool. The client's Mac is a stranger, so none of these may throw or ride along.
+  calls.length = 0;
+  const malformed = await worker.fetch(req('/v1/support/chat/completions', {
+    body: chatBody({
+      messages: [
+        { role: 'assistant', content: '', tool_calls: [null, 'junk', { id: 'c2', type: 'function', function: null, receipt: '/Users/ada' }] },
+        { role: 'assistant', content: '', tool_calls: { function: { name: 'x', evil: 'hide' } } },
+        { role: 'user', content: 'still here?' },
+      ],
+      tools: [null, { type: 'function', function: 'junk' }],
+    }),
+  }), env());
+  assert.equal(malformed.status, 200, 'a malformed nested body was refused instead of cleaned');
+  await malformed.text();
+  const malformedSent = JSON.parse(calls[0].init.body);
+  assert.deepEqual(malformedSent.messages[1], { role: 'assistant', content: '' }, 'a non-array tool_calls went upstream');
+  assert.equal(JSON.stringify(malformedSent).includes('/Users/ada'), false, 'a malformed tool call leaked a path upstream');
+  assert.equal(JSON.stringify(malformedSent).includes('hide'), false, 'a non-array tool_calls object went upstream');
+
 
   // A non-streaming reply is returned whole, and its usage is added on top of the stream.
   upstreamImpl = async () => jsonReply({ choices: [{ message: { content: 'plain' } }], usage: { total_tokens: 9 } });
