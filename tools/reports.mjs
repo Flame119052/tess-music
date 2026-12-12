@@ -28,6 +28,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripInvisible } from '../support/bot/skills/tess-support/scripts/privacy.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(`--${name}`); return i === -1 ? '' : String(argv[i + 1] || ''); };
@@ -47,9 +48,11 @@ const q = (sql) => JSON.parse(execFileSync('npx', d1Args(sql),
 const hex = (v) => { if (!/^[0-9a-f]{32}$/.test(v || '')) { console.error('install ids are 32 hex characters'); process.exit(1); } return v; };
 const when = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 16);
 // The inbox strips these on write, but a row stored before that fix is still in the database: a bidi override in a
-// report could otherwise reorder the line this prints, so the reading side does not trust what it finds either.
-const clean = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '');
-const line = (r) => `${String(r.id).padStart(5)}  ${when(r.at)}  ${r.install.slice(0, 8)}  ${r.kind.padEnd(9)}  tess ${clean(r.tess) || '?'}  spotify ${clean(r.spotify) || '?'}  macOS ${clean(r.macos) || '?'}  ${clean(r.status)}`;
+// report could otherwise reorder the line this prints, so the reading side does not trust what it finds either. The
+// set is the inbox's own (privacy.mjs), imported rather than copied so the two cannot drift; line and paragraph
+// separators go too, as a terminal can read them as a break.
+const clean = (s) => stripInvisible(s).replace(/[\u2028\u2029]/g, '');
+const line = (r) => `${String(r.id).padStart(5)}  ${when(r.at)}  ${clean(r.install).slice(0, 8)}  ${clean(r.kind).padEnd(9)}  tess ${clean(r.tess) || '?'}  spotify ${clean(r.spotify) || '?'}  macOS ${clean(r.macos) || '?'}  ${clean(r.status)}`;
 const cols = 'id, at, install, kind, tess, spotify, macos, status';
 
 const sq = (v) => String(v).replace(/'/g, "''");
@@ -70,8 +73,8 @@ export const issueCommand = (r) => {
   // The id is the one number on this line that isn't fixed text, and it goes into SQL on the other side of the pipe.
   if (!Number.isInteger(id) || id < 1) throw new Error(`not a report number: ${r.id}`);
   const areas = String(r.areas || '').split(/,\s*/).filter(Boolean);
-  const labels = [LABEL[r.priority], ...areas, r.kind].filter(Boolean);
-  return `node tools/reports.mjs support body ${id} | gh issue create -R Flame119052/tess-music --title ${shellQuote(r.title)} ${labels.map((l) => `--label ${shellQuote(l)}`).join(' ')} --body-file -`;
+  const labels = [LABEL[r.priority], ...areas.map(clean), clean(r.kind)].filter(Boolean);
+  return `node tools/reports.mjs support body ${id} | gh issue create -R Flame119052/tess-music --title ${shellQuote(clean(r.title))} ${labels.map((l) => `--label ${shellQuote(l)}`).join(' ')} --body-file -`;
 };
 
 // `support show 12`: the subcommand is argv[1], so the number is argv[2]. Reading the module-level `arg` here handed
@@ -148,7 +151,7 @@ function support() {
     if (!rows.length) { console.log('no support reports'); return; }
     // Unfiled first: those are the ones waiting on somebody.
     for (const r of rows) {
-      console.log(`${String(r.id).padStart(5)}  ${when(r.at)}  ${PRI(r.priority)}  ${(r.areas || '').padEnd(28)}  ${(r.issue ? 'filed' : 'UNFILED').padEnd(7)}  ${r.title}${r.install ? `  [${r.install.slice(0, 8)}]` : ''}`);
+      console.log(`${String(r.id).padStart(5)}  ${when(r.at)}  ${clean(PRI(r.priority))}  ${clean(r.areas).padEnd(28)}  ${(r.issue ? 'filed' : 'UNFILED').padEnd(7)}  ${clean(r.title)}${r.install ? `  [${clean(r.install).slice(0, 8)}]` : ''}`);
     }
     return;
   }
@@ -158,14 +161,14 @@ function support() {
     const [r] = q(`SELECT * FROM support_reports WHERE id = ${n}`);
     if (!r) { console.log('no such support report'); return; }
     const areas = (r.areas || '').split(/,\s*/).filter(Boolean);
-    console.log(`support report ${r.id} · ${when(r.at)} · from ${r.person || '?'}`);
-    console.log(`suggested labels: ${[r.priority, ...areas, r.kind].filter(Boolean).join(', ')}`);
-    console.log(`tess ${r.tess || '?'} · spotify ${r.spotify || '?'} · macOS ${r.macos || '?'}${r.install ? ` · install ${r.install}` : ''}`);
-    console.log(r.issue ? `filed as ${r.issue}` : 'not filed yet');
+    console.log(`support report ${r.id} · ${when(r.at)} · from ${clean(r.person) || '?'}`);
+    console.log(`suggested labels: ${[clean(r.priority), ...areas.map(clean), clean(r.kind)].filter(Boolean).join(', ')}`);
+    console.log(`tess ${clean(r.tess) || '?'} · spotify ${clean(r.spotify) || '?'} · macOS ${clean(r.macos) || '?'}${r.install ? ` · install ${clean(r.install)}` : ''}`);
+    console.log(r.issue ? `filed as ${clean(r.issue)}` : 'not filed yet');
     // The recording is in R2 and never served back; this is the only place it is named.
-    console.log(r.recording ? `recording in R2: ${r.recording} (deleted when filed, or at 14 days)` : 'no recording');
-    console.log(r.image ? `image in R2: ${r.image} (deleted when filed, or at 14 days)` : 'no image');
-    console.log(`\n--- what they said\n${r.words || '(nothing)'}\n\n--- what the bot worked out\n${r.diagnosis || '(nothing)'}\n\n--- the finished write-up\n${r.body || '(nothing)'}`);
+    console.log(r.recording ? `recording in R2: ${clean(r.recording)} (deleted when filed, or at 14 days)` : 'no recording');
+    console.log(r.image ? `image in R2: ${clean(r.image)} (deleted when filed, or at 14 days)` : 'no image');
+    console.log(`\n--- what they said\n${clean(r.words) || '(nothing)'}\n\n--- what the bot worked out\n${clean(r.diagnosis) || '(nothing)'}\n\n--- the finished write-up\n${clean(r.body) || '(nothing)'}`);
     console.log(`\nfile it with:\n  ${issueCommand(r)}`);
     console.log(`then record it: node tools/reports.mjs support filed ${r.id} --issue <url>`);
     return;
@@ -175,7 +178,7 @@ function support() {
     // Only the write-up, so it can be piped straight into `gh issue create --body-file -`.
     const [r] = q(`SELECT body FROM support_reports WHERE id = ${num(arg)}`);
     if (!r) { console.error('no such support report'); process.exit(1); }
-    process.stdout.write(r.body || '');
+    process.stdout.write(clean(r.body));
     return;
   }
 
@@ -308,7 +311,7 @@ if (cmd === 'support') {
 } else if (cmd === 'show') {
   const [r] = q(`SELECT * FROM reports WHERE id = ${Number(arg) | 0}`);
   if (!r) { console.log('no such report'); process.exit(0); }
-  console.log(line(r), `\ninstall id ${r.install}\n\n${clean(r.body)}`);
+  console.log(line(r), `\ninstall id ${clean(r.install)}\n\n${clean(r.body)}`);
 } else if (cmd === 'mac') {
   q(`SELECT ${cols} FROM reports WHERE install = '${hex(arg)}' ORDER BY at DESC LIMIT 100`).forEach((r) => console.log(line(r)));
 } else if (cmd === 'macs') {
