@@ -8,8 +8,8 @@ Last updated: 23 Nov 2026.
 | Channel | Who follows it | Version |
 | --- | --- | --- |
 | `dev` | Krish's Mac (internal) | follows every push to `main` |
-| `beta` | beta testers | 0.2.22 (changes only when Krish declares a release) |
-| `stable` | everyone else | 0.2.22 (changes only when Krish promotes the tested beta) |
+| `beta` | beta testers | [Current beta](https://github.com/Flame119052/tess-music/blob/beta/dist/manifest.json) |
+| `stable` | everyone else | [Current stable](https://github.com/Flame119052/tess-music/blob/stable/dist/manifest.json) |
 
 Merging a release change after the [required checks and reviews](workflow.md) builds it on `dev`.
 Krish approves each public step in GitHub’s `release` environment. Use `declare` to copy the dev build
