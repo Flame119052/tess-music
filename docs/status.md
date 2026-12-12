@@ -41,7 +41,10 @@ Uninstall removes the profile, including that Node, the icon, and the Dock tile.
 They do not touch a real Mac. The VPS unit files are unchanged.
 A real chat turn from that profile has been run against the real Worker under `wrangler dev --local` and a fake model:
 the reply streams, the key stays on the Worker, the turn is counted, and a revoked code is refused with "This support
-code is not active" before the model is called (`node tools/test-support-mac-chat.mjs`, D-108). Krish's steps (make a
+code is not active" before the model is called (`node tools/test-support-mac-chat.mjs`, D-108). One sandbox check runs
+the whole path a person uses — the piped install line, the Dock icon click, a chat to a fake gate, a revoked code
+refused, uninstall — for both the Intel CLI launcher and the Apple Silicon desktop launcher
+(`node tools/test-support-mac-e2e.mjs`, D-123). Real Hermes itself is still not driven; that needs a real Mac. Krish's steps (make a
 code, send it, watch use, revoke, daily limits, Extra Usage off) are in [`support/RUNBOOK-mac.md`](../support/RUNBOOK-mac.md).
 A Mac can also be invited instead (#137, D-114): `node tools/reports.mjs support invite add <install id> "<label>"`
 stores only the SHA-256 of that Mac's install id, and the Mac's updater shows one native `Not now` / `Install` dialog
@@ -52,7 +55,8 @@ Mac that was not invited, and no plaintext token is ever stored in D1.
 **Not deployed, and not part of a release.** Before it can work: `inbox/schema.sql` applied to D1, the Worker deployed,
 and the R2 bucket created — all Krish's, none done here — plus a machine, a Telegram bot and a posting token. What can be
 run now: `node tools/test-inbox-support.mjs`, `node tools/test-session.mjs`, `node tools/test-reports.mjs`,
-`node tools/test-support.mjs`, `node tools/test-support-mac.mjs`, `node tools/test-support-mac-install.mjs`, `node tools/test-support-mac-chat.mjs`.
+`node tools/test-support.mjs`, `node tools/test-support-mac.mjs`, `node tools/test-support-mac-install.mjs`, `node tools/test-support-mac-chat.mjs`,
+`node tools/test-support-mac-e2e.mjs`.
 The private invite (#137, D-114) also needs the new `support_invites` table applied and the Worker deployed before a Mac
 can see one; `node tools/test-updater.mjs` runs the consent, signature-before-claim and claim path in a sandbox.
 
