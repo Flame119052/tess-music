@@ -1824,9 +1824,9 @@
     const uri = item()?.uri;
     np.classList.remove('has-canvas');
     (settings.coverVideo ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (item()?.uri !== uri) return;
+      if (item()?.uri !== uri || (fileId && (settings.npStyle === 'vinyl' || !settings.coverVideo))) return;
       playCanvas(video, fileId).then((ok) => {
-        np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId);
+        np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl');
         if (!npOpen) video.pause();
       });
     });
