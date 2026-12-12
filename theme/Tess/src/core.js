@@ -1369,6 +1369,10 @@
         start: Number(l.startTimeMs),
         end: Number(raw[i + 1]?.startTimeMs ?? P.getDuration()),
         text: (l.words || '').trim(),
+        // Spotify sends word/syllable timings on some tracks; keep them so the highlight can move word by word
+        syllables: Array.isArray(l.syllables) && l.syllables.length
+          ? l.syllables.map((s) => ({ start: Number(s.startTimeMs), end: Number(s.endTimeMs), text: s.words || '' }))
+          : null,
       }));
       let source = 'spotify';
       if (!lines.length) {
@@ -1411,10 +1415,23 @@
     </div>`);
   onDispose(() => side.remove());
   const views = [
-    { lines: linesEl, last: -2, active: () => npOpen && np.classList.contains('mode-lyrics') },
-    { lines: q(side, '.tsl-lines'), last: -2, active: () => side.isConnected && !npOpen },
+    { lines: linesEl, last: -2, wordK: -1, wordLine: -1, active: () => npOpen && np.classList.contains('mode-lyrics') },
+    { lines: q(side, '.tsl-lines'), last: -2, wordK: -1, wordLine: -1, active: () => side.isConnected && !npOpen },
   ];
   q(side, '.tsl-open').onclick = () => openNP('lyrics');
+
+  // The pieces a line is sung in, each with when it starts. Spotify's syllable timings win when present;
+  // otherwise the words are spread evenly over the line's real length so the fill never runs ahead in a held note.
+  function linePieces(l) {
+    const sy = l.syllables;
+    if (sy && sy.length > 1 && sy.every((s) => Number.isFinite(s.start)) && sy.map((s) => s.text).join('').trim()) {
+      return sy.map((s) => ({ text: s.text, start: s.start }));
+    }
+    const words = l.text.split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const span = Math.max(1, l.end - l.start);
+    return words.map((w, i) => ({ text: w + (i < words.length - 1 ? ' ' : ''), start: l.start + (span * i) / words.length }));
+  }
 
   function renderLyrics() {
     np.classList.toggle('unsynced', lyrics.sync === 'UNSYNCED');
@@ -1430,11 +1447,26 @@
       v.lines.innerHTML = '';
       v.lines.style.transform = '';
       v.last = -2;
+      v.wordK = -1;
+      v.wordLine = -1;
       for (let li = 0; li < lyrics.lines.length; li++) {
         const l = lyrics.lines[li];
         const isGap = !l.text || /^♪+$/.test(l.text.replace(/\s/g, ''));
         const line = el(`<div class="tn-line${isGap ? ' gap' : ''}"></div>`);
-        line.textContent = isGap ? '• • •' : l.text;
+        if (isGap) {
+          line.textContent = '• • •';
+        } else {
+          // one span per timed syllable/word; line-synced lines spread their words evenly over the line instead
+          for (const piece of linePieces(l)) {
+            const w = document.createElement('span');
+            w.className = 'tn-word';
+            w.textContent = piece.text;
+            line.appendChild(w);
+            (line._words ||= []).push(w);
+            (line._starts ||= []).push(piece.start);
+          }
+          if (line._words) line.style.whiteSpace = 'pre-wrap';
+        }
         if (lyrics.sync !== 'UNSYNCED') line.onclick = () => P.seek(l.start + 1);
         // fallback lyrics are the user's to fix: double-click edits the words and lets the timing be nudged
         if (lyrics.editable && !isGap) {
@@ -1478,6 +1510,7 @@
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') save(e); if (e.key === 'Escape') renderLyrics(); };
     row.onclick = (e) => e.stopPropagation();
     lineEl.textContent = '';
+    lineEl._starts = null;
     lineEl.appendChild(row);
     lineEl.onclick = null;
     input.focus();
@@ -1633,10 +1666,25 @@
         }
       }
       if (i >= 0) {
-        const l = lyrics.lines[i];
-        const span = Math.max(400, l.end - l.start);
-        const p = Math.min(1, Math.max(0, (t - l.start) / Math.min(span, 400 + l.text.length * 130)));
-        nodes[i]?.style.setProperty('--p', (p * 100).toFixed(1) + '%');
+        const node = nodes[i];
+        const starts = node?._starts;
+        if (starts && starts.length) {
+          // highlight each word/syllable as its time passes; only touch the spans that changed
+          let k = 0;
+          while (k < starts.length && starts[k] <= t) k++;
+          if (v.wordLine !== i || v.wordK !== k) {
+            const ws = node._words;
+            if (v.wordLine !== i) {
+              for (let w = 0; w < ws.length; w++) ws[w].classList.toggle('sung', w < k);
+            } else if (k > v.wordK) {
+              for (let w = Math.max(0, v.wordK); w < k; w++) ws[w].classList.add('sung');
+            } else {
+              for (let w = k; w < v.wordK; w++) ws[w].classList.remove('sung');
+            }
+            v.wordLine = i;
+            v.wordK = k;
+          }
+        }
       }
     }
   }
