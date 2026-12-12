@@ -56,7 +56,10 @@ How Tess Music stores, loads, and backs up secrets across **local development**,
   `0` turns that budget off. Counters live in the existing `limits` table. A normal reply moves token totals only
   when the upstream body includes a usable `usage` object, and a malformed body does not write them back to zero.
   A withheld reply or a client disconnect still counts the parsed usage, or that request's max_tokens when none can
-  be read. The token cap is soft by up to about one reply per parallel request. Chat uses its own Cloudflare limiter,
+  be read. The token cap is soft: the budget is read before the upstream call and written after, and chat's per-IP
+  limiter allows 30 requests a minute, so a burst can overshoot it by up to about 30 × `CHAT_MAX_USAGE` (2,000,000
+  tokens each). A request cap of `0` refuses every message, and a token cap of `0` turns that token budget
+  off; `support/RUNBOOK-mac.md` says the same. Chat uses its own Cloudflare limiter,
   `CHAT_LIMIT` (30 a minute per IP). Health reports and support posts keep `LIMIT` (6 a minute).
 - **Sandbox testing ([`installer/tess-install.sh`](../installer/tess-install.sh)):** Uses `TESS_TEST=1`, `TESS_HOME`, `TESS_CONFIG`, `TESS_SPOTIFY`, and `TESS_CHANNEL` (`stable` | `beta` | `dev`). See [`.env.example`](../.env.example). A checkout's copy of any installer script refuses to act outside a sandbox — sourcing one does nothing at all — and needs `TESS_REAL_INSTALL=1` before it will run on a real Mac ([#107](https://github.com/Flame119052/tess-music/issues/107)).
 

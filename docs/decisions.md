@@ -819,8 +819,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   refuses, the person's slot is refunded. A normal reply moves token totals only when `usage` parses, and a
   malformed upstream body does not write them back to zero. A reply withheld because it contains a secret, and a
   client that disconnects mid-stream, still count: the parsed usage, or that request's max_tokens when none can be
-  read. The token cap is soft by up to about one reply per parallel request, because the budget is read before the
-  call and written after. A missing secret, a missing database, or
+  read. The token cap is soft: the budget is read before the call and written after, and chat's per-IP limiter allows
+  30 requests a minute, so a burst can overshoot it by up to about 30 × `CHAT_MAX_USAGE`. That is not a hard spending
+  ceiling; a hard one needs reservation and reconciliation plus a provider-side limit. A request cap of `0` refuses
+  every message and a token cap of `0` turns that budget off. A missing secret, a missing database, or
   an upstream error answers 503 or 502 and does not open a second path. The route does not read the rescue order.
   *Why:* a person's Mac must not hold the Go key or be able to reset a counter, and the public internet must not reach
   `support/cap-proxy/`. *Trade-off:* chat and rescue share a Worker process. The route's code does not touch rescue

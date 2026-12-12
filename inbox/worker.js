@@ -626,6 +626,58 @@ function finiteIn(n, lo, hi) {
   return typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
 }
 
+// A message and a tool definition are forwardable only in the fields an OpenAI chat turn needs. The client is a
+// stranger's Mac, and a key this route does not recognise has no job in the conversation: it used to ride along to the
+// upstream verbatim, so an added `system` note or a path in a tool result could reach a model the Worker never agreed to
+// send it to. Known keys survive untouched, including a tool result's `tool_call_id` and a fragmented `tool_calls`.
+const MESSAGE_KEYS = ['role', 'content', 'name', 'tool_call_id', 'tool_calls'];
+const CHAT_CALL_KEYS = ['id', 'type', 'function'];
+const CHAT_FUNCTION_KEYS = ['name', 'arguments'];
+const TOOL_KEYS = ['type', 'function'];
+const TOOL_FUNCTION_KEYS = ['name', 'description', 'parameters'];
+
+function allowedFields(source, keys) {
+  const out = {};
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return out;
+  for (const key of keys) if (source[key] !== undefined) out[key] = source[key];
+  return out;
+}
+
+function allowedMessages(messages) {
+  return messages.map((message) => {
+    const out = allowedFields(message, MESSAGE_KEYS);
+    if (Array.isArray(message.tool_calls)) {
+      out.tool_calls = message.tool_calls.map((call) => {
+        const one = allowedFields(call, CHAT_CALL_KEYS);
+        const fn = call && typeof call === 'object' ? call.function : undefined;
+        if (fn && typeof fn === 'object' && !Array.isArray(fn)) {
+          one.function = allowedFields(fn, CHAT_FUNCTION_KEYS);
+        } else {
+          delete one.function;
+        }
+        return one;
+      });
+    } else {
+      // A tool_calls that is not a list has no shape this route forwards; drop it rather than pass it through.
+      delete out.tool_calls;
+    }
+    return out;
+  });
+}
+
+function allowedTools(tools) {
+  return tools.map((tool) => {
+    const out = allowedFields(tool, TOOL_KEYS);
+    const fn = tool && typeof tool === 'object' ? tool.function : undefined;
+    if (fn && typeof fn === 'object' && !Array.isArray(fn)) {
+      out.function = allowedFields(fn, TOOL_FUNCTION_KEYS);
+    } else {
+      delete out.function;
+    }
+    return out;
+  });
+}
+
 // Hermes's chat-completions transport sends model, messages, temperature, tools, and max_tokens. A tool
 // round-trip keeps tool_calls and tool_call_id on the messages. timeout, extra_body, and reasoning_effort
 // are client-side and are not forwarded. n other than 1 is refused: it turns one request into many completions.
@@ -650,7 +702,7 @@ function chatPayload(obj, model) {
       || (Array.isArray(stop) && stop.length <= 4 && stop.every((item) => typeof item === 'string' && item.length <= 512));
     if (!ok) return null;
   }
-  const body = { model, messages: obj.messages };
+  const body = { model, messages: allowedMessages(obj.messages) };
   if (obj.stream === true) {
     body.stream = true;
     // OpenAI-compatible streams omit usage unless this is set, so the token caps would never move.
@@ -661,7 +713,7 @@ function chatPayload(obj, model) {
   if ('temperature' in obj) body.temperature = obj.temperature;
   if ('top_p' in obj) body.top_p = obj.top_p;
   if (maxTokens !== null) body.max_tokens = maxTokens;
-  if ('tools' in obj) body.tools = obj.tools;
+  if ('tools' in obj) body.tools = allowedTools(obj.tools);
   if ('tool_choice' in obj) body.tool_choice = obj.tool_choice;
   if ('stop' in obj) body.stop = obj.stop;
   return { body, billTokens: maxTokens ?? CHAT_MAX_COMPLETION };
