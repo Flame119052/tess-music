@@ -104,10 +104,8 @@ html.tess aside[data-testid="now-playing-bar"] {
   pointer-events: none !important;
   z-index: -1 !important;
 }
-html.tess .Root__top-container,
-html.tess .Root {
-  grid-template-rows: auto 1fr 0 !important;
-}
+/* Spotify can insert a banner above navigation. Keep its row sizes intact so the library and page
+   never inherit a zero-height player row. The fixed player above already leaves the grid flow. */
 html.tess .main-view-container__scroll-node-child {
   padding-bottom: 96px;
 }
