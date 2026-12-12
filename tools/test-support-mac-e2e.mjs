@@ -83,7 +83,7 @@ const x64Hash = sha256(x64Tar);
 // The fake Hermes command-line installer the Intel path downloads (checksum-pinned in
 // the test env). It writes a fake `hermes` whose `webapp` makes the one chat turn
 // Hermes's transport makes: installed config base_url + key_env bearer, streamed.
-const hermesFake = `#!/usr/bin/env node
+const hermesFake = `#!${process.execPath}
 const { readFileSync, appendFileSync } = require('node:fs');
 const { join } = require('node:path');
 const args = process.argv.slice(2);
