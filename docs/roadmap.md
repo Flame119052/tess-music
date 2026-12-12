@@ -21,7 +21,6 @@ The goal: anyone who installs Tess can trust it, the release pipeline is gated c
 | #55 | `P0` | Back up the signing keys offline | **Done (13 Nov 2026)** — AES-256 encrypted `.dmg` verified across network, external SSD, and cloud storage |
 | #53 | `P1` | Tell users about the rescue line; `tess rescue off`, `tess status` | Consent for remote fix-ups |
 | #54 | `P1` | Purge old issue revisions and commit messages with personal details | Privacy |
-| #62 | `P1` | Update docs & release flow for PRs → `dev` → `beta` → `stable` (approvers TBD) | Aligns process before wider rollout |
 | #28 | `P1` | See the App Management prompt on a real blocked Mac | Confirms the once-only approval works |
 | — | `P1` | Confirm the Cloudflare Workers plan is Free (D-16) | No surprise bills |
 | #7, #9 | `P1` | Owner confirms and closes | Bookkeeping |
@@ -77,5 +76,7 @@ The goal: Apple-level finish everywhere, with performance coexisting with visual
 
 ## How a phase moves
 
-Krish picks what's next; a thread takes one issue, works it with proof, closes it; pushes reach his Mac on `dev`;
-he says "ship it" and the build is promoted to users. See `AGENTS.md` (and `#62` for the upcoming PR-based flow).
+Krish chooses the next issue. Each change goes through a pull request and the checks in
+[the workflow](workflow.md). Merging a release change into `main` builds it for Krish’s Mac on `dev`.
+Krish approves declaring that build for `beta`, then approves promoting the tested beta to `stable`.
+GitHub asks for approval at both public steps.
