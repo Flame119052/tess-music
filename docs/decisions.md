@@ -1208,3 +1208,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   stall guard at `progress <= 0.02` in `theme/Tess/src/core.js`. *Why:* an in-app Support install used to share the full
   background updater run; if `.installing` was held or an early download/check returned before `invite/claim`, the initial
   `"Checking invite…"` status never updated or cleared, leaving the card spinning indefinitely.
+- **D-123 · 12 Dec 2026 · Spotify sizes its own rows (#200).** A banner above navigation moves
+  the library and page to the third row. Forcing that row to zero height hid both while the
+  search and playback controls stayed visible. The fixed player already leaves the grid flow.
+  Run `node tools/test-content-grid.mjs` after building with Spotify's DevTools port open.
