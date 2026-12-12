@@ -1292,6 +1292,31 @@ html.tess .Root__right-sidebar-peek button[class*="legacy-button-secondary"],
 html.tess .Root__right-sidebar-peek button[data-encore-id="buttonSecondary"] {
   border-radius: 999px !important;
 }
+/* Keep the native horizontal scroller. Its track otherwise grows to the width of every card combined. */
+html.tess [data-tess-video-track] {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+html.tess [data-tess-video-track] > [role="grid"] {
+  width: 100%;
+  gap: 8px;
+}
+html.tess [data-tess-video-track] > [role="grid"] > [role="row"] {
+  flex: 0 0 calc(50% - 4px);
+  min-width: 0;
+}
+html.tess [data-tess-video-track] > [role="grid"] > [role="row"]:only-child {
+  flex-basis: 100%;
+}
+html.tess [data-tess-video-track] [data-carousel-item],
+html.tess [data-tess-video-track] [data-video-preview-card] {
+  width: 100% !important;
+  margin: 0 !important;
+  padding-inline: 0 !important;
+}
+html.tess [data-tess-videos-empty] {
+  display: none !important;
+}
 
 /* the right panel's cover: always square, Canvas inside it */
 html.tess .tess-npv-root:not(.tess-mv-mode) > :not(.tess-cover-wrap):not(.tess-npv-col),

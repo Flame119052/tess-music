@@ -329,6 +329,14 @@
         }
       }
       for (const c of peek.querySelectorAll('[data-testid="cover-art-image"]')) mark(c.parentElement?.parentElement, 'data-tess-cover-card');
+      for (const grid of peek.querySelectorAll('[role="grid"][aria-label="Related music videos"]')) {
+        const track = grid.parentElement;
+        const section = track?.parentElement?.parentElement?.parentElement;
+        if (!track || !section || !peek.contains(section) || !section.querySelector('h2')) continue;
+        mark(track, 'data-tess-video-track');
+        const empty = !grid.querySelector('[role="row"]');
+        if (section.hasAttribute('data-tess-videos-empty') !== empty) section.toggleAttribute('data-tess-videos-empty', empty);
+      }
     }
     // library: the row that is playing (Spotify colours its title)
     if (lib) {
