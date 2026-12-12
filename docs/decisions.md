@@ -1208,3 +1208,16 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   stall guard at `progress <= 0.02` in `theme/Tess/src/core.js`. *Why:* an in-app Support install used to share the full
   background updater run; if `.installing` was held or an early download/check returned before `invite/claim`, the initial
   `"Checking invite…"` status never updated or cleared, leaving the card spinning indefinitely.
+- **D-123 · 10 Dec 2026 · Krish & Agent** — Spotify feels instant-open: before fetching the signed theme, the loader
+  paints a Tess-shaped shell (last song's aurora colours, bar/sidebar skeleton, last library rows, Home greeting)
+  from a small `tess:shell` localStorage snapshot, then fades it out over the real theme when the theme reports
+  ready (#58). The snapshot is display data only — saved by the signed theme through the loader's validating
+  `window.__tessShell.save`, re-validated and capped on every read, and rendered only via `textContent` and
+  validated https image URLs, so forged localStorage content can show words but never inject elements or code;
+  signature verification and the rev floor are untouched. The shell is static (no animation, hidden while the
+  window is hidden), never blocks boot (any failure skips it), does not show when Tess is turned off, and is
+  hard-removed 20 s after launch even if Tess never starts. The snapshot never leaves the Mac.
+  *Why:* measured on Krish's Mac (0.2.62) Spotify's own UI takes ~10 s to paint and Tess is ready at ~13 s, with a
+  blank window before that; a familiar first frame removes the wait without cutting any Liquid Glass quality.
+  *Trade-off:* the first frame can be one session stale (last track, library rows, greeting name) until the real
+  theme replaces it a few seconds later.

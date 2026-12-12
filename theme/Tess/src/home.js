@@ -47,6 +47,8 @@
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
     } catch { firstName = ''; }
+    // the loader's instant-open shell greets with this name next launch (#58); display data only, validated there
+    if (firstName) { try { window.__tessShell?.save?.({ name: firstName }); } catch {} }
     render();
   })();
   const greeting = () => {

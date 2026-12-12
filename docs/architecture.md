@@ -35,7 +35,13 @@ Inside Spotify (`Spotify.app/Contents/Resources/Apps/xpui`): Spicetify's wrapper
    `user.css`, and refuses a part name that is not one file inside `dist/`; runs it. `rev` only goes up per channel: a correctly signed but older release served by a mirror is
    refused. The cached copy is verified again on every read, so writing `tess:bundle` by hand no longer runs code. If a
    new release fails to start (`window.__tessReady` not set within 20 s), it's marked bad and the last good one (or the
-   baseline) runs.
+   baseline) runs. Before fetching anything, the loader paints an instant-open shell (#58, D-123): the last song's
+   aurora colours, bar and sidebar skeleton, last library rows and Home greeting from the `tess:shell` snapshot in
+   localStorage. The snapshot is display data only — validated and capped on save by the signed theme (through
+   `window.__tessShell.save`) and on read, and every string reaches the page via `textContent` — so a forged snapshot
+   can show odd words but inject nothing. The shell fades out when the theme reports ready, is hard-removed 20 s
+   after launch whatever happens, and never shows when Tess is turned off (`enabled: false` in `tess:settings`, or
+   `tess:off`).
 2. **Everything else** (updater, patcher, Tess Mini, doctor, loader theme): `updater.sh` reads the signed
    `dist/components.txt` for its channel (`name sha256 url source-hash` per line, plus `version` and `rev`), verifies
    the signature with `tess-verify`, refuses a lower `rev` than the channel has already installed, downloads only parts

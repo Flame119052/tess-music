@@ -1,7 +1,7 @@
 # Status
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
-Last updated: 23 Nov 2026.
+Last updated: 10 Dec 2026.
 
 ## Releases
 
@@ -72,7 +72,7 @@ can see one; `node tools/test-updater.mjs` runs the consent, signature-before-cl
 | #7 | `P1` | `patcher`, `installer` | Survive Spotify updates | Done; waiting on Krish to confirm and close. |
 | #9 | `P1` | `installer`, `release-ci` | Ship Tess to any Premium Mac user | Done in practice; waiting on Krish to confirm and close. |
 | #57 | `P1` | `theme` | Animations & sleep: keep vinyls and motion running when any part is visible; sleep only when hidden | Open (Phase 2, reverses #35 cutoff). |
-| #58 | `P1` | `theme` | Performance & craft: keep rich Liquid Glass feel first (revisit layer/shelf-arrow trade-offs) | Open (Phase 2). |
+| #58 | `P1` | `theme` | Performance & craft: keep rich Liquid Glass feel first (revisit layer/shelf-arrow trade-offs) | Instant-open shell built (loader paints the last session's aurora/bar/library/greeting from a display-only snapshot, fades on ready, 20 s hard deadline; D-123): PR open, awaiting the Mac cold-start check (screenshots at 1 s / 3 s / ready) before merge. |
 | #60 | `P1` | `theme` | Artist page: fix Photo/Video switch being reversed, snapping back to Video, and forgetting choice | Open bug (Phase 2). |
 | #63 | `P1` | `theme` | Vinyl player: fix tonearm start/end position, proportional tracking, and playback sync | Open bug (Phase 2). |
 | #65 | `P1` | `theme` | Full-screen player: right side stays blank instead of filling the page when a song has no lyrics | Open bug (Phase 2). |
