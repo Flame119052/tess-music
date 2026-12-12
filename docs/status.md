@@ -1,15 +1,17 @@
 # Status
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
-Last updated: 23 Nov 2026.
+Last updated: 12 Dec 2026.
+
+On macOS, Spotify can play while the Tess bar stays blank (#220). A local fallback restored artwork, track changes and transport controls in the live Mac check. Release pending.
 
 ## Releases
 
 | Channel | Who follows it | Version |
 | --- | --- | --- |
 | `dev` | Krish's Mac (internal) | follows every push to `main` |
-| `beta` | beta testers | 0.2.22 (changes only when Krish declares a release) |
-| `stable` | everyone else | 0.2.22 (changes only when Krish promotes the tested beta) |
+| `beta` | beta testers | 0.2.62 (changes only when Krish declares a release) |
+| `stable` | everyone else | 0.2.62 (changes only when Krish promotes the tested beta) |
 
 Declare: Actions → release → Run workflow → action `declare` (or `node tools/declare.mjs`). Promote the resulting
 beta with action `promote` (or `node tools/promote.mjs`).
