@@ -1292,15 +1292,29 @@ html.tess .Root__right-sidebar-peek button[class*="legacy-button-secondary"],
 html.tess .Root__right-sidebar-peek button[data-encore-id="buttonSecondary"] {
   border-radius: 999px !important;
 }
-/* related music videos: one card fills the row, several share it, and an empty block is hidden
-   (markLayout marks the empty section). A fixed-width single card left a blank hole in the row. */
-html.tess .Root__right-sidebar-peek [class*="nowPlayingView-musicVideo"]:not([class*="musicVideoHeader"]) {
-  flex: 1 1 0 !important;
-  width: auto !important;
-  min-width: 0 !important;
-  max-width: none !important;
+/* Keep the native horizontal scroller. Its track otherwise grows to the width of every card combined. */
+html.tess [data-tess-video-track] {
+  flex: 0 0 100%;
+  min-width: 0;
 }
-html.tess .Root__right-sidebar-peek [data-tess-videos-empty] {
+html.tess [data-tess-video-track] > [role="grid"] {
+  width: 100%;
+  gap: 8px;
+}
+html.tess [data-tess-video-track] > [role="grid"] > [role="row"] {
+  flex: 0 0 calc(50% - 4px);
+  min-width: 0;
+}
+html.tess [data-tess-video-track] > [role="grid"] > [role="row"]:only-child {
+  flex-basis: 100%;
+}
+html.tess [data-tess-video-track] [data-carousel-item],
+html.tess [data-tess-video-track] [data-video-preview-card] {
+  width: 100% !important;
+  margin: 0 !important;
+  padding-inline: 0 !important;
+}
+html.tess [data-tess-videos-empty] {
   display: none !important;
 }
 

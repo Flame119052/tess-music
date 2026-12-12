@@ -329,15 +329,13 @@
         }
       }
       for (const c of peek.querySelectorAll('[data-testid="cover-art-image"]')) mark(c.parentElement?.parentElement, 'data-tess-cover-card');
-      // related music videos: hide the block when it has no video card, so an empty module leaves no hole
-      for (const sec of peek.querySelectorAll('[class*="nowPlayingView-section"]')) {
-        const head = sec.querySelector('[class*="nowPlayingView-sectionHeaderText"]');
-        if (!head || !/video/i.test(head.textContent || '')) continue;
-        const hasCard = sec.querySelector('[class*="nowPlayingView-musicVideo"]:not([class*="musicVideoHeader"])');
-        // only write on a real change: markLayout runs on every draw, and an unconditional
-        // setAttribute would feed the mutation observer that triggered it
-        if (hasCard) { if (sec.hasAttribute('data-tess-videos-empty')) sec.removeAttribute('data-tess-videos-empty'); }
-        else if (!sec.hasAttribute('data-tess-videos-empty')) sec.setAttribute('data-tess-videos-empty', '');
+      for (const grid of peek.querySelectorAll('[role="grid"][aria-label="Related music videos"]')) {
+        const track = grid.parentElement;
+        const section = track?.parentElement?.parentElement?.parentElement;
+        if (!track || !section || !peek.contains(section) || !section.querySelector('h2')) continue;
+        mark(track, 'data-tess-video-track');
+        const empty = !grid.querySelector('[role="row"]');
+        if (section.hasAttribute('data-tess-videos-empty') !== empty) section.toggleAttribute('data-tess-videos-empty', empty);
       }
     }
     // library: the row that is playing (Spotify colours its title)
