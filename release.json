@@ -1,6 +1,6 @@
 {
-  "version": "0.2.65",
+  "version": "0.2.66",
   "channel": "beta",
-  "sourceCommit": "89ae34fa8b1067d40c8f3f22796513105e31f68c",
-  "previousSourceCommit": "f07387d8c1d844ae6a462c075941403f9e01f04f"
+  "sourceCommit": "6e152e5cc41dc2bc7f49bbf4c790eec84e66e314",
+  "previousSourceCommit": "89ae34fa8b1067d40c8f3f22796513105e31f68c"
 }
