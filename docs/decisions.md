@@ -1208,3 +1208,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   stall guard at `progress <= 0.02` in `theme/Tess/src/core.js`. *Why:* an in-app Support install used to share the full
   background updater run; if `.installing` was held or an early download/check returned before `invite/claim`, the initial
   `"Checking invite…"` status never updated or cleared, leaving the card spinning indefinitely.
+- **D-123 · 10 Dec 2026 · Krish & Agent** — Support chat can run on OpenDesign's Cloud plan (`deepseek-v4.1-flash-eco`,
+  #199) instead of the Mistral model first proposed there. `SUPPORT_UPSTREAM` gains a third allowlisted value,
+  `"opendesign"` (`https://amr-link.open-design.ai/v1/chat/completions`), and each upstream now carries its own Worker
+  secret and model: `OPENCODE_GO_API_KEY` with `deepseek-v4.1-flash` for `go` and `zen`, `OPENDESIGN_API_KEY` with
+  `deepseek-v4.1-flash-eco` for `opendesign`. `SUPPORT_MODEL` still overrides, and a model name that belongs to a
+  different upstream is replaced with this upstream's, so changing `SUPPORT_UPSTREAM` alone never sends a model the
+  new host does not serve. A host that does not take OpenCode's `x-opencode-session` header gets neither the client's
+  nor the fallback (OpenDesign). Every existing limit, consent, privacy and fail-closed behaviour is unchanged: a
+  missing key or an unknown upstream answers 503 before a cap slot is spent, and both keys are secrets that stay
+  server-side and are never logged. *Why:* the gateway was hard-wired to OpenCode's URLs, and Krish wants his
+  OpenDesign budget to serve support chat. *Trade-off:* the committed default is still `go`, because switching
+  `SUPPORT_UPSTREAM` in `inbox/wrangler.toml` and setting `OPENDESIGN_API_KEY` are separate deploy steps for Krish.

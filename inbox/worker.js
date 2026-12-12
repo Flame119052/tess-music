@@ -23,14 +23,21 @@ const MAX_IMAGE = 5 * 1024 * 1024;
 const MAX_INVITE = 2 * 1024;
 const RECORDING_DAYS = 14;
 const DAILY_CAP = 2000;
-// One allowlisted upstream and one model. The client chooses neither: `SUPPORT_UPSTREAM` picks between the two
-// OpenCode URLs below and `SUPPORT_MODEL` names the model, both set in wrangler. Any other upstream value fails
-// closed. The OpenCode key is a secret, never a var.
+// One allowlisted upstream per value of `SUPPORT_UPSTREAM`, each with the Worker secret that holds its key, the model
+// it serves, and whether it takes OpenCode's `x-opencode-session` header. The client chooses none of these:
+// `SUPPORT_UPSTREAM` and `SUPPORT_MODEL` are wrangler settings. Any other upstream value fails closed. Keys are
+// secrets, never vars, and each is attached only to the host it belongs to.
 const CHAT_UPSTREAMS = {
-  zen: 'https://opencode.ai/zen/v1/chat/completions',
-  go: 'https://opencode.ai/zen/go/v1/chat/completions',
+  zen: { url: 'https://opencode.ai/zen/v1/chat/completions', key: 'OPENCODE_GO_API_KEY', model: 'deepseek-v4.1-flash', session: true },
+  go: { url: 'https://opencode.ai/zen/go/v1/chat/completions', key: 'OPENCODE_GO_API_KEY', model: 'deepseek-v4.1-flash', session: true },
+  opendesign: {
+    url: 'https://amr-link.open-design.ai/v1/chat/completions',
+    key: 'OPENDESIGN_API_KEY',
+    model: 'deepseek-v4.1-flash-eco',
+    session: false,
+  },
 };
-const CHAT_MODEL = 'deepseek-v4.1-flash';
+const CHAT_MODEL = CHAT_UPSTREAMS.go.model;
 const CHAT_PERSON_REQUESTS = 200;
 const CHAT_SHARED_REQUESTS = 600;
 const CHAT_PERSON_TOKENS = 1000000;
@@ -520,17 +527,24 @@ function byteCap(raw, fallback, hard) {
   return Math.min(n, hard);
 }
 
-function allowedModel(env) {
+// `SUPPORT_MODEL` names the model sent upstream, and it defaults to the model that upstream serves. A name that
+// belongs to a different upstream is replaced with this one's, so flipping only `SUPPORT_UPSTREAM` never sends a model
+// the new host does not serve. A syntactically invalid name fails closed (null → 503) instead of letting an upstream
+// reject it. The client's own model name is never used.
+function allowedModel(env, upstream) {
   const raw = env.SUPPORT_MODEL;
-  if (raw === undefined || raw === null || String(raw).trim() === '') return CHAT_MODEL;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return upstream.model;
   const s = String(raw).trim();
   if (!/^[A-Za-z0-9._:-]{1,64}$/.test(s)) return null;
+  for (const other of Object.values(CHAT_UPSTREAMS)) {
+    if (other !== upstream && s === other.model) return upstream.model;
+  }
   return s;
 }
 
-// Only the two URLs in CHAT_UPSTREAMS are reachable. Unset or blank keeps the Go plan, which is the verified live
-// path; an unknown value is null and the route answers 503 before spending a slot. Case and surrounding space are
-// forgiven so a hand-typed wrangler var does not take chat down.
+// Only the URLs in CHAT_UPSTREAMS are reachable. Unset or blank keeps the Go plan, which is the verified live path;
+// an unknown value is null and the route answers 503 before spending a slot. Case and surrounding space are forgiven
+// so a hand-typed wrangler var does not take chat down.
 function allowedUpstream(env) {
   const raw = env.SUPPORT_UPSTREAM;
   if (raw === undefined || raw === null || String(raw).trim() === '') return CHAT_UPSTREAMS.go;
@@ -699,18 +713,23 @@ function headerText(value, max) {
   return clean;
 }
 
-// Fresh headers: the client's bearer, cookie, and forwarding headers never ride along. The Go key is set here only.
-// OpenCode requires x-opencode-session; a client value that survives headerText wins, and the Worker's per-day
-// fallback covers every client that does not send one (Hermes's custom provider does not).
-function upstreamHeaders(request, apiKey, stream, fallbackSession) {
+// Fresh headers: the client's bearer, cookie, and forwarding headers never ride along. The upstream's own key is set
+// here and nowhere else. OpenCode requires x-opencode-session; a client value that survives headerText wins, and the
+// Worker's per-day fallback covers every client that does not send one (Hermes's custom provider does not).
+function upstreamHeaders(request, target, apiKey, stream, fallbackSession) {
   const headers = new Headers();
   headers.set('authorization', `Bearer ${apiKey}`);
   headers.set('content-type', 'application/json');
   headers.set('accept', stream ? 'text/event-stream, application/json' : 'application/json');
   const agent = headerText(request.headers.get('user-agent'), 256);
   if (agent) headers.set('user-agent', agent);
-  const session = headerText(request.headers.get('x-opencode-session'), 200) || fallbackSession;
-  if (session) headers.set('x-opencode-session', session);
+  // OpenCode asks for its session header, and the fallback keeps one person stable within a UTC day. A host that does
+  // not take it gets neither the client's header nor the fallback: nothing about a person goes to a host that has no
+  // use for it.
+  if (target.session) {
+    const session = headerText(request.headers.get('x-opencode-session'), 200) || fallbackSession;
+    if (session) headers.set('x-opencode-session', session);
+  }
   return headers;
 }
 
@@ -723,12 +742,12 @@ function safeContentType(upstream, fallback) {
 // Converts a complete non-streaming chat completion JSON object into standard OpenAI SSE `chat.completion.chunk`
 // frames so a client expecting a stream receives the same reasoning, content, tool_calls, finish_reason and usage
 // when upstream drops streaming connections with zero bytes.
-function completionToSse(obj) {
+function completionToSse(obj, fallbackModel = CHAT_MODEL) {
   const choice = Array.isArray(obj?.choices) ? obj.choices[0] : null;
   if (!choice || typeof choice !== 'object') return null;
   const id = typeof obj?.id === 'string' && obj.id ? obj.id : `chatcmpl-${Date.now()}`;
   const created = Number.isSafeInteger(obj?.created) ? obj.created : Math.floor(Date.now() / 1000);
-  const model = typeof obj?.model === 'string' && obj.model ? obj.model : CHAT_MODEL;
+  const model = typeof obj?.model === 'string' && obj.model ? obj.model : fallbackModel;
   const msg = choice.message && typeof choice.message === 'object' ? choice.message : {};
   const finish = typeof choice.finish_reason === 'string' && choice.finish_reason ? choice.finish_reason : 'stop';
   const frames = [];
@@ -1015,13 +1034,13 @@ async function supportChat(request, env, ctx) {
   const claimed = Number(request.headers.get('content-length') || 0);
   if (claimed > maxReq) return chatJson(413, 'The request is too large.', 'invalid_request_error', 'request_too_large');
 
-  const model = allowedModel(env);
-  const upstreamUrl = allowedUpstream(env);
+  const target = allowedUpstream(env);
+  const model = target ? allowedModel(env, target) : null;
   const personRequests = capValue(env.SUPPORT_CHAT_PERSON_REQUESTS, CHAT_PERSON_REQUESTS);
   const sharedRequests = capValue(env.SUPPORT_CHAT_SHARED_REQUESTS, CHAT_SHARED_REQUESTS);
   const personTokens = capValue(env.SUPPORT_CHAT_PERSON_TOKENS, CHAT_PERSON_TOKENS);
   const sharedTokens = capValue(env.SUPPORT_CHAT_SHARED_TOKENS, CHAT_SHARED_TOKENS);
-  if (!model || !upstreamUrl || personRequests === null || sharedRequests === null || personTokens === null || sharedTokens === null) {
+  if (!model || !target || personRequests === null || sharedRequests === null || personTokens === null || sharedTokens === null) {
     return chatJson(503, 'Support chat is unavailable.', 'server_error', 'unavailable');
   }
 
@@ -1039,7 +1058,7 @@ async function supportChat(request, env, ctx) {
     return chatJson(400, 'The body must be a chat completion for the allowed model.', 'invalid_request_error', 'invalid_chat');
   }
 
-  const apiKey = typeof env.OPENCODE_GO_API_KEY === 'string' ? env.OPENCODE_GO_API_KEY : '';
+  const apiKey = typeof env[target.key] === 'string' ? env[target.key] : '';
   if (!apiKey) return chatJson(503, 'Support chat is unavailable.', 'server_error', 'unavailable');
 
   const payload = JSON.stringify(built.body);
@@ -1074,10 +1093,10 @@ async function supportChat(request, env, ctx) {
 
   let upstream;
   try {
-    upstream = await globalThis.fetch(upstreamUrl, {
+    upstream = await globalThis.fetch(target.url, {
       method: 'POST',
       redirect: 'manual',
-      headers: upstreamHeaders(request, apiKey, built.body.stream === true, fallbackSession),
+      headers: upstreamHeaders(request, target, apiKey, built.body.stream === true, fallbackSession),
       body: payload,
     });
   } catch {
@@ -1100,10 +1119,10 @@ async function supportChat(request, env, ctx) {
       if (!useNonStream) {
         let again;
         try {
-          again = await globalThis.fetch(upstreamUrl, {
+          again = await globalThis.fetch(target.url, {
             method: 'POST',
             redirect: 'manual',
-            headers: upstreamHeaders(request, apiKey, true, fallbackSession),
+            headers: upstreamHeaders(request, target, apiKey, true, fallbackSession),
             body: payload,
           });
         } catch { return null; }
@@ -1117,10 +1136,10 @@ async function supportChat(request, env, ctx) {
       delete nonStreamBody.stream_options;
       let fallback;
       try {
-        fallback = await globalThis.fetch(upstreamUrl, {
+        fallback = await globalThis.fetch(target.url, {
           method: 'POST',
           redirect: 'manual',
-          headers: upstreamHeaders(request, apiKey, false, fallbackSession),
+          headers: upstreamHeaders(request, target, apiKey, false, fallbackSession),
           body: JSON.stringify(nonStreamBody),
         });
       } catch { return null; }
@@ -1135,7 +1154,7 @@ async function supportChat(request, env, ctx) {
       }
       let parsed;
       try { parsed = JSON.parse(new TextDecoder().decode(raw)); } catch { return null; }
-      const sse = completionToSse(parsed);
+      const sse = completionToSse(parsed, model);
       if (!sse) return null;
       const bytes = new TextEncoder().encode(sse);
       return new ReadableStream({

@@ -17,13 +17,16 @@ const workerSrc = readFileSync(join(inbox, 'worker.js'), 'utf8');
 const box = mkdtempSync(join(tmpdir(), 'tess-chat-test-'));
 const dbFile = join(box, 'inbox.db');
 const KEY = `oc-go-${'k'.repeat(48)}`;
+const OD_KEY = `od-${'e'.repeat(48)}`;
 const TOKEN = `tess_${'a'.repeat(48)}`;
 const TOKEN2 = `tess_${'d'.repeat(48)}`;
 const REVOKED = `tess_${'b'.repeat(48)}`;
 const UPSTREAM = 'https://opencode.ai/zen/go/v1/chat/completions';
 const ZEN_UPSTREAM = 'https://opencode.ai/zen/v1/chat/completions';
-const ALLOWED_UPSTREAMS = new Set([UPSTREAM, ZEN_UPSTREAM]);
+const OPENDESIGN_UPSTREAM = 'https://amr-link.open-design.ai/v1/chat/completions';
+const ALLOWED_UPSTREAMS = new Set([UPSTREAM, ZEN_UPSTREAM, OPENDESIGN_UPSTREAM]);
 const MODEL = 'deepseek-v4.1-flash';
+const OPENDESIGN_MODEL = 'deepseek-v4.1-flash-eco';
 
 const lit = (v) => (v === null || v === undefined ? 'NULL'
   : typeof v === 'number' ? String(v)
@@ -301,7 +304,7 @@ try {
   await staleModel.text();
   assert.equal(JSON.parse(calls[0].init.body).model, 'hy4-flash-free', 'the env model was not the one sent upstream');
 
-  // SUPPORT_UPSTREAM is an allowlist of two exact URLs. Zen and Go both work; unset keeps Go.
+  // SUPPORT_UPSTREAM is an allowlist of exact URLs. Zen, Go and OpenDesign all work; unset keeps Go.
   clearCaps();
   calls.length = 0;
   const zen = await worker.fetch(req('/v1/support/chat/completions'), env({ SUPPORT_UPSTREAM: 'zen' }));
@@ -331,6 +334,47 @@ try {
   assert.equal(badUpstreamBody.error.code, 'unavailable');
   assert.equal(calls.length, 0, 'an unknown SUPPORT_UPSTREAM opened an upstream socket');
   assert.equal(limitOf(`chat:p:${shaOf(TOKEN)}`)?.n ?? 0, spentBeforeUpstream, 'an unknown SUPPORT_UPSTREAM spent a request slot');
+
+  // The OpenDesign plan (#199) is a third allowlisted upstream with its own secret and its own model. Only its key
+  // goes to it: the Go key must not ride along to a host it does not belong to, and the OpenCode session header stays
+  // with OpenCode. A wrangler left over from the old upstream (SUPPORT_MODEL still naming a Go model) must not send a
+  // model OpenDesign does not serve.
+  clearCaps();
+  calls.length = 0;
+  const od = await worker.fetch(req('/v1/support/chat/completions'), env({
+    SUPPORT_UPSTREAM: 'opendesign',
+    OPENDESIGN_API_KEY: OD_KEY,
+    SUPPORT_MODEL: undefined,
+  }));
+  assert.equal(od.status, 200, 'SUPPORT_UPSTREAM=opendesign was refused');
+  await od.text();
+  const odInit = calls[0].init;
+  assert.equal(calls[0].url, OPENDESIGN_UPSTREAM, 'SUPPORT_UPSTREAM=opendesign did not use the OpenDesign URL');
+  assert.equal(odInit.headers.get('authorization'), `Bearer ${OD_KEY}`, 'OpenDesign did not get its own key');
+  assert.equal(String(odInit.headers.get('authorization')).includes(KEY), false, 'the Go key went to OpenDesign');
+  assert.equal(JSON.parse(odInit.body).model, OPENDESIGN_MODEL, 'OpenDesign did not get its model');
+  assert.equal(odInit.headers.get('x-opencode-session'), null, 'an OpenCode session header went to OpenDesign');
+  assert.equal(limitOf(`chat:p:${shaOf(TOKEN)}`)?.n ?? 0, 1, 'a normal OpenDesign request did not spend one slot');
+
+  clearCaps();
+  calls.length = 0;
+  const odStaleModel = await worker.fetch(req('/v1/support/chat/completions'), env({
+    SUPPORT_UPSTREAM: 'opendesign',
+    OPENDESIGN_API_KEY: OD_KEY,
+    SUPPORT_MODEL: MODEL,
+  }));
+  assert.equal(odStaleModel.status, 200);
+  await odStaleModel.text();
+  assert.equal(JSON.parse(calls[0].init.body).model, OPENDESIGN_MODEL, 'a Go model name survived a switch to OpenDesign');
+
+  // No OpenDesign key: closed before any socket or slot, exactly like the Go key today.
+  clearCaps();
+  const spentBeforeOdKey = limitOf(`chat:p:${shaOf(TOKEN)}`)?.n ?? 0;
+  calls.length = 0;
+  const noOdKey = await worker.fetch(req('/v1/support/chat/completions'), env({ SUPPORT_UPSTREAM: 'opendesign' }));
+  assert.equal(noOdKey.status, 503, 'a missing OpenDesign key was not refused');
+  assert.equal(calls.length, 0, 'a missing OpenDesign key opened an upstream socket');
+  assert.equal(limitOf(`chat:p:${shaOf(TOKEN)}`)?.n ?? 0, spentBeforeOdKey, 'a missing OpenDesign key spent a request slot');
 
   // Over the request cap: the fake upstream sees nothing.
   clearCaps();
@@ -634,8 +678,14 @@ try {
   assert.match(decisions, /token cap is soft by up to about one reply per parallel request/);
   assert.match(secretsDoc, /token cap is soft by up to about one reply per parallel request/);
 
+  // #199: the OpenDesign upstream and its key are documented where Krish looks, as a name and never a value.
+  assert.match(secretsDoc, /`"opendesign"`/, 'the secrets doc does not name the OpenDesign upstream');
+  assert.match(secretsDoc, /`OPENDESIGN_API_KEY`/, 'the secrets doc does not name the OpenDesign key');
+  assert.match(readFileSync(join(root, '.env.example'), 'utf8'), /^#? ?OPENDESIGN_API_KEY=/m, '.env.example does not name OPENDESIGN_API_KEY');
+  assert.doesNotMatch(readFileSync(join(root, '.env.example'), 'utf8'), /^OPENDESIGN_API_KEY=.+/m, '.env.example carries a value for the OpenDesign key');
+
   assert.equal(rescueReads, 0, 'chat handling read the rescue binding');
-  assert.equal(logs.some((line) => line.includes(KEY) || line.includes(TOKEN)), false, 'a log line contained a secret');
+  assert.equal(logs.some((line) => line.includes(KEY) || line.includes(TOKEN) || line.includes(OD_KEY)), false, 'a log line contained a secret');
 
   // An empty 200 SSE stream from upstream (zero bytes before EOF) retries streaming once, then falls back to
   // non-streaming rendered as OpenAI SSE chunks, spending only one request slot and keeping the secret gate active.
