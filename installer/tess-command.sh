@@ -88,6 +88,38 @@ order_group() {  # <rescue folder>
   _started=$(sed -n '2p' "$_og" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   case $_op in ''|*[!0-9]*) return 0 ;; esac
   [ -n "$_started" ] || return 0
+  _stat=$(ps -o stat= -p "$_op" 2>/dev/null | tr -d ' ')
+  case $_stat in
+    *Z*)
+      # The leader is a zombie: it can exit while a child (the patcher, ditto, curl) is still working, and the group
+      # outlives it. Its number cannot be reused while the zombie holds it, and its start time still reads true, so
+      # the record must match it; then a member naming Tess's own folder is the order's (#116).
+      [ "$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$_started" ] || return 0
+      ps -axo pgid=,stat=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
+        $1 == g {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +/, "", c)
+          if ($2 !~ /^Z/ && index(c, t)) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+    '')
+      # The leader is gone but a child can keep its group. The record can also outlive the whole group, after which
+      # the number may name a later group, so a member counts only while it is young enough to be the order's: it
+      # started during the order, and no order runs past rescue.sh's 3600 s limit (4500 s here leaves grace for the
+      # stop), and it must still name Tess's own folder (#116).
+      ps -axo pgid=,stat=,etime=,command= 2>/dev/null | LC_ALL=C awk -v g="$_op" -v t="$T" '
+        $1 == g {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +[^ ]+ +/, "", c)
+          e = $3; d = 0
+          if (i = index(e, "-")) { d = substr(e, 1, i - 1); e = substr(e, i + 1) }
+          n = split(e, a, ":"); s = d * 86400 + (n == 3 ? a[1] * 3600 + a[2] * 60 + a[3] : a[1] * 60 + a[2])
+          if ($2 !~ /^Z/ && s <= 4500 && index(c, t)) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+  esac
   [ "$(ps -o pgid= -p "$_op" 2>/dev/null | tr -d ' ')" = "$_op" ] || return 0
   _now=$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   [ "$_now" = "$_started" ] || return 0
@@ -135,7 +167,13 @@ case "$1" in
         lctl disable "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         # Stop the order while rescue.sh (the job's main process) is still alive to log and report it; bootout TERMs it.
         STOPPED=$(stop_order "$T/rescue")
-        if [ -n "$STOPPED" ]; then _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done; fi
+        if [ -n "$STOPPED" ]; then
+          # Only a running rescue.sh can log the stop and clear the file. When it has already died the wait would run
+          # its whole 40 s for a file nobody will read; the next order clears it before it runs (#116).
+          if pgrep -f "$T/rescue/rescue.sh" >/dev/null 2>&1; then
+            _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done
+          fi
+        fi
         lctl bootout "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         rm -f "$LA/music.tess.rescue.plist"
         [ -n "$STOPPED" ] && echo "An order that had already started was stopped."
@@ -212,7 +250,9 @@ case "$1" in
     [ -f "$T/reports-off" ] && echo "Reports: off" || echo "Reports: on"
     # Pending means the update did not pop the notice up (a test, or the popup did not run). Print it once.
     # An older script is not limited to the five actions, so it gets the same words the installer uses.
-    if [ -f "$T/state/rescue-notice-pending" ]; then
+    # Only a line that is on and installed has anything to tell: after `rescue off`, or with no verifier, the text would
+    # be false, and marking it seen would mean a Mac was never told when the line came back (#116).
+    if [ -f "$T/state/rescue-notice-pending" ] && [ ! -f "$T/rescue-off" ] && [ -x "$T/rescue/tess-rescue-verify" ]; then
       rm -f "$T/state/rescue-notice-pending"
       touch "$T/state/rescue-notice-shown"
       if [ -f "$T/rescue/rescue.sh" ] && ! grep -q 'grep -qx "tess-rescue 2"' "$T/rescue/rescue.sh"; then
