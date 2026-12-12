@@ -52,21 +52,21 @@ Then ask Krish to revoke your code. Until he does, that code can still reach Tes
 
 ### 2. Turn it on (one install command on the VPS)
 
-SSH into your VPS, export those environment variables so no secret ever appears on a command line (`ps`), and run [`setup.sh`](setup.sh) with `sudo -E`:
+SSH into your VPS and run [`setup.sh`](setup.sh) with `sudo`. It asks for each value at the terminal (`/dev/tty`), so a
+secret never lands in shell history, in `ps`, or in a script file:
 
 ```sh
-export TESS_TELEGRAM_TOKEN='...'
-export TESS_OWNER_ID='...'
-export TESS_SUPPORT_TOKEN='...'
-export OPENCODE_GO_API_KEY='...'
-export TESS_ALLOW_IDS='...'          # optional: your trusted tester's numeric id
-
 curl -fsSL https://raw.githubusercontent.com/Flame119052/tess-music/main/support/setup.sh -o /tmp/tess-setup.sh
-sudo -E sh /tmp/tess-setup.sh
+sudo sh /tmp/tess-setup.sh
 rm -f /tmp/tess-setup.sh
 ```
 
-You can also run `sudo sh /tmp/tess-setup.sh` with no exported variables and answer the interactive prompts at the terminal (`/dev/tty`). It is safe to run again to update the bot or rotate keys.
+Do **not** `export TESS_TELEGRAM_TOKEN='...'` first: typing a secret at a prompt keeps it out of your shell history, and
+exporting it is the one easy way it ends up there. An environment already set by another tool, never typed, is the only
+safe substitute. The names it needs (no values) are in [`env.example`](env.example) and
+[`docs/secrets-and-env.md`](../docs/secrets-and-env.md).
+
+It is safe to run again to update the bot or rotate keys.
 
 What `setup.sh` does:
 - Ignores inherited `HOME`, `HERMES_HOME`, `TESS_BOT_HOME`, `TESS_CAP_HOME`, and `TESS_SYSTEMD_DIR` when run as `root` (even via `sudo -E`), refuses `TESS_TEST=1` unless both an explicit scratch `TESS_TEST_ROOT` and faked system tools are present, resolves physical paths, refuses `..` traversal/symlinks, uses fd-safe `O_NOFOLLOW` permission checks, and refuses Paperclip/PostgreSQL paths.

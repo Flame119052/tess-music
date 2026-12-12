@@ -5,9 +5,13 @@
 #   2. `tess-support` (`BOT_HOME=/home/tess-support`) runs the Hermes gateway, holds only a local proxy bearer token
 #      (never the real OpenCode Go key), and cannot read or write `tess-cap` files or counters.
 #
-#   sudo -E sh support/setup.sh
+#   sudo sh support/setup.sh
+#   (no -E: the script prompts for every value at the terminal, so no secret has to be exported first)
 #
-# Required env vars (never pass secrets on the command line):
+# It reads each value from the environment only when one is already set by another tool, or else prompts on /dev/tty.
+# Never pass a secret on the command line.
+#
+# Values it asks for:
 #   TESS_TELEGRAM_TOKEN   Bot token from @BotFather
 #   TESS_OWNER_ID         Krish's numeric Telegram user id
 #   TESS_SUPPORT_TOKEN    Posting token from `node tools/reports.mjs support token add "Krish bot"`
@@ -566,7 +570,7 @@ have_systemctl() {
 if [ "$IS_ROOT" = 0 ] && [ "${TESS_TEST:-0}" != 1 ] && [ "$CUR_USER" != "$DEFAULT_BOT_USER" ]; then
   if command -v useradd >/dev/null 2>&1 && have_systemctl; then
     die "on a Linux server with systemd, run this with sudo so it creates the '$DEFAULT_BOT_USER' and '$DEFAULT_CAP_USER' users and installs the capped systemd units:
-  sudo -E sh support/setup.sh"
+  sudo sh support/setup.sh"
   fi
 fi
 
