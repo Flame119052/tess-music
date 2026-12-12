@@ -27,6 +27,35 @@
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
 
   const P = Spicetify.Player;
+  // Some Spotify builds expose the player through Platform but never wire up the wrapper (#220).
+  function connectPlayer(player, api) {
+    if (player.origin || player.data || !api?._state || !api.getEvents) return;
+    const events = api.getEvents();
+    if (!events?.addListener || !events.removeListener) return;
+    let state = api._state;
+    let uri = state.item?.uri;
+    let paused = state.isPaused;
+    function update() {
+      if (player.origin !== api || player.data !== state || !api._state) return;
+      state = player.data = api._state;
+      const changed = uri !== state.item?.uri;
+      const toggled = paused !== state.isPaused;
+      uri = state.item?.uri;
+      paused = state.isPaused;
+      if (changed) player.dispatchEvent({ type: 'songchange', data: state });
+      if (toggled) player.dispatchEvent({ type: 'onplaypause', data: state });
+    }
+    events.addListener('update', update);
+    player.origin = api;
+    player.data = state;
+    onDispose(() => {
+      events.removeListener('update', update);
+      if (player.origin !== api || player.data !== state) return;
+      delete player.data;
+      delete player.origin;
+    });
+  }
+  connectPlayer(P, Spicetify.Platform.PlayerAPI);
   // origin exists only once Spotify's player has mounted; on a fresh start with nothing loaded it (and
   // CosmosAsync) can be absent for a long time, and the wrapper's getters throw instead of answering (#200).
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };

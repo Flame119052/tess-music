@@ -1208,3 +1208,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   stall guard at `progress <= 0.02` in `theme/Tess/src/core.js`. *Why:* an in-app Support install used to share the full
   background updater run; if `.installing` was held or an early download/check returned before `invite/claim`, the initial
   `"Checking invite…"` status never updated or cleared, leaving the card spinning indefinitely.
+- **D-220 · 12 Dec 2026 · Agent** — When the player wrapper has neither a source nor state, use the existing
+  Spotify player and listen for its updates (#220). On the Mac the wrapper stayed empty during playback. The
+  fallback relies on the same state field as the wrapper and detaches when the theme unloads.
