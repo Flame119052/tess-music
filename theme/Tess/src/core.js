@@ -486,8 +486,24 @@
   // Spotify's own artist line under the title in the Now Playing panel: when its structure is a known clipping
   // wrapper around one line holding every artist link, mark that line and its clipping parent so fitMarquees
   // scrolls the whole line as one piece. Leave anything unrecognised alone.
-  let sideMarquee = null;
+  let sideMarquee = null, sideMarqueeMut = null, sideMarqueeRes = null;
+  function sideMarqueeRefit() {
+    if (stale() || !sideMarquee) return;
+    fitMarqueeBox(sideMarquee.box);
+  }
+  function watchSideMarquee(box, line) {
+    if (!sideMarqueeMut) {
+      sideMarqueeMut = new MutationObserver(sideMarqueeRefit);
+      sideMarqueeRes = new ResizeObserver(sideMarqueeRefit);
+    }
+    sideMarqueeMut.disconnect();
+    sideMarqueeRes.disconnect();
+    sideMarqueeMut.observe(line, { characterData: true, subtree: true });
+    sideMarqueeRes.observe(box);
+  }
   function clearSideMarquee() {
+    sideMarqueeMut?.disconnect();
+    sideMarqueeRes?.disconnect();
     if (!sideMarquee) return;
     const { box, line } = sideMarquee;
     sideMarquee = null;
@@ -496,36 +512,49 @@
     line.removeAttribute('data-tess-marquee-text');
   }
   function sideMarqueeParts(col) {
-    const links = [...col.querySelectorAll('a[href^="/artist/"]')].filter((n) => !n.closest('#queue-panel, #history-panel') && !n.querySelector('img') && n.textContent.trim());
-    if (!links.length) return null;
-    const a0 = links[0];
-    let clip = a0.parentElement;
-    while (clip && clip !== col) {
-      const cs = getComputedStyle(clip);
-      if (cs.display !== 'inline' && (cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'ellipsis')) break;
-      clip = clip.parentElement;
+    const title = [...col.querySelectorAll('a[href^="/album/"], a[href^="/episode/"], a[href^="/show/"]')]
+      .find((n) => !n.closest('#queue-panel, #history-panel') && n.textContent.trim());
+    if (!title) return null;
+    const follows = (n) => !!(title.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const artistLinks = (root) => [...root.querySelectorAll('a[href^="/artist/"]')]
+      .filter((n) => !n.closest('#queue-panel, #history-panel') && !n.querySelector('img') && n.textContent.trim() && follows(n));
+    let block = title.parentElement;
+    while (block && block !== col && !artistLinks(block).length) block = block.parentElement;
+    if (!block) return null;
+    const candidates = artistLinks(block);
+    if (!candidates.length) return null;
+    for (const a0 of candidates) {
+      let clip = a0.parentElement;
+      while (clip && clip !== block) {
+        const cs = getComputedStyle(clip);
+        if (cs.display !== 'inline' && (cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'ellipsis')) break;
+        clip = clip.parentElement;
+      }
+      if (!clip || clip === block) continue;
+      let line = a0;
+      while (line.parentElement && line.parentElement !== clip) line = line.parentElement;
+      if (!line.parentElement || line.parentElement !== clip) continue;
+      const inClip = candidates.filter((n) => clip.contains(n));
+      if (!inClip.length || !inClip.every((n) => line.contains(n))) continue;
+      if (clip.textContent.trim() !== line.textContent.trim()) continue;
+      if (line.querySelector('img, svg, button, input, video, div, p, ul, li, section, a[href^="/album/"], a[href^="/episode/"], a[href^="/show/"]')) continue;
+      return { box: clip, line, anchor: title, block, anchorKey: `${title.getAttribute('href') || ''}|${title.textContent}` };
     }
-    if (!clip || clip === col) return null;
-    let line = a0;
-    while (line.parentElement && line.parentElement !== clip) line = line.parentElement;
-    if (!line.parentElement || line.parentElement !== clip) return null;
-    const inClip = links.filter((n) => clip.contains(n));
-    if (!inClip.length || !inClip.every((n) => line.contains(n))) return null;
-    if (clip.textContent.trim() !== line.textContent.trim()) return null;
-    if (line.querySelector('img, svg, button, input, video, div, p, ul, li, section, a[href^="/album/"], a[href^="/episode/"], a[href^="/show/"]')) return null;
-    return { box: clip, line };
+    return null;
   }
   function markSideMarquee() {
     const col = document.querySelector('.Root__right-sidebar-peek .tess-npv-col');
     const want = col ? sideMarqueeParts(col) : null;
     if (!want) { clearSideMarquee(); return; }
-    if (!sideMarquee || sideMarquee.box !== want.box || sideMarquee.line !== want.line) {
+    const changed = !sideMarquee || sideMarquee.box !== want.box || sideMarquee.line !== want.line || sideMarquee.anchor !== want.anchor || sideMarquee.block !== want.block || sideMarquee.anchorKey !== want.anchorKey;
+    if (changed) {
       clearSideMarquee();
       sideMarquee = want;
+      watchSideMarquee(want.box, want.line);
     }
     if (want.box.getAttribute('data-tess-marquee') === null) want.box.setAttribute('data-tess-marquee', '');
     if (want.line.getAttribute('data-tess-marquee-text') === null) want.line.setAttribute('data-tess-marquee-text', '');
-    if (want.box.dataset.txt !== want.line.textContent) requestAnimationFrame(() => { if (!stale()) fitMarquees(); });
+    if (want.box.dataset.txt !== want.line.textContent) sideMarqueeRefit();
   }
   const markContainers = () => {
     const root = document.querySelector('.Root');
@@ -1149,24 +1178,37 @@
       armEl.style.transform = `rotate(${isPlaying() ? angleFor(ms) : REST}deg)`;
     }
     const pointerAngle = (e) => { const [cx, cy] = pivot(); return Math.atan2(cx - e.clientX, e.clientY - cy) * 180 / Math.PI; };
+    const armAngleNow = () => parseFloat((armEl.style.transform.match(/-?[\d.]+/) || [REST])[0]);
+    const releaseCapture = (id) => { try { if (armEl.hasPointerCapture?.(id)) armEl.releasePointerCapture(id); } catch {} };
+    const letGo = () => {
+      if (!drag) return;
+      const id = drag.pointerId;
+      drag = null;
+      armEl.classList.remove('held');
+      releaseCapture(id);
+    };
+    const cancelDrag = () => {
+      if (!drag) return;
+      letGo();
+      place(safe(() => P.getProgress(), 0));
+    };
     armEl.addEventListener('pointerdown', (e) => {
+      if (drag) return;
       e.preventDefault();
       try { armEl.setPointerCapture(e.pointerId); } catch {}
-      const now = parseFloat((armEl.style.transform.match(/-?[\d.]+/) || [REST])[0]);
-      drag = { offset: now - pointerAngle(e) };
+      drag = { pointerId: e.pointerId, offset: armAngleNow() - pointerAngle(e) };
       armEl.classList.add('held');
     });
     armEl.addEventListener('pointermove', (e) => {
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.pointerId) return;
       const a = Math.max(REST, Math.min(END + 2, pointerAngle(e) + drag.offset));
       drag.angle = a;
       armEl.style.transform = `rotate(${a}deg)`;
     });
-    const drop = () => {
-      if (!drag) return;
+    armEl.addEventListener('pointerup', (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
       const a = drag.angle ?? REST;
-      drag = null;
-      armEl.classList.remove('held');
+      letGo();
       if (a < START - 4 || (bounds && a <= REST + 0.5)) { if (isPlaying()) P.pause(); }
       else {
         const t = table, rOut = t[0][1], rIn = t[t.length - 1][1];
@@ -1174,12 +1216,19 @@
         P.seek(Math.round(f * P.getDuration()));
         if (!isPlaying()) P.play();
       }
-    };
-    armEl.addEventListener('pointerup', drop);
-    armEl.addEventListener('pointercancel', drop);
+    });
+    armEl.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
+    armEl.addEventListener('lostpointercapture', (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
+    listen(window, 'blur', cancelDrag);
+    listen(document, 'visibilitychange', () => { if (document.hidden) cancelDrag(); });
+    onDispose(cancelDrag);
     // re-measure whenever the record changes size or the player is narrowed (queue open), not only on
     // window resize — and only a completed measurement counts, so a transient bail retried next draw
-    const observer = new ResizeObserver(() => { if (isVinyl()) measure(); });
+    const observer = new ResizeObserver(() => {
+      if (!isVinyl()) return;
+      measure();
+      if (bounds && !drag) place(safe(() => P.getProgress(), 0));
+    });
     observer.observe(disc); observer.observe(host);
     onDispose(() => observer.disconnect());
     return { place, reset: () => { measured = false; } };
@@ -1243,24 +1292,27 @@
 
   // A subtitle only scrolls when it is too long to fit; the scroll loops while it is on screen and restarts
   // from the left whenever the text changes (the animation only resets if 'scrolling' leaves and returns).
-  function fitMarquees() {
-    for (const box of document.querySelectorAll('.tess-marquee, [data-tess-marquee]')) {
-      const own = box.classList.contains('tess-marquee');
-      const span = own ? box.firstElementChild : box.querySelector('[data-tess-marquee-text]');
-      if (!span) continue;
-      const overflow = span.scrollWidth - box.clientWidth;
-      if (box.dataset.txt !== span.textContent) {
-        box.dataset.txt = span.textContent;
-        if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
-        void box.offsetWidth;
-      }
-      if (overflow > 4) { if (own) box.classList.add('scrolling'); else box.setAttribute('data-tess-scrolling', ''); }
-      else if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
-      box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + 24)}px`);
+  function fitMarqueeBox(box) {
+    const own = box.classList.contains('tess-marquee');
+    const span = own ? box.firstElementChild : box.querySelector('[data-tess-marquee-text]');
+    if (!span) return;
+    const overflow = span.scrollWidth - box.clientWidth;
+    if (box.dataset.txt !== span.textContent) {
+      box.dataset.txt = span.textContent;
+      if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
+      void box.offsetWidth;
     }
+    if (overflow > 4) { if (own) box.classList.add('scrolling'); else box.setAttribute('data-tess-scrolling', ''); }
+    else if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
+    box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + 24)}px`);
+  }
+  function fitMarquees() {
+    for (const box of document.querySelectorAll('.tess-marquee, [data-tess-marquee]')) fitMarqueeBox(box);
   }
   onDispose(() => {
     clearSideMarquee();
+    sideMarqueeMut?.disconnect();
+    sideMarqueeRes?.disconnect();
     document.querySelectorAll('[data-tess-marquee]').forEach((n) => {
       for (const attr of ['data-tess-marquee', 'data-tess-scrolling', 'data-txt']) n.removeAttribute(attr);
       n.style.removeProperty('--tess-marquee-shift');
