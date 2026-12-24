@@ -40,7 +40,9 @@ export async function openBrowser(chromePath) {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
   const profile = mkdtempSync(join(tmpdir(), 'tess-page-'));
-  const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  // Several pages run at once; Chrome would slow the clocks of all but the front one, and Tess rests while hidden.
+  const awake = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+  const chrome = spawn(chromePath, ['--headless=new', ...awake, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((resolve, reject) => {
@@ -59,7 +61,10 @@ export async function openBrowser(chromePath) {
       const target = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();
       const page = await connect(target.webSocketDebuggerUrl);
       // a host name each, so pages open side by side do not share localStorage
+      // Chrome may move the page to another process as it navigates, and never answers what was asked in between
+      const loaded = page.loaded();
       await page.send('Page.navigate', { url: `http://p${++pages}.localhost:${server.address().port}/?scenario=${scenario}` });
+      await loaded;
       return page;
     },
     async close() {
@@ -79,12 +84,15 @@ async function connect(url) {
   const waiting = new Map();
   const errors = [];
   let last = 0;
+  let onLoad = () => {};
   socket.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
     if (msg.id) {
       const { resolve, reject } = waiting.get(msg.id);
       waiting.delete(msg.id);
       if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
+    } else if (msg.method === 'Page.loadEventFired') {
+      onLoad();
     } else if (msg.method === 'Runtime.exceptionThrown') {
       const d = msg.params.exceptionDetails;
       errors.push(d.exception?.description || d.text);
@@ -96,6 +104,7 @@ async function connect(url) {
   });
   await send('Page.enable');
   await send('Runtime.enable');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   const run = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -103,6 +112,7 @@ async function connect(url) {
   };
   return {
     send, run, errors, // errors holds uncaught ones and promises nobody handled
+    loaded: () => new Promise((resolve) => { onLoad = resolve; }),
     async until(expression, ms = 6000) {
       const end = Date.now() + ms;
       for (;;) {

@@ -52,16 +52,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     it('everything Spotify has late is picked up once it is there', 'late-services', async (page) => {
       assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 8000), 'the library and the lyrics fill in');
       assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 3000), 'the greeting learns the name');
-      const row = 'document.querySelector("#tess-timeline .tt-item b").textContent';
-      await page.run('__fake.pin("spotify:album:alb1", true); __fake.pin("spotify:playlist:pl1", false)');
-      assert.ok(await page.until(`${row} === "Test Album One"`, 2000), 'and library changes are followed');
+      await page.run('__fake.save("Just Saved")');
+      assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'and library changes are followed');
     }),
 
     ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {
       assert.ok(await page.until(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list is not hidden behind an empty one");
     })),
     it('a library that never answers', 'library-hangs', async (page) => {
+      assert.ok(await page.run(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list shows while Tess waits");
       assert.ok(await page.until(`${rows} > 3`, 12000), 'the playlists show instead');
+      assert.ok(await page.run(`!${shown('.lib-list')} && ${shown('#tess-timeline')}`), 'and take its place');
     }),
     it('one failed read keeps the library on screen', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
@@ -99,6 +100,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await wait(1700);
       assert.equal(await page.run('fewest'), 4);
     }),
+    it('two short gaps in a row do not add up to a cleared player', 'normal', async (page) => {
+      assert.ok(await page.until(`${lyricLines} === 4`));
+      await page.run(`window.fewest = 4; setInterval(() => { fewest = Math.min(fewest, ${lyricLines}); }, 20);
+        const gap = (at) => { setTimeout(() => __fake.setTrack(null), at); setTimeout(() => __fake.setTrack(__fake.tracks.t1), at + 600); };
+        gap(0); gap(800)`);
+      await wait(2800);
+      assert.equal(await page.run('fewest'), 4);
+    }),
     it('nothing playing: the player opens with its no-lyrics layout', 'nothing-playing', async (page) => {
       await openPlayer(page);
       assert.ok(await page.until('document.getElementById("tess-np").classList.contains("no-lyrics")', 2000));
@@ -118,11 +127,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         if (step < 3) await page.run('document.querySelector("#tess-welcome .tw-next").click()');
       }
       for (const control of ['tw-skip', 'tw-next', 'vinyl', 'sideLyrics']) assert.ok(seen.has(control), `Tab reaches ${control}`);
+      await page.run('document.querySelector("#tess-welcome .tw-skip").focus()');
       await page.press('Escape');
       assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
       assert.equal(await page.run('localStorage.getItem("tess:onboarded")'), '1');
     }),
 
+    it('unloading Tess ends its wait for the account name', 'no-userapi', async (page) => {
+      await page.run(`window.asked = 0; __tessHome.dispose();
+        Spicetify.Platform.UserAPI = { getUser: async () => { asked++; return { displayName: 'Alex Test', username: 'alex_test' }; } }`);
+      await wait(1200);
+      assert.equal(await page.run('asked'), 0);
+    }),
     it('unloading Tess leaves nothing of it on the page', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run('__fake.setPath("/preferences"); __fake.setTrack(__fake.tracks.t2)');

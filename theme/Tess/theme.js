@@ -1057,6 +1057,7 @@
       order[i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
     };
     listen(document, 'keydown', onKey, true);
+    const previous = document.activeElement;
     const finish = () => {
       document.removeEventListener('keydown', onKey, true);
       saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
@@ -1064,6 +1065,7 @@
       try { localStorage.setItem('tess:onboarded', '1'); localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
       sheet.classList.add('bye');
       setTimeout(() => sheet.remove(), 400);
+      if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
     };
     sheet.querySelector('.tw-next').onclick = () => { if (step < steps.length - 1) { step++; show(); } else finish(); };
     sheet.querySelector('.tw-skip').onclick = finish;
@@ -1336,6 +1338,7 @@
 
   // ---------------- lyrics (Spotify's own, time-synced) ----------------
   let lyrics = { uri: null, sync: 'NONE', lines: [] };
+  let clearLyrics = 0;
   let lastLine = -2;
   const linesEl = q(np, '.tn-lines');
   const noteEl = q(np, '.tn-note');
@@ -1375,9 +1378,10 @@
 
   async function loadLyrics(tries = 0) {
     const uri = item()?.uri;
+    clearTimeout(clearLyrics);
     if (!uri) {
       // the player can look empty for a moment between songs, so only a player that stays empty clears the words
-      later(1000, () => {
+      clearLyrics = later(1000, () => {
         if (item()?.uri) return;
         lyrics = { uri: null, sync: 'NONE', lines: [] };
         renderLyrics();
@@ -2171,7 +2175,7 @@
   let libItems = [];
   let libSig = '';
   let libLoadGen = 0;
-  let libBare = false; // nothing to list, so Spotify's own library shows instead of an empty column
+  let libBare = true; // nothing to list (yet), so Spotify's own library shows instead of an empty column
 
   const libImage = (it) => {
     const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
@@ -4550,9 +4554,12 @@
   // ---------- greeting ----------
   let firstName = '';
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
+  let gone = false;
+  onDispose(() => { gone = true; });
   async function learnName() {
     try {
-      for (let n = 0; !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
+      for (let n = 0; !gone && !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
+      if (gone) return;
       const u = await Spicetify.Platform.UserAPI.getUser();
       let name = u?.displayName || '';
       const looksLikeId = (n) => !n || n === u?.username || /^[a-z0-9]{20,}$/i.test(n);
@@ -4562,7 +4569,7 @@
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
     } catch { firstName = ''; }
-    render();
+    if (!gone) render();
   }
   const greeting = () => {
     const h = new Date().getHours();

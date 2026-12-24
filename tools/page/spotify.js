@@ -106,6 +106,10 @@
     setPaused(p) { state.paused = !!p; dispatch('onplaypause'); },
     setPath(p) { Platform.History.push(p); },
     emitLibEvent(name, data) { (state.libEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
+    save(name) {
+      libItems.push({ uri: 'spotify:album:' + name, name, type: 'album', images: [], lastPlayedAt: new Date().toISOString(), pinned: true });
+      window.__fake.emitLibEvent('update');
+    },
     pin(uri, isPinned) {
       const it = libItems.find((i) => i.uri === uri);
       if (it) it.pinned = !!isPinned;
