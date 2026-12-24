@@ -397,6 +397,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.equal(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length'), libCalls, 'the full library is not reread');
       assert.ok(!after.some((u) => u.includes('folder') || u.includes('f1')), 'folder and nested playlists are not added');
     }),
+    it('once the library answers, nothing of the stand-in list from the account playlists stays behind', 'library-down', async (page) => {
+      await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two']); __fake.rootsBack = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} > 3`), 'the account playlists stand in');
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:folder:f1"]\')', 2000), 'with its folder');
+      await page.run(`__fake.libraryBack = true; __fake.emitLibEvent('update')`);
+      const uris = '[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri)';
+      const left = `${uris}.filter((u) => /:folder:f1$|:playlist:f1-/.test(u))`;
+      await wait(500);
+      assert.deepEqual(await page.run(left), []);
+      assert.ok(await page.run(`${rows} > 3`), 'the library shows');
+    }),
+    it('an empty answer about the account playlists removes nothing', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.emitRootEvent('update')`);
+      await wait(200);
+      const before = await page.run(rows);
+      await page.run(`__fake.rootsEmpty = true; __fake.emitRootEvent('update')`);
+      await wait(300);
+      assert.equal(await page.run(rows), before);
+    }),
     it('an owned playlist the rootlist omits from the start stays in a healthy library', 'partial-rootlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'));

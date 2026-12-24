@@ -347,7 +347,7 @@
   const LibraryAPI = {
     async getContents({ limit = 100, offset = 0 } = {}) {
       maybeFail('LibraryAPI');
-      if (scenario === 'library-down' || window.__fake.libraryDown) throw new Error('LibraryAPI unavailable');
+      if ((scenario === 'library-down' && !window.__fake.libraryBack) || window.__fake.libraryDown) throw new Error('LibraryAPI unavailable');
       if (scenario === 'library-hangs') return new Promise(() => {});
       log('LibraryAPI.getContents', offset);
       if (scenario === 'empty-library' || scenario === 'empty-library-both') return { items: [], totalLength: 0 };
@@ -393,7 +393,8 @@
   const UserAPI = { async getUser() { maybeFail('UserAPI'); return { displayName: 'Alex Test', username: 'alex_test' }; } };
   const RootlistAPI = {
     async getContents() {
-      if (scenario === 'library-down') throw new Error('RootlistAPI unavailable');
+      if (scenario === 'library-down' && !window.__fake.rootsBack) throw new Error('RootlistAPI unavailable');
+      if (window.__fake.rootsEmpty) return { items: [] };
       if (scenario === 'empty-library-both') return { items: [] };
       log('RootlistAPI.getContents');
       return { items: rootItems };

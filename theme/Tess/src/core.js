@@ -2526,7 +2526,7 @@
     return who ? `${label} · ${who}` : label;
   };
 
-  async function readRootlist({ recent: wantRecent = true } = {}) {
+  async function readRootlist({ recent: wantRecent = true, nested = false } = {}) {
     try {
       const roots = await within(8000, Spicetify.Platform.RootlistAPI.getContents());
       // Real last-played dates (and covers) from Spotify's own recents, keyed by uri. getContexts
@@ -2556,7 +2556,7 @@
           _tessUndated: !lastPlayedAt,
           images: libImage(it) ? it.images : (rec?.img ? [{ url: rec.img }] : it.images),
         });
-        if (it.type === 'folder') for (const child of it.items || []) add(child);
+        if (nested && it.type === 'folder') for (const child of it.items || []) add(child);
       };
       for (const it of roots?.items || roots || []) add(it);
       return out;
@@ -2568,6 +2568,7 @@
   // drops rows that the library read gave us.
   let rootListSeen = new Set();
   function noteRootlist(list) {
+    if (!list.length) return new Set(); // Spotify can answer with nothing before its own sync has run
     const now = new Set(list.filter((i) => i.type === 'playlist').map((i) => i.uri));
     const gone = new Set([...rootListSeen].filter((u) => !now.has(u)));
     rootListSeen = now;
@@ -2582,7 +2583,7 @@
   // An unknown playlist route reads the rootlist alone; only the playlist that route points at may join a
   // non-empty library list (never every folder or nested playlist in the rootlist).
   async function syncRoutePlaylist(uri) {
-    const list = await readRootlist({ recent: false });
+    const list = await readRootlist({ recent: false, nested: true });
     if (!list || stale()) return false;
     const gone = noteRootlist(list);
     let changed = false;
@@ -2603,7 +2604,7 @@
     return !!item;
   }
   async function syncRootlist() {
-    const list = await readRootlist({ recent: false });
+    const list = await readRootlist({ recent: false, nested: true });
     if (!list || stale()) return;
     const gone = noteRootlist(list);
     if (gone.size && libItems.some((i) => gone.has(i.uri))) {
@@ -2633,10 +2634,10 @@
       // is on screen, read it again to keep that one row while the rootlist has it and drop it when it goes.
       const needRoots = !all.length || libItems.some((i) => i._tessRoot);
       if (needRoots) {
-        const list = await readRootlist();
+        const list = await readRootlist({ nested: !!all.length });
         if (list) {
-          const gone = noteRootlist(list);
           if (all.length) {
+            const gone = noteRootlist(list);
             if (gone.size) all = all.filter((i) => !gone.has(i.uri));
             const have = new Set(all.map((i) => i.uri));
             const keep = libItems.filter((i) => i._tessRoot && rootListSeen.has(i.uri) && !gone.has(i.uri) && !have.has(i.uri));
@@ -2644,7 +2645,7 @@
             keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
             all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
           } else {
-            all = list.map((it) => ({ ...it, _tessRoot: true }));
+            all = list;
           }
         }
       }
