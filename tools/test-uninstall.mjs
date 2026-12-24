@@ -15,14 +15,14 @@ const plist = (v) => `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBun
 
 function sandbox() {
   const box = mkdtempSync(join(tmpdir(), 'tess-uninstall-'));
-  const at = (...p) => join(box, ...p);
+  // names people really have: a space, an accent and an apostrophe in every path
+  const at = (...p) => join(box, "Zoë's Mac", ...p);
   const s = {
-    box, home: at('home'), tess: at('home/Tess'), config: at('home/config'), state: at('home/state'), agents: at('home/Library/LaunchAgents'),
+    box, home: at('home'), tess: at('home/Tess'), config: at('home/config'), backup: at('home/state'), agents: at('home/Library/LaunchAgents'),
     bin: at('bin'), spotify: at('Spotify.app'), log: at('launchctl.log'), loaded: at('loaded'), running: at('spotify-running'), env: {},
   };
   s.apps = join(s.spotify, 'Contents/Resources/Apps');
   s.original = join(s.tess, `original-${VERSION}`);
-  s.backup = join(s.state, 'Backup');
   for (const d of [s.home, join(s.tess, 'bin/patcher'), s.original, s.backup, s.config, s.agents, s.bin, s.loaded, join(s.apps, 'xpui')]) mkdirSync(d, { recursive: true });
   writeFileSync(join(s.spotify, 'Contents/Info.plist'), plist(VERSION));
   writeFileSync(join(s.apps, 'xpui/index.html'), 'spicetifyWrapper');
@@ -30,7 +30,7 @@ function sandbox() {
   writeFileSync(join(s.original, 'login.spa'), 'stock login');
   writeFileSync(join(s.backup, 'xpui.spa'), 'stock from backup');
   writeFileSync(join(s.config, 'config-xpui.ini'), `[Backup]\nversion = ${VERSION}\nwith    = 2.46.4\n`);
-  writeFileSync(join(s.tess, 'updater.env'), `SPOTIFY='${s.spotify}'\n`);
+  writeFileSync(join(s.tess, 'updater.env'), `SPOTIFY='${s.spotify.replaceAll("'", "'\\''")}'\n`);
   for (const job of JOBS) { writeFileSync(join(s.agents, `${job}.plist`), 'job'); writeFileSync(join(s.loaded, job), ''); }
   const script = (path, text) => { writeFileSync(path, `#!/bin/sh\n${text}`); chmodSync(path, 0o755); };
   script(join(s.tess, 'bin/patcher/tess-patcher'), `
@@ -50,8 +50,8 @@ echo "$*" >> "$FAKE_LOG"
 label=\${2##*/}
 case "$1" in
   print) [ -f "$FAKE_LOADED/$label" ] || exit 113 ;;
-  bootout) rm -f "$FAKE_LOADED/$label" ;;
-  bootstrap) l=\${3##*/}; : > "$FAKE_LOADED/\${l%.plist}" ;;
+  bootout) [ "$label" = "$FAKE_STUCK" ] && exit 5; rm -f "$FAKE_LOADED/$label" ;;
+  bootstrap) [ -n "$FAKE_NO_BOOTSTRAP" ] && exit 5; l=\${3##*/}; : > "$FAKE_LOADED/\${l%.plist}" ;;
 esac
 exit 0
 `);
@@ -64,7 +64,7 @@ const uninstall = (s) => new Promise((resolve) => {
   execFile('/bin/sh', [join(root, 'installer/uninstall.sh')], {
     encoding: 'utf8', timeout: 20000,
     env: {
-      ...process.env, HOME: s.home, TESS_TEST: '1', TESS_WAIT: '1', TESS_HOME: s.tess, TESS_CONFIG: s.config, SPICETIFY_STATE: s.state, TESS_SPOTIFY: '',
+      ...process.env, HOME: s.home, TESS_TEST: '1', TESS_WAIT: '1', TESS_HOME: s.tess, TESS_CONFIG: s.config, SPICETIFY_STATE: s.backup, TESS_SPOTIFY: s.spotify,
       TESS_LAUNCH_AGENTS: s.agents, FAKE_LOG: s.log, FAKE_LOADED: s.loaded, FAKE_RUNNING: s.running, PATH: `${s.bin}:${process.env.PATH}`, ...s.env,
     },
   }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: stdout + stderr }));
@@ -116,15 +116,70 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       assert.match(r.out, /isn't on this Mac/);
       assert.doesNotMatch(r.out, /back to normal/);
     }),
+    it('Spotify is there but its interface folder is gone: the safety copy brings it back', async (s) => {
+      rmSync(s.apps, { recursive: true });
+      const r = await uninstall(s);
+      removed(s, r);
+      assert.match(r.out, /back to normal/);
+      assert.equal(readFileSync(join(s.apps, 'xpui.spa'), 'utf8'), 'stock from safety copy');
+    }),
+    it('Spotify is there, its interface folder is gone and macOS blocks the change', async (s) => {
+      rmSync(s.apps, { recursive: true });
+      s.env.FAKE_SWAP = 'blocked';
+      kept(s, await uninstall(s), /App Management/);
+    }),
+    it('a helper that will not stop', async (s) => {
+      s.env.FAKE_STUCK = 'music.tess.wake';
+      kept(s, await uninstall(s), /[Rr]estart your Mac/);
+      assert.doesNotMatch(says(s), /swap-apps/);
+    }),
+    it("Tess's folder can't be written to", async (s) => {
+      chmodSync(s.tess, 0o555);
+      try {
+        kept(s, await uninstall(s), /can't be written to/);
+        assert.doesNotMatch(says(s), /swap-apps/);
+      } finally { chmodSync(s.tess, 0o755); }
+    }),
+    it('helpers that cannot be started again are named', async (s) => {
+      s.env.FAKE_SWAP = 'blocked';
+      s.env.FAKE_NO_BOOTSTRAP = '1';
+      const r = await uninstall(s);
+      kept(s, r, /App Management/, ['music.tess.rescue']);
+      assert.match(r.out, /Turned off for now: automatic updates, the quick update check, Tess Mini\./);
+    }),
+    it('helpers that did start again are not reported as off', async (s) => {
+      s.env.FAKE_SWAP = 'blocked';
+      const r = await uninstall(s);
+      assert.doesNotMatch(r.out, /Turned off/);
+    }),
+    it("a sandbox never reaches the person's own files", async (s) => {
+      const person = join(s.box, 'person'), agents = join(person, 'Library/LaunchAgents'), theirs = join(person, 'Applications/Spotify.app/Contents/Resources/Apps');
+      for (const d of [agents, join(theirs, 'xpui'), join(person, '.config/tess-patcher')]) mkdirSync(d, { recursive: true });
+      for (const job of JOBS) writeFileSync(join(agents, `${job}.plist`), 'theirs');
+      rmSync(s.spotify, { recursive: true });
+      Object.assign(s.env, { HOME: person, TESS_LAUNCH_AGENTS: '' });
+      const r = await uninstall(s);
+      assert.equal(r.code, 0, r.out);
+      assert.ok(!existsSync(s.tess), 'the sandbox is removed');
+      for (const job of JOBS) assert.ok(existsSync(join(agents, `${job}.plist`)), `their ${job} stays`);
+      assert.ok(existsSync(join(theirs, 'xpui')) && existsSync(join(person, '.config/tess-patcher')), 'their Spotify and settings stay');
+      assert.doesNotMatch(says(s), /swap-apps/);
+    }),
+    ...['TESS_HOME', 'TESS_CONFIG', 'TESS_SPOTIFY'].map((name) => it(`a sandbox without ${name} does nothing`, async (s) => {
+      s.env[name] = '';
+      kept(s, await uninstall(s), /TESS_TEST needs/);
+      assert.equal(says(s), '');
+    })),
     it('Spotify was moved: the moved one is cleaned', async (s) => {
       mkdirSync(join(s.home, 'Applications'));
+      s.env.TESS_APPLICATIONS = join(s.home, 'Applications');
       const moved = join(s.home, 'Applications/Spotify.app');
       renameSync(s.spotify, moved);
       removed(s, await uninstall(s));
       assert.ok(isClean(join(moved, 'Contents/Resources/Apps')));
     }),
     it('Spotify is on a drive that is not connected', async (s) => {
-      writeFileSync(join(s.tess, 'updater.env'), `SPOTIFY='/Volumes/tess-test-no-such-drive/Spotify.app'\n`);
+      s.env.TESS_SPOTIFY = '/Volumes/tess-test-no-such-drive/Spotify.app';
       kept(s, await uninstall(s), /[Cc]onnect/);
     }),
     it('an open Spotify is closed first', async (s) => {
@@ -160,7 +215,8 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       kept(s, await uninstall(s), /[Rr]einstall/);
       assert.doesNotMatch(says(s), /swap-apps/);
     }),
-    ...[['empty', (s) => writeFileSync(join(s.original, 'xpui.spa'), '')], ['mixed', (s) => mkdirSync(join(s.original, 'xpui'))], ['missing', (s) => rmSync(s.original, { recursive: true })]]
+    ...[['empty', (s) => writeFileSync(join(s.original, 'xpui.spa'), '')], ['mixed', (s) => mkdirSync(join(s.original, 'xpui'))], ['missing', (s) => rmSync(s.original, { recursive: true })],
+      ['folder-shaped', (s) => { rmSync(join(s.original, 'xpui.spa')); mkdirSync(join(s.original, 'xpui.spa')); }]]
       .map(([what, spoil]) => it(`${what} safety copy: the patcher's backup of the same version is used`, async (s) => {
         spoil(s);
         removed(s, await uninstall(s));
