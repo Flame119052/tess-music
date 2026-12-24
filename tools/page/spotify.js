@@ -766,6 +766,9 @@
   } else if (scenario === 'no-playerapi') {
     delete Spicetify.Platform.PlayerAPI;
     expose();
+  } else if (scenario === 'recents-hang') {
+    Spicetify.Platform.RecentlyPlayedAPI.getContexts = () => new Promise(() => {});
+    expose();
   } else if (scenario === 'no-recentlyplayed') {
     delete Spicetify.Platform.RecentlyPlayedAPI;
     expose();
