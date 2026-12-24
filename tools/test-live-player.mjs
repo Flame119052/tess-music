@@ -27,14 +27,22 @@ const theme = `
   ${line('const meta = ')}
   ${line('const artUrl = ')}
   ${optional('const songKey = ', '  function syncTrack() {')}
+  ${between('let lyrics = ', 'let lastLine')}
+  let lastLine = -2;
+  ${between('async function loadLyrics(', '  // The same synced lines drive two views')}
+  ${between('async function songVideo(', '  // Spotify keeps decoding its own Canvas')}
+  function renderLyrics() { shownLyrics.push(lyrics.lines.map((l) => l.text).join('/')); }
   function syncTrack() {
     ${core.includes('shownSong = songKey();') ? 'shownSong = songKey();' : ''}
     shown.push({ title: meta().title || '', art: artUrl(), length: safe(() => P.getDuration(), 0) });
+    songVideo(item()?.uri).then((id) => shownVideo.push(id));
+    loadLyrics();
   }
   ${between(core.includes('let songDue') ? 'let songDue' : 'const onSong = ', "  P.addEventListener('songchange', onSong);")}
   P.addEventListener('songchange', onSong);
   every(250, () => { ${core.includes('catchMissedSong();') ? 'catchMissedSong();' : ''} });
   syncTrack();
+  ${optional('// Requests made before', '  // ---------------- library: a timeline')}
 `;
 
 const song = (n) => ({ uri: 'spotify:track:' + n, name: n, metadata: { title: n, image_url: 'spotify:image:' + n } });
@@ -50,7 +58,9 @@ function spotify() {
   const later = (fn, ms) => setTimeout(() => { if (open) fn(); }, ms);
   const missed = [];
   const page = vm.createContext({
-    console, shown: [], Event, setTimeout: later, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
+    console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false,
+    np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
+    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
     fnStr: String, createReactComponents: () => ({}), findReactQuery: () => undefined,
     dispatchEvent: (e) => missed.push(e.type),
@@ -70,6 +80,11 @@ function spotify() {
     startTess: () => vm.runInContext(`(() => { ${theme} })()`, page),
     play: (item) => { api._state = { item, isPaused: false, duration: 1000 }; events.emit('update', { data: api._state }); },
     alreadyPlaying: (item) => { api._state = { item, isPaused: false, duration: 1000 }; },
+    servicesReady: () => {
+      page.Spicetify.CosmosAsync = { get: async () => ({ lyrics: { syncType: 'LINE_SYNCED', lines: [{ startTimeMs: '0', words: 'la la' }] } }) };
+      Object.defineProperty(page.Spicetify, 'GraphQL', { value: { Definitions: { canvas: {} },
+        Request: async () => ({ data: { trackUnion: { canvas: { fileId: 'video-one', type: 'VIDEO_LOOPING' } } } }) } });
+    },
     detailsArrive: (metadata) => { api._state.item.metadata = metadata; },
     close: () => { open = false; timers.forEach(clearInterval); },
   };
@@ -132,6 +147,40 @@ scenario('details that arrive after the song still show', async (s) => {
   s.detailsArrive({ title: 'one' });
   await wait(350);
   assert.equal(s.shown.title, 'one');
+});
+
+scenario('an artist that arrives after the title still shows', async (s) => {
+  s.playerReady();
+  s.finishLoading();
+  s.startTess();
+  await wait(60);
+  s.play({ uri: 'spotify:track:one', metadata: { title: 'one' } });
+  await wait(100);
+  const before = s.page.shown.length;
+  s.detailsArrive({ title: 'one', artist_name: 'someone' });
+  await wait(350);
+  assert.equal(s.page.shown.length, before + 1);
+});
+
+scenario('lyrics and video asked for before Spotify can answer are asked for again', async (s) => {
+  const failures = [];
+  const note = (e) => failures.push(String(e));
+  process.on('unhandledRejection', note);
+  try {
+    s.playerReady();
+    s.startTess();
+    s.play(song('one'));
+    await wait(350);
+    assert.equal(s.page.shownLyrics.at(-1), '');
+    s.servicesReady();
+    await wait(800);
+    assert.equal(s.page.shownLyrics.at(-1), 'la la');
+    assert.equal(s.page.shownVideo.at(-1), 'video-one');
+    const drawn = s.page.shown.length;
+    await wait(700);
+    assert.equal(s.page.shown.length, drawn, 'asked again once, not for ever');
+    assert.deepEqual(failures, []);
+  } finally { process.off('unhandledRejection', note); }
 });
 
 scenario('nothing playing stays quiet', async (s) => {
