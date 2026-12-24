@@ -23,7 +23,7 @@
   const bootT0 = Date.now();
   while (!ready() && Date.now() - bootT0 < 8000) await new Promise((r) => setTimeout(r, 300));
   while ((!window.Spicetify?.Player || !Spicetify.Platform?.History) && Date.now() - bootT0 < 38000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tess !== self) return; // a newer copy started while this one waited
+  if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
 
   // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
@@ -52,7 +52,8 @@
   const mount = (node, parent = document.body) => { parent.appendChild(node); onDispose(() => node.remove()); return node; };
   // timers do nothing while the window is hidden or minimised
   // A copy of this script that is no longer the newest stops itself at its next tick, so two copies can never fight.
-  const stale = () => window.__tess !== self;
+  // The same goes for one that was unloaded: whatever was already waiting to run must not put a piece of it back.
+  const stale = () => disposed || window.__tess !== self;
   const every = (ms, fn) => { const id = setInterval(() => { if (stale()) return clearInterval(id); if (!document.hidden) fn(); }, ms); onDispose(() => clearInterval(id)); };
   // Run placement work the moment Spotify draws something (at most once a frame), with a slow timer as a backup.
   // This replaces polling, which made Tess's pieces appear seconds after Spotify's page.
@@ -2254,7 +2255,7 @@
           }
         } catch {}
       }
-      if (gen !== libLoadGen) return; // a newer reload started meanwhile; don't let this older read overwrite it
+      if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
       if (libBare === !!all.length) { libBare = !all.length; placeTimeline(); }
       const sig = all.map((i) => i.uri + i.lastPlayedAt + i.pinned + i.name).join('|');
       if (sig === libSig) return;
@@ -2607,6 +2608,7 @@
   const libWidthObserver = new ResizeObserver(([e]) => { libWidth = e.contentRect.width; placeTimeline(); });
   onDispose(() => { libWidthObserver.disconnect(); document.querySelectorAll('[data-tess-sized]').forEach((n) => delete n.dataset.tessSized); });
   const placeTimeline = () => {
+    if (stale()) return;
     sweepStale();
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     if (!lib) return;
@@ -3185,9 +3187,9 @@
     const head = e.target.querySelector?.('.main-trackList-trackListHeader');
     if (head) head.classList.toggle('tess-stuck', head.getBoundingClientRect().top <= parseFloat(getComputedStyle(head).top) + e.target.getBoundingClientRect().top + 1 && e.target.scrollTop > 0);
   }, { capture: true, passive: true });
-  const unlisten = Spicetify.Platform.History.listen(() => setTimeout(onRoute, 0));
+  const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
-  listen(window, 'resize', () => { setHeroHeight(); setTimeout(onRoute, 100); });
+  listen(window, 'resize', () => { setHeroHeight(); later(100, onRoute); });
   // ---------------- Tess Support (in-Spotify Liquid Glass invite + Pi chat popup) ----------------
   // Only shown on Macs with an active invite or installed Tess Support; uninvited Macs render nothing at all.
   let supState = { state: 'none', asked: false, install: null };

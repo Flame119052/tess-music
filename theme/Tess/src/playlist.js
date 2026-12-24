@@ -8,11 +8,12 @@
   const onDispose = (fn) => disposers.push(fn);
   const self = {};
   window.__tessPlaylist = self;
-  self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  let gone = false;
+  self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
   const playlistT0 = Date.now();
   while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tessPlaylist !== self) return; // a newer copy started while this one waited
+  if (gone || window.__tessPlaylist !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Platform?.PlaylistAPI || !Spicetify.Platform.History) return;
 
   const route = () => Spicetify.Platform.History.location?.pathname || '';
@@ -136,6 +137,7 @@
 
   let current = '';
   async function render() {
+    if (gone) return;
     const m = route().match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (!m) { current = ''; return; }
     const uri = 'spotify:playlist:' + m[1];
@@ -148,7 +150,9 @@
     let a;
     // wait until the browser is idle so building this never competes with Spotify drawing the page you clicked
     await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1200 }) : setTimeout(r, 300)));
+    if (gone) return;
     try { a = analyse(await loadPlaylist(uri)); } catch { return; }
+    if (gone) return;
     if (route() !== '/playlist/' + m[1] || a.tracks < 3) return;
     page.querySelector('#tess-dna')?.remove();
     header.querySelector('.tp-wall')?.remove();

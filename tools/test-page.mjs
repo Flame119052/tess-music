@@ -139,17 +139,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await wait(1200);
       assert.equal(await page.run('asked'), 0);
     }),
-    it('unloading Tess leaves nothing of it on the page', 'normal', async (page) => {
+    // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
+    ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      const onPage = `[document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial')].map((n) => n.id)].join(' ').trim()`;
-      await page.run('__fake.setPath("/preferences"); __fake.setTrack(__fake.tracks.t2)');
+      const onPage = `[document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
+      await page.run('__fake.setPath("/preferences")');
       await wait(200);
-      const left = await page.run(`__fake.setPath('/'); __tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose(); __fake.logs.length = 0;
-        ${onPage}`);
+      const left = await page.run(`(async () => {
+        __fake.setPath('${path}'); __fake.setTrack(__fake.tracks.t2); __fake.emitLibEvent('update');
+        await Promise.resolve();
+        __tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose(); __fake.logs.length = 0;
+        return ${onPage};
+      })()`);
       assert.equal(left, '');
       await wait(3400);
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
-    }),
+    })),
   ]);
 });

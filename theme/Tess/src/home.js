@@ -14,7 +14,7 @@
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
   const homeT0 = Date.now();
   while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tessHome !== self) return; // a newer copy started while this one waited
+  if (gone || window.__tessHome !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
   const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)

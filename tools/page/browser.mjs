@@ -42,7 +42,8 @@ export async function openBrowser(chromePath) {
   const profile = mkdtempSync(join(tmpdir(), 'tess-page-'));
   // Several pages run at once; Chrome would slow the clocks of all but the front one, and Tess rests while hidden.
   const awake = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
-  const chrome = spawn(chromePath, ['--headless=new', ...awake, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  // --use-mock-keychain: Chrome otherwise asks for the person's keychain and stops everything while it is locked.
+  const chrome = spawn(chromePath, ['--headless=new', ...awake, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((resolve, reject) => {
