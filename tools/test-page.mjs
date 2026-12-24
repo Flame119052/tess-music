@@ -424,6 +424,46 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.run('__fake.logs.includes("action-bar Add") && __fake.logs.includes("action-bar Name and details")'), 'the buttons still respond');
     }),
 
+    // #186: long titles and artists in Suggested songs are readable, the rows are Tess's own design, adding and
+    // filtering still work.
+    it('suggested songs keep long titles and artists readable, add songs and filter', 'suggested-long', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll(".main-trackList-trackListRow").length >= 4'));
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-add-row]").length >= 4', 3000), 'the add-songs rows are marked');
+      const rowsInfo = await page.run(`(() => [...document.querySelectorAll('[data-tess-add-row]')].map((row) => {
+        const title = row.querySelector('.main-trackList-rowTitle');
+        const sub = row.querySelector('.main-trackList-rowSubTitle');
+        const btn = row.querySelector('.main-trackList-rowAddToPlaylistButton');
+        const info = (el) => { const s = getComputedStyle(el); return { text: el.textContent, clipped: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1, whiteSpace: s.whiteSpace, textOverflow: s.textOverflow, height: el.getBoundingClientRect().height, fontSize: parseFloat(s.fontSize) }; };
+        const rs = getComputedStyle(row); const bs = getComputedStyle(btn);
+        return { title: info(title), sub: info(sub), row: { height: row.getBoundingClientRect().height, radius: parseFloat(rs.borderRadius), bg: rs.backgroundColor }, btn: { w: btn.getBoundingClientRect().width, radius: parseFloat(bs.borderRadius), visible: btn.checkVisibility() } };
+      }))()`);
+      assert.equal(rowsInfo.length, 4);
+      for (const r of rowsInfo) {
+        for (const [kind, el] of [['title', r.title], ['artist', r.sub]]) {
+          assert.ok(!el.clipped, `${kind} "${el.text}" is not cut off`);
+          assert.notEqual(el.textOverflow, 'ellipsis');
+          assert.notEqual(el.whiteSpace, 'nowrap');
+        }
+      }
+      const long = rowsInfo[0];
+      assert.ok(long.title.height >= long.title.fontSize * 2.2, `long title wraps to a second line (${long.title.height}px)`);
+      assert.ok(long.sub.height >= long.sub.fontSize * 2.2, 'long artist wraps');
+      for (const r of rowsInfo) {
+        assert.ok(r.row.radius >= 8, 'row has Tess rounding');
+        assert.ok(r.btn.visible && r.btn.w >= 28 && r.btn.radius >= 14, 'plus button is a Tess round button');
+        assert.ok(r.row.height >= 48 && r.row.height <= 110, `row has a readable height (${r.row.height}px)`);
+      }
+      await page.run(`document.querySelector('[data-tess-add-row] .main-trackList-rowAddToPlaylistButton').click()`);
+      assert.ok(await page.until('__fake.playlistContents("pl1").includes("spotify:track:s1")', 1000), 'the song is added');
+      assert.ok(await page.run('__fake.logs.some((l) => l.startsWith("playlistAdd"))'));
+      await page.run(`(() => { const i = document.querySelector('.playlist-inlineSearchBox-filterInput'); i.value = 'paper'; i.dispatchEvent(new Event('input')); })()`);
+      const visible = await page.run(`[...document.querySelectorAll('[data-tess-add-row]')].filter((r) => r.checkVisibility()).length`);
+      assert.equal(visible, 1, 'search narrows the list to the matching song');
+      assert.ok(await page.run(`document.querySelector('[data-tess-add-row]:not([hidden]) .main-trackList-rowTitle').textContent === 'Paper Planes'`));
+      await page.run(`(() => { const i = document.querySelector('.playlist-inlineSearchBox-filterInput'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
+      assert.equal(await page.run(`[...document.querySelectorAll('[data-tess-add-row]')].filter((r) => r.checkVisibility()).length`), 4, 'clearing shows all again');
+    }),
+
     it('the miniplayer button asks Spotify once when there is no floating window', 'normal', async (page) => {
       await page.run(`Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
         document.querySelector('#tess-bar .tb-mini').click()`);
