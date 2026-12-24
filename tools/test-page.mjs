@@ -683,6 +683,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       })()`);
       assert.equal(await page.run('__tessHome.debug.reads().dialReads'), before);
     }),
+    it('a Spotify list that is asked and never answers does not keep the dial empty', 'recents-hang', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll("#tess-dial img").length > 0', 12000), 'the dial fills from what did answer');
+      assert.equal(await page.run('__tessHome.debug.reads().dial'), 'incomplete');
+    }),
     it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
       assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
       await page.run('__fake.arrive()');
@@ -804,7 +808,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(oneFrame);
       assert.equal(await page.run('document.querySelector("#test-peek-wrap2").hasAttribute("data-tess-mask")'), true);
     }),
-    it('marks: home artwork turns round when its card’s artist link arrives later', 'normal', async (page) => {
+    it('marks: home artwork turns round when its card’s artist link arrives, and square when it goes', 'normal', async (page) => {
       await page.run(`(() => {
         const card = document.createElement('div');
         card.id = 'test-card-link'; card.setAttribute('data-encore-id', 'card');
@@ -819,6 +823,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       })()`);
       await page.run(oneFrame);
       assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), 'round');
+      await page.run(`document.querySelector('#test-card-link a[href="/artist/art9"]').remove()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), '', 'and square again when the link goes');
     }),
     it('marks: relabelled and re-ordered library rows are marked by the next frame', 'normal', async (page) => {
       await page.run(`(() => {
@@ -1261,6 +1268,20 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(`__fake.addRootPlaylist('late1', 'Late Mix'); __fake.emitLibEvent('update')`);
       assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:late1"]\')', 4000), 'and still follows the account');
     }),
+    it('an empty playlist answer keeps the stand-in list, and deleting the last playlist still empties it', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      const reads = '__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length';
+      const before = await page.run(reads);
+      await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${reads} > ${before}`, 3000), 'the library is read again');
+      await settle(page, 100);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+      await page.run(`__fake.rootsEmpty = false; __fake.keepOnlyRootPlaylist('pl1'); __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} === 1`, 3000), 'one playlist left');
+      await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} === 0`, 3000), 'and then none');
+    }),
     it('a failed playlist read keeps the stand-in list', 'empty-library', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.rootFail = 1; __fake.emitLibEvent('update')`);
@@ -1270,12 +1291,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('someone else with the same display name does not count as the owner', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      await page.run(`__fake.addRootPlaylist('twin1', 'Twin Mix', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test', username: 'another_alex' } })`);
+      await page.run(`__fake.addRootPlaylist('twin1', 'Twin Mix', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test', username: 'another_alex' } }); __fake.addRootPlaylist('twin2', 'Nameless Twin', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test' } })`);
       const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
       await page.run(`__fake.setPath('/playlist/twin1')`);
       assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 3000));
       await page.run(oneFrame);
       assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin1"]\')'), false);
+      const reads2 = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/twin2')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads2}`, 3000));
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin2"]\')'), false, 'nor does one without an account id');
     }),
     it('an older rootlist answer cannot bring a deleted playlist back', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
@@ -1309,7 +1335,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('the route shortcut adds only owned playlists; followed ones still come through LibraryAPI', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      await page.run(`__fake.addRootPlaylist('mine2', 'Mine', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test' } })`);
+      await page.run(`__fake.addRootPlaylist('mine2', 'Mine', { isOwnedBySelf: undefined, owner: { uri: 'spotify:user:alex_test' } })`);
       await page.run(`__fake.setPath('/playlist/mine2')`);
       assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:mine2"]\')', 3000), 'an owned playlist is added');
       await page.run(`__fake.addRootPlaylist('unknown1', 'Unknown', { isOwnedBySelf: undefined, owner: {} })`);
@@ -1651,6 +1677,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.equal(after.ready, true, 'the video stays ready');
           assert.equal(after.videoReady, true, 'the header keeps the video');
           assert.equal(after.open, 1, 'the existing URL stays open');
+        }),
+        it('artist-video: a lost Photo/Video switch comes back without restarting the video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('window.__v = document.querySelector(".tess-hero-video"); document.querySelector(".tess-hero-switch").remove(); __tess.debug.onRoute()');
+          assert.ok(await page.until('document.querySelectorAll(".tess-hero-switch").length === 1', 1500), 'the switch is back');
+          assert.equal(await page.run('document.querySelector(".tess-hero-video") === window.__v && __fake.blobUrls.created'), 1, 'the video was left alone');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video")', 1000), 'and the switch works');
         }),
         it('artist-video: a real artist or Photo/Video change restarts the header video', 'artist-video', async (page) => {
           await page.run(startHero);
