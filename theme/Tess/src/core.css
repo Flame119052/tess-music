@@ -651,7 +651,7 @@ html.tess .main-view-container__scroll-node-child {
 
 /* ================= album and playlist pages ================= */
 html.tess :is([data-testid="album-page"], [data-testid="playlist-page"]) .main-entityHeader-container {
-  min-height: auto;
+  min-height: 0;
 }
 html.tess :is([data-testid="album-page"], [data-testid="playlist-page"]) .main-entityHeader-contentWrapper {
   align-items: flex-end;
@@ -750,19 +750,21 @@ html.tess :is([data-testid="album-page"], [data-testid="playlist-page"]) .main-t
   border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
-/* Empty / just-created playlist header: Spotify swaps the cover for a note placeholder and paints a colour
-   block behind it. Keep Tess's dark glass tile and readable title instead of a giant note over a pale slab. */
-html.tess [data-testid="playlist-page"] .main-entityHeader-container {
+/* Empty / just-created playlist header (marked by the script when the placeholder is really shown):
+   Spotify swaps the cover for a note placeholder and paints a colour block behind it. Keep Tess's dark
+   glass tile and readable title instead of a giant note over a pale slab. */
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] {
+  min-height: auto;
   background: transparent !important;
 }
-html.tess [data-testid="playlist-page"] .main-entityHeader-container :is(.main-entityHeader-background, .main-entityHeader-backgroundColor, .main-entityHeader-overlay, .main-entityHeader-gradient, [class*="mixingBackground"]) {
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] :is(.main-entityHeader-background, .main-entityHeader-backgroundColor, .main-entityHeader-overlay, .main-entityHeader-gradient, [class*="mixingBackground"]) {
   background: transparent !important;
 }
-html.tess [data-testid="playlist-page"] .main-entityHeader-imageContainer {
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] .main-entityHeader-imageContainer {
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03)) !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
-html.tess [data-testid="playlist-page"] .main-entityHeader-imagePlaceholder {
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] .main-entityHeader-imagePlaceholder {
   display: grid;
   place-items: center;
   border-radius: 10px;
@@ -771,14 +773,14 @@ html.tess [data-testid="playlist-page"] .main-entityHeader-imagePlaceholder {
   color: rgba(255, 255, 255, 0.55) !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 60px rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.3);
 }
-html.tess [data-testid="playlist-page"] .main-entityHeader-imagePlaceholder svg {
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] .main-entityHeader-imagePlaceholder svg {
   width: min(34%, 64px) !important;
   height: auto !important;
   max-width: 64px;
   max-height: 64px;
   opacity: 0.75;
 }
-html.tess [data-testid="playlist-page"] .main-entityHeader-container :is(h1, [data-testid="entityTitle"]) {
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] :is(h1, [data-testid="entityTitle"]) {
   font-family: var(--tess-font) !important;
   font-size: 30px !important;
   font-weight: 700 !important;
