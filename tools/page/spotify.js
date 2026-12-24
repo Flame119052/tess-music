@@ -75,8 +75,9 @@
   })();
 
   // ---------- state ----------
+  const initialPath = scenario === 'empty-playlist' ? '/playlist/new1' : scenario === 'suggested-long' ? '/playlist/pl1' : '/';
   const state = {
-    path: '/',
+    path: initialPath,
     paused: false,
     shuffle: false,
     repeat: 0,
@@ -89,7 +90,10 @@
     listeners: {},
     historyListeners: new Set(),
     libEvents: new Map(),
-    history: ['/'],
+    history: [initialPath],
+    emptyPlaylists: new Set(scenario === 'empty-playlist' ? ['new1'] : []),
+    pendingLibrary: new Set(),
+    names: new Map(),
   };
   window.__fake = {
     logs: [],
@@ -126,6 +130,61 @@
       if (it) it.pinned = !!isPinned;
       window.__fake.emitLibEvent('update_pin', { uri, isPinned: !!isPinned });
     },
+    emitRootEvent(name, data) { (rootEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
+    rootOnlyPlaylist(id, name) {
+      const uri = 'spotify:playlist:' + id;
+      state.names.set(uri, name);
+      state.emptyPlaylists.add(id);
+      rootItems.unshift({ uri, name, type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [], lastPlayedAt: null, pinned: false });
+      playlistData.set(uri, []);
+      window.__fake.emitRootEvent('update');
+    },
+    createPlaylist(id = 'new1', name = 'My Playlist #1', { event = true, inLibrary = true } = {}) {
+      const uri = 'spotify:playlist:' + id;
+      state.names.set(uri, name);
+      state.emptyPlaylists.add(id);
+      const item = { uri, name, type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [], lastPlayedAt: null, pinned: false };
+      rootItems.unshift(item);
+      if (inLibrary) libItems.unshift(item);
+      else state.pendingLibrary.add(uri);
+      playlistData.set(uri, []);
+      Platform.History.push('/playlist/' + id);
+      if (event) window.__fake.emitLibEvent('update');
+    },
+    deletePlaylist(id = 'new1', { event = false } = {}) {
+      const uri = 'spotify:playlist:' + id;
+      for (const list of [libItems, rootItems]) {
+        const i = list.findIndex((x) => x.uri === uri);
+        if (i >= 0) list.splice(i, 1);
+      }
+      state.pendingLibrary.delete(uri);
+      playlistData.delete(uri);
+      if (state.path === '/playlist/' + id) Platform.History.push('/');
+      if (event) window.__fake.emitLibEvent('update');
+    },
+    addSuggested(uri) {
+      const t = suggestedTracks.find((x) => x.uri === uri);
+      if (!t) return;
+      const id = (state.path.match(/^\/playlist\/([^/]+)/) || [])[1] || 'new1';
+      const puri = 'spotify:playlist:' + id;
+      const list = playlistData.get(puri) || [];
+      list.push(t);
+      playlistData.set(puri, list);
+      log('playlistAdd', puri, t.uri);
+      if (state.pendingLibrary.has(puri)) {
+        state.pendingLibrary.delete(puri);
+        libItems.unshift({ uri: puri, name: state.names.get(puri) || 'Fresh Mix', type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [], lastPlayedAt: null, pinned: false });
+        window.__fake.emitLibEvent('update');
+      }
+      const row = document.querySelector(`.main-trackList-trackListRow[data-uri="${uri}"]`);
+      const btn = row?.querySelector('.main-trackList-rowAddToPlaylistButton');
+      if (row && btn) {
+        row.classList.add('added');
+        btn.setAttribute('aria-label', 'Added ' + t.name);
+        btn.textContent = '✓';
+      }
+    },
+    playlistContents(id) { return (playlistData.get('spotify:playlist:' + id) || []).map((t) => t.uri); },
     syncPlayerData() { Player.data = { item: state.item, context: state.context }; },
   };
 
@@ -222,6 +281,8 @@
     { uri: 'spotify:local-files', name: 'Local Files', type: 'local-files', images: [], lastPlayedAt: null, pinned: false },
   ];
   if (scenario === 'late-graphql') libItems[2].images = []; // its cover arrives with GraphQL
+  const rootItems = libItems.map((i) => ({ ...i }));
+  const rootEvents = new Map();
   const likedTracks = [
     { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
     { uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], album: { images: [{ url: art('2') }] }, addedAt: new Date(new Date().getFullYear() - 1, new Date().getMonth(), Math.max(1, new Date().getDate() - 1)).toISOString(), duration: { milliseconds: 240000 } },
@@ -231,6 +292,13 @@
     { type: 'track', uri: 'spotify:track:t2', name: 'Paper Planes', duration: { milliseconds: 240000 }, artists: [{ name: 'Second Artist', uri: 'spotify:artist:art2' }], album: { uri: 'spotify:album:alb2', images: [{ url: art('2') }] }, release: { isoString: '2021-05-01T00:00:00Z' } },
     { type: 'track', uri: 'spotify:track:t3', name: 'Long Song', duration: { milliseconds: 300000 }, artists: [{ name: 'The Testers', uri: 'spotify:artist:art1' }], album: { uri: 'spotify:album:alb3', images: [{ url: art('3') }] }, release: { isoString: '2022-03-01T00:00:00Z' } },
   ];
+  const suggestedTracks = [
+    { uri: 'spotify:track:s1', name: 'A Very Long Song Title That Keeps Going And Going Until It Wraps Onto A Second Line And Still Keeps Going Strong', duration: { milliseconds: 243000 }, artists: [{ name: 'The Artist With A Remarkably Long Name That Should Stay Readable In Full Even On A Narrow Row', uri: 'spotify:artist:as1' }], album: { uri: 'spotify:album:als1', images: [{ url: art('s1') }] } },
+    { uri: 'spotify:track:s2', name: 'Paper Planes', duration: { milliseconds: 240000 }, artists: [{ name: 'Second Artist', uri: 'spotify:artist:as2' }], album: { uri: 'spotify:album:als2', images: [{ url: art('s2') }] } },
+    { uri: 'spotify:track:s3', name: 'Short', duration: { milliseconds: 180000 }, artists: [{ name: 'A', uri: 'spotify:artist:as3' }], album: { uri: 'spotify:album:als3', images: [{ url: art('s3') }] } },
+    { uri: 'spotify:track:s4', name: 'Midnight City Lights (Extended Midnight Remix With An Unnecessarily Long Subtitle That Goes On)', duration: { milliseconds: 300000 }, artists: [{ name: 'The Testers, Second Artist & The Very Long Collaborator Name That Keeps Going', uri: 'spotify:artist:as4' }], album: { uri: 'spotify:album:als4', images: [{ url: art('s4') }] } },
+  ];
+  const playlistData = new Map([['spotify:playlist:pl1', playlistTracks]]);
   const recents = [
     { uri: 'spotify:playlist:pl1', name: 'Test Playlist', type: 'playlist', images: [{ url: art('pl1') }], timestampMs: Date.now() - 3600000, owner: { displayName: 'Alex Test' } },
     { uri: 'spotify:album:alb1', name: 'Test Album One', type: 'album', images: [{ url: art('alb1') }], timestampMs: Date.now() - 86400000 },
@@ -283,7 +351,8 @@
   const PlaylistAPI = {
     async getContents(uri, { limit = 500, offset = 0 } = {}) {
       maybeFail('PlaylistAPI');
-      const all = scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks;
+      if (scenario === 'suggested-long' || (uri === 'spotify:playlist:new1' && scenario === 'empty-playlist')) return { items: [], totalLength: 0 };
+      const all = playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
       return { items: all.slice(offset, offset + limit), totalLength: all.length };
     },
   };
@@ -304,7 +373,20 @@
   };
   const RecentlyPlayedAPI = { async getContexts() { return recents; } };
   const UserAPI = { async getUser() { maybeFail('UserAPI'); return { displayName: 'Alex Test', username: 'alex_test' }; } };
-  const RootlistAPI = { async getContents() { if (scenario === 'library-down') throw new Error('RootlistAPI unavailable'); if (scenario === 'empty-library-both') return { items: [] }; return { items: libItems }; } };
+  const RootlistAPI = {
+    async getContents() {
+      if (scenario === 'library-down') throw new Error('RootlistAPI unavailable');
+      if (scenario === 'empty-library-both') return { items: [] };
+      log('RootlistAPI.getContents');
+      return { items: rootItems };
+    },
+    getEvents() {
+      return {
+        addListener(name, fn) { if (!rootEvents.has(name)) rootEvents.set(name, []); rootEvents.get(name).push(fn); },
+        removeListener(name, fn) { const a = rootEvents.get(name); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+      };
+    },
+  };
   const ClipboardAPI = { copy(t) { log('clipboard', t); } };
 
   const Platform = { History, PlayerAPI, PlaybackAPI, LibraryAPI, PlaylistAPI, RecentlyPlayedAPI, UserAPI, RootlistAPI, ClipboardAPI };
@@ -507,6 +589,63 @@
   }
 
   // ---------- DOM ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const suggestedRow = (t) => `<div class="main-trackList-trackListRow" role="row" data-uri="${esc(t.uri)}">
+      <div class="main-trackList-rowSectionStart" role="gridcell">
+        <img class="main-trackList-rowImage" src="${esc(t.album?.images?.[0]?.url || '')}" alt="">
+        <div class="main-trackList-rowMainContent">
+          <div class="main-trackList-rowTitle">${esc(t.name)}</div>
+          <div class="main-trackList-rowSubTitle">${esc((t.artists || []).map((a) => a.name).join(', '))}</div>
+        </div>
+      </div>
+      <div class="main-trackList-rowSectionEnd" role="gridcell">
+        <button class="main-trackList-rowAddToPlaylistButton" aria-label="Add ${esc(t.name)}" data-uri="${esc(t.uri)}">+</button>
+      </div>
+    </div>`;
+  const suggestedListHTML = () => `<style>
+      [data-testid="playlist-page"] { padding-bottom: 90px; }
+      [data-testid="playlist-page"] .main-entityHeader-container { position: relative; overflow: hidden; }
+      [data-testid="playlist-page"] .main-entityHeader-backgroundColor { position: absolute; inset: 0; background: linear-gradient(180deg, #9aa0b4, #4a4f60); }
+      [data-testid="playlist-page"] .main-entityHeader-contentWrapper { position: relative; display: flex; align-items: flex-end; gap: 24px; padding: 32px 32px 16px; }
+      [data-testid="playlist-page"] .main-entityHeader-imagePlaceholder { width: 232px; height: 232px; display: grid; place-items: center; background: linear-gradient(135deg, #c9cbd4, #8e93a6); color: #4b4f60; }
+      [data-testid="playlist-page"] .main-entityHeader-imagePlaceholder svg { width: 120px; height: 120px; }
+      [data-testid="playlist-page"] .main-entityHeader-headerText h1 { margin: 0; font-size: 24px; }
+      [data-testid="playlist-page"] .main-entityHeader-pretitle { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+      [data-testid="playlist-page"] [data-testid="action-bar"] { padding: 8px 32px 16px; }
+      [data-testid="playlist-page"] [data-testid="action-bar-row"] { display: flex; gap: 8px; align-items: center; }
+      [data-testid="playlist-page"] [data-testid="action-bar-row"] button { height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: rgba(255,255,255,.1); color: #fff; }
+      [data-testid="playlist-page"] .playlist-playlist-playlistInlineCurationWrapper { padding: 0 32px 32px; }
+      [data-testid="playlist-page"] .playlist-playlist-playlistInlineCurationTitle h2 { margin: 8px 0 12px; font-size: 20px; }
+      [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInputContainer { display: flex; align-items: center; height: 38px; padding: 0 12px; border-radius: 8px; background: rgba(255,255,255,.08); margin-bottom: 14px; }
+      [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInput { all: unset; flex: 1; color: #fff; font: inherit; }
+      [data-testid="playlist-page"] .playlist-playlist-recommendedTrackList .main-trackList-trackListRow { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px; }
+      [data-testid="playlist-page"] .main-trackList-rowSectionStart { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+      [data-testid="playlist-page"] .main-trackList-rowImage { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; flex: none; }
+      [data-testid="playlist-page"] .main-trackList-rowMainContent { min-width: 0; flex: 1; }
+      [data-testid="playlist-page"] .main-trackList-rowTitle { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      [data-testid="playlist-page"] .main-trackList-rowSubTitle { font-size: 13px; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      [data-testid="playlist-page"] .main-trackList-rowSectionEnd { flex: none; }
+      [data-testid="playlist-page"] .main-trackList-rowAddToPlaylistButton { width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; }
+    </style>
+    <section class="playlist-playlist-playlistInlineCurationWrapper">
+      <div class="playlist-playlist-playlistInlineCurationTitle"><h2>Suggested songs</h2></div>
+      <div class="playlist-playlist-searchBoxContainer">
+        <div class="playlist-inlineSearchBox-filterInputContainer">
+          <input class="playlist-inlineSearchBox-filterInput" type="search" placeholder="Find songs to add" aria-label="Find songs to add">
+        </div>
+      </div>
+      <div class="playlist-playlist-recommendedTrackList">
+        <div class="main-trackList-trackList" role="list">
+          ${suggestedTracks.map(suggestedRow).join('')}
+        </div>
+      </div>
+    </section>`;
+  const actionBarHTML = (grey) => `<div data-testid="action-bar"><div data-testid="action-bar-row">
+      <button aria-label="Play" ${grey ? 'disabled' : ''}><span></span></button>
+      <button aria-label="Add" data-encore-id="buttonTertiary" ${grey ? 'style="color:#6f6f76;opacity:.55"' : ''}>Add</button>
+      <button aria-label="Name and details" data-encore-id="buttonTertiary" ${grey ? 'style="color:#6f6f76;opacity:.55"' : ''}>Name and details</button>
+    </div></div>`;
+
   function pageHTML(path) {
     if (path === '/' || path === '/home') {
       const card = (uri, title, sub, img) => `<div data-encore-id="card"><a href="/${uri.split(':')[1]}/${uri.split(':')[2]}"><img src="${img}"></a><div id="card-title-${uri}">${title}</div><div data-encore-id="cardTitle">${title}</div><div data-encore-id="cardSubtitle">${sub}</div></div>`;
@@ -522,10 +661,31 @@
       </div>`;
     }
     if (path.startsWith('/playlist/')) {
+      const id = path.split('/')[2] || 'pl1';
+      const uri = 'spotify:playlist:' + id;
+      const title = state.names.get(uri) || (scenario === 'empty-playlist' ? 'My Playlist #1' : 'Test Playlist');
+      const isEmpty = scenario === 'empty-playlist' || scenario === 'suggested-long' || state.emptyPlaylists.has(id);
+      if (!isEmpty) {
+        return `<div data-testid="playlist-page">
+          <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><div class="main-entityHeader-title"><h1>${esc(title)}</h1></div></div></div></div>
+          ${actionBarHTML(false)}
+          <div class="main-trackList-trackList"><div class="main-trackList-trackListRow"><span>Midnight City Lights</span></div></div>
+        </div>`;
+      }
       return `<div data-testid="playlist-page">
-        <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><h1>Test Playlist</h1></div></div></div>
-        <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button></div></div>
-        <div class="main-trackList-trackList"><div class="main-trackList-trackListRow"><span>Midnight City Lights</span></div></div>
+        <div class="main-entityHeader-container">
+          <div class="main-entityHeader-backgroundColor"></div>
+          <div class="main-entityHeader-contentWrapper">
+            <div class="main-entityHeader-imageContainer"><div class="main-entityHeader-imagePlaceholder"><svg width="120" height="120" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div></div>
+            <div class="main-entityHeader-headerText">
+              <span class="main-entityHeader-pretitle">Playlist</span>
+              <h1>${esc(title)}</h1>
+              <div class="main-entityHeader-creatorWrapper"><a href="/user/alex">Alex Test</a><span> · 0 songs</span></div>
+            </div>
+          </div>
+        </div>
+        ${actionBarHTML(true)}
+        ${suggestedListHTML()}
       </div>`;
     }
     if (path.startsWith('/artist/')) {
@@ -595,15 +755,37 @@
     document.querySelector('.dj-stock').addEventListener('click', () => log('dj-stock-click'));
   }
 
+  function wirePlaylistPage() {
+    const input = document.querySelector('#main-view .playlist-inlineSearchBox-filterInput');
+    if (!input) return;
+    input.addEventListener('input', () => {
+      const term = input.value.trim().toLowerCase();
+      for (const row of document.querySelectorAll('#main-view .playlist-playlist-recommendedTrackList .main-trackList-trackListRow')) {
+        row.hidden = !!term && !row.textContent.toLowerCase().includes(term);
+      }
+    });
+  }
+
   function renderRoute(path) {
     const mv = document.getElementById('main-view');
     if (!mv) return;
     mv.innerHTML = pageHTML(path);
+    wirePlaylistPage();
     // settings nav needs scrollable; nothing extra
   }
 
   buildChrome();
   renderRoute(state.path);
+  document.addEventListener('click', (e) => {
+    if (!(e.target instanceof Element)) return;
+    const bar = e.target.closest('[data-testid="action-bar-row"] button[aria-label]');
+    if (bar) log('action-bar', bar.getAttribute('aria-label'));
+    const add = e.target.closest('.main-trackList-rowAddToPlaylistButton');
+    if (add) {
+      e.preventDefault();
+      window.__fake.addSuggested(add.dataset.uri);
+    }
+  });
   // Counts every click on Spotify's miniplayer button before Tess can stop it, and ends a click loop (#235) after 20 so
   // the page can still report it.
   document.addEventListener('click', (e) => {
