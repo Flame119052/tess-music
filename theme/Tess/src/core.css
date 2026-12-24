@@ -815,6 +815,113 @@ html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a
   opacity: 0.45 !important;
 }
 
+/* Suggested songs in the add-songs list: long titles and artists wrap onto a second line in Tess's own rows */
+html.tess [data-tess-add-row] {
+  height: auto !important;
+  min-height: 62px;
+  padding: 8px 10px !important;
+  margin: 2px 0;
+  border-radius: 12px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05) !important;
+  transition: background 0.18s;
+}
+html.tess [data-tess-add-row][hidden],
+html.tess [data-tess-add-row][aria-hidden="true"] {
+  display: none !important;
+}
+html.tess [data-tess-add-row]:hover {
+  background: rgba(255, 255, 255, 0.075) !important;
+}
+html.tess [data-tess-add-row] :is(.main-trackList-rowSectionStart, .main-trackList-rowMainContent) {
+  min-width: 0 !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowSectionStart {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  max-width: none !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowImage {
+  flex: none;
+  width: 44px !important;
+  height: 44px !important;
+  border-radius: 8px !important;
+  object-fit: cover;
+}
+html.tess [data-tess-add-row] :is(.main-trackList-rowTitle, .main-trackList-rowSubTitle) {
+  display: block;
+  height: auto !important;
+  max-height: none !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+  line-height: 1.35 !important;
+  font-family: var(--tess-font);
+}
+html.tess [data-tess-add-row] .main-trackList-rowTitle {
+  color: #fff !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowSubTitle {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.62) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  font-size: 20px;
+  line-height: 1;
+  transition: background 0.18s, transform 0.16s var(--tess-ease-out);
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton svg {
+  width: 16px;
+  height: 16px;
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  transform: scale(1.05);
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton:active {
+  transform: scale(0.94);
+}
+/* the inline add-songs search field matches Tess's timeline search */
+html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInputContainer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInput {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  font: 13.5px var(--tess-font);
+  color: #fff;
+}
+html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInput::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
 html.tess svg[data-tess-orig-ico="1"] {
   display: none !important;
 }
