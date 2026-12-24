@@ -556,7 +556,9 @@
     for (const n of change.added) {
       if (n.matches?.('img')) markCardImg(n);
       if (n.firstElementChild) for (const img of n.querySelectorAll('img')) markCardImg(img);
-      const card = n.closest?.('[data-encore-id="card"]');
+    }
+    // an artist link coming or going changes the shape of the card it sits in
+    for (const card of new Set(change.targets.map((n) => n.closest('[data-encore-id="card"]')))) {
       if (card) for (const img of card.querySelectorAll('img')) markCardImg(img);
     }
   };
@@ -596,7 +598,7 @@
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
-  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
+  onDraw(markHomeCards, { roots: ['[data-testid="home-page"] [data-encore-id="card"]'], selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
   onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
