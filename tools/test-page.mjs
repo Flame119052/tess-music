@@ -786,6 +786,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.equal(after.videoReady, true, 'the header keeps the video');
           assert.equal(after.open, 1, 'the existing URL stays open');
         }),
+        it('artist-video: a lost Photo/Video switch comes back without restarting the video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('window.__v = document.querySelector(".tess-hero-video"); document.querySelector(".tess-hero-switch").remove(); __tess.debug.onRoute()');
+          assert.ok(await page.until('document.querySelectorAll(".tess-hero-switch").length === 1', 1500), 'the switch is back');
+          assert.equal(await page.run('document.querySelector(".tess-hero-video") === window.__v && __fake.blobUrls.created'), 1, 'the video was left alone');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video")', 1000), 'and the switch works');
+        }),
         it('artist-video: a real artist or Photo/Video change restarts the header video', 'artist-video', async (page) => {
           await page.run(startHero);
           assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
