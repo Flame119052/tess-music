@@ -1975,12 +1975,24 @@
   const canvasDataCache = new Map();
   let canvasDataBytes = 0;
   const canvasControllers = new WeakMap();
-  const canvasActive = new Set();
+  const canvasActive = new Map();
   const cancelCanvas = (video) => {
     const ctrl = canvasControllers.get(video);
     if (ctrl) { canvasControllers.delete(video); ctrl.abort(); }
   };
-  onDispose(() => { for (const ctrl of canvasActive) ctrl.abort(); canvasActive.clear(); });
+  function releaseCanvas(video) {
+    cancelCanvas(video);
+    delete video.dataset.fileId;
+    try { video.pause(); } catch {}
+    if (video._tessUrl) { URL.revokeObjectURL(video._tessUrl); video._tessUrl = null; }
+    video.removeAttribute('src');
+    try { video.load(); } catch {}
+  }
+  onDispose(() => {
+    for (const video of new Set(canvasActive.values())) releaseCanvas(video);
+    document.querySelectorAll('.tess-hero-video, .tess-video, #tess-np video').forEach((video) => releaseCanvas(video));
+    canvasActive.clear();
+  });
   function rememberCanvas(fileId, buffers, bytes) {
     if (!bytes || bytes > CANVAS_CACHE_BYTES) return;
     const old = canvasDataCache.get(fileId);
@@ -2003,23 +2015,18 @@
   }
   function playCanvas(video, fileId, onState) {
     if (fileId && video.dataset.fileId === fileId && video.readyState >= 2) return Promise.resolve(true);
-    cancelCanvas(video);
-    const release = () => { if (video._tessUrl) { URL.revokeObjectURL(video._tessUrl); video._tessUrl = null; } };
-    if (!fileId) { delete video.dataset.fileId; release(); video.removeAttribute('src'); video.load(); return Promise.resolve(false); }
+    releaseCanvas(video);
+    if (!fileId) return Promise.resolve(false);
     video.dataset.fileId = fileId;
     const ctrl = new AbortController();
     canvasControllers.set(video, ctrl);
-    canvasActive.add(ctrl);
+    canvasActive.set(ctrl, video);
     return new Promise((resolve) => {
       let settled = false;
       let started = false;
       const settle = (ok) => { if (!settled) { settled = true; resolve(ok); } };
       const current = () => !ctrl.signal.aborted && !stale() && video.dataset.fileId === fileId;
-      const drop = () => {
-        delete video.dataset.fileId;
-        release();
-        try { video.removeAttribute('src'); video.load(); } catch {}
-      };
+      const drop = () => releaseCanvas(video);
       const start = () => {
         if (started || !current()) return;
         started = true;
@@ -2053,7 +2060,6 @@
           const urls = [fill(m.initialization_template)];
           for (let t = 0; t * 1000 < c.end_time_millis; t += c.segment_length) urls.push(fill(m.segment_template, t));
           const ms = new MediaSource();
-          release();
           video._tessUrl = URL.createObjectURL(ms);
           video.src = video._tessUrl;
           const opened = await new Promise((done) => {
@@ -2105,7 +2111,6 @@
         } catch {
           if (settled && current()) {
             started = false;
-            try { video.pause(); } catch {}
             drop();
             onState?.(false);
           } else if (!settled) {
@@ -2113,8 +2118,12 @@
             settle(false);
           }
         } finally {
-          if (canvasControllers.get(video) === ctrl) canvasControllers.delete(video);
+          const owns = canvasControllers.get(video) === ctrl;
           canvasActive.delete(ctrl);
+          if (owns) {
+            if (ctrl.signal.aborted) releaseCanvas(video);
+            else canvasControllers.delete(video);
+          }
         }
       })();
     });
@@ -3315,7 +3324,7 @@
   let heroTimer = 0;
   let heroStall = 0;
   let heroVideo = null;
-  onDispose(() => { clearInterval(heroTimer); clearTimeout(heroStall); if (heroVideo) cancelCanvas(heroVideo); });
+  onDispose(() => { clearInterval(heroTimer); clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
   function setHeroHeight() {
     const mv = document.querySelector('#main-view');
     if (!mv) return;
@@ -3334,6 +3343,7 @@
   }
   onDispose(() => {
     html.style.removeProperty('--tess-hero-h');
+    document.querySelectorAll('video.tess-hero-video').forEach((v) => releaseCanvas(v));
     document.querySelectorAll('.tess-hero-switch, .tess-hero-made, .tess-hero-video').forEach((n) => n.remove());
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
   });
@@ -3347,7 +3357,7 @@
     // a newer run (another page, or the Photo/Video switch re-running this one) retires every earlier run:
     // without this, a run still waiting on the video fetch could finish last and put the wrong header back
     const fresh = () => run === routeRun && route() === path && !stale();
-    if (heroVideo) { cancelCanvas(heroVideo); heroVideo = null; }
+    if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; }
     clearTimeout(heroStall);
     heroStall = 0;
     const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
@@ -3387,8 +3397,8 @@
         bg?.classList.remove('video-ready');
         try { v.pause(); } catch {}
       });
-      if (!ok) { if (heroVideo === v) heroVideo = null; return null; }
-      if (!fresh()) { if (heroVideo === v) { cancelCanvas(v); heroVideo = null; } return null; }
+      if (!ok) { if (heroVideo === v) heroVideo = null; releaseCanvas(v); return null; }
+      if (!fresh()) { if (heroVideo === v) heroVideo = null; releaseCanvas(v); return null; }
       return v;
     })() : Promise.resolve(null);
     // wait for the NEW artist's page; right after a route change the previous page is still in the DOM.
@@ -3469,7 +3479,7 @@
     };
     img.src = (getComputedStyle(bg).backgroundImage.match(/url\("?(.*?)"?\)/) || [])[1] || '';
 
-    bg.querySelectorAll('video.tess-hero-video').forEach((old) => old.remove());
+    bg.querySelectorAll('video.tess-hero-video').forEach((old) => { releaseCanvas(old); old.remove(); });
     bg.classList.remove('video-ready');
     if (!wantVideo) return;
     const v = await early;

@@ -100,6 +100,7 @@
     apiCalls: [],
     segCount: 0,
     failSegAt: 0,
+    blobUrls: { created: 0, revoked: 0, open: new Set() },
     waiting: () => held.length,
     answer: () => held.splice(0).forEach((reply) => reply()),
     setTrack(track, opts = {}) {
@@ -482,8 +483,20 @@
       }
     }
     window.MediaSource = FakeMediaSource;
-    URL.createObjectURL = (obj) => obj instanceof FakeMediaSource ? `blob:tess-fake-${++fakeUrls}` : realCreate(obj);
-    URL.revokeObjectURL = (url) => String(url).startsWith('blob:tess-fake-') ? log('MediaSource.revoke') : realRevoke(url);
+    URL.createObjectURL = (obj) => {
+      if (!(obj instanceof FakeMediaSource)) return realCreate(obj);
+      const url = `blob:tess-fake-${++fakeUrls}`;
+      window.__fake.blobUrls.created++;
+      window.__fake.blobUrls.open.add(url);
+      log('MediaSource.create', url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      if (!String(url).startsWith('blob:tess-fake-')) return realRevoke(url);
+      window.__fake.blobUrls.revoked++;
+      window.__fake.blobUrls.open.delete(String(url));
+      log('MediaSource.revoke', url);
+    };
     HTMLMediaElement.prototype.play = function () {
       log('video.play', this.className || '', this.dataset?.fileId || '');
       return Promise.resolve();
