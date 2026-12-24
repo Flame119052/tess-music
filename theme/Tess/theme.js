@@ -2071,18 +2071,25 @@
   syncTrack();
   // Requests made before Spotify could answer them came back empty and are not repeated for the same song, so ask
   // again once each service turns up. Only a slow start gets here (#220).
-  let absent = [() => Spicetify.CosmosAsync, () => Spicetify.GraphQL.Request].filter((service) => !safe(service));
-  if (absent.length) {
-    const id = setInterval(() => {
-      if (stale()) return clearInterval(id);
-      const left = absent.filter((service) => !safe(service));
-      if (left.length === absent.length) return;
-      absent = left;
-      if (!absent.length) clearInterval(id);
-      if (lyrics.source !== 'spotify' || !lyrics.lines.length) lyrics = { uri: null, sync: 'NONE', lines: [] };
+  let absent = [
+    { ready: () => Spicetify.CosmosAsync, again: () => {
+      if (lyrics.lines.length) return;
+      lyrics = { uri: null, sync: 'NONE', lines: [] };
+      loadLyrics();
+    } },
+    { ready: () => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas, again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
+    } },
+  ].filter((service) => !safe(service.ready));
+  if (absent.length) {
+    const id = setInterval(() => {
+      if (stale()) return clearInterval(id);
+      const arrived = absent.filter((service) => safe(service.ready));
+      absent = absent.filter((service) => !arrived.includes(service));
+      if (!absent.length) clearInterval(id);
+      for (const service of arrived) service.again();
     }, 500);
     onDispose(() => clearInterval(id));
   }
