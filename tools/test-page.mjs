@@ -378,10 +378,63 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(`__fake.deletePlaylist('new1', { event: false })`);
       assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'deleted playlist leaves');
     }),
-    it('a rootlist event brings in a new playlist without a library event', 'new-playlist', async (page) => {
+    it('a rootlist event removes a playlist the rootlist no longer lists', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      await page.run(`__fake.rootOnlyPlaylist('new9', 'Root Mix')`);
-      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new9"]\')', 2000), 'the rootlist change shows');
+      await page.run(`__fake.createPlaylist('new8', 'Gone Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000));
+      await page.run(`__fake.removeFromRootlist('new8')`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000), 'the deleted playlist leaves on the rootlist event');
+    }),
+    it('opening an unknown public playlist leaves a healthy library and its folder children alone', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two'])`);
+      const before = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
+      const libCalls = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      await page.run(`__fake.setPath('/playlist/public1')`);
+      await wait(900);
+      const after = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
+      assert.deepEqual(after, before, 'the rows do not change');
+      assert.equal(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length'), libCalls, 'the full library is not reread');
+      assert.ok(!after.some((u) => u.includes('folder') || u.includes('f1')), 'folder and nested playlists are not added');
+    }),
+    it('an owned playlist the rootlist omits from the start stays in a healthy library', 'partial-rootlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'));
+      await page.run(`__fake.emitRootEvent('update')`);
+      await wait(400);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'stays when the rootlist answer never had it');
+      await page.run(`__fake.setPath('/playlist/public1')`);
+      await wait(400);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'still there after an unknown route');
+    }),
+    it('ordinary playlist song rows with an Add to playlist button are never marked for the add-songs layout', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-trackList-trackListRow .main-trackList-rowAddToPlaylistButton\')'));
+      await wait(300);
+      assert.equal(await page.run('document.querySelectorAll("[data-tess-add-row]").length'), 0);
+    }),
+    it('normal playlist and album headers keep the styles they had before the empty-cover rules', 'normal', async (page) => {
+      const styles = `(() => {
+        const page = document.querySelector('[data-testid="playlist-page"], [data-testid="album-page"]');
+        const hdr = page.querySelector('.main-entityHeader-container');
+        const imgWrap = page.querySelector('.main-entityHeader-imageContainer');
+        const title = page.querySelector('.main-entityHeader-container h1');
+        const hs = getComputedStyle(hdr), is = getComputedStyle(imgWrap), ts = getComputedStyle(title);
+        return { minHeight: hdr.computedStyleMap().get('min-height')?.toString(), bg: hs.backgroundColor, imgBg: is.backgroundImage, imgShadow: is.boxShadow, titleSize: ts.fontSize, titleWeight: ts.fontWeight, marked: hdr.hasAttribute('data-tess-empty-cover') };
+      })()`;
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container\')'));
+      const playlist = await page.run(styles);
+      assert.deepEqual(playlist, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
+      await page.run(`__fake.setPath('/album/alb1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="album-page"] .main-entityHeader-container\')'));
+      const album = await page.run(styles);
+      assert.deepEqual(album, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
+    }),
+    it('an empty playlist header is marked for the placeholder and the mark goes when a cover arrives', 'empty-playlist', async (page) => {
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover]\')', 3000), 'the placeholder header is marked');
+      await page.run(`__fake.addCover()`);
+      assert.ok(await page.until('!document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover]\')', 3500), 'the mark goes once a cover arrives');
     }),
 
     // #185: the empty playlist page has a readable title, a Tess placeholder and usable Add / Name and details.

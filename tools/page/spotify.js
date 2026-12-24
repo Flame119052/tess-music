@@ -139,6 +139,24 @@
       playlistData.set(uri, []);
       window.__fake.emitRootEvent('update');
     },
+    addRootFolder(id, names) {
+      rootItems.push({
+        uri: 'spotify:folder:' + id,
+        name: 'Folder ' + id,
+        type: 'folder',
+        items: names.map((name, i) => ({ uri: `spotify:playlist:${id}-${i}`, name, type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [], lastPlayedAt: null, pinned: false })),
+      });
+    },
+    removeFromRootlist(id) {
+      const uri = 'spotify:playlist:' + id;
+      const i = rootItems.findIndex((x) => x.uri === uri);
+      if (i >= 0) rootItems.splice(i, 1);
+      window.__fake.emitRootEvent('update');
+    },
+    addCover() {
+      const box = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-imageContainer');
+      if (box) box.innerHTML = `<img class="main-entityHeader-image" src="${art('pl1')}">`;
+    },
     createPlaylist(id = 'new1', name = 'My Playlist #1', { event = true, inLibrary = true } = {}) {
       const uri = 'spotify:playlist:' + id;
       state.names.set(uri, name);
@@ -281,7 +299,7 @@
     { uri: 'spotify:local-files', name: 'Local Files', type: 'local-files', images: [], lastPlayedAt: null, pinned: false },
   ];
   if (scenario === 'late-graphql') libItems[2].images = []; // its cover arrives with GraphQL
-  const rootItems = libItems.map((i) => ({ ...i }));
+  const rootItems = libItems.filter((i) => !(scenario === 'partial-rootlist' && i.uri === 'spotify:playlist:pl1')).map((i) => ({ ...i }));
   const rootEvents = new Map();
   const likedTracks = [
     { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
@@ -666,10 +684,11 @@
       const title = state.names.get(uri) || (scenario === 'empty-playlist' ? 'My Playlist #1' : 'Test Playlist');
       const isEmpty = scenario === 'empty-playlist' || scenario === 'suggested-long' || state.emptyPlaylists.has(id);
       if (!isEmpty) {
-        return `<div data-testid="playlist-page">
+        return `<style>[data-testid="playlist-page"] .main-entityHeader-container, [data-testid="album-page"] .main-entityHeader-container { background: rgb(40, 40, 46); }</style>
+        <div data-testid="playlist-page">
           <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><div class="main-entityHeader-title"><h1>${esc(title)}</h1></div></div></div></div>
           ${actionBarHTML(false)}
-          <div class="main-trackList-trackList"><div class="main-trackList-trackListRow"><span>Midnight City Lights</span></div></div>
+          <div class="playlist-playlist-list main-trackList-trackList"><div class="main-trackList-trackListRow" data-uri="spotify:track:t1"><span>Midnight City Lights</span><button class="main-trackList-rowAddToPlaylistButton" aria-label="Add to playlist">+</button></div></div>
         </div>`;
       }
       return `<div data-testid="playlist-page">
@@ -687,6 +706,13 @@
         ${actionBarHTML(true)}
         ${suggestedListHTML()}
       </div>`;
+    }
+    if (path.startsWith('/album/')) {
+      return `<style>[data-testid="playlist-page"] .main-entityHeader-container, [data-testid="album-page"] .main-entityHeader-container { background: rgb(40, 40, 46); }</style>
+        <div data-testid="album-page">
+          <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('alb1')}"></div><div class="main-entityHeader-headerText"><div class="main-entityHeader-title"><h1>Test Album One</h1></div></div></div></div>
+          <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button></div></div>
+        </div>`;
     }
     if (path.startsWith('/artist/')) {
       const bg = scenario === 'artist-nophoto' ? '' : `<div class="artist-bg" style="background-image:url('${art('artist1')}')"></div>`;
