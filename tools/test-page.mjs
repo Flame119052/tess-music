@@ -477,7 +477,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
 
     // #185: the empty playlist page has a readable title, a Tess placeholder and usable Add / Name and details.
     it('an empty playlist page looks finished and its actions look available', 'empty-playlist', async (page) => {
-      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"]\')'));
+      assert.ok(await page.until(`(() => {
+        const page = document.querySelector('[data-testid="playlist-page"]'), css = (sel) => getComputedStyle(page.querySelector(sel));
+        return parseFloat(css('.main-entityHeader-container h1').fontSize) !== 24 && +css('[data-testid="action-bar"] button[aria-label="Add"]').opacity >= 0.95;
+      })()`), 'Tess dresses the empty playlist');
       const info = await page.run(`(() => {
         const page = document.querySelector('[data-testid="playlist-page"]');
         const title = page.querySelector('.main-entityHeader-container h1');
