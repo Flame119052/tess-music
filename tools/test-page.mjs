@@ -154,6 +154,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('three artist links in one line scroll together', 'normal', async (page) => {
       await page.run(`(() => {
+        Spicetify.Player.data.item.artists = ['a1', 'a2', 'a3'].map((id) => ({ uri: 'spotify:artist:' + id }));
         const clip = document.querySelector('.npv-artist');
         clip.innerHTML = '<div><a href="/artist/a1">Artist One With A Very Long Name</a>, <a href="/artist/a2">Artist Two With A Very Long Name</a>, <a href="/artist/a3">Artist Three With A Very Long Name</a></div>';
       })()`);
@@ -172,6 +173,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('three artist links each in their own inline span stay on one line and scroll together', 'normal', async (page) => {
       await page.run(`(() => {
+        Spicetify.Player.data.item.artists = ['a1', 'a2', 'a3'].map((id) => ({ uri: 'spotify:artist:' + id }));
         const clip = document.querySelector('.npv-artist');
         clip.innerHTML = '<div><span><a href="/artist/a1">Artist One With A Very Long Name</a></span>, <span><a href="/artist/a2">Artist Two With A Very Long Name</a></span>, <span><a href="/artist/a3">Artist Three With A Very Long Name</a></span></div>';
       })()`);
@@ -241,12 +243,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.equal(await page.run(`document.querySelector('.npv-artist').hasAttribute('data-tess-marquee') && document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling')`), true, 'a raw unrelated link before the line does not take the mark');
       assert.equal(await page.run(`document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee') || document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee-text')`), false);
     }),
+    it('with no artist line, a recommended artist below the song is left alone', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => {
+        const line = document.querySelector('.npv-artist');
+        const other = document.createElement('div');
+        other.className = 'npv-line npv-recommended';
+        other.innerHTML = '<div><a href="/artist/recommended"><span>A Recommended Artist With A Very Long Name Indeed</span></a></div>';
+        line.after(other);
+        line.remove();
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(`document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee], .Root__right-sidebar-peek [data-tess-marquee-text]').length`), 0);
+    }),
     it('changing the title anchor clears the old artist line mark', 'long-title', async (page) => {
       assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000));
       await page.run(`(() => {
         const col = document.querySelector('.tess-npv-col');
         window.__oldBox = document.querySelector('.npv-artist');
         window.__oldLine = window.__oldBox.firstElementChild;
+        Spicetify.Player.data.item.artists = [{ uri: 'spotify:artist:new' }];
         const meta = document.createElement('div');
         meta.className = 'npv-meta2';
         meta.innerHTML = '<div class="npv-line npv-title2"><div><a href="/album/new"><span>New Song</span></a></div></div><div class="npv-line npv-artist2"><div><a href="/artist/new"><span>New Artist With A Very Long Name That Scrolls</span></a></div></div>';
