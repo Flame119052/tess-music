@@ -1237,3 +1237,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   now arrive after Tess. Measured with `node tools/measure-page.mjs` on the stand-in page with the processor slowed four
   times: script while scrolling 381 → 36 ms of each second; the bar when services are late 8.2 → 0.13 s.
   Check: `node tools/test-page.mjs`. Not measured in the real app yet.
+- **D-129 · 24 Dec 2026 · Agent** — An artist page shows its still picture at once, and the video fades in over it when its
+  first piece can play (#178). *Replaces* hiding the picture until the whole video had been downloaded. Leaving the page
+  cancels the download and frees the video. The last few clips are kept in memory (at most 6 and 8 MB) so going back is
+  instant. If the video stalls, the still comes back until it plays again. Check: `node tools/test-page.mjs`.
+  Real streaming from Spotify has not been tried yet.
