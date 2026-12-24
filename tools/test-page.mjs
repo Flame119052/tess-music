@@ -32,6 +32,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
   const barWatch = `window.__barAt = 0;
     new MutationObserver(() => { if (!window.__barAt && document.getElementById('tess-bar')) window.__barAt = performance.now(); })
       .observe(document, { childList: true, subtree: true });`;
+  // One frame after the change, as the page draws it: placement runs in the animation frame the mutation schedules.
+  const oneFrame = `(async () => { await Promise.resolve(); await new Promise((r) => requestAnimationFrame(r)); })()`;
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -100,6 +102,117 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
       assert.equal(await page.run(title), 'Midnight City Lights');
       assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"] .dj-stock").style.transform', 3000), 'Spotify’s DJ button is moved behind Tess’s');
+    }),
+    it('icons: a late button gets Tess’s icon by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const b = document.createElement('button');
+        b.id = 'test-late-icon'; b.setAttribute('aria-label', 'Queue');
+        b.innerHTML = '<svg width="16" height="16"><path d="M0 0"/></svg>';
+        document.querySelector('#main-view').appendChild(b);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-late-icon svg[data-tess-ico]")?.dataset.tessIco'), 'Queue');
+      assert.equal(await page.run('document.querySelector("#test-late-icon svg:not([data-tess-ico])")?.getAttribute("data-tess-orig-ico")'), '1');
+    }),
+    it('icons: relabelling a button in place updates its icon by the next frame', 'normal', async (page) => {
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Home"] svg[data-tess-ico]\')?.dataset.tessIco'), 'Home');
+      await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Home"]\').setAttribute("aria-label", "Queue")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Queue"] svg[data-tess-ico]\')?.dataset.tessIco'), 'Queue');
+      await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Queue"]\').setAttribute("aria-label", "Something else")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Something else"] svg[data-tess-ico]\')'), null);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Something else"] svg:not([data-tess-ico])\').hasAttribute("data-tess-orig-ico")'), false);
+    }),
+    it('icons: replacing a button or its SVG keeps one Tess icon by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const old = document.querySelector('#global-nav-bar button[aria-label="Go back"]');
+        const fresh = old.cloneNode(true);
+        fresh.setAttribute('aria-label', 'Go forward');
+        fresh.querySelectorAll('svg[data-tess-ico]').forEach((n) => n.remove());
+        fresh.querySelector('svg:not([data-tess-ico])')?.removeAttribute('data-tess-orig-ico');
+        old.replaceWith(fresh);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelectorAll(\'#global-nav-bar button[aria-label="Go forward"] svg[data-tess-ico]\').length'), 1);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Go forward"] svg[data-tess-ico]\').dataset.tessIco'), 'Go forward');
+      await page.run(`(() => {
+        const b = document.querySelector('#global-nav-bar button[aria-label="Go forward"]');
+        const orig = b.querySelector('svg:not([data-tess-ico])');
+        const next = orig.cloneNode(true);
+        next.removeAttribute('data-tess-orig-ico');
+        orig.replaceWith(next);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelectorAll(\'#global-nav-bar button[aria-label="Go forward"] svg[data-tess-ico]\').length'), 1);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Go forward"] svg:not([data-tess-ico])\').getAttribute("data-tess-orig-ico")'), '1');
+    }),
+    it('icons: a button moved into the page gets its icon by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const b = document.createElement('button');
+        b.id = 'test-move-icon'; b.setAttribute('aria-label', 'Queue');
+        b.innerHTML = '<svg width="16" height="16"></svg>';
+        document.getElementById('tess-bar').appendChild(b);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-move-icon svg[data-tess-ico]")'), null);
+      await page.run('document.querySelector("#main-view").appendChild(document.getElementById("test-move-icon"))');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-move-icon svg[data-tess-ico]")?.dataset.tessIco'), 'Queue');
+    }),
+    it('marks: late and replaced home cards and panel links are marked by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const card = document.createElement('div');
+        card.setAttribute('data-encore-id', 'card');
+        card.innerHTML = '<a href="/album/new"><img id="test-late-art" src="/art/x.svg"></a><div data-encore-id="cardTitle">New</div>';
+        document.querySelector('[data-testid="home-page"] .main-home-content').appendChild(card);
+        const wrap = document.createElement('div'); wrap.id = 'test-peek-wrap';
+        wrap.innerHTML = '<div><a href="/album/newalbum" id="test-peek-link">New</a></div>';
+        document.querySelector('.Root__right-sidebar-peek').appendChild(wrap);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-late-art").parentElement.hasAttribute("data-tess-art")'), true);
+      assert.equal(await page.run('document.querySelector("#test-peek-wrap").hasAttribute("data-tess-mask")'), true);
+      await page.run(`(() => {
+        const old = document.querySelector('#test-peek-wrap');
+        const wrap = document.createElement('div'); wrap.id = 'test-peek-wrap2';
+        wrap.innerHTML = '<div><a href="/album/newalbum2">New 2</a></div>';
+        old.replaceWith(wrap);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-peek-wrap2").hasAttribute("data-tess-mask")'), true);
+    }),
+    it('marks: relabelled and re-ordered library rows are marked by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const lib = document.getElementById('Desktop_LeftSidebar_Id');
+        const row = document.createElement('div');
+        row.id = 'test-lib-row'; row.setAttribute('data-encore-id', 'listRow');
+        row.innerHTML = '<span data-encore-id="listRowTitle" class="bright-accent">Playing</span>';
+        lib.appendChild(row);
+        for (const [id, cls] of [['test-row-a', 'bright-accent'], ['test-row-b', '']]) {
+          const r = document.createElement('div');
+          r.id = id; r.setAttribute('data-encore-id', 'listRow');
+          r.innerHTML = '<span data-encore-id="listRowTitle" class="' + cls + '">' + id + '</span>';
+          lib.appendChild(r);
+        }
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-lib-row").hasAttribute("data-tess-row-playing")'), true);
+      assert.equal(await page.run('document.getElementById("test-row-a").hasAttribute("data-tess-row-playing")'), true);
+      assert.equal(await page.run('document.getElementById("test-row-b").hasAttribute("data-tess-row-playing")'), false);
+      await page.run('document.querySelector("#test-lib-row [data-encore-id=\\"listRowTitle\\"]").classList.remove("bright-accent")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-lib-row").hasAttribute("data-tess-row-playing")'), false);
+      await page.run(`(() => {
+        const a = document.querySelector('#test-row-a [data-encore-id="listRowTitle"]');
+        const b = document.querySelector('#test-row-b [data-encore-id="listRowTitle"]');
+        const ra = a.parentElement, rb = b.parentElement;
+        ra.appendChild(b);
+        rb.appendChild(a);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-row-a").hasAttribute("data-tess-row-playing")'), false);
+      assert.equal(await page.run('document.getElementById("test-row-b").hasAttribute("data-tess-row-playing")'), true);
     }),
 
     ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {
