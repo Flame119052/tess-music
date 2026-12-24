@@ -16,8 +16,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
-  const it = (name, scenario, run, { errors = true, first = '' } = {}) => t.test(name, async () => {
-    const page = await browser.open(scenario, { first, slow: Number(process.env.SLOW) || 1 });
+  const it = (name, scenario, run, { errors = true, first = '', reduced = false } = {}) => t.test(name, async () => {
+    const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
       await run(page);
@@ -35,6 +35,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       .observe(document, { childList: true, subtree: true });`;
   // One frame after the change, as the page draws it: placement runs in the animation frame the mutation schedules.
   const oneFrame = `(async () => { await Promise.resolve(); await new Promise((r) => requestAnimationFrame(r)); })()`;
+  // Does this change to the page schedule placement work? Asked before anything else on the page can run: observers answer
+  // at the end of the current step, so other work Tess does meanwhile cannot be mistaken for it.
+  const schedules = (change) => `(async () => {
+    while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    ${change};
+    await Promise.resolve(); await Promise.resolve();
+    return __tess.debug.pending().queued;
+  })()`;
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -236,15 +244,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         document.querySelector('#main-view').appendChild(d);
       })()`);
       await page.run(oneFrame);
-      const before = await page.run('__tess.debug.pending().flushes');
-      await page.run(`(() => {
-        const d = document.getElementById('test-attr-storm');
-        d.style.color = 'red'; d.className = 'one';
-        d.style.color = 'blue'; d.className = 'two';
-      })()`);
-      await page.run(oneFrame);
-      assert.equal(await page.run('__tess.debug.pending().flushes'), before, 'no placement frame ran for unrelated attributes');
-      assert.equal(await page.run('__tess.debug.pending().queued'), false);
+      assert.equal(await page.run(schedules(`const d = document.getElementById('test-attr-storm');
+        d.style.color = 'red'; d.className = 'one'; d.style.color = 'blue'; d.className = 'two'`)), false, 'no placement work for unrelated attributes');
+      assert.equal(await page.run(schedules(`document.querySelector('#main-view').append(document.createElement('div'))`)), true, 'a new element does schedule some');
     }),
     it('artist page: styles changing while it scrolls run no placement work', 'normal', async (page) => {
       await page.run(`(() => {
@@ -253,10 +255,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         document.querySelector('#main-view').appendChild(d);
       })()`);
       await page.run(oneFrame);
-      const before = await page.run('__tess.debug.pending().flushes');
-      await page.run('document.getElementById("test-artist-inner").style.opacity = 0.5; document.getElementById("test-artist-inner").className = "x"');
-      await page.run(oneFrame);
-      assert.equal(await page.run('__tess.debug.pending().flushes'), before);
+      assert.equal(await page.run(schedules(`const n = document.getElementById('test-artist-inner'); n.style.opacity = 0.5; n.className = 'x'`)), false);
     }),
     it('library: a sidebar Spotify draws again keeps its clear background by the next frame', 'normal', async (page) => {
       const marked = 'document.getElementById("tess-timeline").parentElement.hasAttribute("data-tess-clear-bg")';
