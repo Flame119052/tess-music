@@ -104,6 +104,7 @@
     apiCalls: [],
     segCount: 0,
     failSegAt: 0,
+    holdFailure: false,
     holdCanvasFor: null,
     canvasFiles: {},
     blobUrls: { created: 0, revoked: 0, open: new Set() },
@@ -567,7 +568,10 @@
       log('fetch.seg', u);
       window.__fake.segCount++;
       if (window.__fake.failSegAt && window.__fake.segCount >= window.__fake.failSegAt) {
-        return new Promise((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch (canvas segment blocked in test)')), 300));
+        return new Promise((_, reject) => {
+          const fail = () => reject(new TypeError('Failed to fetch (canvas segment blocked in test)'));
+          if (window.__fake.holdFailure) held.push(fail); else setTimeout(fail, 300);
+        });
       }
     }
     if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
