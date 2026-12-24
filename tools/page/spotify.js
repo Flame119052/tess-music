@@ -1,0 +1,579 @@
+// A stand-in for Spotify's page and Spicetify, for tools/test-page.mjs. It loads before the built theme.
+// ?scenario= picks what is playing, and which of Spotify's services is missing, failing or late.
+(() => {
+  const params = new URLSearchParams(location.search);
+  const scenario = params.get('scenario') || 'normal';
+  const q = (s, r = document) => r.querySelector(s);
+  const log = (...a) => { (window.__fake.logs ||= []).push(a.map(String).join(' ')); };
+  const html = (s) => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
+
+  // ---------- localStorage seeding ----------
+  try {
+    if (params.get('keep') !== '1') {
+      for (const k of Object.keys(localStorage)) if (k.startsWith('tess:')) localStorage.removeItem(k);
+    }
+    if (scenario !== 'welcome' && scenario !== 'fresh') localStorage.setItem('tess:onboarded', '1');
+    if (scenario !== 'welcome' && scenario !== 'fresh' && scenario !== 'whatsnew-auto') localStorage.setItem('tess:seen-release', '__RELEASE__');
+    if (scenario === 'restore-settings') {
+      localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: false, npStyle: 'vinyl', coverVideo: false, panelVideo: false, artistVideo: false, tintWindow: false, sideLyrics: false, circadian: false }));
+    }
+    if (scenario === 'restore-settings2') {
+      localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: true, npStyle: 'cover', coverVideo: false, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true }));
+    }
+  } catch {}
+
+  const art = (name) => `/art/${name}.svg`;
+  const mkTrack = (id, title, artist, album, extra = {}) => ({
+    uri: `spotify:track:${id}`,
+    name: title,
+    type: 'track',
+    duration: { milliseconds: extra.duration || 240000 },
+    artists: artist === null ? [] : [{ name: artist, uri: `spotify:artist:art${id}` }],
+    album: album === null ? undefined : { name: album, uri: `spotify:album:alb${id}`, images: [{ url: art(extra.art || '1') }] },
+    metadata: {
+      title: title ?? '',
+      artist_name: artist ?? '',
+      album_title: album ?? '',
+      duration: String(extra.duration || 240000),
+      image_xlarge_url: extra.noArt ? '' : art(extra.art || '1'),
+      'collection.in_collection': extra.saved ? 'true' : 'false',
+    },
+  });
+  const t1 = mkTrack('t1', 'Midnight City Lights', 'The Testers', 'Test Album One', { art: '1', duration: 214000 });
+  const t2 = mkTrack('t2', 'Paper Planes', 'Second Artist', 'Second Album', { art: '2' });
+  const t3 = mkTrack('t3', 'Long Song', 'Third Artist', 'Third Album', { art: '3' });
+  const edgeTrack = (() => {
+    if (scenario === 'nothing-playing') return null;
+    if (scenario === 'podcast') {
+      const t = mkTrack('ep1', 'Episode One: A Very Long Podcast', 'Podcast Host', 'Test Podcast', { art: 'sh1', duration: 3600000 });
+      t.uri = 'spotify:episode:ep1';
+      t.type = 'episode';
+      return t;
+    }
+    if (scenario === 'no-art') return mkTrack('t1', 'Midnight City Lights', 'The Testers', 'Test Album One', { noArt: true });
+    if (scenario === 'missing-artist-album') return mkTrack('t1', 'Just A Title', null, null, { noArt: true });
+    if (scenario === 'long-title') return mkTrack('t1', 'A'.repeat(280) + ' The End', 'Artist With A Very Long Name That Goes On And On', 'An Extremely Long Album Title That Should Also Be Truncated Somewhere', { art: '1' });
+    if (scenario === 'local-file') {
+      const t = mkTrack('t1', 'Local Demo', 'Local Artist', 'Local Album', { noArt: true });
+      t.uri = 'spotify:local:Local%20Artist:Local%20Album:Local%20Demo:123';
+      t.type = 'local';
+      return t;
+    }
+    if (scenario === 'ads') {
+      const t = mkTrack('ad1', 'Advertisement', 'Sponsor', '', { art: '1' });
+      t.uri = 'spotify:ad:ad1';
+      t.type = 'ad';
+      return t;
+    }
+    return t1;
+  })();
+
+  // ---------- state ----------
+  const state = {
+    path: '/',
+    paused: false,
+    shuffle: false,
+    repeat: 0,
+    volume: 0.7,
+    position: 30000,
+    timestamp: Date.now(),
+    duration: edgeTrack?.duration?.milliseconds || 214000,
+    item: edgeTrack,
+    context: edgeTrack ? { uri: 'spotify:playlist:pl1', metadata: { context_description: 'Test Playlist' } } : null,
+    listeners: {},
+    historyListeners: new Set(),
+    libEvents: new Map(),
+    history: ['/'],
+  };
+  window.__fake = {
+    logs: [],
+    state,
+    scenario,
+    tracks: { t1, t2, t3 },
+    blockedFetches: [],
+    apiCalls: [],
+    setTrack(track, opts = {}) {
+      state.item = track;
+      state.duration = track?.duration?.milliseconds || 0;
+      state.position = opts.position ?? 0;
+      state.timestamp = Date.now();
+      if (opts.paused !== undefined) state.paused = opts.paused;
+      if (opts.context !== undefined) state.context = opts.context;
+      Player.data = { item: state.item, context: state.context };
+      dispatch('songchange');
+      dispatch('onplaypause');
+    },
+    setPaused(p) { state.paused = !!p; dispatch('onplaypause'); },
+    setPath(p) { Platform.History.push(p); },
+    emitLibEvent(name, data) { (state.libEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
+    pin(uri, isPinned) {
+      const it = libItems.find((i) => i.uri === uri);
+      if (it) it.pinned = !!isPinned;
+      window.__fake.emitLibEvent('update_pin', { uri, isPinned: !!isPinned });
+    },
+    syncPlayerData() { Player.data = { item: state.item, context: state.context }; },
+  };
+
+  // ---------- Player ----------
+  function dispatch(type) {
+    const ev = new Event(type);
+    ev.data = Player.data;
+    Player.dispatchEvent(ev);
+  }
+  const Player = {
+    eventListeners: {},
+    data: { item: state.item, context: state.context },
+    addEventListener(type, cb) { (Player.eventListeners[type] ||= []).push(cb); },
+    removeEventListener(type, cb) {
+      const a = Player.eventListeners[type];
+      if (!a) return;
+      const i = a.indexOf(cb);
+      if (i >= 0) a.splice(i, 1);
+    },
+    dispatchEvent(ev) {
+      for (const cb of (Player.eventListeners[ev.type] || []).slice()) {
+        if (typeof cb === 'function') cb(ev);
+      }
+      return !ev.defaultPrevented;
+    },
+    getProgress() { return (state.paused ? 0 : Date.now() - state.timestamp) + state.position; },
+    getProgressPercent() { return Player.getProgress() / (state.duration || 1); },
+    getDuration() { return state.duration; },
+    getVolume() { window.__fake.volumeReads = (window.__fake.volumeReads || 0) + 1; return Platform.PlaybackAPI._volume; },
+    setVolume(v) { Platform.PlaybackAPI._volume = v; log('setVolume', v); },
+    increaseVolume() { log('increaseVolume'); },
+    decreaseVolume() { log('decreaseVolume'); },
+    next() { log('next'); },
+    back() { log('back'); },
+    togglePlay() { state.paused = !state.paused; log('togglePlay', state.paused); dispatch('onplaypause'); },
+    play() { state.paused = false; log('play'); dispatch('onplaypause'); },
+    pause() { state.paused = true; log('pause'); dispatch('onplaypause'); },
+    isPlaying() { return !state.paused; },
+    toggleShuffle() { state.shuffle = !state.shuffle; log('toggleShuffle', state.shuffle); },
+    getShuffle() { return state.shuffle; },
+    setShuffle(b) { state.shuffle = !!b; log('setShuffle', b); },
+    toggleRepeat() { state.repeat = (state.repeat + 1) % 3; log('toggleRepeat', state.repeat); },
+    getRepeat() { return state.repeat; },
+    setRepeat(r) { state.repeat = r; log('setRepeat', r); },
+    getMute() { return Player.getVolume() === 0; },
+    setMute() { log('setMute'); },
+    toggleMute() { log('toggleMute'); },
+    formatTime(ms) { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; },
+    getHeart() { return state.item?.metadata?.['collection.in_collection'] === 'true'; },
+    setHeart(b) {
+      if (state.item?.metadata) state.item.metadata['collection.in_collection'] = b ? 'true' : 'false';
+      log('setHeart', b);
+    },
+    toggleHeart() { Player.setHeart(!Player.getHeart()); },
+    seek(p) {
+      const ms = !Number.isInteger(p) && p >= 0 && p <= 1 ? Math.round(p * state.duration) : p;
+      state.position = ms; state.timestamp = Date.now();
+      log('seek', Math.round(ms));
+    },
+    skipBack(ms = 15000) { Player.seek(Math.max(0, Player.getProgress() - ms)); },
+    skipForward(ms = 15000) { Player.seek(Player.getProgress() + ms); },
+    playUri(uri) { log('playUri', uri); return Promise.resolve(); },
+    origin: {
+      _state: {
+        get duration() { return state.duration; },
+        get positionAsOfTimestamp() { return state.position; },
+        get timestamp() { return state.timestamp; },
+        get isPaused() { return state.paused; },
+        get shuffle() { return state.shuffle; },
+        get repeat() { return state.repeat; },
+        get item() { return state.item; },
+      },
+      seekTo(ms) { Player.seek(ms); },
+      skipToNext() { log('next'); },
+      skipToPrevious() { log('back'); },
+      pause() { Player.pause(); },
+      resume() { Player.play(); },
+      play() { log('origin.play'); return Promise.resolve(); },
+      setShuffle(b) { state.shuffle = !!b; },
+      setRepeat(r) { state.repeat = r; },
+      seekBackward(ms) { Player.skipBack(ms); },
+      seekForward(ms) { Player.skipForward(ms); },
+    },
+  };
+
+  // ---------- fake data ----------
+  const libItems = [
+    { uri: 'spotify:playlist:pl1', name: 'Test Playlist', type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [{ url: art('pl1') }], lastPlayedAt: new Date().toISOString(), pinned: true },
+    { uri: 'spotify:playlist:pl2', name: 'Saved Mix', type: 'playlist', isOwnedBySelf: false, owner: { name: 'Someone Else' }, images: [{ url: art('pl2') }], lastPlayedAt: new Date(Date.now() - 86400000).toISOString(), pinned: false },
+    { uri: 'spotify:album:alb1', name: 'Test Album One', type: 'album', artists: [{ name: 'The Testers' }], images: [{ url: art('alb1') }], lastPlayedAt: new Date(Date.now() - 3 * 86400000).toISOString(), pinned: false },
+    { uri: 'spotify:artist:art1', name: 'The Testers', type: 'artist', images: [{ url: art('artist1') }], lastPlayedAt: null, pinned: false },
+    { uri: 'spotify:show:sh1', name: 'Test Podcast', type: 'show', owner: { name: 'Pod Co' }, images: [{ url: art('sh1') }], lastPlayedAt: null, pinned: false },
+    { uri: 'spotify:playlist:37i9dQZF1EJblend', name: 'Blend', type: 'playlist', owner: { name: 'Spotify' }, images: [{ url: art('blend') }], lastPlayedAt: null, pinned: false },
+    { uri: 'spotify:local-files', name: 'Local Files', type: 'local-files', images: [], lastPlayedAt: null, pinned: false },
+  ];
+  const likedTracks = [
+    { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
+    { uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], album: { images: [{ url: art('2') }] }, addedAt: new Date(new Date().getFullYear() - 1, new Date().getMonth(), Math.max(1, new Date().getDate() - 1)).toISOString(), duration: { milliseconds: 240000 } },
+  ];
+  const playlistTracks = [
+    { type: 'track', uri: 'spotify:track:t1', name: 'Midnight City Lights', duration: { milliseconds: 214000 }, artists: [{ name: 'The Testers', uri: 'spotify:artist:art1' }], album: { uri: 'spotify:album:alb1', images: [{ url: art('1') }] }, release: { isoString: '2020-01-01T00:00:00Z' } },
+    { type: 'track', uri: 'spotify:track:t2', name: 'Paper Planes', duration: { milliseconds: 240000 }, artists: [{ name: 'Second Artist', uri: 'spotify:artist:art2' }], album: { uri: 'spotify:album:alb2', images: [{ url: art('2') }] }, release: { isoString: '2021-05-01T00:00:00Z' } },
+    { type: 'track', uri: 'spotify:track:t3', name: 'Long Song', duration: { milliseconds: 300000 }, artists: [{ name: 'The Testers', uri: 'spotify:artist:art1' }], album: { uri: 'spotify:album:alb3', images: [{ url: art('3') }] }, release: { isoString: '2022-03-01T00:00:00Z' } },
+  ];
+  const recents = [
+    { uri: 'spotify:playlist:pl1', name: 'Test Playlist', type: 'playlist', images: [{ url: art('pl1') }], timestampMs: Date.now() - 3600000, owner: { displayName: 'Alex Test' } },
+    { uri: 'spotify:album:alb1', name: 'Test Album One', type: 'album', images: [{ url: art('alb1') }], timestampMs: Date.now() - 86400000 },
+    { uri: 'spotify:artist:art1', name: 'The Testers', type: 'artist', images: [{ url: art('artist1') }], timestampMs: Date.now() - 172800000 },
+    { uri: 'spotify:playlist:pl2', name: 'Saved Mix', type: 'playlist', images: [{ url: art('pl2') }], timestampMs: Date.now() - 259200000 },
+  ];
+
+  // ---------- Platform ----------
+  const History = {
+    location: { pathname: state.path },
+    push(to) {
+      const path = typeof to === 'string' ? to : to?.pathname || '/';
+      state.path = path;
+      History.location.pathname = path;
+      state.history.push(path);
+      log('push', path);
+      renderRoute(path);
+      for (const fn of [...state.historyListeners]) { try { fn(); } catch {} }
+    },
+    replace(to) { History.push(to); },
+    goBack() { log('goBack'); },
+    listen(fn) { state.historyListeners.add(fn); return () => state.historyListeners.delete(fn); },
+  };
+
+  const maybeFail = (name) => {
+    if (scenario === `fail-${name}`) throw new Error(`${name} unavailable`);
+  };
+  const LibraryAPI = {
+    async getContents({ limit = 100, offset = 0 } = {}) {
+      maybeFail('LibraryAPI');
+      if (scenario === 'library-down' || window.__fake.libraryDown) throw new Error('LibraryAPI unavailable');
+      if (scenario === 'library-hangs') return new Promise(() => {});
+      log('LibraryAPI.getContents', offset);
+      if (scenario === 'empty-library' || scenario === 'empty-library-both') return { items: [], totalLength: 0 };
+      return { items: libItems.slice(offset, offset + limit), totalLength: libItems.length };
+    },
+    async getTracks({ limit = 500, offset = 0 } = {}) {
+      maybeFail('LibraryAPI');
+      return { items: likedTracks.slice(offset, offset + limit), totalLength: likedTracks.length };
+    },
+    async add(o) { log('LibraryAPI.add', JSON.stringify(o)); },
+    async remove(o) { log('LibraryAPI.remove', JSON.stringify(o)); },
+    getEvents() {
+      return {
+        addListener(name, fn) { if (!state.libEvents.has(name)) state.libEvents.set(name, []); state.libEvents.get(name).push(fn); },
+        removeListener(name, fn) { const a = state.libEvents.get(name); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+      };
+    },
+  };
+  const PlaylistAPI = {
+    async getContents(uri, { limit = 500, offset = 0 } = {}) {
+      maybeFail('PlaylistAPI');
+      const all = scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks;
+      return { items: all.slice(offset, offset + limit), totalLength: all.length };
+    },
+  };
+  const PlayerAPI = {
+    getState() {
+      return {
+        previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
+        nextItems: [{ uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], images: [{ url: art('2') }] }],
+      };
+    },
+    async play(args, ctx, opts) { log('PlayerAPI.play', JSON.stringify(args), JSON.stringify(opts)); },
+  };
+  const PlaybackAPI = {
+    _volume: 0.7,
+    setVolume(v) { this._volume = v; log('PlaybackAPI.setVolume', v); },
+    raiseVolume() { this._volume = Math.min(1, this._volume + 0.1); },
+    lowerVolume() { this._volume = Math.max(0, this._volume - 0.1); },
+  };
+  const RecentlyPlayedAPI = { async getContexts() { return recents; } };
+  const UserAPI = { async getUser() { maybeFail('UserAPI'); return { displayName: 'Alex Test', username: 'alex_test' }; } };
+  const RootlistAPI = { async getContents() { if (scenario === 'library-down') throw new Error('RootlistAPI unavailable'); if (scenario === 'empty-library-both') return { items: [] }; return { items: libItems }; } };
+  const ClipboardAPI = { copy(t) { log('clipboard', t); } };
+
+  const Platform = { History, PlayerAPI, PlaybackAPI, LibraryAPI, PlaylistAPI, RecentlyPlayedAPI, UserAPI, RootlistAPI, ClipboardAPI };
+
+  // ---------- CosmosAsync ----------
+  const lyricsFor = (id) => {
+    if (scenario === 'lyrics-none') return { lyrics: { syncType: 'NONE', lines: [] } };
+    if (scenario === 'lyrics-unsynced') return { lyrics: { syncType: 'UNSYNCED', lines: [{ startTimeMs: '0', words: 'Line one' }, { startTimeMs: '0', words: 'Line two' }] } };
+    return { lyrics: { syncType: 'LINE_SYNCED', lines: [
+      { startTimeMs: '0', words: 'First line of the song' },
+      { startTimeMs: '30000', words: 'Second line is here' },
+      { startTimeMs: '60000', words: 'Third line now' },
+      { startTimeMs: '90000', words: 'Fourth line ends' },
+    ] } };
+  };
+  const CosmosAsync = {
+    get(url) {
+      log('CosmosAsync.get', url);
+      maybeFail('CosmosAsync');
+      if (scenario === 'lyrics-slow') return new Promise((r) => setTimeout(() => r(lyricsFor('x')), 9000));
+      if (scenario === 'lyrics-hang') return new Promise(() => {});
+      if (scenario === 'lyrics-reject') return Promise.reject(new Error('lyrics failed'));
+      if (scenario === 'songchange-mid-load') {
+        return new Promise((resolve) => {
+          setTimeout(() => { resolve(lyricsFor('old')); }, 400);
+        });
+      }
+      if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
+      if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
+      if (url.includes('/manifests/')) return Promise.resolve({ contents: [{ profiles: [], end_time_millis: 0, segment_length: 1000 }], base_urls: ['http://127.0.0.1/seg/'] });
+      return Promise.resolve({});
+    },
+  };
+
+  // ---------- GraphQL ----------
+  const Definitions = {
+    canvas: { name: 'canvas' },
+    queryArtistOverview: { name: 'queryArtistOverview' },
+    watchFeedEntity: { name: 'watchFeedEntity' },
+    searchModalResults: { name: 'searchModalResults' },
+    fetchExtractedColorAndImageForPlaylistEntity: { name: 'fetchExtractedColorAndImageForPlaylistEntity' },
+    fetchExtractedColorAndImageForAlbumEntity: { name: 'fetchExtractedColorAndImageForAlbumEntity' },
+    fetchExtractedColorAndImageForArtistEntity: { name: 'fetchExtractedColorAndImageForArtistEntity' },
+    fetchExtractedColorAndImageForPodcastEntity: { name: 'fetchExtractedColorAndImageForPodcastEntity' },
+    fetchExtractedColorAndImageForEpisodeEntity: { name: 'fetchExtractedColorAndImageForEpisodeEntity' },
+    fetchExtractedColorAndImageForTrackEntity: { name: 'fetchExtractedColorAndImageForTrackEntity' },
+  };
+  const GraphQL = {
+    Definitions,
+    Request(def, vars) {
+      log('GraphQL.Request', def?.name || '?', JSON.stringify(vars));
+      maybeFail('GraphQL');
+      if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
+      switch (def?.name) {
+        case 'canvas':
+          if (scenario === 'canvas') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          return Promise.resolve({ data: { trackUnion: { canvas: null } } });
+        case 'queryArtistOverview':
+          return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
+        case 'watchFeedEntity':
+          return Promise.resolve({ data: { getWatchFeedForEntity: { items: [] } } });
+        case 'searchModalResults': {
+          const term = (vars?.searchTerm || '').toLowerCase();
+          const items = [
+            { item: { data: { __typename: 'Track', uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: { items: [{ profile: { name: 'The Testers' } }] }, albumOfTrack: { coverArt: { sources: [{ url: art('1') }] } } } } },
+            { item: { data: { __typename: 'Album', uri: 'spotify:album:alb1', name: 'Test Album One', artists: { items: [{ profile: { name: 'The Testers' } }] }, coverArt: { sources: [{ url: art('alb1') }] } } } },
+            { item: { data: { __typename: 'Artist', uri: 'spotify:artist:art1', name: 'The Testers', visuals: { avatarImage: { sources: [{ url: art('artist1') }] } } } } },
+          ].filter((x) => x.item.data.name.toLowerCase().includes(term) || term === '');
+          return Promise.resolve({ data: { searchV2: { topResultsV2: { itemsV2: items } } } });
+        }
+        case 'fetchExtractedColorAndImageForPlaylistEntity':
+          return Promise.resolve({ data: { playlistV2: { images: { items: [{ sources: [{ url: art('pl1') }] }] } } } });
+        default:
+          return Promise.resolve({ data: {} });
+      }
+    },
+  };
+
+  // ---------- other Spicetify ----------
+  const URI = {
+    fromString(uri) {
+      const parts = String(uri).split(':');
+      return { toURLPath() { return `/${parts[1]}/${parts[2]}`; } };
+    },
+  };
+  const Queue = {
+    nextTracks: [
+      { contextTrack: { metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: art('2') } } },
+      { contextTrack: { metadata: { title: 'Another Queued', artist_name: 'Other Artist', image_url: art('3') } } },
+    ],
+  };
+  class MenuItem {
+    constructor(label, isEnabled, onClick) { this.label = label; this.isEnabled = isEnabled; this.onClick = onClick; }
+    register() { (Spicetify.__menuItems ||= []).push(this); log('menu.register', this.label); }
+    deregister() { const a = Spicetify.__menuItems || []; const i = a.indexOf(this); if (i >= 0) a.splice(i, 1); log('menu.deregister', this.label); }
+  }
+  const Spicetify = {
+    Player,
+    Platform,
+    CosmosAsync,
+    GraphQL,
+    URI,
+    Queue,
+    Menu: { Item: MenuItem },
+    showNotification: (m) => log('notification', m),
+    addToQueue: (u) => log('addToQueue', JSON.stringify(u)),
+    SVGIcons: {},
+    LocalStorage: {},
+  };
+
+  // ---------- network block ----------
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (url, opts) => {
+    const u = String(url);
+    if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
+    window.__fake.blockedFetches.push(u);
+    return Promise.reject(new TypeError('Failed to fetch (blocked in test)'));
+  };
+
+  // ---------- DOM ----------
+  function pageHTML(path) {
+    if (path === '/' || path === '/home') {
+      const card = (uri, title, sub, img) => `<div data-encore-id="card"><a href="/${uri.split(':')[1]}/${uri.split(':')[2]}"><img src="${img}"></a><div id="card-title-${uri}">${title}</div><div data-encore-id="cardTitle">${title}</div><div data-encore-id="cardSubtitle">${sub}</div></div>`;
+      return `<div data-testid="home-page">
+        <div class="home-sticky" style="position:sticky;top:0">
+          <div data-encore-id="chip">All</div>
+        </div>
+        <div class="main-home-content">
+          <section data-testid="component-shelf"><h2>Made For You</h2>${card('spotify:playlist:daily1', 'Daily Mix 1', 'Made for Alex', art('d1'))}${card('spotify:playlist:daily2', 'Daily Mix 2', 'Made for Alex', art('d2'))}</section>
+          <section data-testid="component-shelf"><h2>Jump back in</h2>${card('spotify:playlist:jump1', 'Jump Mix', 'Jump back in', art('j1'))}${card('spotify:album:alb1', 'Test Album One', 'The Testers', art('alb1'))}</section>
+          <section data-testid="component-shelf"><h2>Recently played</h2>${card('spotify:playlist:rec1', 'Recent Mix', 'Recently played', art('r1'))}</section>
+        </div>
+      </div>`;
+    }
+    if (path.startsWith('/playlist/')) {
+      return `<div data-testid="playlist-page">
+        <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><h1>Test Playlist</h1></div></div></div>
+        <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button></div></div>
+        <div class="main-trackList-trackList"><div class="main-trackList-trackListRow"><span>Midnight City Lights</span></div></div>
+      </div>`;
+    }
+    if (path.startsWith('/artist/')) {
+      const bg = scenario === 'artist-nophoto' ? '' : `<div class="artist-bg" style="background-image:url('${art('artist1')}')"></div>`;
+      return `<div data-testid="artist-page">
+        <div class="before-scroll-node-placeholder"></div>
+        <div class="before-scroll-node">${bg}</div>
+        <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><img src="${art('artist1')}"><div class="main-entityHeader-headerText"><h1>${'The Testers'}</h1></div></div></div>
+        <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button><button aria-label="Follow">Follow</button></div></div>
+        <div class="artist-body" style="height:2000px"></div>
+      </div>`;
+    }
+    if (path.startsWith('/preferences')) {
+      const row = (id, title) => `<div data-settings-row><div><label for="${id}">${title}</label><span>Desc</span></div><input id="${id}" type="checkbox"></div>`;
+      return `<div data-testid="settings-page">
+        <section><h2>Account</h2><hr>${row('acc1', 'Account')}${row('acc2', 'Language')}</section>
+        <section><h2>Playback</h2><hr>${row('pb1', 'Playback')}</section>
+      </div>`;
+    }
+    if (path.startsWith('/search')) {
+      return `<div data-testid="search-page"><h1>Search</h1><p>Results</p></div>`;
+    }
+    return `<div data-testid="generic-page"><h1>Page ${path}</h1></div>`;
+  }
+
+  function buildChrome() {
+    document.body.innerHTML = '';
+    document.body.innerHTML = `
+      <div class="Root">
+        <div id="Desktop_LeftSidebar_Id">
+          <div class="lib-head-wrap"><header><button aria-label="Collapse Your Library"></button><div role="listbox"><div data-encore-id="listRow"><span id="listrow-title-spotify:playlist:pl1">Test Playlist</span></div></div></header></div>
+          <div class="lib-list"><input type="search" placeholder="Search library" aria-label="Search library"><div data-encore-id="listRow"><span id="listrow-title-spotify:playlist:pl1">Test Playlist</span></div></div>
+        </div>
+        <div id="main"><div class="main-view-container"><div class="main-view-container__scroll-node" style="overflow:auto;height:80vh"><div id="main-view"></div></div></div></div>
+        <div class="Root__right-sidebar-peek">
+          <div class="tess-fake-npv-root">
+            <div class="npv-media"><div data-testid="cover-art-slot"><div data-testid="cover-art-image"></div></div></div>
+            <div class="npv-col">
+              <a href="/album/alb1">Midnight City Lights</a>
+              <a href="/artist/art1">The Testers</a>
+              <div data-testid="lyrics-npv-section"><div>Spotify lyrics preview</div></div>
+            </div>
+          </div>
+        </div>
+        <div id="global-nav-bar"><form role="search"><input placeholder="Search"></form><button aria-label="Home"><svg width="16" height="16"><path d="M0 0"/></svg></button><button aria-label="Go back"><svg width="16" height="16"><path d="M0 0"/></svg></button></div>
+        <div class="main-topBar-container"><span>Top</span></div>
+        <aside data-testid="now-playing-bar">
+          <button data-testid="control-button-queue" aria-label="Queue">Queue</button>
+          <button aria-label="Connect to a device">Devices</button>
+          <button data-testid="pip-toggle-button" aria-label="Open Miniplayer">PiP</button>
+          <span data-testid="context-item-info-quality">Very High</span>
+          <button class="dj-stock"><svg width="16" height="16"><circle cx="8" cy="8" r="4"/></svg></button>
+          <div data-testid="now-playing-widget-v2"><button aria-label="Add to Liked Songs" class="save-btn">Save</button></div>
+          <button aria-label="Lyrics">Lyrics</button>
+          <button aria-label="Expand Now Playing view">Expand</button>
+        </aside>
+        <div data-testid="user-widget-link" aria-label="Alex Test"><img src="${art('user')}"></div>
+      </div>`;
+    document.querySelector('.save-btn').addEventListener('click', () => {
+      const on = !document.querySelector('.save-btn').classList.contains('bright-accent');
+      document.querySelector('.save-btn').classList.toggle('bright-accent', on);
+      Player.setHeart(on);
+    });
+    document.querySelector('[data-testid="pip-toggle-button"]').addEventListener('click', () => log('spotify-miniplayer'));
+    document.querySelector('[data-testid="control-button-queue"]').addEventListener('click', () => log('queue-button-click'));
+    document.querySelector('[aria-label="Connect to a device"]').addEventListener('click', () => log('devices-button-click'));
+    document.querySelector('.dj-stock').addEventListener('click', () => log('dj-stock-click'));
+  }
+
+  function renderRoute(path) {
+    const mv = document.getElementById('main-view');
+    if (!mv) return;
+    mv.innerHTML = pageHTML(path);
+    // settings nav needs scrollable; nothing extra
+  }
+
+  buildChrome();
+  renderRoute(state.path);
+  // Counts every click on Spotify's miniplayer button before Tess can stop it, and ends a click loop (#235) after 20 so
+  // the page can still report it.
+  document.addEventListener('click', (e) => {
+    const b = e.target instanceof Element && e.target.closest('[data-testid="pip-toggle-button"]');
+    if (!b) return;
+    window.__fake.pipClicks = (window.__fake.pipClicks || 0) + 1;
+    if (window.__fake.pipClicks > 20 && !window.__fake.stoppedLoop) {
+      window.__fake.stoppedLoop = true;
+      try { Object.defineProperty(window, 'documentPictureInPicture', { value: { requestWindow: () => new Promise(() => {}) }, configurable: true }); } catch {}
+    }
+  }, true);
+
+  // Expose Spicetify, with delayed-arrival scenarios.
+  const expose = () => { window.Spicetify = Spicetify; };
+  if (scenario === 'late-spicetify') {
+    setTimeout(expose, 1500);
+  } else if (scenario === 'very-late-spicetify') {
+    setTimeout(expose, 9000);
+  } else if (scenario === 'no-spicetify') {
+    // never expose
+  } else if (scenario === 'late-player') {
+    const savedPlayer = Spicetify.Player;
+    delete Spicetify.Player;
+    expose();
+    setTimeout(() => { Spicetify.Player = savedPlayer; }, 1500);
+  } else if (scenario === 'no-history') {
+    delete Spicetify.Platform.History;
+    expose();
+  } else if (scenario === 'late-history') {
+    const saved = Spicetify.Platform.History;
+    delete Spicetify.Platform.History;
+    expose();
+    setTimeout(() => { Spicetify.Platform.History = saved; }, 1500);
+  } else if (scenario === 'late-services') {
+    const names = ['LibraryAPI', 'UserAPI', 'PlayerAPI', 'PlaybackAPI'];
+    const saved = Object.fromEntries(names.map((n) => [n, Platform[n]]));
+    const { CosmosAsync: lateCosmos, GraphQL: lateGraphQL } = Spicetify;
+    for (const n of names) delete Platform[n];
+    delete Spicetify.CosmosAsync;
+    Spicetify.GraphQL = { Definitions: {} };
+    expose();
+    // later than the 8 s Tess waits before it starts without them
+    setTimeout(() => { Object.assign(Platform, saved); Object.assign(Spicetify, { CosmosAsync: lateCosmos, GraphQL: lateGraphQL }); }, 9500);
+  } else if (scenario === 'no-graphql') {
+    delete Spicetify.GraphQL;
+    expose();
+  } else if (scenario === 'no-cosmos') {
+    delete Spicetify.CosmosAsync;
+    expose();
+  } else if (scenario === 'no-playbackapi') {
+    delete Spicetify.Platform.PlaybackAPI;
+    expose();
+  } else if (scenario === 'no-queue') {
+    delete Spicetify.Queue;
+    expose();
+  } else if (scenario === 'no-userapi') {
+    delete Spicetify.Platform.UserAPI;
+    expose();
+  } else if (scenario === 'no-libraryapi') {
+    delete Spicetify.Platform.LibraryAPI;
+    expose();
+  } else if (scenario === 'no-playerapi') {
+    delete Spicetify.Platform.PlayerAPI;
+    expose();
+  } else if (scenario === 'no-recentlyplayed') {
+    delete Spicetify.Platform.RecentlyPlayedAPI;
+    expose();
+  } else {
+    expose();
+  }
+})();

@@ -46,6 +46,11 @@ jobs:
         run: |
           node tools/test-inbox.mjs
           node tools/test-redact.mjs
+      - name: Theme tests (songs on a slow start; the built theme with parts of Spotify missing, failing or late)
+        run: |
+          node tools/test-live-player.mjs
+          node tools/build.mjs
+          node tools/test-page.mjs
       - name: Dial picking tests
         run: node tools/test-dial-pick.mjs
       - name: Support bot triage and setup tests
