@@ -4527,7 +4527,8 @@
   const onDispose = (fn) => disposers.push(fn);
   const self = {};
   window.__tessHome = self;
-  self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  let gone = false;
+  self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
   const homeT0 = Date.now();
   while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 300));
@@ -4554,8 +4555,6 @@
   // ---------- greeting ----------
   let firstName = '';
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
-  let gone = false;
-  onDispose(() => { gone = true; });
   async function learnName() {
     try {
       for (let n = 0; !gone && !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
@@ -4912,7 +4911,7 @@
 
   // ---------- placement ----------
   function render() {
-    if (window.__tessHome !== self) return;
+    if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
     document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd').forEach((n) => { if (n !== masthead && n !== dial && n !== otd) n.remove(); });
     html.classList.toggle('tess-home', isHome());
@@ -4949,8 +4948,8 @@
     }
     if (content && dial.nextElementSibling !== otd) dial.after(otd);
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    idle(() => refreshDial(), { timeout: 800 });
-    idle(() => fillOnThisDay(), { timeout: 2000 });
+    idle(() => gone || refreshDial(), { timeout: 800 });
+    idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
