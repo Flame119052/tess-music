@@ -1220,3 +1220,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   sometimes the useful part. *Limit:* the rescue script on a Mac is never replaced, not by an update, a repair or running the
   install line again, so a Mac set up before this keeps the old filter in its rescue reports. Only a first install, or
   one made after uninstalling, gets the new one.
+- **D-132 · 24 Dec 2026 · Agent** — One check per push (#241). `check.yml` runs for pull requests and for pushes to
+  `main`, and a newer push cancels the older run of the same pull request; runs on `main` always finish. Reopening a
+  pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
+  public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
+  forks get no size label.
