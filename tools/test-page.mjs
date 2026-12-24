@@ -1,6 +1,7 @@
 // Tess must keep working when a part of Spotify is missing, failing or late (#235). Runs the built theme on a stand-in
 // Spotify page in headless Chrome, several pages at once. Build first: node tools/build.mjs
-// Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots)
+// Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
+// SLOW=6 to slow the page down to about the speed of GitHub's machines)
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,7 +17,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
   const it = (name, scenario, run, { errors = true, first = '' } = {}) => t.test(name, async () => {
-    const page = await browser.open(scenario, { first });
+    const page = await browser.open(scenario, { first, slow: Number(process.env.SLOW) || 1 });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
       await run(page);
@@ -55,25 +56,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       })),
 
     it('everything Spotify has late is picked up once it is there', 'late-services', async (page) => {
+      await page.run('__fake.arrive()');
       assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 12000), 'the library and the lyrics fill in');
       assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 3000), 'the greeting learns the name');
       await page.run('__fake.save("Just Saved")');
       assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'and library changes are followed');
     }),
     it('late services: Tess starts before they arrive', 'late-services', async (page) => {
-      assert.ok((await page.run('window.__barAt')) < 1000, `bar appears quickly, not after waiting for services (${Math.round(await page.run('window.__barAt'))} ms)`);
+      assert.ok((await page.run('window.__barAt')) < 6000, 'Tess starts without it, well before the 8 s limit');
     }, { first: barWatch }),
     it('late CosmosAsync: starts at once and lyrics fill in when it arrives', 'late-cosmos', async (page) => {
-      assert.ok((await page.run('window.__barAt')) < 1000, `started before CosmosAsync (${Math.round(await page.run('window.__barAt'))} ms)`);
+      assert.ok((await page.run('window.__barAt')) < 6000, 'Tess starts without it, well before the 8 s limit');
+      await page.run('__fake.arrive()');
       assert.ok(await page.until(`${lyricLines} === 4`, 4000), 'lyrics load once CosmosAsync arrives');
     }, { first: barWatch }),
     it('late GraphQL: artist video and a missing cover fill in when it arrives', 'late-graphql', async (page) => {
-      assert.ok((await page.run('window.__barAt')) < 1000, `started before GraphQL (${Math.round(await page.run('window.__barAt'))} ms)`);
+      assert.ok((await page.run('window.__barAt')) < 6000, 'Tess starts without it, well before the 8 s limit');
       await page.run('__fake.setPath("/artist/art1")');
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('document.querySelector(".tess-hero-switch")', 8000), 'artist video controls appear after GraphQL arrives');
       assert.ok(await page.until('(document.querySelector(".tt-item[data-uri=\\"spotify:album:alb1\\"] .tt-art")?.style.backgroundImage || "").includes("/art/")', 3000), 'the missing cover fills in');
     }, { first: barWatch }),
     it('late LibraryAPI: the library fills in and follows changes', 'late-libraryapi', async (page) => {
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("LibraryAPI.getContents"))', 4000), 'the library is read once LibraryAPI arrives');
       assert.ok(await page.until(`${rows} > 3`, 2000), 'the library lists something');
       await page.run('__fake.save("Just Saved")');
@@ -81,22 +86,27 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
       assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('(Spicetify.__menuItems || []).length === 1', 4000), 'the entry is added once');
       await page.run('__tess.dispose()');
       assert.equal(await page.run('Spicetify.__menuItems.length'), 0, 'and goes away with Tess');
     }),
     it('late UserAPI: the greeting learns the name when it arrives', 'late-userapi', async (page) => {
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 5000), 'the greeting shows the name');
     }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-flow .tn-card").length > 0', 5000), 'queue cards appear once PlayerAPI arrives');
     }),
     it('late PlaybackAPI: the volume fills in when it arrives', 'late-playbackapi', async (page) => {
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('Math.abs(parseFloat(document.querySelector("#tess-bar .tb-vol input").value) - 0.7) < 0.01', 5000), 'volume shows once PlaybackAPI arrives');
     }),
     it('late PlaylistAPI: playlist analysis fills in when it arrives', 'late-playlistapi', async (page) => {
       await page.run('__fake.setPath("/playlist/pl1")');
+      await page.run('__fake.arrive()');
       assert.ok(await page.until('document.getElementById("tess-dna") && document.querySelector(".tp-wall")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
     }),
     it('late player bar: Tess works once it arrives', 'late-bar', async (page) => {
