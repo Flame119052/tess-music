@@ -8,7 +8,7 @@ on:
 permissions: { contents: read }
 # A newer push replaces the older run of the same pull request. Runs on main are never cancelled.
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.sha }}
+  group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
