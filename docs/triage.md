@@ -34,7 +34,7 @@ How GitHub issues are sorted by **priority**, **importance (milestone)**, **cate
 - `status: paused` — explicitly paused or deferred by Krish
 - `needs more info` — we asked the reporter a question; the `stale` workflow closes it after 7 days with no reply
 
-PRs also get a `size:XS` … `size:XL` label automatically (`pr-size` workflow). It is context for the reviewer, not a rule.
+PRs also get a `size:XS` … `size:XL` label automatically (`pr-size` workflow; not on PRs from forks). It is context for the reviewer, not a rule.
 
 ## 5. Plain-English Issue Titles
 
