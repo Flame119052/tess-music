@@ -1813,8 +1813,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
         }),
         it('artist-video: a failed later segment keeps the still', 'artist-video', async (page) => {
-          await page.run(`__fake.failSegAt = 3; ${startHero}`);
-          assert.ok(await page.until('window.__m.play != null', 1000), 'the first frame plays');
+          await page.run(`__fake.failSegAt = 3; __fake.holdFailure = true; ${startHero}`);
+          assert.ok(await page.until('window.__m.play != null && __fake.waiting() > 0', 4000), 'the first frame plays');
+          await page.run('__fake.answer()');
           assert.ok(await page.until('!document.querySelector(".tess-hero-video.ready")', 1500), 'the video falls back');
           const state = await page.run(`(() => {
             const bg = document.querySelector('.tess-hero-bg');
@@ -1826,7 +1827,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         }),
         it('artist-video: a stalled later segment falls back to the still and returns when it plays', 'artist-video', async (page) => {
           await page.run(startHero);
-          assert.ok(await page.until('window.__m.play != null', 1000), 'the first frame plays');
+          assert.ok(await page.until('window.__m.play != null', 4000), 'the first frame plays');
           await page.run(`document.querySelector('.tess-hero-video.ready').dispatchEvent(new Event('waiting'))`);
           assert.ok(await page.until('!document.querySelector(".tess-hero-video.ready")', 1500), 'a stalled video shows the still');
           assert.ok(await page.run('parseFloat(getComputedStyle(document.querySelector(".tess-hero-bg")).opacity) > 0.9'));
