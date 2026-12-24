@@ -1,7 +1,7 @@
 // Tess must keep working when a part of Spotify is missing, failing or late (#235). Runs the built theme on a stand-in
 // Spotify page in headless Chrome, several pages at once. Build first: node tools/build.mjs
 // Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
-// SLOW=6 to slow the page down to about the speed of GitHub's machines)
+// SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,12 +11,13 @@ import { findChrome, openBrowser } from './page/browser.mjs';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
+const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
 
 test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
-  const it = (name, scenario, run, { errors = true, first = '', reduced = false } = {}) => t.test(name, async () => {
+  const it = (name, scenario, run, { errors = true, first = '', reduced = false } = {}) => t.test(name, { skip: !!only && !only.test(name) }, async () => {
     const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
@@ -137,6 +138,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       const after = await page.run('__tessHome.debug.reads()');
       assert.equal(after.dialReads, done.dialReads, 'a finished dial read is not repeated');
       assert.equal(after.otdReads, done.otdReads, 'a finished On this day read is not repeated');
+    }),
+    it('a Spotify list that never answers does not re-pick the dial on every visit to Home', 'no-recentlyplayed', async (page) => {
+      assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && document.querySelectorAll("#tess-dial img").length > 0', 10000), 'the dial fills from what did answer');
+      const before = await page.run('__tessHome.debug.reads().dialReads');
+      await page.run(`(async () => {
+        __fake.setPath('/playlist/pl1');
+        await new Promise((r) => requestAnimationFrame(r));
+        __fake.setPath('/');
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => requestIdleCallback(() => requestIdleCallback(r, { timeout: 2500 }), { timeout: 2500 }));
+      })()`);
+      assert.equal(await page.run('__tessHome.debug.reads().dialReads'), before);
     }),
     it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
       assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');

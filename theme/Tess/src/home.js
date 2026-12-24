@@ -163,13 +163,13 @@
 
   let shownKey = '';
   let lastRefresh = 0;
-  let dialIncomplete = true;
+  let dialIncomplete = false;
   let dialReads = 0;
   let dialRunning = false;
   let dialAgain = false;
   async function refreshDial(force = false) {
     // the ring is chosen at most once a minute (and when home first loads), so it never shuffles under your hand
-    if (items.length && !dialIncomplete && !force && performance.now() - lastRefresh < 60000) return;
+    if (items.length && !force && performance.now() - lastRefresh < 60000) return;
     if (dialRunning) { dialAgain = true; return; }
     dialRunning = true;
     lastRefresh = performance.now();
@@ -458,7 +458,7 @@
   const retryReads = () => {
     if (gone || !isHome()) return;
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(), { timeout: 800 });
+    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(dialIncomplete), { timeout: 800 });
     if (!otdDone) idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   };
   window.addEventListener('tess:library', retryReads);
