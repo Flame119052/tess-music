@@ -3021,6 +3021,20 @@ html.tess [data-tess-bar-host] {
 #tess-timeline .ts-sleeve::after {
   display: none;
 }
+/* the open sleeve also holds the gap on each side: a pointer resting there would close it, the row would slide back
+   under the pointer, and the next sleeve would never open */
+#tess-timeline .ts-sleeve:hover::after {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: 0 -5px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  z-index: -1;
+  background: none;
+  box-shadow: none;
+}
 /* spine: cover colour, a printed-cardboard sheen, title running up, a tiny cover at the foot */
 .ts-spine {
   position: absolute;

@@ -337,7 +337,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await checkOpen('Test Playlist', 'keyboard focus', false);
     }),
 
-    it('moving quickly along the shelf does not flip the open item between neighbours', 'normal', async (page) => {
+    ...[false, true].map((reduced) => it(`moving along the shelf opens every item once${reduced ? ', with less motion too' : ''}`, 'normal', async (page) => {
       await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
       assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
       await wait(500);
@@ -357,7 +357,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.equal(new Set(runs).size, runs.length, `no item opens twice while crossing (${runs.join(' -> ')})`);
       assert.ok(runs.length <= row.names.length, `the open item changed at most once per item crossed (${runs.join(' -> ')})`);
       assert.ok(row.names.every((n) => runs.includes(n)), `every item opened while crossing (${runs.join(' -> ')})`);
-    }),
+    }, { reduced })),
 
     ...parts.map((scenario) => it(`${scenario}: the song, the library and the full-screen player are there`, scenario, async (page) => {
       assert.equal(await page.run(title), 'Midnight City Lights');
