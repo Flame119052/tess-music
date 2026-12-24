@@ -589,9 +589,9 @@ trap 'stop "It was interrupted." "Run it again to finish."' HUP INT TERM
 
 # --- which Spotify ---
 SPOTIFY="${TESS_SPOTIFY:-$SPOTIFY}"
-# The app itself, not its interface folder: a swap that was cut off can leave that folder missing, and Tess's copy is then
-# the only way back.
-is_app() { [ -d "$1/Contents" ]; }
+# The app itself, whatever state it is in: a swap that was cut off can leave its interface folder missing, and Tess's copy
+# is then the only way back. Only an app that is not there at all counts as deleted.
+is_app() { [ -n "$1" ] && [ -e "$1" ]; }
 if ! is_app "$SPOTIFY"; then
   case "$SPOTIFY" in
     /Volumes/*)
@@ -642,7 +642,7 @@ if [ -n "$SPOTIFY" ] && ! stock "$APPS"; then
   elif [ -n "$SPV" ] && stock "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
     STAGED=$(mktemp -d) && cp "$BACKUP"/*.spa "$STAGED/" && _from="$STAGED"
   fi
-  [ -n "$_from" ] || stop "Tess has no copy of Spotify's own files for version ${SPV:-unknown}." "Reinstall Spotify from https://www.spotify.com/download/mac/, then run this again."
+  [ -n "$_from" ] || stop "Tess has no copy of Spotify's own files for version ${SPV:-unknown}." "Reinstall Spotify from https://www.spotify.com/download/mac/ (or move it to the Trash if you no longer want it), then run this again."
   _rc=0; "$PATCHER" swap-apps "$APPS" "$_from" >/dev/null 2>&1 || _rc=$?
   if ! stock "$APPS"; then
     case $_rc in
