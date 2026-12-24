@@ -630,7 +630,9 @@
     for (const n of change.added) {
       if (n.matches?.('img')) markCardImg(n);
       if (n.firstElementChild) for (const img of n.querySelectorAll('img')) markCardImg(img);
-      const card = n.closest?.('[data-encore-id="card"]');
+    }
+    // an artist link coming or going changes the shape of the card it sits in
+    for (const card of new Set(change.targets.map((n) => n.closest('[data-encore-id="card"]')))) {
       if (card) for (const img of card.querySelectorAll('img')) markCardImg(img);
     }
   };
@@ -670,7 +672,7 @@
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
-  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
+  onDraw(markHomeCards, { roots: ['[data-testid="home-page"] [data-encore-id="card"]'], selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
   onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
@@ -2835,13 +2837,10 @@
     if (it.isOwnedBySelf === true) return true;
     if (it.isOwnedBySelf === false) return false;
     if (!me) return false;
-    const owner = it.owner || {};
-    const lc = (s) => String(s || '').toLowerCase();
-    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map(lc).filter(Boolean);
-    const names = (u) => [u.displayName, u.name].map(lc).filter(Boolean);
-    // display names are not unique, so they only decide when either side has no account id
-    const [mine, theirs] = ids(me).length && ids(owner).length ? [ids(me), ids(owner)] : [[...ids(me), ...names(me)], [...ids(owner), ...names(owner)]];
-    return theirs.some((n) => mine.includes(n));
+    // by account id only: display names are not unique
+    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map((v) => String(v || '').toLowerCase()).filter(Boolean);
+    const mine = ids(me);
+    return ids(it.owner || {}).some((id) => mine.includes(id));
   }
   // An unknown playlist route reads the rootlist alone; only an owned playlist that route still points at
   // may join a non-empty library list (never every folder or nested playlist in the rootlist).
@@ -2912,6 +2911,8 @@
             keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
             all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
           } else {
+            // an empty answer can mean Spotify has not synced yet; only believe it when one playlist was left to delete
+            if (!list.length && libItems.length > 1 && libItems.some((i) => i._tessFallback)) return;
             all = list.map((it) => ({ ...it, _tessFallback: true }));
           }
         } else if (!all.length) {
@@ -3733,6 +3734,21 @@
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
   });
 
+  const heroPrefs = () => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } };
+  function placeHeroSwitch(artistUri, fallback) {
+    const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
+    const current = heroPrefs()[artistUri] === 'photo' ? 'photo' : 'video';
+    sw.querySelectorAll('button').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.v === current));
+      b.onclick = () => {
+        const prefs = heroPrefs();
+        if (b.dataset.v === 'photo') prefs[artistUri] = 'photo'; else delete prefs[artistUri];
+        try { localStorage.setItem('tess:heroPref', JSON.stringify(prefs)); } catch {}
+        onRoute();
+      };
+    });
+    (document.querySelector('[data-testid="artist-page"] .main-entityHeader-container') || fallback).appendChild(sw);
+  }
   let lastArtistPage = null, lastArtistUri = '', lastRoutedPath = '', lastWantVideo = false, lastArtistSetting = false, routeRun = 0;
   async function onRoute() {
     if (stale()) return;
@@ -3740,8 +3756,7 @@
     const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
     const artistUri = isArtist ? 'spotify:artist:' + path.split('/')[2] : '';
     // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
-    const heroPrefs = isArtist ? (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })() : {};
-    const wantVideo = isArtist && settings.artistVideo && heroPrefs[artistUri] !== 'photo';
+    const wantVideo = isArtist && settings.artistVideo && heroPrefs()[artistUri] !== 'photo';
     const pageNow = isArtist ? document.querySelector('[data-testid="artist-page"]') : null;
     const samePage = pageNow && pageNow === lastArtistPage && pageNow.querySelector('.main-entityHeader-container');
     if (isArtist && samePage && lastArtistUri === artistUri && lastWantVideo === wantVideo && lastArtistSetting === settings.artistVideo &&
@@ -3749,6 +3764,7 @@
       lastRoutedPath = path;
       setHeroHeight();
       heroScroll(artistScroller());
+      if (!document.querySelector('.tess-hero-switch')) placeHeroSwitch(artistUri, heroVideo.parentElement);
       return;
     }
     const run = ++routeRun;
@@ -3838,18 +3854,7 @@
     const hasVideo = settings.artistVideo && !!(await artistCanvas(artistUri));
     if (!fresh()) return;
     if (hasVideo) {
-      const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
-      const current = heroPrefs[artistUri] === 'photo' ? 'photo' : 'video';
-      sw.querySelectorAll('button').forEach((b) => {
-        b.setAttribute('aria-checked', String(b.dataset.v === current));
-        b.onclick = () => {
-          const prefs = (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })();
-          if (b.dataset.v === 'photo') prefs[artistUri] = 'photo'; else delete prefs[artistUri];
-          try { localStorage.setItem('tess:heroPref', JSON.stringify(prefs)); } catch {}
-          onRoute();
-        };
-      });
-      (document.querySelector('[data-testid="artist-page"] .main-entityHeader-container') || bg.parentElement).appendChild(sw);
+      placeHeroSwitch(artistUri, bg.parentElement);
     }
     const fitHero = () => {
       setHeroHeight();
@@ -5416,19 +5421,26 @@
     });
     return out;
   }
+  // Spotify can leave a request unanswered for good; give up on it so the rest can still show
+  const within = (ms, ask) => {
+    let timer;
+    return Promise.race([(async () => ask())(), new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
+  };
   async function apiCandidates() {
-    dialIncomplete = false;
+    const [recents, library] = await Promise.allSettled([
+      within(8000, () => Spicetify.Platform.RecentlyPlayedAPI.getContexts()),
+      within(8000, () => Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 })),
+    ]);
+    dialIncomplete = recents.status === 'rejected' || library.status === 'rejected';
     const out = [{ uri: DJ_URI, title: 'DJ', subtitle: 'Music and commentary picked for you', img: DJ_IMG, source: 'dj', kind: 'dj', shelfIndex: null, position: 0, lastPlayedAt: null, addedAt: null, ownerIsSpotify: true, pinned: false }];
     try {
-      const recent = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
-      (recent || []).slice(0, 20).forEach((c, position) => {
+      (recents.value || []).slice(0, 20).forEach((c, position) => {
         if (!c.uri?.startsWith('spotify:')) return;
         out.push({ uri: c.uri, title: c.name, subtitle: c.owner?.displayName || '', img: imageOf(c.images?.[0]?.url), source: 'recent', kind: kindOf(c.uri), shelfIndex: null, position, lastPlayedAt: c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : null, addedAt: null, ownerIsSpotify: (c.owner?.displayName || '') === 'Spotify', pinned: false });
       });
     } catch { dialIncomplete = true; }
     try {
-      const lib = await Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 });
-      (lib.items || []).forEach((i, position) => {
+      (library.value?.items || []).forEach((i, position) => {
         const img = imageOf(i.images?.[0]?.url);
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
         out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
@@ -5477,6 +5489,7 @@
     dialReads++;
     try {
       const cands = [...shelfCandidates(), ...(await apiCandidates())];
+      if (gone) return;
       if (cands.length < 4) return;
       const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
       let picked;
@@ -5678,7 +5691,7 @@
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
-        const r = await Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off });
+        const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
@@ -5764,7 +5777,7 @@
   };
   window.addEventListener('tess:library', retryReads);
   onDispose(() => window.removeEventListener('tess:library', retryReads));
-  self.debug = { reads: () => ({ dial: dialReads ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
+  self.debug = { reads: () => ({ dial: dialReads && !dialRunning ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;

@@ -187,6 +187,7 @@
       if (navigate && state.path === '/playlist/' + id) Platform.History.push('/');
       if (event) window.__fake.emitLibEvent('update');
     },
+    keepOnlyRootPlaylist(id) { rootItems.splice(0, rootItems.length, ...rootItems.filter((x) => x.uri === 'spotify:playlist:' + id)); },
     addRootPlaylist(id, name, extra = {}) {
       const uri = 'spotify:playlist:' + id;
       state.names.set(uri, name);
@@ -1015,6 +1016,9 @@
     expose();
   } else if (scenario === 'no-playerapi') {
     delete Spicetify.Platform.PlayerAPI;
+    expose();
+  } else if (scenario === 'recents-hang') {
+    Spicetify.Platform.RecentlyPlayedAPI.getContexts = () => new Promise(() => {});
     expose();
   } else if (scenario === 'no-recentlyplayed') {
     delete Spicetify.Platform.RecentlyPlayedAPI;
