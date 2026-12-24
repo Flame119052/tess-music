@@ -110,6 +110,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
+  const homeRead = '__tessHome.debug.reads().dial !== "pending"';
   const shown = (what) => `document.querySelector('${what}').checkVisibility()`;
   const lyricLines = 'document.querySelectorAll("#tess-np .tn-line").length';
   const barWatch = `window.__barAt = 0;
@@ -1184,7 +1185,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('opening an unknown public playlist leaves a healthy library and its folder children alone', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
       await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two'])`);
       const before = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
       const libCalls = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
@@ -1229,7 +1230,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('a partial rootlist answer keeps a saved playlist and asks LibraryAPI again', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
       const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
       await page.run(`__fake.emitRootEvent('update')`);
       assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist lists the playlist');
@@ -1270,7 +1271,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('an overtaken playlist read never leaves the stand-in list blank', 'empty-library', async (page) => {
       assert.ok(await page.until(`${rows} > 3`), 'the account playlists stand in');
-      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
       await page.run(`__fake.holdRoots = 1; __fake.emitLibEvent('update')`);
       assert.ok(await page.until('__fake.waiting() > 0', 3000), 'the reload waits for the account playlists');
       const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
@@ -1286,7 +1287,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('an empty playlist answer keeps the stand-in list, and deleting the last playlist still empties it', 'empty-library', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
       const reads = '__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length';
       const before = await page.run(reads);
       await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
