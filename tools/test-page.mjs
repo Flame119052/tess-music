@@ -15,8 +15,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
-  const it = (name, scenario, run, { errors = true } = {}) => t.test(name, async () => {
-    const page = await browser.open(scenario);
+  const it = (name, scenario, run, { errors = true, first = '' } = {}) => t.test(name, async () => {
+    const page = await browser.open(scenario, { first });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
       await run(page);
@@ -29,6 +29,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
   const shown = (what) => `document.querySelector('${what}').checkVisibility()`;
   const lyricLines = 'document.querySelectorAll("#tess-np .tn-line").length';
+  const barWatch = `window.__barAt = 0;
+    new MutationObserver(() => { if (!window.__barAt && document.getElementById('tess-bar')) window.__barAt = performance.now(); })
+      .observe(document, { childList: true, subtree: true });`;
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -50,10 +53,53 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       })),
 
     it('everything Spotify has late is picked up once it is there', 'late-services', async (page) => {
-      assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 8000), 'the library and the lyrics fill in');
+      assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 12000), 'the library and the lyrics fill in');
       assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 3000), 'the greeting learns the name');
       await page.run('__fake.save("Just Saved")');
       assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'and library changes are followed');
+    }),
+    it('late services: Tess starts before they arrive', 'late-services', async (page) => {
+      assert.ok((await page.run('window.__barAt')) < 1000, `bar appears quickly, not after waiting for services (${Math.round(await page.run('window.__barAt'))} ms)`);
+    }, { first: barWatch }),
+    it('late CosmosAsync: starts at once and lyrics fill in when it arrives', 'late-cosmos', async (page) => {
+      assert.ok((await page.run('window.__barAt')) < 1000, `started before CosmosAsync (${Math.round(await page.run('window.__barAt'))} ms)`);
+      assert.ok(await page.until(`${lyricLines} === 4`, 4000), 'lyrics load once CosmosAsync arrives');
+    }, { first: barWatch }),
+    it('late GraphQL: artist video and a missing cover fill in when it arrives', 'late-graphql', async (page) => {
+      assert.ok((await page.run('window.__barAt')) < 1000, `started before GraphQL (${Math.round(await page.run('window.__barAt'))} ms)`);
+      await page.run('__fake.setPath("/artist/art1")');
+      assert.ok(await page.until('document.querySelector(".tess-hero-switch")', 8000), 'artist video controls appear after GraphQL arrives');
+      assert.ok(await page.until('(document.querySelector(".tt-item[data-uri=\\"spotify:album:alb1\\"] .tt-art")?.style.backgroundImage || "").includes("/art/")', 3000), 'the missing cover fills in');
+    }, { first: barWatch }),
+    it('late LibraryAPI: the library fills in and follows changes', 'late-libraryapi', async (page) => {
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("LibraryAPI.getContents"))', 4000), 'the library is read once LibraryAPI arrives');
+      assert.ok(await page.until(`${rows} > 3`, 2000), 'the library lists something');
+      await page.run('__fake.save("Just Saved")');
+      assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'library changes are followed');
+    }),
+    it('late UserAPI: the greeting learns the name when it arrives', 'late-userapi', async (page) => {
+      assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 5000), 'the greeting shows the name');
+    }),
+    it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
+      await openPlayer(page);
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-flow .tn-card").length > 0', 5000), 'queue cards appear once PlayerAPI arrives');
+    }),
+    it('late PlaybackAPI: the volume fills in when it arrives', 'late-playbackapi', async (page) => {
+      assert.ok(await page.until('Math.abs(parseFloat(document.querySelector("#tess-bar .tb-vol input").value) - 0.7) < 0.01', 5000), 'volume shows once PlaybackAPI arrives');
+    }),
+    it('late PlaylistAPI: playlist analysis fills in when it arrives', 'late-playlistapi', async (page) => {
+      await page.run('__fake.setPath("/playlist/pl1")');
+      assert.ok(await page.until('document.getElementById("tess-dna") && document.querySelector(".tp-wall")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
+    }),
+    it('late player bar: Tess works once it arrives', 'late-bar', async (page) => {
+      assert.ok(await page.run('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")'), 'the bar is there when Tess starts');
+      assert.equal(await page.run(title), 'Midnight City Lights');
+      assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 4000), 'library and lyrics fill in');
+    }),
+    it('very late player bar: Tess starts without it and picks it up when it arrives', 'very-late-bar', async (page) => {
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
+      assert.equal(await page.run(title), 'Midnight City Lights');
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"] .dj-stock").style.transform', 3000), 'Spotify’s DJ button is moved behind Tess’s');
     }),
 
     ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {

@@ -12,17 +12,16 @@
 
   // Player.data is not part of ready: Spicetify only sets it once a track is loaded, so a fresh start with
   // nothing loaded would wait for it forever and Tess would never appear (#200). Everything below reads the
-  // track through item()/meta(), which tolerate having none. The deadlines are a backstop: boot with what
-  // Spotify has given us (the player bar's own buttons are all optional-chained) instead of never showing.
+  // track through item()/meta(), which tolerate having none. Late services are picked up below; waiting for
+  // CosmosAsync or GraphQL here only delayed the bar for no reason. The deadlines are a backstop: boot with
+  // what Spotify has given us (the player bar's own buttons are all optional-chained) instead of never showing.
   const ready = () =>
     window.Spicetify?.Player &&
     Spicetify.Platform?.History &&
-    Spicetify.CosmosAsync &&
-    Spicetify.GraphQL?.Definitions &&
     document.querySelector('[data-testid="now-playing-bar"]');
   const bootT0 = Date.now();
-  while (!ready() && Date.now() - bootT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  while ((!window.Spicetify?.Player || !Spicetify.Platform?.History) && Date.now() - bootT0 < 38000) await new Promise((r) => setTimeout(r, 300));
+  while (!ready() && Date.now() - bootT0 < 8000) await new Promise((r) => setTimeout(r, 100));
+  while ((!window.Spicetify?.Player || !Spicetify.Platform?.History) && Date.now() - bootT0 < 38000) await new Promise((r) => setTimeout(r, 100));
   if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
 
@@ -2112,18 +2111,31 @@
   syncTrack();
   // Requests made before Spotify could answer them came back empty and are not repeated for the same song, so ask
   // again once each service turns up. Only a slow start gets here (#220).
+  let routeRetryQueued = false;
+  const retryArtist = () => {
+    if (routeRetryQueued) return;
+    routeRetryQueued = true;
+    later(0, () => {
+      routeRetryQueued = false;
+      if (!stale() && /^\/artist\//.test(route())) onRoute();
+    });
+  };
   let absent = [
     { ready: () => Spicetify.CosmosAsync, again: () => {
       if (lyrics.lines.length) return;
       lyrics = { uri: null, sync: 'NONE', lines: [] };
       loadLyrics();
     } },
-    { ready: () => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas, again: () => {
+    { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
+      retryArtist();
     } },
     { ready: () => Spicetify.Platform.LibraryAPI, again: () => { safe(followLibrary); loadLibrary(); } },
+    { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
+    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
+    { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { if (!libItems.length) loadLibrary(); } },
   ].filter((service) => !safe(service.ready));
   if (absent.length) {
     const id = setInterval(() => {
