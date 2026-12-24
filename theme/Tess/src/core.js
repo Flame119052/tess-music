@@ -518,12 +518,14 @@
     const follows = (n) => !!(title.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
     const artistLinks = (root) => [...root.querySelectorAll('a[href^="/artist/"]')]
       .filter((n) => !n.closest('#queue-panel, #history-panel') && !n.querySelector('img') && n.textContent.trim() && follows(n));
+    // only the playing song's own artists: the panel also links to recommended artists further down
+    const ids = new Set([...(item()?.artists || []).map((a) => a.uri), meta().artist_uri].filter(Boolean).map((uri) => uri.split(':').pop()));
+    const ours = (n) => ids.has(n.getAttribute('href').split(/[/?#]/)[2]);
     let block = title.parentElement;
-    while (block && block !== col && !artistLinks(block).length) block = block.parentElement;
+    while (block && block !== col && !artistLinks(block).some(ours)) block = block.parentElement;
     if (!block) return null;
     const candidates = artistLinks(block);
-    if (!candidates.length) return null;
-    for (const a0 of candidates) {
+    for (const a0 of candidates.filter(ours)) {
       let clip = a0.parentElement;
       while (clip && clip !== block) {
         const cs = getComputedStyle(clip);
