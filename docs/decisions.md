@@ -1219,3 +1219,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   player when it never finds it, and checks four times a second for a song the wrapper did not announce.
   Lyrics, song video and missing covers asked for before Spotify can answer are asked for again once it can.
   *Replaces* the one-time connection proposed in #221. Check: `node tools/test-live-player.mjs`.
+- **D-127 · 24 Dec 2026 · Agent** — When a part of Spotify is missing, failing or late, Tess steps back instead of showing an
+  empty piece of itself (#235). With nothing to list, Spotify's own library shows; a failed read keeps the list already on
+  screen, and the account's playlists stand in when the library service fails. Tess's one click on Spotify's miniplayer
+  button is let through, because catching it again froze the page. Lyrics are cleared only after the player has been empty
+  for a second, since it can look empty between songs. Services that arrive after Tess started are picked up within half a
+  second. *Changes:* an account with an empty library now sees Spotify's own empty library, not a blank column.
+  Check: `node tools/test-page.mjs`, which runs the built theme on a stand-in Spotify page, so it proves the logic and not
+  how the real app looks.
