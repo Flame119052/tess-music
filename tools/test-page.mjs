@@ -139,6 +139,36 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await wait(1200);
       assert.equal(await page.run('asked'), 0);
     }),
+    // The two answers Tess can be left waiting for the longest: an artist's video, and Tess Support.
+    ...[
+      ['artist-video', '/artist/art1', '.tess-hero-switch', '.tess-hero-switch, .tess-hero-video, .tess-hero-made, .tess-hero-bg'],
+      ['support-invited', '/', '#tess-sup-invite', '#tess-sup-btn, #tess-sup-invite, #tess-sup-chat'],
+    ].flatMap(([scenario, path, piece, pieces]) => {
+      const there = `document.querySelectorAll('${pieces}').length`;
+      const unload = '__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()';
+      const open = async (page) => {
+        await page.run(`__fake.setPath('${path}')`);
+        assert.ok(await page.until('__fake.waiting() > 0'), 'Tess asks');
+        await wait(1500);
+      };
+      return [
+        it(`${scenario}: shows once answered, and unloading Tess removes it`, scenario, async (page) => {
+          await open(page);
+          await page.run('__fake.answer()');
+          assert.ok(await page.until(`document.querySelector('${piece}')`), 'it shows');
+          await page.run(unload);
+          assert.equal(await page.run(there), 0);
+        }),
+        it(`${scenario}: an answer after Tess is unloaded changes nothing`, scenario, async (page) => {
+          await open(page);
+          await page.run(unload);
+          await page.run('__fake.answer()');
+          await wait(1500);
+          assert.equal(await page.run(there), 0);
+          assert.equal(await page.run('document.documentElement.className'), '');
+        }),
+      ];
+    }),
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
@@ -147,6 +177,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await wait(200);
       const left = await page.run(`(async () => {
         __fake.setPath('${path}'); __fake.setTrack(__fake.tracks.t2); __fake.emitLibEvent('update');
+        document.querySelector('#tess-bar .tb-shuffle').click();
         await Promise.resolve();
         __tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose(); __fake.logs.length = 0;
         return ${onPage};

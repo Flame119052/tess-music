@@ -5,6 +5,9 @@
   const scenario = params.get('scenario') || 'normal';
   const q = (s, r = document) => r.querySelector(s);
   const log = (...a) => { (window.__fake.logs ||= []).push(a.map(String).join(' ')); };
+  // an answer the test lets through when it chooses, with __fake.answer()
+  const held = [];
+  const hold = (value) => new Promise((resolve) => held.push(() => resolve(value)));
   const html = (s) => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
 
   // ---------- localStorage seeding ----------
@@ -92,6 +95,8 @@
     tracks: { t1, t2, t3 },
     blockedFetches: [],
     apiCalls: [],
+    waiting: () => held.length,
+    answer: () => held.splice(0).forEach((reply) => reply()),
     setTrack(track, opts = {}) {
       state.item = track;
       state.duration = track?.duration?.milliseconds || 0;
@@ -348,9 +353,10 @@
       if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
       switch (def?.name) {
         case 'canvas':
-          if (scenario === 'canvas') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          if (scenario === 'canvas' || scenario === 'artist-video') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
         case 'queryArtistOverview':
+          if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
           return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
         case 'watchFeedEntity':
           return Promise.resolve({ data: { getWatchFeedForEntity: { items: [] } } });
@@ -408,6 +414,10 @@
   window.fetch = (url, opts) => {
     const u = String(url);
     if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
+    if (scenario === 'support-invited' && u.startsWith('http://127.0.0.1:38411/')) {
+      if (u.includes('/token')) return Promise.resolve(Response.json({ k: 'test' }));
+      if (u.includes('/support?')) return hold(Response.json({ state: 'invited', asked: false }));
+    }
     window.__fake.blockedFetches.push(u);
     return Promise.reject(new TypeError('Failed to fetch (blocked in test)'));
   };
