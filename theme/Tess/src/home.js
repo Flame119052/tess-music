@@ -115,19 +115,26 @@
     });
     return out;
   }
+  // Spotify can leave a request unanswered for good; give up on it so the rest can still show
+  const within = (ms, ask) => {
+    let timer;
+    return Promise.race([(async () => ask())(), new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
+  };
   async function apiCandidates() {
-    dialIncomplete = false;
+    const [recents, library] = await Promise.allSettled([
+      within(8000, () => Spicetify.Platform.RecentlyPlayedAPI.getContexts()),
+      within(8000, () => Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 })),
+    ]);
+    dialIncomplete = recents.status === 'rejected' || library.status === 'rejected';
     const out = [{ uri: DJ_URI, title: 'DJ', subtitle: 'Music and commentary picked for you', img: DJ_IMG, source: 'dj', kind: 'dj', shelfIndex: null, position: 0, lastPlayedAt: null, addedAt: null, ownerIsSpotify: true, pinned: false }];
     try {
-      const recent = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
-      (recent || []).slice(0, 20).forEach((c, position) => {
+      (recents.value || []).slice(0, 20).forEach((c, position) => {
         if (!c.uri?.startsWith('spotify:')) return;
         out.push({ uri: c.uri, title: c.name, subtitle: c.owner?.displayName || '', img: imageOf(c.images?.[0]?.url), source: 'recent', kind: kindOf(c.uri), shelfIndex: null, position, lastPlayedAt: c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : null, addedAt: null, ownerIsSpotify: (c.owner?.displayName || '') === 'Spotify', pinned: false });
       });
     } catch { dialIncomplete = true; }
     try {
-      const lib = await Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 });
-      (lib.items || []).forEach((i, position) => {
+      (library.value?.items || []).forEach((i, position) => {
         const img = imageOf(i.images?.[0]?.url);
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
         out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
@@ -176,6 +183,7 @@
     dialReads++;
     try {
       const cands = [...shelfCandidates(), ...(await apiCandidates())];
+      if (gone) return;
       if (cands.length < 4) return;
       const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
       let picked;
@@ -377,7 +385,7 @@
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
-        const r = await Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off });
+        const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
@@ -463,7 +471,7 @@
   };
   window.addEventListener('tess:library', retryReads);
   onDispose(() => window.removeEventListener('tess:library', retryReads));
-  self.debug = { reads: () => ({ dial: dialReads ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
+  self.debug = { reads: () => ({ dial: dialReads && !dialRunning ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
