@@ -371,11 +371,13 @@
       if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
       switch (def?.name) {
         case 'canvas':
-          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
+          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
         case 'queryArtistOverview':
           if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
           if (scenario === 'late-graphql') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
+          if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t2' } }] } } } } });
           return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
         case 'watchFeedEntity':
           return Promise.resolve({ data: { getWatchFeedForEntity: { items: [] } } });
@@ -445,6 +447,9 @@
     if (scenario === 'support-invited' && u.startsWith('http://127.0.0.1:38411/')) {
       if (u.includes('/token')) return Promise.resolve(Response.json({ k: 'test' }));
       if (u.includes('/support?')) return hold(Response.json({ state: 'invited', asked: false }));
+    }
+    if (scenario === 'late-cosmos-lyrics' && u.startsWith('https://lrclib.net/api/get')) {
+      return Promise.resolve(Response.json({ instrumental: false, duration: 214, syncedLyrics: '[00:00.00]From elsewhere\n[00:30.00]Second line' }));
     }
     window.__fake.blockedFetches.push(u);
     return Promise.reject(new TypeError('Failed to fetch (blocked in test)'));
@@ -650,6 +655,9 @@
   } else if (scenario === 'late-cosmos') {
     const saved = Spicetify.CosmosAsync; delete Spicetify.CosmosAsync; expose();
     window.__fake.arrive = () => { Spicetify.CosmosAsync = saved; };
+  } else if (scenario === 'late-cosmos-lyrics' || scenario === 'late-cosmos-artist') {
+    const saved = Spicetify.CosmosAsync; delete Spicetify.CosmosAsync; expose();
+    window.__fake.arrive = () => { Spicetify.CosmosAsync = saved; };
   } else if (scenario === 'late-graphql') {
     const saved = Spicetify.GraphQL; Spicetify.GraphQL = { Definitions: {} }; expose();
     window.__fake.arrive = () => { Spicetify.GraphQL = saved; };
@@ -665,6 +673,9 @@
   } else if (scenario === 'late-playerapi') {
     const saved = Platform.PlayerAPI; delete Platform.PlayerAPI; expose();
     window.__fake.arrive = () => { Platform.PlayerAPI = saved; };
+  } else if (scenario === 'late-queue') {
+    const saved = Spicetify.Queue; delete Spicetify.Queue; expose();
+    window.__fake.arrive = () => { Spicetify.Queue = saved; };
   } else if (scenario === 'late-playbackapi') {
     const saved = Platform.PlaybackAPI; delete Platform.PlaybackAPI; expose();
     window.__fake.arrive = () => { Platform.PlaybackAPI = saved; };

@@ -59,7 +59,7 @@
   // Each step says what it depends on; a change only runs the steps it can affect, and steps read only what changed.
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
-  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek';
+  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar';
   const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
@@ -85,7 +85,7 @@
     return false;
   };
   const runStep = (step, change) => { try { step.fn(change); } catch {} };
-  let placeQueued = false, pendingFull = false, flushes = 0;
+  let placeQueued = false, pendingFull = false, flushes = 0, rafId = 0;
   let pendingRecords = [];
   let mainWatch = null;
   const styleWatchers = new Map();
@@ -106,6 +106,11 @@
     return { full: false, added, removed, changed, targets, attrs, records };
   };
   function stopWatch() {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    placeQueued = false;
+    pendingFull = false;
+    pendingRecords.length = 0;
     mainWatch?.disconnect();
     mainWatch = null;
     for (const mo of styleWatchers.values()) mo.disconnect();
@@ -122,6 +127,7 @@
     if (target.matches('#Desktop_LeftSidebar_Id')) attrs.push('class');
     if (target.matches('.Root__right-sidebar-peek')) attrs.push('href');
     if (target.matches('.before-scroll-node')) attrs.push('class');
+    if (target.matches('#global-nav-bar')) attrs.push('role');
     if (!attrs.length) return;
     const mo = new MutationObserver(acceptRecords);
     mo.observe(target, { attributes: true, attributeFilter: attrs, attributeOldValue: true, subtree: true });
@@ -134,16 +140,34 @@
       if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) watchAttrs(t);
     }
   };
+  const unwatchNode = (target) => {
+    if (!styleWatchers.has(target) || target.isConnected) return;
+    styleWatchers.get(target).disconnect();
+    styleWatchers.delete(target);
+  };
+  const unwatchGoneIn = (nodes) => {
+    for (const n of nodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.matches(WATCH_SEL)) unwatchNode(n);
+      if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) unwatchNode(t);
+    }
+  };
   const runPlacers = (change = fullChange()) => {
     placeQueued = false;
     if (stale()) return stopWatch();
-    if (change.full) { pendingFull = false; pendingRecords.length = 0; }
+    if (change.full) {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      pendingFull = false;
+      pendingRecords.length = 0;
+    }
     for (const step of placers) {
       if (change.full || matchesDeps(step.deps, change.records)) runStep(step, change);
     }
     if (change.full) pruneStyleWatchers();
   };
   const flushPlacers = () => {
+    rafId = 0;
     placeQueued = false;
     if (stale()) return stopWatch();
     if (pendingFull) {
@@ -161,7 +185,7 @@
   const schedule = () => {
     if (placeQueued || document.hidden || stale()) return;
     placeQueued = true;
-    requestAnimationFrame(flushPlacers);
+    rafId = requestAnimationFrame(flushPlacers);
   };
   const ownIcon = (n) => n.nodeType === 1 && n.matches('[data-tess-ico]');
   const keepRecord = (m) => {
@@ -182,7 +206,7 @@
     return !t.closest(IGNORE);
   };
   const acceptRecords = (records) => {
-    for (const m of records) if (m.type === 'childList') watchAttrsIn(m.addedNodes);
+    for (const m of records) if (m.type === 'childList') { watchAttrsIn(m.addedNodes); unwatchGoneIn(m.removedNodes); }
     const kept = records.filter(keepRecord);
     if (!kept.length) return;
     if (!placers.some((step) => matchesDeps(step.deps, kept))) return;
@@ -209,11 +233,19 @@
     placers.push({ fn, deps: d });
   };
   every(3000, () => runPlacers());
-  const onVisible = () => {
-    if (!document.hidden && !stale() && (pendingFull || pendingRecords.length)) schedule();
+  const onVisibility = () => {
+    if (document.hidden) {
+      if (placeQueued || pendingRecords.length) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+        placeQueued = false;
+        pendingRecords.length = 0;
+        pendingFull = true;
+      }
+    } else if (!stale() && (pendingFull || pendingRecords.length)) schedule();
   };
-  document.addEventListener('visibilitychange', onVisible);
-  onDispose(() => document.removeEventListener('visibilitychange', onVisible));
+  document.addEventListener('visibilitychange', onVisibility);
+  onDispose(() => document.removeEventListener('visibilitychange', onVisibility));
   const listen = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); onDispose(() => target.removeEventListener(type, fn, opts)); };
   const imageUrl = (u) => (u && u.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   // Blurred-artwork backgrounds are painted small on a canvas and stretched by the GPU. It looks like a huge
@@ -402,7 +434,7 @@
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
     else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); pendingThemeScroll = false; }
   }
-  onDraw(buildThemeSection, { selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
+  onDraw(buildThemeSection, { roots: ['[data-settings-row]'], selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
 
   // ---------------- marks instead of :has() ----------------
   // Some of Tess's styling targets "the element that holds X" (the box around an image, the row around a link).
@@ -514,7 +546,7 @@
     if (!img.closest('[data-testid="home-page"]')) return;
     const card = img.closest('[data-encore-id="card"]');
     const box = img.parentElement;
-    if (!card || !box || box.hasAttribute('data-tess-art')) return;
+    if (!card || !box) return;
     mark(box, 'data-tess-art', card.querySelector('a[href^="/artist/"]') ? 'round' : '');
   };
   const markHomeCards = (change) => {
@@ -525,6 +557,8 @@
     for (const n of change.added) {
       if (n.matches?.('img')) markCardImg(n);
       if (n.firstElementChild) for (const img of n.querySelectorAll('img')) markCardImg(img);
+      const card = n.closest?.('[data-encore-id="card"]');
+      if (card) for (const img of card.querySelectorAll('img')) markCardImg(img);
     }
   };
   // Spotify's shelf arrows fade in with an animation tied to each shelf's scroll position. Those animations are
@@ -558,12 +592,12 @@
     // shelves grow as art streams in, so re-check scrollability on the same slow pass
     for (const car of document.querySelectorAll('[data-tess-carousel]')) car.__tessArrowSync?.();
   };
-  onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#tess-timeline'] });
+  onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#Desktop_LeftSidebar_Id header', '#tess-timeline'] });
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
-  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img'] });
+  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
   onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
@@ -2424,9 +2458,12 @@
   };
   let absent = [
     { ready: () => Spicetify.CosmosAsync, again: () => {
-      if (lyrics.lines.length) return;
-      lyrics = { uri: null, sync: 'NONE', lines: [] };
-      loadLyrics();
+      if (!lyrics.lines.length) {
+        lyrics = { uri: null, sync: 'NONE', lines: [] };
+        loadLyrics();
+      }
+      syncTrack();
+      retryArtist();
     } },
     { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
       syncTrack();
@@ -2434,9 +2471,14 @@
       resolveMissingCovers();
       retryArtist();
     } },
-    { ready: () => Spicetify.Platform.LibraryAPI, again: () => { safe(followLibrary); loadLibrary(); } },
+    { ready: () => Spicetify.Platform.LibraryAPI, again: () => {
+      safe(followLibrary);
+      loadLibrary();
+      window.dispatchEvent(new Event('tess:library'));
+    } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
     { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
+    { ready: () => safe(() => Spicetify.Queue), again: () => { if (npOpen) { renderQueue(); renderFlow(); } } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
@@ -4216,7 +4258,7 @@
     listen(document, 'visibilitychange', () => { if (!document.hidden && supState.state !== 'installed') checkSupportOnFocus(false); });
     listen(window, 'focus', () => { if (supState.state !== 'installed') checkSupportOnFocus(false); });
   }
-  onDraw(syncSupportButton, { selectors: ['[data-testid="user-widget-link"]'] });
+  onDraw(syncSupportButton, { selectors: ['[data-testid="user-widget-link"]', '#tess-sup-btn'] });
   onDispose(() => {
     clearInterval(supInstallPoll);
     clearInterval(supChatPoll);
@@ -4226,10 +4268,10 @@
   });
 
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), whatsNew: () => whatsNew(true), openSupport: () => openSupportUI(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), openSupport: () => openSupportUI(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
   onboarding();
   whatsNew();
-  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label'] });
+  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
   applyGlass();
   startWatch();
   sweepStale();
@@ -5010,6 +5052,7 @@
     return out;
   }
   async function apiCandidates() {
+    dialIncomplete = false;
     const out = [{ uri: DJ_URI, title: 'DJ', subtitle: 'Music and commentary picked for you', img: DJ_IMG, source: 'dj', kind: 'dj', shelfIndex: null, position: 0, lastPlayedAt: null, addedAt: null, ownerIsSpotify: true, pinned: false }];
     try {
       const recent = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
@@ -5017,7 +5060,7 @@
         if (!c.uri?.startsWith('spotify:')) return;
         out.push({ uri: c.uri, title: c.name, subtitle: c.owner?.displayName || '', img: imageOf(c.images?.[0]?.url), source: 'recent', kind: kindOf(c.uri), shelfIndex: null, position, lastPlayedAt: c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : null, addedAt: null, ownerIsSpotify: (c.owner?.displayName || '') === 'Spotify', pinned: false });
       });
-    } catch {}
+    } catch { dialIncomplete = true; }
     try {
       const lib = await Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 });
       (lib.items || []).forEach((i, position) => {
@@ -5025,7 +5068,7 @@
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
         out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
       });
-    } catch {}
+    } catch { dialIncomplete = true; }
     return out;
   }
 
@@ -5056,29 +5099,44 @@
 
   let shownKey = '';
   let lastRefresh = 0;
-  async function refreshDial() {
+  let dialIncomplete = false;
+  let dialReads = 0;
+  let dialRunning = false;
+  let dialAgain = false;
+  async function refreshDial(force = false) {
     // the ring is chosen at most once a minute (and when home first loads), so it never shuffles under your hand
-    if (items.length && performance.now() - lastRefresh < 60000) return;
+    if (items.length && !force && performance.now() - lastRefresh < 60000) return;
+    if (dialRunning) { dialAgain = true; return; }
+    dialRunning = true;
     lastRefresh = performance.now();
-    const cands = [...shelfCandidates(), ...(await apiCandidates())];
-    if (cands.length < 4) return;
-    const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
-    let picked;
-    try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
-    // whatever is playing right now sits on the ring and is the one selected
-    const cur = P.data?.context?.uri;
-    if (cur && !picked.some((i) => i.uri === cur)) {
-      const c = cands.find((x) => x.uri === cur) || currentContextItem();
-      if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
+    dialReads++;
+    try {
+      const cands = [...shelfCandidates(), ...(await apiCandidates())];
+      if (cands.length < 4) return;
+      const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
+      let picked;
+      try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
+      // whatever is playing right now sits on the ring and is the one selected
+      const cur = P.data?.context?.uri;
+      if (cur && !picked.some((i) => i.uri === cur)) {
+        const c = cands.find((x) => x.uri === cur) || currentContextItem();
+        if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
+      }
+      const key = picked.map((i) => i.uri).join();
+      if (key === shownKey) return;
+      shownKey = key;
+      items = picked;
+      try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
+      buildRing();
+      const playingAt = items.findIndex((i) => i.uri === cur);
+      select(playingAt >= 0 ? playingAt : 0, true);
+    } finally {
+      dialRunning = false;
+      if (dialAgain) {
+        dialAgain = false;
+        if (dialIncomplete) refreshDial(true);
+      }
     }
-    const key = picked.map((i) => i.uri).join();
-    if (key === shownKey) return;
-    shownKey = key;
-    items = picked;
-    try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
-    buildRing();
-    const playingAt = items.findIndex((i) => i.uri === cur);
-    select(playingAt >= 0 ? playingAt : 0, true);
   }
   function currentContextItem() {
     const ctx = P.data?.context;
@@ -5245,10 +5303,13 @@
   const otd = el(`<section id="tess-otd" hidden><div class="otd-head"><h2></h2><small></small></div><div class="otd-row"></div></section>`);
   onDispose(() => otd.remove());
   let otdDay = '';
+  let otdDone = false;
+  let otdReads = 0;
   async function fillOnThisDay() {
     const today = new Date();
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
+    otdReads++;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
@@ -5256,7 +5317,7 @@
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
-    } catch { otdDay = ''; return; } // try again next time instead of hiding it until tomorrow
+    } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
     const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const gap = (t) => { const a = new Date(t.addedAt); return Math.abs(dayStart(new Date(today.getFullYear(), a.getMonth(), a.getDate())) - dayStart(today)) / 864e5; };
     const past = all.filter((t) => t.addedAt && new Date(t.addedAt).getFullYear() < today.getFullYear());
@@ -5264,7 +5325,7 @@
     let title = 'On this day';
     if (!picks.length) { picks = past.filter((t) => gap(t) <= 3); title = 'This week, years ago'; }
     if (!picks.length) { picks = past.filter((t) => gap(t) <= 7); title = 'Around now, years ago'; }
-    if (!picks.length) { otd.hidden = true; return; }
+    if (!picks.length) { otd.hidden = true; otdDone = true; return; }
     picks.sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt));
     const years = [...new Set(picks.map((t) => today.getFullYear() - new Date(t.addedAt).getFullYear()))];
     otd.querySelector('h2').textContent = title;
@@ -5285,6 +5346,7 @@
       return c;
     }));
     otd.hidden = false;
+    otdDone = true;
   }
 
   // ---------- placement ----------
@@ -5329,6 +5391,15 @@
     idle(() => gone || refreshDial(), { timeout: 800 });
     idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
+  const retryReads = () => {
+    if (gone || !isHome()) return;
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(dialIncomplete), { timeout: 800 });
+    if (!otdDone) idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+  };
+  window.addEventListener('tess:library', retryReads);
+  onDispose(() => window.removeEventListener('tess:library', retryReads));
+  self.debug = { reads: () => ({ dial: dialReads ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
