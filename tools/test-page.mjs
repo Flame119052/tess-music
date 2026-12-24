@@ -629,11 +629,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('opening an unknown public playlist leaves a healthy library and its folder children alone', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
       await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two'])`);
       const before = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
       const libCalls = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
       await page.run(`__fake.setPath('/playlist/public1')`);
-      await wait(900);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist is read for the public playlist');
+      await page.run(oneFrame);
       const after = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
       assert.deepEqual(after, before, 'the rows do not change');
       assert.equal(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length'), libCalls, 'the full library is not reread');
@@ -668,6 +671,97 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(`__fake.setPath('/playlist/public1')`);
       await wait(400);
       assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'still there after an unknown route');
+    }),
+    it('a partial rootlist answer keeps a saved playlist and asks LibraryAPI again', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.emitRootEvent('update')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist lists the playlist');
+      const libReads = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      await page.run(`__fake.removeFromRootlist('pl1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length > ${libReads}`, 3000), 'LibraryAPI is asked again');
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'the saved playlist stays');
+    }),
+    it('a saved playlist omitted by the rootlist leaves after LibraryAPI drops it without a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.emitRootEvent('update')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist lists the playlist');
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"]\')', 2000));
+      await page.run(`__fake.deletePlaylist('pl1', { event: false })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 4000), 'the deleted row leaves');
+    }),
+    it('a saved playlist leaves promptly with a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"]\')', 2000));
+      await page.run(`__fake.deletePlaylist('pl1', { event: true })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 4000), 'the deleted row leaves');
+    }),
+    it('a new playlist from the rootlist leaves promptly with a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new7', 'Event Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new7"]\')', 3000));
+      await page.run(`__fake.deletePlaylist('new7', { event: true })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new7"]\')', 4000), 'the deleted row leaves');
+    }),
+    it('a playlist omitted from the account playlists leaves the fallback list', 'library-down', async (page) => {
+      await page.run(`__fake.rootsBack = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} > 3`, 4000), 'the account playlists stand in');
+      await page.run(`__fake.removeFromRootlist('pl1')`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 3000), 'the omitted fallback row leaves');
+    }),
+    it('an older rootlist answer cannot bring a deleted playlist back', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the route rootlist answer is held');
+      await page.run(`__fake.deletePlaylist('new1', { event: false, navigate: false }); __fake.emitRootEvent('update')`);
+      assert.ok(await page.until('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length >= 2', 2000), 'the newer rootlist answer runs');
+      await page.run(oneFrame);
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 10; i++) await Promise.resolve(); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]'); })()`);
+      assert.equal(back, false, 'the older answer changes nothing');
+    }),
+    it('an unknown route answer only adds while that route is still open', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the route rootlist answer is held');
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 10; i++) await Promise.resolve(); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]'); })()`);
+      assert.equal(back, false, 'a playlist the route left is not added');
+    }),
+    it('a failed newer rootlist read still lets the next route recover the playlist', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the route rootlist answer is held');
+      await page.run(`__fake.rootFail = 1; __fake.emitRootEvent('update')`);
+      assert.ok(await page.until('__fake.logs.includes("RootlistAPI.fail")', 2000), 'the newer read fails');
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 10; i++) await Promise.resolve(); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]'); })()`);
+      assert.equal(back, false, 'the older answer is discarded');
+      await page.run(`__fake.setPath('/')`);
+      await page.run(`__fake.setPath('/playlist/new1')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 3000), 'the next route recovers it');
+    }),
+    it('the route shortcut adds only owned playlists; followed ones still come through LibraryAPI', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.addRootPlaylist('mine2', 'Mine', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test' } })`);
+      await page.run(`__fake.setPath('/playlist/mine2')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:mine2"]\')', 3000), 'an owned playlist is added');
+      await page.run(`__fake.addRootPlaylist('unknown1', 'Unknown', { isOwnedBySelf: undefined, owner: {} })`);
+      const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/unknown1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 2000), 'the rootlist is read for the route');
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:unknown1"]\')'), false, 'unknown ownership is not added');
+      await page.run(`__fake.addRootPlaylist('follow1', 'Followed Mix', { isOwnedBySelf: false, owner: { name: 'Someone Else' } })`);
+      const reads2 = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/follow1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads2}`, 2000), 'the rootlist is read again');
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:follow1"]\')'), false, 'a followed playlist is not added by the route shortcut');
+      await page.run(`__fake.addLibraryPlaylist('follow1', 'Followed Mix', { isOwnedBySelf: false, owner: { name: 'Someone Else' } })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:follow1"]\')', 3000), 'LibraryAPI still brings a followed playlist in');
     }),
     it('ordinary playlist song rows with an Add to playlist button are never marked for the add-songs layout', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
@@ -780,6 +874,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.run(`document.querySelector('[data-tess-add-row]:not([hidden]) .main-trackList-rowTitle').textContent === 'Paper Planes'`));
       await page.run(`(() => { const i = document.querySelector('.playlist-inlineSearchBox-filterInput'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
       assert.equal(await page.run(`[...document.querySelectorAll('[data-tess-add-row]')].filter((r) => r.checkVisibility()).length`), 4, 'clearing shows all again');
+    }),
+    it('suggested-song marks follow reused rows and clear on unload', 'suggested-long', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-add-row]").length >= 4', 3000));
+      const dropped = await page.run(`(() => {
+        const rows = [...document.querySelectorAll('.playlist-playlist-recommendedTrackList .main-trackList-trackListRow')];
+        const gone = rows[0];
+        gone.querySelector('.main-trackList-rowAddToPlaylistButton').remove();
+        const fresh = document.createElement('div');
+        fresh.className = 'main-trackList-trackListRow'; fresh.id = 'test-fresh-suggest-row';
+        fresh.innerHTML = '<div class="main-trackList-rowMainContent"><div class="main-trackList-rowTitle">Fresh</div></div><button class="main-trackList-rowAddToPlaylistButton" aria-label="Add Fresh">+</button>';
+        document.querySelector('.playlist-playlist-recommendedTrackList .main-trackList-trackList').appendChild(fresh);
+        document.body.click();
+        return gone.dataset.uri;
+      })()`);
+      assert.ok(await page.until(`!document.querySelector('.main-trackList-trackListRow[data-uri="${dropped}"]').hasAttribute('data-tess-add-row')`, 3000), 'a row that no longer qualifies loses its mark');
+      assert.ok(await page.until('document.getElementById("test-fresh-suggest-row").hasAttribute("data-tess-add-row")', 3000), 'a row that newly qualifies gets its mark');
+      await page.run('__tessPlaylist.dispose()');
+      assert.equal(await page.run('document.querySelectorAll("[data-tess-add-row]").length'), 0, 'unload clears every mark');
     }),
 
     it('the miniplayer button asks Spotify once when there is no floating window', 'normal', async (page) => {
