@@ -713,6 +713,38 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(`__fake.removeFromRootlist('pl1')`);
       assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 3000), 'the omitted fallback row leaves');
     }),
+    it('an overtaken playlist read never leaves the stand-in list blank', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`), 'the account playlists stand in');
+      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      await page.run(`__fake.holdRoots = 1; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until('__fake.waiting() > 0', 3000), 'the reload waits for the account playlists');
+      const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.emitRootEvent('update')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 3000), 'a newer read overtakes it');
+      const libReads = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      await page.run('__fake.answer()');
+      assert.ok(await page.until(`__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length > ${libReads}`, 3000), 'the overtaken reload asks again');
+      await page.run(oneFrame);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+      await page.run(`__fake.addRootPlaylist('late1', 'Late Mix'); __fake.emitLibEvent('update')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:late1"]\')', 4000), 'and still follows the account');
+    }),
+    it('a failed playlist read keeps the stand-in list', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.rootFail = 1; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until('__fake.logs.includes("RootlistAPI.fail")', 3000), 'the read fails');
+      await page.run(oneFrame);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+    }),
+    it('someone else with the same display name does not count as the owner', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.addRootPlaylist('twin1', 'Twin Mix', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test', username: 'another_alex' } })`);
+      const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/twin1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 3000));
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin1"]\')'), false);
+    }),
     it('an older rootlist answer cannot bring a deleted playlist back', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
