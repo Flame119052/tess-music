@@ -80,11 +80,13 @@ function spotify() {
     startTess: () => vm.runInContext(`(() => { ${theme} })()`, page),
     play: (item) => { api._state = { item, isPaused: false, duration: 1000 }; events.emit('update', { data: api._state }); },
     alreadyPlaying: (item) => { api._state = { item, isPaused: false, duration: 1000 }; },
-    servicesReady: () => {
+    lyricsReady: () => {
       page.Spicetify.CosmosAsync = { get: async () => ({ lyrics: { syncType: 'LINE_SYNCED', lines: [{ startTimeMs: '0', words: 'la la' }] } }) };
-      Object.defineProperty(page.Spicetify, 'GraphQL', { value: { Definitions: { canvas: {} },
-        Request: async () => ({ data: { trackUnion: { canvas: { fileId: 'video-one', type: 'VIDEO_LOOPING' } } } }) } });
     },
+    lookupsReady: () => {
+      page.Spicetify.GraphQL.Request = async () => ({ data: { trackUnion: { canvas: { fileId: 'video-one', type: 'VIDEO_LOOPING' } } } });
+    },
+    videoLookupKnown: () => { page.Spicetify.GraphQL.Definitions.canvas = {}; },
     detailsArrive: (metadata) => { api._state.item.metadata = metadata; },
     close: () => { open = false; timers.forEach(clearInterval); },
   };
@@ -172,7 +174,9 @@ scenario('lyrics and video asked for before Spotify can answer are asked for aga
     s.play(song('one'));
     await wait(350);
     assert.equal(s.page.shownLyrics.at(-1), '');
-    s.servicesReady();
+    s.lyricsReady();
+    s.lookupsReady();
+    s.videoLookupKnown();
     await wait(800);
     assert.equal(s.page.shownLyrics.at(-1), 'la la');
     assert.equal(s.page.shownVideo.at(-1), 'video-one');
@@ -181,6 +185,35 @@ scenario('lyrics and video asked for before Spotify can answer are asked for aga
     assert.equal(s.page.shown.length, drawn, 'asked again once, not for ever');
     assert.deepEqual(failures, []);
   } finally { process.off('unhandledRejection', note); }
+});
+
+scenario('the video shows when Spotify gets ready for it in two steps', async (s) => {
+  s.playerReady();
+  s.startTess();
+  s.play(song('one'));
+  await wait(100);
+  s.lyricsReady();
+  s.lookupsReady();
+  await wait(700);
+  assert.equal(s.page.shownVideo.at(-1), '');
+  s.videoLookupKnown();
+  await wait(700);
+  assert.equal(s.page.shownVideo.at(-1), 'video-one');
+});
+
+scenario('lyrics already on screen stay there while Spotify gets ready', async (s) => {
+  s.page.lrcLibLines = async () => [{ start: 0, end: 1000, text: 'from elsewhere' }];
+  s.playerReady();
+  s.startTess();
+  s.play(song('one'));
+  await wait(350);
+  assert.equal(s.page.shownLyrics.at(-1), 'from elsewhere');
+  const loads = s.page.shownLyrics.length;
+  s.lookupsReady();
+  s.videoLookupKnown();
+  s.lyricsReady();
+  await wait(800);
+  assert.equal(s.page.shownLyrics.length, loads);
 });
 
 scenario('nothing playing stays quiet', async (s) => {
