@@ -117,7 +117,12 @@ tess_redact() {
   _ru=$(id -un 2>/dev/null || true)
   _rc=$(scutil --get ComputerName 2>/dev/null || true)
   _rl=$(scutil --get LocalHostName 2>/dev/null || true)
-  LC_ALL=C awk -v home="$_rh" -v acct="$_ru" -v host="$_rc" -v lhost="$_rl" '
+  # through the environment, because awk -v reads a backslash in a name as an escape
+  _TR_HOME="$_rh" _TR_ACCT="$_ru" _TR_HOST="$_rc" _TR_LHOST="$_rl" LC_ALL=C awk '
+    BEGIN {
+      home = ENVIRON["_TR_HOME"]; acct = ENVIRON["_TR_ACCT"]; host = ENVIRON["_TR_HOST"]; lhost = ENVIRON["_TR_LHOST"]
+      sub(/\/+$/, "", home)
+    }
     # Literal replacement. sed and gsub would read a path containing . or & as a pattern, or a & in the replacement.
     function lit(s, from, to,   out, p) {
       if (from == "") return s
@@ -138,11 +143,24 @@ tess_redact() {
       }
       return out s
     }
+    # What follows a home folder. A folder name may hold spaces, quotes and accents, so only a slash ends it; with no
+    # slash left, nothing shows where the name stops and the rest of the line is withheld.
+    function after(s,   p) {
+      p = index(s, "/")
+      return p ? "~" substr(s, p) : "~ (withheld)"
+    }
+    function own(s,   p, rest) {
+      if (home == "" || !(p = index(tolower(s), tolower(home)))) return s
+      rest = substr(s, p + length(home))
+      return substr(s, 1, p - 1) (rest == "" ? "~" : after(rest))
+    }
     {
       line = $0
-      # a home folder of any account on the Mac, including one whose name starts like this one
-      while (match(line, /\/Users\/[A-Za-z0-9._-]+/)) line = substr(line, 1, RSTART - 1) "~" substr(line, RSTART + RLENGTH)
-      line = lit(line, home, "~")
+      # this home first, in full, because it may be somewhere other than /Users or deeper than one folder. Either way
+      # capitals are ignored: /users/<name> is the same folder on a Mac
+      while ((next_line = own(line)) != line) line = next_line
+      # then a home folder of any account on the Mac, including one whose name starts like this one
+      while (match(line, /\/[Uu][Ss][Ee][Rr][Ss]\/+[^\/]/)) line = substr(line, 1, RSTART - 1) after(substr(line, RSTART + RLENGTH - 1))
       gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "(email)", line)
       line = lit(line, host, "this-mac")
       line = lit(line, lhost, "this-mac")
@@ -161,7 +179,7 @@ report_failure() {
     grep -h "^version" "$HOME/.config/tess-patcher/config-xpui.ini" "$HOME/.config/spicetify/config-xpui.ini" 2>/dev/null
     command -v spicetify >/dev/null 2>&1 && echo "spicetify is installed"
   } 2>&1 | tess_redact | tail -c 20000 | jstr)
-  st=$(printf '%s' "$1" | cut -c1-300 | jstr)
+  st=$(printf '%s' "$1" | tess_redact | cut -c1-300 | jstr)
   printf '{"install":"%s","kind":"install","spotify":"%s","macos":"%s","status":%s,"body":%s}' \
     "$(cat "$HOME_TESS/install-id")" "${SPV:-}" "${MACOS:-}" "$st" "$body" \
     | curl -fsS --max-time 20 -H "content-type: application/json" --data-binary @- "$INBOX/v1/report" >/dev/null 2>&1 || true

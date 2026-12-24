@@ -104,7 +104,8 @@ try {
   const me = execFileSync('id', ['-un'], { encoding: 'utf8' }).trim();
   writeFileSync(join(T, 'doctor.sh'), `#!/bin/zsh
 echo "doctor report: Tess is fine"
-echo "home $HOME account ${me} mac $(scutil --get ComputerName) mail ${me}@example.com"
+echo "home $HOME/Library"
+echo "account ${me} mac $(scutil --get ComputerName) mail ${me}@example.com"
 exit 0
 `);
   chmodSync(join(T, 'doctor.sh'), 0o755);
@@ -120,6 +121,17 @@ exit 0
   assert.ok(!sent.body.includes(me), 'the account name is removed');
   assert.ok(!sent.body.includes('someone.else'), 'an earlier order is not uploaded again');
   assert.ok(!sent.body.includes('an earlier order said'), 'the report starts where this order started');
+
+  // 12a. the report is shortened after the filter, so the cut cannot take "/Users/" and leave the name behind
+  writeFileSync(join(T, 'doctor.sh'), `#!/bin/zsh
+echo "/Users/${'Quill '.repeat(1500)}/Music"
+exit 0
+`);
+  publish(order(++s, 'check'));
+  execFileSync('/bin/zsh', [join(R, 'rescue.sh')], { env: { ...env, TESS_TEST_RUN: '1' }, encoding: 'utf8' });
+  const cut = JSON.parse(readFileSync(join(R, 'order-report.json'), 'utf8'));
+  assert.ok(!cut.body.includes('Quill'), 'no piece of a long home folder name is left at the cut');
+  assert.match(cut.body, /~\/Music/, 'the rest of that line is still reported');
 
   // 12b. the limit stops the action AND what the action started, in seconds rather than sixty: the runner is lifted out
   // of rescue.sh and driven on its own (the same way test-install lifts the doctor's settings writer). The action here

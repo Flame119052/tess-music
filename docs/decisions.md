@@ -1219,3 +1219,16 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   clean it deletes nothing, starts the helpers again and says what to do. Rescue is unloaded last, because a rescue order
   may have started the uninstall. *Trade-off:* a Mac with no matching copy has to reinstall Spotify first. The lock shared
   with a piped installer is still weak; that is #229. Check: `node tools/test-uninstall.mjs`.
+- **D-126 · 24 Dec 2026 · Agent** — A home folder's name in a report runs to the next slash, whatever is in it; when no
+  slash follows, the rest of that line is withheld (#230). The installer's status line goes through the filter too, and
+  every report is filtered before it is shortened. *Why:* the old filter stopped at the first space, quote or accent, so
+  `/Users/<first> <last>/…` left the last name in the report, and a cut made before filtering could drop `/Users/` and
+  keep the name. *Trade-off:* a line that names a home folder without a slash after it loses its ending, which is
+  sometimes the useful part. *Limit:* the rescue script on a Mac is never replaced, not by an update, a repair or running the
+  install line again, so a Mac set up before this keeps the old filter in its rescue reports. Only a first install, or
+  one made after uninstalling, gets the new one.
+- **D-132 · 24 Dec 2026 · Agent** — One check per push (#241). `check.yml` runs for pull requests and for pushes to
+  `main`, and a newer push cancels the older run of the same pull request; runs on `main` always finish. Reopening a
+  pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
+  public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
+  forks get no size label.
