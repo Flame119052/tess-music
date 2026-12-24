@@ -100,7 +100,12 @@
     apiCalls: [],
     segCount: 0,
     failSegAt: 0,
+    holdCanvasFor: null,
     blobUrls: { created: 0, revoked: 0, open: new Set() },
+    mediaSources: [],
+    autoSourceOpen: true,
+    autoAppend: true,
+    autoVideoReady: true,
     waiting: () => held.length,
     answer: () => held.splice(0).forEach((reply) => reply()),
     setTrack(track, opts = {}) {
@@ -371,6 +376,9 @@
       if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
       switch (def?.name) {
         case 'canvas':
+          if (window.__fake.holdCanvasFor && vars?.trackUri === window.__fake.holdCanvasFor) {
+            return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          }
           if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
           if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
@@ -465,21 +473,29 @@
     class FakeSourceBuffer extends EventTarget {
       appendBuffer(buf) {
         log('MediaSource.append', buf.byteLength);
-        setTimeout(() => this.dispatchEvent(new Event('updateend')), 0);
+        if (window.__fake.autoAppend !== false) setTimeout(() => this.finish(), 0);
+      }
+      finish() {
+        this.dispatchEvent(new Event('updateend'));
       }
     }
     class FakeMediaSource extends EventTarget {
       constructor() {
         super();
+        window.__fake.mediaSources.push(this);
         this.readyState = 'closed';
-        setTimeout(() => {
-          this.readyState = 'open';
-          this.dispatchEvent(new Event('sourceopen'));
-        }, 0);
+        this.buffers = [];
+        if (window.__fake.autoSourceOpen !== false) setTimeout(() => this.open(), 0);
+      }
+      open() {
+        if (this.readyState === 'open') return;
+        this.readyState = 'open';
+        this.dispatchEvent(new Event('sourceopen'));
       }
       addSourceBuffer(mime) {
         log('MediaSource.addSourceBuffer', mime);
         this.buffer = new FakeSourceBuffer();
+        this.buffers.push(this.buffer);
         return this.buffer;
       }
       endOfStream() {
@@ -502,12 +518,53 @@
       window.__fake.blobUrls.open.delete(String(url));
       log('MediaSource.revoke', url);
     };
+    const markVideoReady = (video, state = 2) => {
+      video._tessFakeReadyState = state;
+      if (state >= 2) video.dispatchEvent(new Event('loadeddata'));
+    };
+    window.__fake.markVideoReady = markVideoReady;
+    const getAttribute = Element.prototype.getAttribute;
+    const hasAttribute = Element.prototype.hasAttribute;
+    const removeAttribute = Element.prototype.removeAttribute;
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+      configurable: true,
+      get() { return this._tessFakeSrc || ''; },
+      set(value) { this._tessFakeSrc = String(value); this._tessFakeReadyState = 0; },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get() { return this._tessFakeReadyState || 0; },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
+      configurable: true,
+      get() { return this._tessFakePaused !== false; },
+    });
+    HTMLMediaElement.prototype.getAttribute = function (name) {
+      if (String(name).toLowerCase() === 'src') return this._tessFakeSrc || null;
+      return getAttribute.call(this, name);
+    };
+    HTMLMediaElement.prototype.hasAttribute = function (name) {
+      if (String(name).toLowerCase() === 'src') return !!this._tessFakeSrc;
+      return hasAttribute.call(this, name);
+    };
+    HTMLMediaElement.prototype.removeAttribute = function (name) {
+      if (String(name).toLowerCase() === 'src') { this._tessFakeSrc = ''; this._tessFakeReadyState = 0; return; }
+      return removeAttribute.call(this, name);
+    };
+    HTMLMediaElement.prototype.load = function () { this._tessFakeReadyState = 0; this._tessFakePaused = true; };
     HTMLMediaElement.prototype.play = function () {
       log('video.play', this.className || '', this.dataset?.fileId || '');
+      this._tessFakePaused = false;
+      if (window.__fake.autoVideoReady !== false && String(this._tessFakeSrc || '').startsWith('blob:tess-fake-')) {
+        setTimeout(() => {
+          if (String(this._tessFakeSrc || '').startsWith('blob:tess-fake-') && (this._tessFakeReadyState || 0) < 2) markVideoReady(this, 2);
+        }, 0);
+      }
       return Promise.resolve();
     };
     HTMLMediaElement.prototype.pause = function () {
       log('video.pause', this.className || '', this.dataset?.fileId || '');
+      this._tessFakePaused = true;
     };
   }
 

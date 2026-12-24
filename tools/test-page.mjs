@@ -721,6 +721,92 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.equal(m.total, 5, 'all five segments are fetched eventually');
           assert.equal(m.loop, true, 'the finished clip loops');
         }),
+        it('artist-video: the video waits for a frame before fading in', 'artist-video', async (page) => {
+          await page.run(`(() => {
+            __fake.autoVideoReady = false;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __fake.setPath('/artist/art1');
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video") && __fake.blobUrls.open.size === 1', 2500), 'the video is attached');
+          assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("video.play"))', 1500), 'playback started');
+          const before = await page.run(`({ ready: !!document.querySelector('.tess-hero-video.ready'), videoReady: document.querySelector('.tess-hero-bg')?.classList.contains('video-ready'), still: parseFloat(getComputedStyle(document.querySelector('.tess-hero-bg')).opacity) > 0.9, state: document.querySelector('.tess-hero-video').readyState })`);
+          assert.equal(before.state, 0, 'no decoded frame yet');
+          assert.equal(before.ready, false, 'not faded in before a frame is ready');
+          assert.equal(before.videoReady, false, 'the still keeps the slow zoom');
+          assert.equal(before.still, true, 'the still is shown');
+          await page.run('__fake.markVideoReady(document.querySelector(".tess-hero-video"))');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready") && document.querySelector(".tess-hero-bg").classList.contains("video-ready")', 800), 'fades in once ready');
+        }),
+        it('artist-video: a stream that fails before the header mounts is not shown', 'artist-video', async (page) => {
+          await page.run(`(() => {
+            __fake.failSegAt = 3;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __fake.setPath('/artist/art1');
+            document.querySelector('.before-scroll-node .artist-bg')?.remove();
+            document.querySelector('[data-testid="artist-page"] .main-entityHeader-container img')?.remove();
+          })()`);
+          assert.ok(await page.until('__fake.blobUrls.created === 1 && __fake.blobUrls.open.size === 0 && __fake.logs.some((l) => l.startsWith("MediaSource.revoke"))', 2500), 'the stream fails and frees its URL before mount');
+          await page.run(`(() => {
+            const holder = document.querySelector('.before-scroll-node');
+            const div = document.createElement('div');
+            div.className = 'artist-bg';
+            div.style.backgroundImage = "url('/art/artist1.svg')";
+            holder.appendChild(div);
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-bg") && document.querySelector(".tess-hero-switch")', 2500), 'the header mounts');
+          await page.run(oneFrame);
+          const state = await page.run(`({ ready: !!document.querySelector('.tess-hero-video.ready'), videoReady: document.querySelector('.tess-hero-bg')?.classList.contains('video-ready'), src: document.querySelector('.tess-hero-video')?.src || '' })`);
+          assert.equal(state.ready, false, 'the failed video is not marked ready');
+          assert.equal(state.videoReady, false, 'the header stays on the still');
+          assert.equal(state.src, '', 'no source is attached');
+        }),
+        it('artist-video: rerunning the same artist keeps the running video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          const before = await page.run(`(() => {
+            window.__v = document.querySelector('.tess-hero-video');
+            return { created: __fake.blobUrls.created, plays: __fake.logs.filter((l) => l.startsWith('video.play')).length, url: window.__v._tessUrl };
+          })()`);
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          await page.run('__tess.debug.onRoute()');
+          await settle(page, 0);
+          const after = await page.run(`({ same: document.querySelector('.tess-hero-video') === window.__v, url: document.querySelector('.tess-hero-video')?._tessUrl, created: __fake.blobUrls.created, plays: __fake.logs.filter((l) => l.startsWith('video.play')).length, ready: document.querySelector('.tess-hero-video')?.classList.contains('ready'), videoReady: document.querySelector('.tess-hero-bg')?.classList.contains('video-ready'), open: __fake.blobUrls.open.size })`);
+          assert.equal(after.same, true, 'the same video element stays attached');
+          assert.equal(after.url, before.url, 'its blob URL is kept');
+          assert.equal(after.created, before.created, 'no new video URL is made');
+          assert.equal(after.plays, before.plays, 'playback is not restarted');
+          assert.equal(after.ready, true, 'the video stays ready');
+          assert.equal(after.videoReady, true, 'the header keeps the video');
+          assert.equal(after.open, 1, 'the existing URL stays open');
+        }),
+        it('artist-video: a real artist or Photo/Video change restarts the header video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          const first = await page.run(`({ v: (window.__v1 = document.querySelector('.tess-hero-video')), created: __fake.blobUrls.created })`);
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0 && !document.querySelector(".tess-hero-video")', 1000), 'Photo removes the video');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready") && __fake.blobUrls.open.size === 1', 2000), 'Video starts again');
+          assert.ok(await page.run(`document.querySelector('.tess-hero-video') !== window.__v1 && __fake.blobUrls.created > ${first.created}`), 'a new stream is made');
+          await page.run(`(() => {
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            window.__v2 = document.querySelector('.tess-hero-video');
+            __fake.setPath('/artist/art2');
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready") && document.querySelector(".tess-hero-video") !== window.__v2', 2500), 'another artist gets a new video');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 1, 'only the new URL is open');
+        }),
+        it('artist-video: a rerun starts a video that never began', 'artist-video', async (page) => {
+          await page.run(`window.__gql = Spicetify.GraphQL; Spicetify.GraphQL = undefined; __fake.setPath('/artist/art1')`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-bg")', 1500), 'the still header is up');
+          assert.ok(!await page.run('!!document.querySelector(".tess-hero-video")'));
+          await page.run(`(() => {
+            Spicetify.GraphQL = window.__gql;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __tess.debug.onRoute();
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 2500), 'the video starts on the retry');
+        }),
         it('artist-video: opening the same artist again is near instant with no new download', 'artist-video', async (page) => {
           await page.run(startHero);
           assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the first open finishes');
@@ -822,6 +908,41 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           await page.run(`document.querySelector('.tess-hero-video').dispatchEvent(new Event('playing'))`);
           assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 800), 'playing brings the video back');
         }),
+        it('artist-video: a broken sourceopen wait ends and releases the URL', 'artist-video', async (page) => {
+          for (const trigger of ['sourceclose', 'sourceended', 'video-error']) {
+            await page.run(`(() => {
+              __fake.autoSourceOpen = false;
+              window.__v = document.createElement('video');
+              window.__pDone = undefined;
+              __tess.debug.playCanvas(window.__v, 'open-test').then((ok) => { window.__pDone = ok; });
+            })()`);
+            assert.ok(await page.until('__fake.blobUrls.open.size === 1', 1500), `the URL waits for sourceopen (${trigger})`);
+            await page.run(trigger === 'video-error'
+              ? `window.__v.dispatchEvent(new Event('error'))`
+              : `__fake.mediaSources.at(-1).dispatchEvent(new Event('${trigger}'))`);
+            assert.ok(await page.until('window.__pDone !== undefined', 800), `the wait ends on ${trigger}`);
+            assert.equal(await page.run('window.__pDone'), false, `the stream gives up on ${trigger}`);
+            assert.equal(await page.run('__fake.blobUrls.open.size'), 0, `the URL is released on ${trigger}`);
+            assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+          }
+        }),
+        it('artist-video: a broken stream while appending falls back to the still', 'artist-video', async (page) => {
+          await page.run(`(() => {
+            __fake.autoAppend = false;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __fake.setPath('/artist/art1');
+          })()`);
+          const appends = '__fake.logs.filter((l) => l.startsWith("MediaSource.append")).length';
+          assert.ok(await page.until(`${appends} >= 1`, 2500), 'init is being appended');
+          await page.run('__fake.mediaSources.at(-1).buffer.finish()');
+          assert.ok(await page.until(`${appends} >= 2`, 2000), 'first segment is being appended');
+          await page.run('__fake.mediaSources.at(-1).buffer.finish()');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 1500), 'the first frame plays');
+          assert.ok(await page.until(`${appends} >= 3`, 2000), 'a later segment is being appended');
+          await page.run('__fake.mediaSources.at(-1).dispatchEvent(new Event("sourceended"))');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video.ready") && __fake.blobUrls.open.size === 0', 1500), 'the broken stream falls back and frees its URL');
+          assert.ok(await page.run('parseFloat(getComputedStyle(document.querySelector(".tess-hero-bg")).opacity) > 0.9'), 'the still stays');
+        }),
         it('artist-video: a lookup before GraphQL arrives is not remembered', 'artist-video', async (page) => {
           await page.run(`window.__gql = Spicetify.GraphQL; Spicetify.GraphQL = undefined; __fake.setPath('/artist/art1')`);
           await wait(150);
@@ -847,6 +968,20 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.ok(await page.run('!document.getElementById("tess-np").classList.contains("has-canvas")'));
           await page.run('window.__fail = false; __fake.setTrack(__fake.tracks.t2)');
           assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 2000), 'the same song is asked again once GraphQL answers');
+        }),
+        it('canvas: a late Canvas lookup after unloading makes no blob URLs', 'canvas', async (page) => {
+          assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && __fake.logs.some((l) => l.startsWith("CosmosAsync.get") && l.includes("/manifests/"))', 2000), 'the manifest is cached');
+          await page.run(`__fake.holdCanvasFor = 'spotify:track:t2'; __fake.setTrack(__fake.tracks.t2)`);
+          assert.ok(await page.until('__fake.waiting() > 0', 1500), 'the new song lookup is held');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          const before = await page.run('({ created: __fake.blobUrls.created, revoked: __fake.blobUrls.revoked, open: __fake.blobUrls.open.size })');
+          assert.equal(before.open, 0, 'unloading releases the old videos');
+          await page.run('__fake.answer()');
+          await settle(page, 0);
+          const after = await page.run('({ created: __fake.blobUrls.created, revoked: __fake.blobUrls.revoked, open: __fake.blobUrls.open.size })');
+          assert.equal(after.created, before.created, 'no new blob URL is made after unload');
+          assert.equal(after.open, 0, 'nothing stays open');
+          assert.equal(after.revoked, after.created);
         }),
         it('canvas: switching to Artwork mid-download releases both blob URLs', 'canvas', async (page) => {
           assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');

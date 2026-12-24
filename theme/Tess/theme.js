@@ -1900,9 +1900,9 @@
     if (!sideCover.isConnected) return;
     const wantsCanvas = settings.panelVideo && npLook() === 'canvas';
     (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (syncId !== sideCoverSync || item()?.uri !== uri) return;
+      if (stale() || syncId !== sideCoverSync || item()?.uri !== uri) return;
       const markCanvas = (ok) => {
-        if (syncId !== sideCoverSync || item()?.uri !== uri) return;
+        if (stale() || syncId !== sideCoverSync || item()?.uri !== uri) return;
         sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId);
       };
       playCanvas(v, fileId, markCanvas).then(markCanvas);
@@ -2049,6 +2049,7 @@
     return hit;
   }
   function playCanvas(video, fileId, onState) {
+    if (stale()) { releaseCanvas(video); return Promise.resolve(false); }
     if (fileId && video.dataset.fileId === fileId && video.readyState >= 2) return Promise.resolve(true);
     releaseCanvas(video);
     if (!fileId) return Promise.resolve(false);
@@ -2059,6 +2060,7 @@
     return new Promise((resolve) => {
       let settled = false;
       let started = false;
+      let finished = false;
       const settle = (ok) => { if (!settled) { settled = true; resolve(ok); } };
       const current = () => !ctrl.signal.aborted && !stale() && video.dataset.fileId === fileId;
       const drop = () => releaseCanvas(video);
@@ -2094,31 +2096,56 @@
           const fill = (tpl, ts) => base + tpl.replace('{{profile_id}}', profile.id).replace('{{file_type}}', 'webm').replace('{{segment_timestamp}}', ts);
           const urls = [fill(m.initialization_template)];
           for (let t = 0; t * 1000 < c.end_time_millis; t += c.segment_length) urls.push(fill(m.segment_template, t));
+          if (!current()) return settle(false);
           const ms = new MediaSource();
+          if (!current()) return settle(false);
           video._tessUrl = URL.createObjectURL(ms);
           video.src = video._tessUrl;
           const opened = await new Promise((done) => {
-            const onOpen = () => { ctrl.signal.removeEventListener('abort', onAbort); done(true); };
-            const onAbort = () => { ms.removeEventListener('sourceopen', onOpen); done(false); };
-            ms.addEventListener('sourceopen', onOpen, { once: true });
+            let finished = false;
+            const finish = (ok) => { if (finished) return; finished = true; cleanup(); done(ok); };
+            const cleanup = () => {
+              ms.removeEventListener('sourceopen', onOpen);
+              ms.removeEventListener('sourceclose', onClosed);
+              ms.removeEventListener('sourceended', onClosed);
+              video.removeEventListener('error', onClosed);
+              ctrl.signal.removeEventListener('abort', onAbort);
+            };
+            const onOpen = () => finish(true);
+            const onClosed = () => finish(false);
+            const onAbort = () => finish(false);
+            ms.addEventListener('sourceopen', onOpen);
+            ms.addEventListener('sourceclose', onClosed);
+            ms.addEventListener('sourceended', onClosed);
+            video.addEventListener('error', onClosed);
             ctrl.signal.addEventListener('abort', onAbort, { once: true });
           });
           if (!opened || !current()) return settle(false);
           const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
           const append = (buf) => new Promise((done, fail) => {
             if (!current()) return done(false);
+            let finished = false;
             const cleanup = () => {
               sb.removeEventListener('updateend', onEnd);
               sb.removeEventListener('error', onError);
+              ms.removeEventListener('sourceclose', onClosed);
+              ms.removeEventListener('sourceended', onClosed);
+              video.removeEventListener('error', onClosed);
               ctrl.signal.removeEventListener('abort', onAbort);
             };
-            const onEnd = () => { cleanup(); done(true); };
-            const onError = () => { cleanup(); fail(new Error('Canvas segment could not be appended')); };
-            const onAbort = () => { cleanup(); done(false); };
-            sb.addEventListener('updateend', onEnd, { once: true });
-            sb.addEventListener('error', onError, { once: true });
+            const finish = (ok) => { if (finished) return; finished = true; cleanup(); done(ok); };
+            const reject = (err) => { if (finished) return; finished = true; cleanup(); fail(err); };
+            const onEnd = () => finish(true);
+            const onError = () => reject(new Error('Canvas segment could not be appended'));
+            const onClosed = () => reject(new Error('Canvas stream ended'));
+            const onAbort = () => finish(false);
+            sb.addEventListener('updateend', onEnd);
+            sb.addEventListener('error', onError);
+            ms.addEventListener('sourceclose', onClosed);
+            ms.addEventListener('sourceended', onClosed);
+            video.addEventListener('error', onClosed);
             ctrl.signal.addEventListener('abort', onAbort, { once: true });
-            try { sb.appendBuffer(buf); } catch (err) { cleanup(); fail(err); }
+            try { sb.appendBuffer(buf); } catch (err) { reject(err); }
           });
           const cached = recallCanvas(fileId);
           const firstPlayable = cached ? Math.min(1, cached.buffers.length - 1) : Math.min(1, urls.length - 1);
@@ -2143,6 +2170,7 @@
           if (ms.readyState === 'open') ms.endOfStream();
           if (!started) start();
           if (!cached) rememberCanvas(fileId, buffers, bytes);
+          finished = true;
         } catch {
           if (settled && current()) {
             started = false;
@@ -2156,8 +2184,8 @@
           const owns = canvasControllers.get(video) === ctrl;
           canvasActive.delete(ctrl);
           if (owns) {
-            if (ctrl.signal.aborted) releaseCanvas(video);
-            else canvasControllers.delete(video);
+            if (finished && !ctrl.signal.aborted) canvasControllers.delete(video);
+            else releaseCanvas(video);
           }
         }
       })();
@@ -2194,7 +2222,7 @@
     const uri = item()?.uri;
     np.classList.remove('has-canvas');
     const wantsCanvas = npLook() === 'canvas';
-    const stillWanted = () => item()?.uri === uri && wantsCanvas === (npLook() === 'canvas');
+    const stillWanted = () => !stale() && item()?.uri === uri && wantsCanvas === (npLook() === 'canvas');
     (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
       if (!stillWanted()) return;
       const markCanvas = (ok) => {
@@ -3391,11 +3419,25 @@
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
   });
 
-  let lastArtistPage = null, lastArtistUri = '', lastRoutedPath = '', routeRun = 0;
+  let lastArtistPage = null, lastArtistUri = '', lastRoutedPath = '', lastWantVideo = false, lastArtistSetting = false, routeRun = 0;
   async function onRoute() {
     if (stale()) return;
-    const run = ++routeRun;
     const path = route();
+    const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
+    const artistUri = isArtist ? 'spotify:artist:' + path.split('/')[2] : '';
+    // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
+    const heroPrefs = isArtist ? (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })() : {};
+    const wantVideo = isArtist && settings.artistVideo && heroPrefs[artistUri] !== 'photo';
+    const pageNow = isArtist ? document.querySelector('[data-testid="artist-page"]') : null;
+    const samePage = pageNow && pageNow === lastArtistPage && pageNow.querySelector('.main-entityHeader-container');
+    if (isArtist && samePage && lastArtistUri === artistUri && lastWantVideo === wantVideo && lastArtistSetting === settings.artistVideo &&
+        heroVideo && heroVideo.isConnected && heroVideo._tessUrl && heroVideo.dataset.fileId) {
+      lastRoutedPath = path;
+      setHeroHeight();
+      heroScroll(artistScroller());
+      return;
+    }
+    const run = ++routeRun;
     lastRoutedPath = path;
     // a newer run (another page, or the Photo/Video switch re-running this one) retires every earlier run:
     // without this, a run still waiting on the video fetch could finish last and put the wrong header back
@@ -3403,7 +3445,6 @@
     if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; }
     clearTimeout(heroStall);
     heroStall = 0;
-    const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
     html.classList.toggle('tess-artist', isArtist);
     html.classList.toggle('tess-discography', /^\/artist\/[^/]+\/discography(?:\/|$)/.test(path));
     html.classList.toggle('tess-on-settings', path.startsWith('/preferences'));
@@ -3416,13 +3457,9 @@
       return;
     }
     setHeroHeight();
-    const artistUri = 'spotify:artist:' + path.split('/')[2];
     // Start the video straight away, before Spotify has even drawn the header, into a video element that waits
     // offstage. The still picture is never hidden while it loads: it shows at once and the video fades in over it
     // once its first frame is ready.
-    // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
-    const heroPrefs = (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })();
-    const wantVideo = settings.artistVideo && heroPrefs[artistUri] !== 'photo';
     let bg = null;
     const early = wantVideo ? (async () => {
       const fileId = await artistCanvas(artistUri);
@@ -3436,6 +3473,7 @@
       heroVideo = v;
       const ok = await playCanvas(v, fileId, (on) => {
         if (on || !fresh() || heroVideo !== v) return;
+        if (heroVideo === v) heroVideo = null;
         v.classList.remove('ready');
         bg?.classList.remove('video-ready');
         try { v.pause(); } catch {}
@@ -3456,6 +3494,8 @@
     if (!fresh()) return;
     lastArtistPage = document.querySelector('[data-testid="artist-page"]');
     lastArtistUri = artistUri;
+    lastWantVideo = wantVideo;
+    lastArtistSetting = settings.artistVideo;
     for (let tries = 0; tries < 60 && !bg; tries++) {
       // Spotify marks artists without a header photo with a "Norm" header: stop waiting for one
       if (tries > 8 && document.querySelector('[data-testid="artist-page"] .main-entityHeader-container img')) break;
@@ -3528,22 +3568,33 @@
     const v = await early;
     if (!fresh()) return;
     if (!v) return;
+    if (!v._tessUrl || !v.dataset.fileId) {
+      if (heroVideo === v) heroVideo = null;
+      releaseCanvas(v);
+      return;
+    }
     bg.appendChild(v);
-    v.classList.add('ready');
-    bg.classList.add('video-ready');
     if (v.paused) v.play().catch(() => {});
     const showStill = () => { v.classList.remove('ready'); bg.classList.remove('video-ready'); };
     const showVideo = () => {
-      if (!fresh() || !v.isConnected) return;
+      if (!fresh() || !v.isConnected || !v._tessUrl || !v.dataset.fileId) return;
       v.classList.add('ready');
       bg.classList.add('video-ready');
     };
+    if (v.readyState >= 2) showVideo();
+    v.addEventListener('loadeddata', () => { clearTimeout(heroStall); showVideo(); });
     v.addEventListener('waiting', () => {
       clearTimeout(heroStall);
       heroStall = setTimeout(() => { if (fresh() && v.isConnected) showStill(); }, 350);
     });
     v.addEventListener('playing', () => { clearTimeout(heroStall); showVideo(); });
-    v.addEventListener('error', () => { clearTimeout(heroStall); showStill(); });
+    v.addEventListener('error', () => {
+      clearTimeout(heroStall);
+      if (!fresh()) return;
+      showStill();
+      if (heroVideo === v) heroVideo = null;
+      releaseCanvas(v);
+    });
     {
       heroTimer = setInterval(() => {
         if (!v.isConnected) return clearInterval(heroTimer);
