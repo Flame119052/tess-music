@@ -1,7 +1,8 @@
 #!/bin/sh
 # The one privacy filter for everything Tess sends off a Mac: a failed install, the doctor's report, and a rescue
 # order's report. Nothing personal survives it:
-#   - home folders, of this account and of any other account on the Mac (/Users/<name> -> ~)
+#   - home folders, of this account and of any other account on the Mac (/Users/<name>/ -> ~/). A name runs to the next
+#     slash, whatever is in it; a line with no slash after the name is withheld from there on
 #   - this account's short name, where it stands alone (-> user)
 #   - this Mac's computer and local host names (-> this-mac)
 #   - email addresses (-> (email))
@@ -9,6 +10,7 @@
 # and may run before the others exist. tools/check-safety.sh fails if a copy drifts, so a report path cannot grow a
 # weaker filter than its neighbours (that is how the installer used to leak the account name while the doctor did not).
 #   body | tess_redact
+# Shorten a report after this, never before: a cut can take the start of a path and leave the name behind.
 # Written for sh, zsh, awk and nothing else: it runs on a Mac with no developer tools installed.
 tess_redact() {
   _rh="$HOME"
@@ -16,7 +18,12 @@ tess_redact() {
   _ru=$(id -un 2>/dev/null || true)
   _rc=$(scutil --get ComputerName 2>/dev/null || true)
   _rl=$(scutil --get LocalHostName 2>/dev/null || true)
-  LC_ALL=C awk -v home="$_rh" -v acct="$_ru" -v host="$_rc" -v lhost="$_rl" '
+  # through the environment, because awk -v reads a backslash in a name as an escape
+  _TR_HOME="$_rh" _TR_ACCT="$_ru" _TR_HOST="$_rc" _TR_LHOST="$_rl" LC_ALL=C awk '
+    BEGIN {
+      home = ENVIRON["_TR_HOME"]; acct = ENVIRON["_TR_ACCT"]; host = ENVIRON["_TR_HOST"]; lhost = ENVIRON["_TR_LHOST"]
+      sub(/\/+$/, "", home)
+    }
     # Literal replacement. sed and gsub would read a path containing . or & as a pattern, or a & in the replacement.
     function lit(s, from, to,   out, p) {
       if (from == "") return s
@@ -37,11 +44,23 @@ tess_redact() {
       }
       return out s
     }
+    # What follows a home folder. A folder name may hold spaces, quotes and accents, so only a slash ends it; with no
+    # slash left, nothing shows where the name stops and the rest of the line is withheld.
+    function after(s,   p) {
+      p = index(s, "/")
+      return p ? "~" substr(s, p) : "~ (withheld)"
+    }
+    function own(s,   p, rest) {
+      if (home == "" || !(p = index(s, home))) return s
+      rest = substr(s, p + length(home))
+      return substr(s, 1, p - 1) (rest == "" ? "~" : after(rest))
+    }
     {
       line = $0
-      # a home folder of any account on the Mac, including one whose name starts like this one
-      while (match(line, /\/Users\/[A-Za-z0-9._-]+/)) line = substr(line, 1, RSTART - 1) "~" substr(line, RSTART + RLENGTH)
-      line = lit(line, home, "~")
+      # this home first, in full, because it may be somewhere other than /Users or deeper than one folder
+      while ((next_line = own(line)) != line) line = next_line
+      # then a home folder of any account on the Mac, including one whose name starts like this one
+      while (match(line, /\/Users\/+[^\/]/)) line = substr(line, 1, RSTART - 1) after(substr(line, RSTART + RLENGTH - 1))
       gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "(email)", line)
       line = lit(line, host, "this-mac")
       line = lit(line, lhost, "this-mac")

@@ -1212,3 +1212,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   the library and page to the third row. Forcing that row to zero height hid both while the
   search and playback controls stayed visible. The fixed player already leaves the grid flow.
   Run `node tools/test-content-grid.mjs` after building with Spotify's DevTools port open.
+- **D-126 · 24 Dec 2026 · Agent** — A home folder's name in a report runs to the next slash, whatever is in it; when no
+  slash follows, the rest of that line is withheld (#230). The installer's status line goes through the filter too, and
+  every report is filtered before it is shortened. *Why:* the old filter stopped at the first space, quote or accent, so
+  `/Users/<first> <last>/…` left the last name in the report, and a cut made before filtering could drop `/Users/` and
+  keep the name. *Trade-off:* a line that names a home folder without a slash after it loses its ending, which is
+  sometimes the useful part. *Limit:* an installed rescue script never updates itself, so a Mac set up before this keeps
+  the old filter in its rescue reports until Tess is installed on it again.
