@@ -1242,3 +1242,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   cancels the download and frees the video. The last few clips are kept in memory (at most 6 and 8 MB) so going back is
   instant. If the video stalls, the still comes back until it plays again. Check: `node tools/test-page.mjs`.
   Real streaming from Spotify has not been tried yet.
+- **D-130 · 24 Dec 2026 · Agent** — A playlist you just made shows in Tess's sidebar as soon as its page opens (#185), read
+  from the account's own playlist list, because Spotify's library can hear about it much later. Only the playlist being
+  opened joins that way. A row is removed only when an earlier answer listed it and a later one does not, so a partial or
+  empty answer never removes anything. An empty playlist gets a finished header, and Suggested songs use Tess's row layout
+  so long names stay readable (#186). Check: `node tools/test-page.mjs`. The markup was built from Spotify's known class
+  names and still needs a look in the real app.

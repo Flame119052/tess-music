@@ -385,6 +385,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(`__fake.removeFromRootlist('new8')`);
       assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000), 'the deleted playlist leaves on the rootlist event');
     }),
+    it('late RootlistAPI: playlist changes are followed once it arrives', 'late-rootlistapi', async (page) => {
+      assert.equal(await page.run('!!Spicetify.Platform.RootlistAPI'), false, 'Tess started before it');
+      await wait(2200);
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new8', 'Gone Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000));
+      await page.run(`__fake.removeFromRootlist('new8')`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000), 'the deleted playlist leaves on the rootlist event');
+    }),
     it('opening an unknown public playlist leaves a healthy library and its folder children alone', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two'])`);
