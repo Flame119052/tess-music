@@ -3,6 +3,7 @@
 // Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots)
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
@@ -11,7 +12,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 
-test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
+// More pages than cores only makes every page late: GitHub's machines have three.
+const pagesAtOnce = Math.max(1, Math.min(5, availableParallelism() - 1));
+
+test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
