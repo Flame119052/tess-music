@@ -2638,6 +2638,7 @@
   // when an earlier answer had it and a later successful one does not; a partial or unfamiliar answer never
   // drops rows that the library read gave us.
   let rootListSeen = new Set();
+  let rootReadGen = 0;
   function noteRootlist(list) {
     if (!list.length) return new Set(); // Spotify can answer with nothing before its own sync has run
     const now = new Set(list.filter((i) => i.type === 'playlist').map((i) => i.uri));
@@ -2645,25 +2646,58 @@
     rootListSeen = now;
     return gone;
   }
+  const rootOnlyRow = (i) => !!(i._tessRoot || i._tessFallback);
+  // A rootlist omission removes rootlist-only rows at once; rows LibraryAPI gave us are left for a fresh
+  // LibraryAPI read to decide.
+  function reconcileRootlist(gone) {
+    if (!gone.size) return false;
+    let changed = false;
+    if (libItems.some((i) => gone.has(i.uri) && rootOnlyRow(i))) {
+      libItems = libItems.filter((i) => !(gone.has(i.uri) && rootOnlyRow(i)));
+      changed = true;
+    }
+    if (libItems.some((i) => gone.has(i.uri))) queueLibReload();
+    return changed;
+  }
   function afterRootlistChange() {
     libBare = !libItems.length;
     placeTimeline();
     libSig = '';
     renderTimeline();
   }
-  // An unknown playlist route reads the rootlist alone; only the playlist that route points at may join a
-  // non-empty library list (never every folder or nested playlist in the rootlist).
+  let libMe = null;
+  async function libUser() {
+    if (libMe) return libMe;
+    try { const u = await within(4000, Spicetify.Platform.UserAPI.getUser()); if (u) libMe = u; } catch {}
+    return libMe;
+  }
+  function sameUser(it, me) {
+    if (it.isOwnedBySelf === true) return true;
+    if (it.isOwnedBySelf === false) return false;
+    if (!me) return false;
+    const owner = it.owner || {};
+    const lc = (s) => String(s || '').toLowerCase();
+    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map(lc).filter(Boolean);
+    const names = (u) => [u.displayName, u.name].map(lc).filter(Boolean);
+    // display names are not unique, so they only decide when either side has no account id
+    const [mine, theirs] = ids(me).length && ids(owner).length ? [ids(me), ids(owner)] : [[...ids(me), ...names(me)], [...ids(owner), ...names(owner)]];
+    return theirs.some((n) => mine.includes(n));
+  }
+  // An unknown playlist route reads the rootlist alone; only an owned playlist that route still points at
+  // may join a non-empty library list (never every folder or nested playlist in the rootlist).
   async function syncRoutePlaylist(uri) {
+    const rgen = ++rootReadGen;
     const list = await readRootlist({ recent: false, nested: true });
-    if (!list || stale()) return false;
-    const gone = noteRootlist(list);
-    let changed = false;
-    if (gone.size && libItems.some((i) => gone.has(i.uri))) {
-      libItems = libItems.filter((i) => !gone.has(i.uri));
-      changed = true;
-    }
+    if (!list || stale() || rgen !== rootReadGen) return false;
     const item = list.find((i) => i.uri === uri && i.type === 'playlist');
-    if (item && !libItems.some((i) => i.uri === uri)) {
+    let owned = false;
+    if (item) {
+      owned = item.isOwnedBySelf === true || (item.isOwnedBySelf !== false && sameUser(item, await libUser()));
+      if (stale() || rgen !== rootReadGen) return false;
+    }
+    const gone = noteRootlist(list);
+    let changed = reconcileRootlist(gone);
+    if (owned && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
       libItems = [{ ...item, _tessRoot: true }, ...libItems];
       changed = true;
     }
@@ -2675,11 +2709,11 @@
     return !!item;
   }
   async function syncRootlist() {
+    const rgen = ++rootReadGen;
     const list = await readRootlist({ recent: false, nested: true });
-    if (!list || stale()) return;
+    if (!list || stale() || rgen !== rootReadGen) return;
     const gone = noteRootlist(list);
-    if (gone.size && libItems.some((i) => gone.has(i.uri))) {
-      libItems = libItems.filter((i) => !gone.has(i.uri));
+    if (reconcileRootlist(gone)) {
       libLoadGen++;
       afterRootlistChange();
     }
@@ -2699,25 +2733,36 @@
         if (libItems.length) return; // one failed read must not replace the list already shown
         all = [];
       }
+      if (gen !== libLoadGen || stale()) return;
       // LibraryAPI can sit at zero for a whole session (its sync has not run: the stock sidebar grid is
       // empty then too, measured on 1.3.11 — #200 follow-up). RootlistAPI has the account's playlists
       // regardless, so use it when the library has nothing; while a rootlist-only playlist added by a route
       // is on screen, read it again to keep that one row while the rootlist has it and drop it when it goes.
       const needRoots = !all.length || libItems.some((i) => i._tessRoot);
       if (needRoots) {
+        const rgen = ++rootReadGen;
         const list = await readRootlist({ nested: !!all.length });
-        if (list) {
+        if (gen !== libLoadGen || stale()) return;
+        if (list && rgen === rootReadGen) {
+          const gone = noteRootlist(list);
           if (all.length) {
-            const gone = noteRootlist(list);
-            if (gone.size) all = all.filter((i) => !gone.has(i.uri));
             const have = new Set(all.map((i) => i.uri));
             const keep = libItems.filter((i) => i._tessRoot && rootListSeen.has(i.uri) && !gone.has(i.uri) && !have.has(i.uri));
             const order = new Map(list.map((it, idx) => [it.uri, idx]));
             keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
             all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
           } else {
-            all = list;
+            all = list.map((it) => ({ ...it, _tessFallback: true }));
           }
+        } else if (!all.length) {
+          // no usable answer from either service: keep the list on screen, and read again if a newer read overtook this one
+          if (list) { queueLibReload(); return; }
+          if (libItems.length) return;
+        } else {
+          // the rootlist answer failed or was superseded: keep route-added rows while LibraryAPI answers the rest
+          const have = new Set(all.map((i) => i.uri));
+          const keep = libItems.filter((i) => i._tessRoot && !have.has(i.uri));
+          all = keep.concat(all);
         }
       }
       if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
@@ -5639,11 +5684,16 @@
   function markAddSongs() {
     if (gone) return;
     const boxes = document.querySelectorAll('.playlist-playlist-playlistInlineCurationWrapper, .playlist-playlist-recommendedTrackList, .playlist-playlist-searchResultListContainer');
+    const keep = new Set();
     for (const box of boxes) {
       for (const row of box.querySelectorAll('.main-trackList-trackListRow, .playlist-playlist-listItem, [role="row"], [role="listitem"]')) {
-        if (row.querySelector('.main-trackList-rowAddToPlaylistButton, button[aria-label^="Add" i]')) row.setAttribute('data-tess-add-row', '');
+        if (row.querySelector('.main-trackList-rowAddToPlaylistButton, button[aria-label^="Add" i]')) keep.add(row);
       }
     }
+    for (const row of document.querySelectorAll('[data-tess-add-row]')) {
+      if (!keep.has(row)) row.removeAttribute('data-tess-add-row');
+    }
+    for (const row of keep) row.setAttribute('data-tess-add-row', '');
   }
   // Mark a playlist header only while it really shows the placeholder, so normal playlists keep their own header.
   function markEmptyCover() {

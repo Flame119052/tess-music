@@ -2674,11 +2674,13 @@
     if (it.isOwnedBySelf === true) return true;
     if (it.isOwnedBySelf === false) return false;
     if (!me) return false;
-    const lc = (s) => String(s || '').toLowerCase();
-    const meNames = [me.username, me.id, me.displayName, me.name, (me.uri || '').split(':').pop()].map(lc).filter(Boolean);
     const owner = it.owner || {};
-    const ownerNames = [owner.username, owner.id, owner.displayName, owner.name, (owner.uri || '').split(':').pop()].map(lc).filter(Boolean);
-    return !!(meNames.length && ownerNames.length && ownerNames.some((n) => meNames.includes(n)));
+    const lc = (s) => String(s || '').toLowerCase();
+    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map(lc).filter(Boolean);
+    const names = (u) => [u.displayName, u.name].map(lc).filter(Boolean);
+    // display names are not unique, so they only decide when either side has no account id
+    const [mine, theirs] = ids(me).length && ids(owner).length ? [ids(me), ids(owner)] : [[...ids(me), ...names(me)], [...ids(owner), ...names(owner)]];
+    return theirs.some((n) => mine.includes(n));
   }
   // An unknown playlist route reads the rootlist alone; only an owned playlist that route still points at
   // may join a non-empty library list (never every folder or nested playlist in the rootlist).
@@ -2751,7 +2753,11 @@
           } else {
             all = list.map((it) => ({ ...it, _tessFallback: true }));
           }
-        } else if (all.length) {
+        } else if (!all.length) {
+          // no usable answer from either service: keep the list on screen, and read again if a newer read overtook this one
+          if (list) { queueLibReload(); return; }
+          if (libItems.length) return;
+        } else {
           // the rootlist answer failed or was superseded: keep route-added rows while LibraryAPI answers the rest
           const have = new Set(all.map((i) => i.uri));
           const keep = libItems.filter((i) => i._tessRoot && !have.has(i.uri));
