@@ -23,6 +23,9 @@
     if (scenario === 'restore-settings2') {
       localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: true, npStyle: 'cover', coverVideo: false, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true }));
     }
+    if (scenario === 'artist-video') {
+      localStorage.setItem('tess:settings', JSON.stringify({ coverVideo: false, panelVideo: false }));
+    }
   } catch {}
 
   const art = (name) => `/art/${name}.svg`;
@@ -95,6 +98,8 @@
     tracks: { t1, t2, t3 },
     blockedFetches: [],
     apiCalls: [],
+    segCount: 0,
+    failSegAt: 0,
     waiting: () => held.length,
     answer: () => held.splice(0).forEach((reply) => reply()),
     setTrack(track, opts = {}) {
@@ -328,7 +333,18 @@
       }
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
       if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
-      if (url.includes('/manifests/')) return Promise.resolve({ contents: [{ profiles: [], end_time_millis: 0, segment_length: 1000 }], base_urls: ['http://127.0.0.1/seg/'] });
+      if (url.includes('/manifests/')) {
+        if (scenario === 'canvas' || scenario === 'artist-video') {
+          const bytes = window.__fake.segBytes ? `&bytes=${window.__fake.segBytes}` : '';
+          return Promise.resolve({
+            contents: [{ profiles: [{ id: 'vp9-720', file_type: 'webm', video_codec: 'vp9', video_height: 720 }], end_time_millis: 8000, segment_length: 2 }],
+            base_urls: [`${location.origin}/seg/`],
+            initialization_template: `init.webm?profile={{profile_id}}&delay=300${bytes}`,
+            segment_template: `seg-{{segment_timestamp}}.webm?profile={{profile_id}}&delay=300${bytes}`,
+          });
+        }
+        return Promise.resolve({ contents: [{ profiles: [], end_time_millis: 0, segment_length: 1000 }], base_urls: [`${location.origin}/seg/`] });
+      }
       return Promise.resolve({});
     },
   };
@@ -417,6 +433,13 @@
   const realFetch = window.fetch.bind(window);
   window.fetch = (url, opts) => {
     const u = String(url);
+    if (u.includes('/seg/')) {
+      log('fetch.seg', u);
+      window.__fake.segCount++;
+      if (window.__fake.failSegAt && window.__fake.segCount >= window.__fake.failSegAt) {
+        return new Promise((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch (canvas segment blocked in test)')), 300));
+      }
+    }
     if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
     if (scenario === 'support-invited' && u.startsWith('http://127.0.0.1:38411/')) {
       if (u.includes('/token')) return Promise.resolve(Response.json({ k: 'test' }));
@@ -425,6 +448,50 @@
     window.__fake.blockedFetches.push(u);
     return Promise.reject(new TypeError('Failed to fetch (blocked in test)'));
   };
+
+  // ---------- MediaSource (canvas/artist-video) ----------
+  // Headless Chrome has no cheap real VP9 WebM to stream, so these scenarios prove the MediaSource
+  // order of events (append init, append first segment, play, append the rest, end) with a stand-in.
+  if (scenario === 'canvas' || scenario === 'artist-video') {
+    let fakeUrls = 0;
+    const realCreate = URL.createObjectURL.bind(URL);
+    const realRevoke = URL.revokeObjectURL.bind(URL);
+    class FakeSourceBuffer extends EventTarget {
+      appendBuffer(buf) {
+        log('MediaSource.append', buf.byteLength);
+        setTimeout(() => this.dispatchEvent(new Event('updateend')), 0);
+      }
+    }
+    class FakeMediaSource extends EventTarget {
+      constructor() {
+        super();
+        this.readyState = 'closed';
+        setTimeout(() => {
+          this.readyState = 'open';
+          this.dispatchEvent(new Event('sourceopen'));
+        }, 0);
+      }
+      addSourceBuffer(mime) {
+        log('MediaSource.addSourceBuffer', mime);
+        this.buffer = new FakeSourceBuffer();
+        return this.buffer;
+      }
+      endOfStream() {
+        log('MediaSource.endOfStream');
+        this.readyState = 'ended';
+      }
+    }
+    window.MediaSource = FakeMediaSource;
+    URL.createObjectURL = (obj) => obj instanceof FakeMediaSource ? `blob:tess-fake-${++fakeUrls}` : realCreate(obj);
+    URL.revokeObjectURL = (url) => String(url).startsWith('blob:tess-fake-') ? log('MediaSource.revoke') : realRevoke(url);
+    HTMLMediaElement.prototype.play = function () {
+      log('video.play', this.className || '', this.dataset?.fileId || '');
+      return Promise.resolve();
+    };
+    HTMLMediaElement.prototype.pause = function () {
+      log('video.pause', this.className || '', this.dataset?.fileId || '');
+    };
+  }
 
   // ---------- DOM ----------
   function pageHTML(path) {
