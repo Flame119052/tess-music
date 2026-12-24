@@ -28,6 +28,26 @@ const crowd = `{
   window.__scroll = () => { let i = 400; return setInterval(() => { for (let n = 0; n < 4; n++) { list.firstElementChild.remove(); list.insertAdjacentHTML('beforeend', row(i++)); } }, 50); };
 }`;
 
+// An element outside the player bar whose style and class change every frame, like Spotify's sticky headers and sliders.
+const storm = `{
+  const el = document.createElement('div');
+  el.id = 'measure-storm';
+  el.style.cssText = 'position:absolute;width:2px;height:2px;opacity:0;pointer-events:none';
+  (document.querySelector('#main-view') || document.body).appendChild(el);
+  window.__stormOn = true;
+  let n = 0;
+  const step = () => {
+    if (!window.__stormOn) return;
+    n++;
+    el.style.transform = 'translateX(' + (n % 7) + 'px)';
+    el.style.color = n % 2 ? '#111' : '#222';
+    el.className = n % 2 ? 'storm-a' : 'storm-b';
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}`;
+const stopStorm = `window.__stormOn = false; document.getElementById('measure-storm')?.remove(); 0`;
+
 const browser = await openBrowser(findChrome());
 const cpu = async (page) => Object.fromEntries((await page.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
 const work = async (page, ms) => {
@@ -57,6 +77,13 @@ try {
         const still = await work(page, 3000);
         note('playing, nothing touched: script (ms of each second)', still.script);
         note('playing, nothing touched: style and layout (ms of each second)', still.style);
+        await page.run(storm);
+        await wait(100);
+        const stormed = await work(page, 3000);
+        note('style and class changing every frame: script (ms of each second)', stormed.script);
+        note('style and class changing every frame: style and layout (ms of each second)', stormed.style);
+        await page.run(stopStorm);
+        await wait(100);
         await page.run('window.__scrolling = __scroll(); 0');
         const moving = await work(page, 3000);
         note('scrolling a long list: script (ms of each second)', moving.script);

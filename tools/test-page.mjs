@@ -214,6 +214,94 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.equal(await page.run('document.getElementById("test-row-a").hasAttribute("data-tess-row-playing")'), false);
       assert.equal(await page.run('document.getElementById("test-row-b").hasAttribute("data-tess-row-playing")'), true);
     }),
+    it('attributes: a style and class change no step reads does not schedule a frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const d = document.createElement('div'); d.id = 'test-attr-storm';
+        document.querySelector('#main-view').appendChild(d);
+      })()`);
+      await page.run(oneFrame);
+      const before = await page.run('__tess.debug.pending().flushes');
+      await page.run(`(() => {
+        const d = document.getElementById('test-attr-storm');
+        d.style.color = 'red'; d.className = 'one';
+        d.style.color = 'blue'; d.className = 'two';
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('__tess.debug.pending().flushes'), before, 'no placement frame ran for unrelated attributes');
+      assert.equal(await page.run('__tess.debug.pending().queued'), false);
+    }),
+    it('hidden window: changes collapse to one full pass when visible again', 'normal', async (page) => {
+      const out = await page.run(`(async () => {
+        const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+        let hidden = true;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+        const realRaf = window.requestAnimationFrame;
+        let rafs = 0;
+        window.requestAnimationFrame = (fn) => { rafs++; return 0; };
+        const main = document.querySelector('#main-view');
+        const btn = document.createElement('button');
+        btn.id = 'test-hidden-icon'; btn.setAttribute('aria-label', 'Queue');
+        btn.innerHTML = '<svg width="16" height="16"></svg>';
+        main.appendChild(btn);
+        for (let i = 0; i < 300; i++) { const d = document.createElement('div'); main.appendChild(d); d.remove(); }
+        await new Promise((r) => setTimeout(r, 0));
+        const whileHidden = __tess.debug.pending();
+        const scheduledWhileHidden = rafs;
+        hidden = false;
+        window.requestAnimationFrame = realRaf;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const after = __tess.debug.pending();
+        const icon = !!document.querySelector('#test-hidden-icon svg[data-tess-ico]');
+        if (desc) Object.defineProperty(document, 'hidden', desc); else delete document.hidden;
+        btn.remove();
+        return { whileHidden, scheduledWhileHidden, after, icon };
+      })()`);
+      assert.ok(out.whileHidden.full, 'hidden changes collapse to a full pass');
+      assert.ok(out.whileHidden.records <= 2, `hidden records stay bounded (${out.whileHidden.records})`);
+      assert.equal(out.scheduledWhileHidden, 0, 'no frame is scheduled while hidden');
+      assert.equal(out.after.full, false, 'the full pass runs once when visible');
+      assert.equal(out.icon, true, 'nodes changed while hidden are placed when visible');
+    }),
+    it('marks: the artist hero host is marked when .before-scroll-node is a sibling of the artist page', 'normal', async (page) => {
+      await page.run(`(() => {
+        const holder = document.createElement('div'); holder.id = 'test-artist-holder';
+        const artistPage = document.createElement('div'); artistPage.setAttribute('data-testid', 'artist-page');
+        const before = document.createElement('div'); before.className = 'before-scroll-node';
+        const wrap = document.createElement('div'); wrap.id = 'test-hero-wrap';
+        const hero = document.createElement('div'); hero.id = 'test-hero'; wrap.appendChild(hero); before.appendChild(wrap);
+        holder.append(artistPage, before);
+        document.querySelector('#main-view').appendChild(holder);
+      })()`);
+      await page.run(oneFrame);
+      await page.run('document.getElementById("test-hero").classList.add("tess-hero-bg")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-hero-wrap").hasAttribute("data-tess-hero-host")'), true);
+    }),
+    it('popups in body: a late-filled popup is dressed by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const popup = document.createElement('div'); popup.id = 'test-popup';
+        document.body.appendChild(popup);
+      })()`);
+      await wait(100);
+      await page.run(`(() => {
+        document.getElementById('test-popup').innerHTML =
+          '<button id="test-popup-btn" aria-label="Queue"><svg width="16" height="16"><path d="M0 0"/></svg></button>' +
+          '<div class="main-contextMenu-menu"><li><button class="main-contextMenu-menuItemButton"><div><span>Log out</span></div></button></li></div>';
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-popup-btn svg[data-tess-ico]")?.dataset.tessIco'), 'Queue');
+      assert.equal(await page.run('document.querySelector("#test-popup .main-contextMenu-menu").classList.contains("tess-account-menu")'), true);
+      assert.equal(await page.run('!!document.querySelector("#test-popup .main-contextMenu-menu .tess-mi-head")'), true);
+    }),
+    it('settings: the Theme section is built from #main-view headings by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        __fake.setPath('/preferences');
+        document.querySelector('[data-testid="settings-page"]')?.removeAttribute('data-testid');
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), true);
+    }),
 
     ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {
       assert.ok(await page.until(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list is not hidden behind an empty one");
