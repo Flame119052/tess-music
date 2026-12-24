@@ -57,50 +57,37 @@
   // Run placement work the moment Spotify draws something (at most once a frame), with a slow timer as a backup.
   // Each step says what it depends on; a change only runs the steps it can affect, and steps read only what changed.
   const placers = [];
-  const OBS_ATTRS = ['class', 'style', 'aria-label', 'href', 'id', 'data-testid', 'data-encore-id', 'hidden'];
+  const OBS_ATTRS = ['aria-label'];
+  const WATCH_SEL = '#Desktop_LeftSidebar_Id, [data-testid="artist-page"], .before-scroll-node, .tess-hero-bg, .Root__right-sidebar-peek';
+  const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
+  const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
+  const MAX_PENDING = 64;
   const fullChange = () => ({ full: true, added: [], removed: [], changed: [], targets: [], attrs: new Map(), records: [] });
   const matchesDeps = (deps, records) => {
-    if (!deps || deps.always) return true;
-    const { roots, selectors } = deps;
     for (const m of records) {
-      if (deps.attrs && m.type === 'attributes' && !deps.attrs.includes(m.attributeName)) continue;
+      if (!deps) {
+        if (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1)) return true;
+        continue;
+      }
+      if (m.type === 'attributes' && (!deps.attrs || !deps.attrs.has(m.attributeName))) continue;
       const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (roots && t && t.closest(roots)) return true;
-      if (selectors && t && t.matches(selectors)) return true;
-      for (const n of [...(m.addedNodes || []), ...(m.removedNodes || [])]) {
-        if (n.nodeType !== 1) continue;
-        if (roots && (n.matches(roots) || (n.firstElementChild && n.querySelector(roots)))) return true;
-        if (selectors && (n.matches(selectors) || (n.firstElementChild && n.querySelector(selectors)))) return true;
+      if (deps.roots && t && t.closest(deps.roots)) return true;
+      if (deps.selectors && t && t.matches(deps.selectors)) return true;
+      if (m.type === 'childList') {
+        for (const n of [...m.addedNodes, ...m.removedNodes]) {
+          if (n.nodeType !== 1) continue;
+          if (deps.roots && (n.matches(deps.roots) || (n.firstElementChild && n.querySelector(deps.roots)))) return true;
+          if (deps.selectors && (n.matches(deps.selectors) || (n.firstElementChild && n.querySelector(deps.selectors)))) return true;
+        }
       }
     }
     return false;
   };
   const runStep = (step, change) => { try { step.fn(change); } catch {} };
-  let placeQueued = false;
-  const runPlacers = (change = fullChange()) => {
-    placeQueued = false;
-    if (stale()) return domWatch.disconnect();
-    for (const step of placers) {
-      if (change.full || matchesDeps(step.deps, change.records)) runStep(step, change);
-    }
-  };
-  // Ignore changes that can't affect placement: the player clock ticking, and Tess's own pieces updating.
-  const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
-  const ownIcon = (n) => n.nodeType === 1 && n.matches('[data-tess-ico]');
-  const keepRecord = (m) => {
-    const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-    if (!t || t.closest('[data-tess-ico]')) return false;
-    // classList.add/setAttribute of a value already there still fires a record; ignore writes that changed nothing
-    if (m.type === 'attributes' && m.oldValue === t.getAttribute(m.attributeName)) return false;
-    if (m.type === 'childList' && m.addedNodes.length && [...m.addedNodes].every(ownIcon) && [...m.removedNodes].every(ownIcon)) return false;
-    // buttons in Spotify's own bar still matter (DJ button, save, quality), but its clock ticking does not
-    if (t.closest('[data-testid="now-playing-bar"]')) {
-      const touched = t.closest('button') || [...(m.addedNodes || []), ...(m.removedNodes || [])].some((n) => n.nodeType === 1 && (n.matches('button') || (n.firstElementChild && n.querySelector('button'))));
-      return !!touched;
-    }
-    return !t.closest(IGNORE);
-  };
+  let placeQueued = false, pendingFull = false, flushes = 0;
   let pendingRecords = [];
+  let mainWatch = null;
+  const styleWatchers = new Map();
   const buildChange = (records) => {
     const added = [], removed = [], changed = [], targets = [], attrs = new Map();
     for (const m of records) {
@@ -117,26 +104,115 @@
     }
     return { full: false, added, removed, changed, targets, attrs, records };
   };
+  function stopWatch() {
+    mainWatch?.disconnect();
+    mainWatch = null;
+    for (const mo of styleWatchers.values()) mo.disconnect();
+    styleWatchers.clear();
+  }
+  function pruneStyleWatchers() {
+    for (const [target, mo] of styleWatchers) {
+      if (!target.isConnected) { mo.disconnect(); styleWatchers.delete(target); }
+    }
+  }
+  const watchAttrs = (target) => {
+    if (!target || styleWatchers.has(target)) return;
+    const attrs = [];
+    if (target.matches('#Desktop_LeftSidebar_Id')) attrs.push('class');
+    if (target.matches('.Root__right-sidebar-peek')) attrs.push('href');
+    if (target.matches('[data-testid="artist-page"], .before-scroll-node, .tess-hero-bg')) attrs.push('class', 'style');
+    if (!attrs.length) return;
+    const mo = new MutationObserver(acceptRecords);
+    mo.observe(target, { attributes: true, attributeFilter: attrs, attributeOldValue: true, subtree: true });
+    styleWatchers.set(target, mo);
+  };
+  const watchAttrsIn = (nodes) => {
+    for (const n of nodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.matches(WATCH_SEL)) watchAttrs(n);
+      if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) watchAttrs(t);
+    }
+  };
+  const runPlacers = (change = fullChange()) => {
+    placeQueued = false;
+    if (stale()) return stopWatch();
+    if (change.full) { pendingFull = false; pendingRecords.length = 0; }
+    for (const step of placers) {
+      if (change.full || matchesDeps(step.deps, change.records)) runStep(step, change);
+    }
+    if (change.full) pruneStyleWatchers();
+  };
   const flushPlacers = () => {
     placeQueued = false;
-    if (stale()) return domWatch.disconnect();
+    if (stale()) return stopWatch();
+    if (pendingFull) {
+      pendingFull = false;
+      pendingRecords.length = 0;
+      flushes++;
+      runPlacers(fullChange());
+      return;
+    }
     const records = pendingRecords.splice(0);
-    if (records.length) runPlacers(buildChange(records));
+    if (!records.length) return;
+    flushes++;
+    runPlacers(buildChange(records));
   };
-  const domWatch = new MutationObserver((records) => {
-    const kept = records.filter(keepRecord);
-    if (!kept.length) return;
-    pendingRecords.push(...kept);
-    if (placeQueued) return;
+  const schedule = () => {
+    if (placeQueued || document.hidden || stale()) return;
     placeQueued = true;
     requestAnimationFrame(flushPlacers);
-  });
-  const startWatch = () => { const root = document.querySelector('.Root') || document.body; domWatch.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: OBS_ATTRS }); };
-  onDispose(() => domWatch.disconnect());
+  };
+  const ownIcon = (n) => n.nodeType === 1 && n.matches('[data-tess-ico]');
+  const keepRecord = (m) => {
+    const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    if (!t || t.closest('[data-tess-ico]') || t.closest(TESS_OWNED)) return false;
+    // classList.add/setAttribute of a value already there still fires a record; ignore writes that changed nothing
+    if (m.type === 'attributes' && m.oldValue === t.getAttribute(m.attributeName)) return false;
+    if (m.type === 'childList') {
+      const nodes = [...m.addedNodes, ...m.removedNodes].filter((n) => n.nodeType === 1);
+      if (nodes.length && nodes.every((n) => n.matches(TESS_OWNED) || n.closest(TESS_OWNED))) return false;
+      if (m.addedNodes.length && [...m.addedNodes].every(ownIcon) && [...m.removedNodes].every(ownIcon)) return false;
+    }
+    // buttons in Spotify's own bar still matter (DJ button, save, quality), but its clock ticking does not
+    if (t.closest('[data-testid="now-playing-bar"]')) {
+      const touched = t.closest('button') || [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && (n.matches('button') || (n.firstElementChild && n.querySelector('button'))));
+      return !!touched;
+    }
+    return !t.closest(IGNORE);
+  };
+  const acceptRecords = (records) => {
+    for (const m of records) if (m.type === 'childList') watchAttrsIn(m.addedNodes);
+    const kept = records.filter(keepRecord);
+    if (!kept.length) return;
+    if (!placers.some((step) => matchesDeps(step.deps, kept))) return;
+    if (document.hidden || pendingFull || pendingRecords.length + kept.length > MAX_PENDING) {
+      pendingFull = true;
+      pendingRecords.length = 0;
+    } else {
+      pendingRecords.push(...kept);
+    }
+    schedule();
+  };
+  const startWatch = () => {
+    mainWatch = new MutationObserver(acceptRecords);
+    mainWatch.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: OBS_ATTRS, attributeOldValue: true });
+    for (const t of document.querySelectorAll(WATCH_SEL)) watchAttrs(t);
+  };
+  onDispose(stopWatch);
   // placers run the moment Spotify draws; one shared slow timer is the backup for all of them (it used to be one
   // timer per placer, a dozen of them waking the page several times a second between them)
-  const onDraw = (fn, deps = null) => { placers.push({ fn, deps: deps && (deps.roots || deps.selectors) ? { ...deps, roots: deps.roots?.join(','), selectors: deps.selectors?.join(',') } : deps }); };
-  every(3000, () => { pendingRecords.length = 0; runPlacers(); });
+  const onDraw = (fn, deps = null) => {
+    const d = deps && (deps.roots || deps.selectors)
+      ? { roots: deps.roots?.join(','), selectors: deps.selectors?.join(','), attrs: deps.attrs ? new Set(deps.attrs) : null }
+      : null;
+    placers.push({ fn, deps: d });
+  };
+  every(3000, () => runPlacers());
+  const onVisible = () => {
+    if (!document.hidden && !stale() && (pendingFull || pendingRecords.length)) schedule();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  onDispose(() => document.removeEventListener('visibilitychange', onVisible));
   const listen = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); onDispose(() => target.removeEventListener(type, fn, opts)); };
   const imageUrl = (u) => (u && u.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   // Blurred-artwork backgrounds are painted small on a canvas and stretched by the GPU. It looks like a huge
@@ -325,7 +401,7 @@
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
     else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); pendingThemeScroll = false; }
   }
-  onDraw(buildThemeSection, { roots: ['[data-testid="settings-page"]'] });
+  onDraw(buildThemeSection, { selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
 
   // ---------------- marks instead of :has() ----------------
   // Some of Tess's styling targets "the element that holds X" (the box around an image, the row around a link).
@@ -425,12 +501,13 @@
     }
   };
   const markArtist = () => {
+    // the hero background can sit in .before-scroll-node, which Spotify sometimes places outside the artist page
+    const hero = document.querySelector('.before-scroll-node > div > .tess-hero-bg');
+    mark(hero?.parentElement, 'data-tess-hero-host');
     // artist page: Spotify's colour blocks around the play row and under the page stay clear over the hero
     const artist = document.querySelector('[data-testid="artist-page"]');
     if (!artist) return;
     for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty, .T2XRKvkWneSSMSOCEo40')) mark(n.parentElement, 'data-tess-artist-clear');
-    const hero = document.querySelector('.before-scroll-node > div > .tess-hero-bg');
-    mark(hero?.parentElement, 'data-tess-hero-host');
   };
   const markCardImg = (img) => {
     if (!img.closest('[data-testid="home-page"]')) return;
@@ -480,45 +557,13 @@
     // shelves grow as art streams in, so re-check scrollability on the same slow pass
     for (const car of document.querySelectorAll('[data-tess-carousel]')) car.__tessArrowSync?.();
   };
-  const touchesScope = (change, sel) => {
-    if (change.full) return true;
-    for (const m of change.records) {
-      if (m.type === 'attributes' && !['class', 'style', 'href', 'id', 'data-encore-id'].includes(m.attributeName)) continue;
-      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (t && t.closest(sel)) return true;
-      for (const n of [...(m.addedNodes || []), ...(m.removedNodes || [])]) {
-        if (n.nodeType === 1 && (n.matches(sel) || n.closest?.(sel) || (n.firstElementChild && n.querySelector(sel)))) return true;
-      }
-    }
-    return false;
-  };
-  const touchesNodes = (change, sel) => {
-    if (change.full) return true;
-    for (const m of change.records) {
-      if (m.type === 'attributes' && !['class', 'style', 'href', 'id', 'data-encore-id'].includes(m.attributeName)) continue;
-      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (t && t.matches(sel)) return true;
-      for (const n of [...(m.addedNodes || []), ...(m.removedNodes || [])]) {
-        if (n.nodeType === 1 && (n.matches(sel) || (n.firstElementChild && n.querySelector(sel)))) return true;
-      }
-    }
-    return false;
-  };
-  function markLayout(change) {
-    const c = change || fullChange();
-    if (touchesNodes(c, '#main-view, #global-nav-bar, [data-testid="now-playing-bar"], .Root, #Desktop_LeftSidebar_Id, #tess-timeline')) markContainers();
-    if (touchesScope(c, '.Root__right-sidebar-peek')) markPeek();
-    if (touchesScope(c, '#Desktop_LeftSidebar_Id')) markLibRows();
-    if (touchesScope(c, '#queue-panel, #history-panel')) markQueuePanels();
-    if (touchesScope(c, '[data-testid="artist-page"]')) markArtist();
-    markHomeCards(c);
-    if (c.full || touchesNodes(c, '[data-testid="component-shelf"], [data-tess-carousel]')) markScrollHints();
-  }
-  onDraw(markLayout, {
-    roots: ['.Root__right-sidebar-peek', '#Desktop_LeftSidebar_Id', '#queue-panel', '#history-panel', '[data-testid="artist-page"]'],
-    selectors: ['#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '.Root', '#tess-timeline', '[data-encore-id="card"] img', '.before-scroll-node .tess-hero-bg', '[data-testid="component-shelf"]'],
-    attrs: ['class', 'style', 'href', 'id', 'data-encore-id'],
-  });
+  onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#tess-timeline'] });
+  onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
+  onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
+  onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
+  onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class', 'style'] });
+  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img'] });
+  onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
   // Spotify's Settings is one long page. Tess groups its sections, puts a list of the groups on the left (it follows
@@ -615,11 +660,6 @@
     menu.prepend(head);
   }
   onDraw(dressAccountMenu, { roots: ['.main-contextMenu-menu'] });
-  // menus open in their own popup at the top of the page, outside what Tess's main watcher sees: dress the account
-  // menu the moment its popup is added (this watches only the page's direct children, so it costs nothing otherwise)
-  const popupWatch = new MutationObserver(() => later(0, dressAccountMenu));
-  popupWatch.observe(document.body, { childList: true });
-  onDispose(() => popupWatch.disconnect());
   if (Spicetify.Menu?.Item) {
     const menuItem = new Spicetify.Menu.Item('Tess Music settings', false, openSettings);
     menuItem.register();
@@ -2088,7 +2128,7 @@
       window.dispatchEvent(new Event('resize'));
     }
   }
-  onDraw(alignDj, { selectors: ['[data-testid="now-playing-bar"]', '[data-testid="now-playing-bar"] button', '#tess-bar .tb-dj'], attrs: ['class', 'aria-label', 'style', 'hidden', 'data-testid'] });
+  onDraw(alignDj, { selectors: ['[data-testid="now-playing-bar"]', '[data-testid="now-playing-bar"] *'], attrs: ['aria-label'] });
 
   // React must keep its original SVG so it can reconcile and remove it on the next render.
   const PLAY_BODY = '<path d="M7.6 4.3a1.3 1.3 0 0 0-2 1.1v13.2a1.3 1.3 0 0 0 2 1.1l10.4-6.6a1.3 1.3 0 0 0 0-2.2z"/>';
@@ -2114,7 +2154,6 @@
     ['Exit Full screen', '<path d="M4 14.5h6v6M4 9.5h6v-5M20 9.5h-6v-5M20 14.5h-6v6"/>'],
   ]);
   const FILLED_ICONS = new Set(['Browse', 'Now playing view']);
-  const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
   const stockSel = [...STOCK_ICONS.keys()].map((l) => `button[aria-label="${l}"]`).join(',')
     + ', button[aria-label^="Play"], button[aria-label^="Pause"], button[aria-label*="lyrics" i]';
   const stockIcons = new Map();
@@ -2125,10 +2164,10 @@
     previous.icon.remove();
     stockIcons.delete(b);
   };
-  const styleStockButton = (b) => {
+  const styleStockButton = (b, known = false) => {
     if (!b || !b.isConnected) { dropStockButton(b); return false; }
     const previous = stockIcons.get(b);
-    if (b.closest(TESS_OWNED) || !b.matches(stockSel)) { dropStockButton(b); return false; }
+    if (b.closest(TESS_OWNED) || (!known && !b.matches(stockSel))) { dropStockButton(b); return false; }
     const orig = b.querySelector('svg:not([data-tess-ico])');
     if (!orig) { dropStockButton(b); return false; }
     const label = b.getAttribute('aria-label');
@@ -2154,14 +2193,14 @@
     }
     if (orig.getAttribute('data-tess-orig-ico') !== '1') orig.setAttribute('data-tess-orig-ico', '1');
     if (orig.nextElementSibling !== icon) orig.after(icon);
-    stockIcons.set(b, { orig, icon });
+    if (!previous || previous.orig !== orig || previous.icon !== icon) stockIcons.set(b, { orig, icon });
     return true;
   };
   function restyleStockIcons(change) {
     const c = change || fullChange();
     if (c.full) {
       const active = new Set();
-      for (const b of document.querySelectorAll(stockSel)) if (styleStockButton(b)) active.add(b);
+      for (const b of document.querySelectorAll(stockSel)) if (styleStockButton(b, true)) active.add(b);
       for (const b of [...stockIcons.keys()]) if (!active.has(b)) dropStockButton(b);
       return;
     }
@@ -2260,7 +2299,7 @@
     routeRetryQueued = true;
     later(0, () => {
       routeRetryQueued = false;
-      if (!stale() && typeof route === 'function' && typeof onRoute === 'function' && /^\/artist\//.test(route())) onRoute();
+      if (!stale() && /^\/artist\//.test(route())) onRoute();
     });
   };
   let absent = [
@@ -2275,21 +2314,10 @@
       resolveMissingCovers();
       retryArtist();
     } },
-    { ready: () => Spicetify.Platform.LibraryAPI, again: () => {
-      safe(followLibrary);
-      if (typeof loadLibrary === 'function') loadLibrary();
-    } },
-    { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => { if (typeof syncState === 'function') syncState(); } },
-    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => {
-      if (typeof syncState === 'function') syncState();
-      if (typeof npOpen !== 'undefined' && npOpen) {
-        if (typeof renderFlow === 'function') renderFlow();
-        if (typeof renderQueue === 'function') renderQueue();
-      }
-    } },
-    { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => {
-      if (typeof libItems !== 'undefined' && !libItems.length && typeof loadLibrary === 'function') loadLibrary();
-    } },
+    { ready: () => Spicetify.Platform.LibraryAPI, again: () => { safe(followLibrary); loadLibrary(); } },
+    { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
+    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
+    { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { if (!libItems.length) loadLibrary(); } },
   ].filter((service) => !safe(service.ready));
   if (absent.length) {
     const id = setInterval(() => {
@@ -4032,10 +4060,10 @@
   });
 
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, onRoute: () => onRoute(), place: () => runPlacers(), whatsNew: () => whatsNew(true), openSupport: () => openSupportUI(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), whatsNew: () => whatsNew(true), openSupport: () => openSupportUI(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
   onboarding();
   whatsNew();
-  onDraw(applyGlass, { selectors: [GLASS] });
+  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label'] });
   applyGlass();
   startWatch();
   sweepStale();
