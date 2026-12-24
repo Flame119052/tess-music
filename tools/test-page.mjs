@@ -151,6 +151,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       })()`);
       assert.equal(await page.run('__tessHome.debug.reads().dialReads'), before);
     }),
+    it('a Spotify list that is asked and never answers does not keep the dial empty', 'recents-hang', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll("#tess-dial img").length > 0', 12000), 'the dial fills from what did answer');
+      assert.equal(await page.run('__tessHome.debug.reads().dial'), 'incomplete');
+    }),
     it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
       assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
       await page.run('__fake.arrive()');
@@ -272,7 +276,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(oneFrame);
       assert.equal(await page.run('document.querySelector("#test-peek-wrap2").hasAttribute("data-tess-mask")'), true);
     }),
-    it('marks: home artwork turns round when its card’s artist link arrives later', 'normal', async (page) => {
+    it('marks: home artwork turns round when its card’s artist link arrives, and square when it goes', 'normal', async (page) => {
       await page.run(`(() => {
         const card = document.createElement('div');
         card.id = 'test-card-link'; card.setAttribute('data-encore-id', 'card');
@@ -287,6 +291,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       })()`);
       await page.run(oneFrame);
       assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), 'round');
+      await page.run(`document.querySelector('#test-card-link a[href="/artist/art9"]').remove()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), '', 'and square again when the link goes');
     }),
     it('marks: relabelled and re-ordered library rows are marked by the next frame', 'normal', async (page) => {
       await page.run(`(() => {
@@ -1119,6 +1126,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.equal(after.ready, true, 'the video stays ready');
           assert.equal(after.videoReady, true, 'the header keeps the video');
           assert.equal(after.open, 1, 'the existing URL stays open');
+        }),
+        it('artist-video: a lost Photo/Video switch comes back without restarting the video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('window.__v = document.querySelector(".tess-hero-video"); document.querySelector(".tess-hero-switch").remove(); __tess.debug.onRoute()');
+          assert.ok(await page.until('document.querySelectorAll(".tess-hero-switch").length === 1', 1500), 'the switch is back');
+          assert.equal(await page.run('document.querySelector(".tess-hero-video") === window.__v && __fake.blobUrls.created'), 1, 'the video was left alone');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video")', 1000), 'and the switch works');
         }),
         it('artist-video: a real artist or Photo/Video change restarts the header video', 'artist-video', async (page) => {
           await page.run(startHero);
