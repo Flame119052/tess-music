@@ -73,7 +73,9 @@ export async function openBrowser(chromePath) {
       await gone;
       server.close();
       server.closeAllConnections();
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+      // Chrome's helpers can still be writing here for a moment after it has gone. What is left is only a temporary folder,
+      // so it must not fail tests that passed.
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
     },
   };
 }

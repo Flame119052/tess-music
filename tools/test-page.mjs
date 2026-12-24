@@ -141,12 +141,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('unloading Tess leaves nothing of it on the page', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
+      const onPage = `[document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial')].map((n) => n.id)].join(' ').trim()`;
       await page.run('__fake.setPath("/preferences"); __fake.setTrack(__fake.tracks.t2)');
       await wait(200);
-      const left = await page.run(`__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose(); __fake.logs.length = 0;
-        [document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial')].map((n) => n.id)].join(' ').trim()`);
+      const left = await page.run(`__fake.setPath('/'); __tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose(); __fake.logs.length = 0;
+        ${onPage}`);
       assert.equal(left, '');
       await wait(3400);
+      assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     }),
   ]);
