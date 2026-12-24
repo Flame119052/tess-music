@@ -1350,7 +1350,7 @@
   async function loadLyrics(tries = 0) {
     const uri = item()?.uri;
     if (!uri || uri === lyrics.uri) return;
-    lyrics = { uri, sync: 'LOADING', lines: [] };
+    const mine = lyrics = { uri, sync: 'LOADING', lines: [] };
     np.classList.remove('no-lyrics');
     q(np, '.tn-nolyr').hidden = true;
     linesEl.innerHTML = '';
@@ -1382,6 +1382,7 @@
         const lrc = await lrcLibLines();
         if (lrc) { lines = lrc; source = 'lrclib'; }
       }
+      if (lyrics !== mine) return; // a newer load took over while this one waited
       if (item()?.uri === uri || !item()?.uri) {
         // his saved fixes apply on top of whatever source served the lines, so they always win
         const edits = lyricEdits[uri];
@@ -1816,7 +1817,7 @@
   }
 
   // ---------------- state sync ----------------
-  const songKey = () => [item()?.uri, item()?.name, meta().title, artUrl()].join('|');
+  const songKey = () => [item()?.uri, item()?.name, meta().title, meta().artist_name, meta().album_title, artUrl()].join('|');
   let shownSong = '';
   function syncTrack() {
     shownSong = songKey();
@@ -2067,6 +2068,23 @@
   });
   every(2000, syncState);
   syncTrack();
+  // Requests made before Spotify could answer them came back empty and are not repeated for the same song, so ask
+  // again once each service turns up. Only a slow start gets here (#220).
+  let absent = [() => Spicetify.CosmosAsync, () => Spicetify.GraphQL.Request].filter((service) => !safe(service));
+  if (absent.length) {
+    const id = setInterval(() => {
+      if (stale()) return clearInterval(id);
+      const left = absent.filter((service) => !safe(service));
+      if (left.length === absent.length) return;
+      absent = left;
+      if (!absent.length) clearInterval(id);
+      if (lyrics.source !== 'spotify' || !lyrics.lines.length) lyrics = { uri: null, sync: 'NONE', lines: [] };
+      syncTrack();
+      for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
+      resolveMissingCovers();
+    }, 500);
+    onDispose(() => clearInterval(id));
+  }
 
   // ---------------- library: a timeline of what you've played ----------------
   // Your library as a listening history: Pinned first, then Today / Yesterday / This week / This month / Earlier,
@@ -2844,6 +2862,7 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
+    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
     if (!trackCanvasCache.has(trackUri)) {
       trackCanvasCache.set(trackUri, Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri })
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
