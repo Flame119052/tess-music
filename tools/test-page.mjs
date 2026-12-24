@@ -9,6 +9,18 @@ import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits, then lets every running transition finish: how long one takes depends on the machine.
+const settle = async (page, ms) => {
+  await wait(ms);
+  await page.run(`(async () => {
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const moving = document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running');
+      if (!moving.length) return;
+      await Promise.all(moving.map((a) => a.finished.catch(() => {})));
+    }
+  })()`);
+};
 const dragArm = (page, sel, toAngle) => page.run(`(() => {
   const arm = document.querySelector('${sel}');
   const p = arm.parentElement.getBoundingClientRect();
@@ -57,7 +69,7 @@ const hoverSleeve = async (page, name) => {
     })()`);
     if (!r) return false;
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
-    await wait(140);
+    await settle(page, 140);
     if (await page.run(`[...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].some((n) => n.dataset.name === ${JSON.stringify(name)} && n.matches(':hover'))`)) return true;
   }
   return false;
@@ -96,18 +108,6 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     await Promise.resolve(); await Promise.resolve();
     return __tess.debug.pending().queued;
   })()`;
-  // Waits, then lets every running transition finish: how long one takes depends on the machine.
-  const settle = async (page, ms) => {
-    await wait(ms);
-    await page.run(`(async () => {
-      for (let i = 0; i < 5; i++) {
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const moving = document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running');
-        if (!moving.length) return;
-        await Promise.all(moving.map((a) => a.finished.catch(() => {})));
-      }
-    })()`);
-  };
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -130,7 +130,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('a short side panel artist name stays still', 'normal', async (page) => {
       assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000), 'the artist line is handled');
-      await wait(250);
+      await settle(page, 250);
       const info = await page.run(`(() => { const box = document.querySelector('.npv-artist'), line = box.querySelector('[data-tess-marquee-text]'); return { scrolling: box.hasAttribute('data-tess-scrolling'), anim: getComputedStyle(line).animationName }; })()`);
       assert.equal(info.scrolling, false);
       assert.equal(info.anim, 'none');
@@ -179,7 +179,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee") && !document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 3000), 'the short artist line stops scrolling');
       assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
       await page.run(`(() => { const clip = document.querySelector('.npv-artist'); window.__oldClip = clip; window.__oldLine = clip.firstElementChild; clip.innerHTML = '<a href="/artist/x">X</a>, <a href="/artist/y">Y</a>'; })()`);
-      await wait(400);
+      await settle(page, 400);
       const gone = await page.run(`({
         oldBox: window.__oldClip.hasAttribute('data-tess-marquee') || window.__oldClip.hasAttribute('data-tess-scrolling'),
         oldLine: window.__oldLine.hasAttribute('data-tess-marquee-text'),
@@ -197,17 +197,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
       await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tess-side-cover")', 2000));
-      await wait(300);
+      await settle(page, 300);
       const r = await page.run('(() => { const b = document.querySelector(".tess-side-cover").getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()');
       await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
-      await wait(200);
+      await settle(page, 200);
       const read = () => page.run(`(() => {
         const c = document.querySelector('.tess-side-cover'), s = getComputedStyle(c);
         const m = s.transform.match(/matrix\\(([^)]+)\\)/);
         return { hover: c.matches(':hover'), animation: s.animationName, duration: parseFloat(s.animationDuration), timing: s.animationTimingFunction, play: s.animationPlayState, scale: parseFloat(s.scale) || 1, angle: m ? Math.atan2(parseFloat(m[1].split(',')[1]), parseFloat(m[1].split(',')[0])) : null };
       })()`);
       const a = await read();
-      await wait(350);
+      await settle(page, 350);
       const b = await read();
       assert.ok(a.hover, 'the pointer is on the record');
       assert.equal(a.animation, 'tn-spin');
@@ -243,17 +243,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       const inside = (m, where) => assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm stays inside the panel ${where} (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
       for (const width of [220, 460]) {
         await page.run(`document.querySelector('.Root__right-sidebar-peek').style.width = '${width}px'; document.getElementById('main').style.right = '${width}px'`);
-        await wait(650);
+        await settle(page, 650);
         await page.run('__fake.setPaused(false)');
-        await wait(500);
+        await settle(page, 500);
         inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `while playing at ${width}px`);
         await page.run('__fake.setPaused(true)');
-        await wait(550);
+        await settle(page, 550);
         inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `at rest at ${width}px`);
         await page.run('__fake.setPaused(false)');
-        await wait(400);
+        await settle(page, 400);
         await holdArm(page, '.tess-cover-wrap .tn-arm', -90);
-        await wait(120);
+        await settle(page, 120);
         inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `held at its furthest lifted angle at ${width}px`);
         await releaseArm(page, '.tess-cover-wrap .tn-arm');
         assert.equal(await page.run('__fake.state.paused'), true, `releasing at the lifted rest pauses at ${width}px`);
@@ -278,7 +278,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     it('hovering a library spine pulls the sleeve out without burying its neighbours', 'normal', async (page) => {
       await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
       assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
-      await wait(400);
+      await settle(page, 400);
       const read = () => page.run(`(() => {
         const sleeves = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')];
         const open = sleeves.find((s) => s.matches(':hover') || s.matches(':focus-visible'));
@@ -320,7 +320,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       };
       for (const name of ['Test Playlist', 'Saved Mix', 'Local Files']) {
         assert.ok(await hoverSleeve(page, name), `${name} is hovered`);
-        await wait(500);
+        await settle(page, 500);
         await checkOpen(name, name);
       }
 
@@ -330,7 +330,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.until('__fake.logs.includes("push /collection/local-files")', 1500), 'clicking still opens the item');
 
       await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 400 });
-      await wait(500);
+      await settle(page, 500);
       const after = await page.run(`(() => ({
         hovered: document.querySelectorAll('.ts-shelfrow .ts-sleeve:hover').length,
         visible: [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].filter((s) => Number(getComputedStyle(s.querySelector('.ts-cover')).opacity) > 0.05).length,
@@ -345,14 +345,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.press('Tab');
       await page.run(`document.querySelector('.ts-shelfrow .ts-sleeve').focus()`);
       assert.ok(await page.until(`document.querySelector('.ts-shelfrow .ts-sleeve').matches(':focus-visible')`, 1500), 'keyboard focus shows the preview');
-      await wait(500);
+      await settle(page, 500);
       await checkOpen('Test Playlist', 'keyboard focus', false);
     }),
 
     ...[false, true].map((reduced) => it(`moving along the shelf opens every item once${reduced ? ', with less motion too' : ''}`, 'normal', async (page) => {
       await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
       assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
-      await wait(500);
+      await settle(page, 500);
       const row = await page.run(`(() => {
         const el = document.querySelector('.ts-shelfrow'), r = el.getBoundingClientRect();
         return { left: r.left, right: r.right, y: r.top + r.height / 2, names: [...el.querySelectorAll('.ts-sleeve')].map((s) => s.dataset.name) };
