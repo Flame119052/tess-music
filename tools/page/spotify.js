@@ -402,7 +402,7 @@
     },
     getEvents() {
       return {
-        addListener(name, fn) { if (!rootEvents.has(name)) rootEvents.set(name, []); rootEvents.get(name).push(fn); },
+        addListener(name, fn) { log('RootlistAPI.addListener'); if (!rootEvents.has(name)) rootEvents.set(name, []); rootEvents.get(name).push(fn); },
         removeListener(name, fn) { const a = rootEvents.get(name); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
       };
     },
@@ -849,6 +849,7 @@
 
   // Expose Spicetify, with delayed-arrival scenarios.
   const expose = () => { window.Spicetify = Spicetify; };
+  // A late service arrives when the test calls __fake.arrive(), so a slow machine cannot change the order.
   if (scenario === 'late-spicetify') {
     setTimeout(expose, 1500);
   } else if (scenario === 'very-late-spicetify') {
@@ -876,35 +877,34 @@
     delete Spicetify.CosmosAsync;
     Spicetify.GraphQL = { Definitions: {} };
     expose();
-    // later than the 8 s Tess waits before it starts without them
-    setTimeout(() => { Object.assign(Platform, saved); Object.assign(Spicetify, { CosmosAsync: lateCosmos, GraphQL: lateGraphQL }); }, 9500);
+    window.__fake.arrive = () => { Object.assign(Platform, saved); Object.assign(Spicetify, { CosmosAsync: lateCosmos, GraphQL: lateGraphQL }); };
   } else if (scenario === 'late-cosmos') {
     const saved = Spicetify.CosmosAsync; delete Spicetify.CosmosAsync; expose();
-    setTimeout(() => { Spicetify.CosmosAsync = saved; }, 1500);
+    window.__fake.arrive = () => { Spicetify.CosmosAsync = saved; };
   } else if (scenario === 'late-graphql') {
     const saved = Spicetify.GraphQL; Spicetify.GraphQL = { Definitions: {} }; expose();
-    setTimeout(() => { Spicetify.GraphQL = saved; }, 3000);
+    window.__fake.arrive = () => { Spicetify.GraphQL = saved; };
   } else if (scenario === 'late-libraryapi') {
     const saved = Platform.LibraryAPI; delete Platform.LibraryAPI; expose();
-    setTimeout(() => { Platform.LibraryAPI = saved; }, 1500);
+    window.__fake.arrive = () => { Platform.LibraryAPI = saved; };
   } else if (scenario === 'late-menu') {
     const saved = Spicetify.Menu; delete Spicetify.Menu; expose();
-    setTimeout(() => { Spicetify.Menu = saved; }, 1500);
+    window.__fake.arrive = () => { Spicetify.Menu = saved; };
   } else if (scenario === 'late-rootlistapi') {
     const saved = Platform.RootlistAPI; delete Platform.RootlistAPI; expose();
-    setTimeout(() => { Platform.RootlistAPI = saved; }, 1500);
+    window.__fake.arrive = () => { Platform.RootlistAPI = saved; };
   } else if (scenario === 'late-userapi') {
     const saved = Platform.UserAPI; delete Platform.UserAPI; expose();
-    setTimeout(() => { Platform.UserAPI = saved; }, 1500);
+    window.__fake.arrive = () => { Platform.UserAPI = saved; };
   } else if (scenario === 'late-playerapi') {
     const saved = Platform.PlayerAPI; delete Platform.PlayerAPI; expose();
-    setTimeout(() => { Platform.PlayerAPI = saved; }, 1500);
+    window.__fake.arrive = () => { Platform.PlayerAPI = saved; };
   } else if (scenario === 'late-playbackapi') {
     const saved = Platform.PlaybackAPI; delete Platform.PlaybackAPI; expose();
-    setTimeout(() => { Platform.PlaybackAPI = saved; }, 1500);
+    window.__fake.arrive = () => { Platform.PlaybackAPI = saved; };
   } else if (scenario === 'late-playlistapi') {
     const saved = Platform.PlaylistAPI; delete Platform.PlaylistAPI; expose();
-    setTimeout(() => { Platform.PlaylistAPI = saved; }, 8500);
+    window.__fake.arrive = () => { Platform.PlaylistAPI = saved; };
   } else if (scenario === 'late-bar' || scenario === 'very-late-bar') {
     const bar = document.querySelector('[data-testid="now-playing-bar"]');
     bar.remove();

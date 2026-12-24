@@ -133,8 +133,9 @@ async function connect(url) {
   return {
     send, run, errors, // errors holds uncaught ones and promises nobody handled
     loaded: () => new Promise((resolve) => { onLoad = resolve; }),
+    // GitHub's machines are several times slower; a longer limit costs nothing when the answer comes
     async until(expression, ms = 6000) {
-      const end = Date.now() + ms;
+      const end = Date.now() + ms * (process.env.CI || process.env.SLOW ? 4 : 1);
       for (;;) {
         if (await run(expression).catch(() => false)) return true;
         if (Date.now() > end) return false;
