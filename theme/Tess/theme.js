@@ -261,7 +261,7 @@
   const oldInstall = !!window.__tessVersion && window.__tessVersion !== 'dev' && window.__tessLoader !== 2;
   if (oldInstall && !localStorage.getItem('tess:oldInstallNoted')) {
     try { localStorage.setItem('tess:oldInstallNoted', '1'); } catch {}
-    setTimeout(() => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'), 8000);
+    later(8000, () => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'));
   }
   let pendingThemeScroll = false;
   function openSettings() {
@@ -509,7 +509,7 @@
   onDraw(dressAccountMenu);
   // menus open in their own popup at the top of the page, outside what Tess's main watcher sees: dress the account
   // menu the moment its popup is added (this watches only the page's direct children, so it costs nothing otherwise)
-  const popupWatch = new MutationObserver(() => setTimeout(dressAccountMenu, 0));
+  const popupWatch = new MutationObserver(() => later(0, dressAccountMenu));
   popupWatch.observe(document.body, { childList: true });
   onDispose(() => popupWatch.disconnect());
   if (Spicetify.Menu?.Item) {
@@ -625,7 +625,7 @@
   }
   let auroraKey = '';
   function paintAurora() {
-    if (!settings.tintWindow) return;
+    if (!settings.tintWindow || stale()) return;
     const [from, tone, mix, bright, blue] = settings.circadian ? daypart() : [0, [0, 0, 0], 0, 1, 1];
     const key = JSON.stringify(auroraColors) + from + settings.circadian;
     if (key === auroraKey) return;
@@ -682,13 +682,13 @@
   const saveButton = () =>
     [...document.querySelectorAll('[data-testid="now-playing-widget-v2"] button, [data-testid="now-playing-widget"] button')]
       .find((b) => /playlist|liked songs/i.test(b.getAttribute('aria-label') || ''));
-  const toggleSave = () => { saveButton()?.click(); setTimeout(syncState, 400); };
+  const toggleSave = () => { saveButton()?.click(); later(400, syncState); };
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
   q(bar, '.tb-prev').onclick = () => P.back();
   q(bar, '.tb-next').onclick = () => P.next();
-  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); setTimeout(syncState, 150); };
-  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); setTimeout(syncState, 150); };
+  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
+  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
   q(bar, '.tb-heart').onclick = toggleSave;
   q(bar, '.tb-art').onclick = () => openNP('lyrics');
   q(bar, '.tb-lyrics').onclick = () => openNP('lyrics');
@@ -759,6 +759,7 @@
   // (display: none), so its record, lyrics, video and glass cost nothing while you use the rest of the app.
   let npSleep = 0;
   function openNP(mode) {
+    if (stale()) return;
     clearTimeout(npSleep);
     if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; armMeasured = false; }
     renderFlow();
@@ -955,8 +956,8 @@
   q(np, '.tn-play').onclick = () => P.togglePlay();
   q(np, '.tn-prev').onclick = () => P.back();
   q(np, '.tn-next').onclick = () => P.next();
-  q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); setTimeout(syncState, 150); };
-  q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); setTimeout(syncState, 150); };
+  q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
+  q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
   q(np, '.tn-heart').onclick = toggleSave;
   q(np, '.tn-more').onclick = () => {
     const uri = item()?.album?.uri;
@@ -1256,6 +1257,7 @@
       await fetch(miniURL('/toggle'), { mode: 'no-cors' });
       nativeMini = true; pushedLinesFor = ''; pushedLine = null; renderRibbon(); return;
     } catch { nativeMini = false; }
+    if (stale()) return;
     if (mini && !mini.closed) { mini.focus(); return; }
     if (!window.documentPictureInPicture) {
       askingSpotify = true;
@@ -1263,6 +1265,7 @@
       return;
     }
     mini = await documentPictureInPicture.requestWindow({ width: 340, height: 380 });
+    if (stale()) return mini.close();
     const d = mini.document;
     const css = d.createElement('style');
     css.textContent = MINI_CSS;
@@ -1723,13 +1726,15 @@
     const label = (b.getAttribute('aria-label') || b.textContent || '').trim();
     if (/^switch to video$/i.test(label)) {
       if (npOpen) closeNP();
-      waitFor(() => findBtn(/^enter full ?screen$/i), 4000).then((fs) => { if (settings.videoFullscreen !== false) fs?.click(); });
+      waitFor(() => findBtn(/^enter full ?screen$/i), 4000).then((fs) => { if (settings.videoFullscreen !== false && !stale()) fs?.click(); });
     } else if (/^switch to audio$/i.test(label)) {
-      setTimeout(async () => {
+      later(350, async () => {
         if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
-        (await waitFor(() => findBtn(/^(minimize|hide) now playing view$/i), 1500))?.click();
+        const minimize = await waitFor(() => findBtn(/^(minimize|hide) now playing view$/i), 1500);
+        if (stale()) return;
+        minimize?.click();
         openNP('lyrics');
-      }, 350);
+      });
     }
   }, true);
   // Spotify's own "Expand Now Playing view" and the lyrics buttons open Spotify's old full-screen views; Tess's instead
@@ -1837,7 +1842,7 @@
       const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
       for (const u of urls) {
         const buf = await (await fetch(u)).arrayBuffer();
-        if (video.dataset.fileId !== fileId) return false;
+        if (video.dataset.fileId !== fileId || stale()) return false;
         await new Promise((r) => { sb.addEventListener('updateend', r, { once: true }); sb.appendBuffer(buf); });
       }
       ms.endOfStream();
@@ -3006,15 +3011,20 @@
     const actions = page.querySelector('[data-testid="action-bar"]')?.getBoundingClientRect().height || 104;
     html.style.setProperty('--tess-hero-h', Math.round(limit - actions - top0) + 'px');
   }
-  onDispose(() => html.style.removeProperty('--tess-hero-h'));
+  onDispose(() => {
+    html.style.removeProperty('--tess-hero-h');
+    document.querySelectorAll('.tess-hero-switch, .tess-hero-made, .tess-hero-video').forEach((n) => n.remove());
+    document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
+  });
 
   let lastArtistPage = null, lastArtistUri = '', routeRun = 0;
   async function onRoute() {
+    if (stale()) return;
     const run = ++routeRun;
     const path = route();
     // a newer run (another page, or the Photo/Video switch re-running this one) retires every earlier run:
     // without this, a run still waiting on the video fetch could finish last and put the wrong header back
-    const fresh = () => run === routeRun && route() === path;
+    const fresh = () => run === routeRun && route() === path && !stale();
     const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
     html.classList.toggle('tess-artist', isArtist);
     html.classList.toggle('tess-discography', /^\/artist\/[^/]+\/discography(?:\/|$)/.test(path));
@@ -3089,7 +3099,8 @@
     // the Photo / Video switch, top right of the header; shown only when this artist has a video
     document.querySelectorAll('.tess-hero-switch').forEach((n) => n.remove());
     const hasVideo = settings.artistVideo && !!(await artistCanvas(artistUri));
-    if (hasVideo && fresh()) {
+    if (!fresh()) return;
+    if (hasVideo) {
       const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
       const current = heroPrefs[artistUri] === 'photo' ? 'photo' : 'video';
       sw.querySelectorAll('button').forEach((b) => {
@@ -3102,7 +3113,6 @@
         };
       });
       (document.querySelector('[data-testid="artist-page"] .main-entityHeader-container') || bg.parentElement).appendChild(sw);
-      onDispose(() => sw.remove());
     }
     const fitHero = () => {
       setHeroHeight();
@@ -3117,8 +3127,8 @@
     };
     fitHero();
     heroScroll(artistScroller());
-    setTimeout(fitHero, 400);
-    setTimeout(fitHero, 1200);
+    later(400, fitHero);
+    later(1200, fitHero);
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -3215,7 +3225,9 @@
       if (attempt === 1) {
         await new Promise((r) => setTimeout(r, 350));
       }
-      if (!(await miniReady(attempt === 1))) continue;
+      const reached = await miniReady(attempt === 1);
+      if (stale()) return null;
+      if (!reached) continue;
       const key = miniKey;
       const endpoint = typeof path === 'function' ? path() : path;
       const sep = endpoint.includes('?') ? '&' : '?';
@@ -3223,6 +3235,7 @@
       const res = await fetch(url, { mode: 'cors', ...opts }).catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => ({ ok: true }));
+        if (stale()) return null;
         if (typeof path !== 'function' || key === miniKey) return data;
         continue;
       }
@@ -3294,6 +3307,7 @@
 
   function pollSupportInstall() {
     clearInterval(supInstallPoll);
+    if (stale()) return;
     const startedAt = Date.now();
     let lastKey = '';
     let lastChange = startedAt;
@@ -3304,10 +3318,10 @@
         clearInterval(supInstallPoll);
         supInstallPoll = null;
         setInviteProgress({ phase: 'done', progress: 1, step: 'Tess Support is ready', detail: 'Opening chat inside Spotify…' });
-        setTimeout(() => {
+        later(550, () => {
           closeSupportInvite();
           openSupportChat();
-        }, 550);
+        });
       } else if (d.install?.phase === 'failed') {
         clearInterval(supInstallPoll);
         supInstallPoll = null;
@@ -3638,7 +3652,7 @@
   }
 
   function startSupportChatPoll() {
-    if (supChatPoll) return;
+    if (supChatPoll || stale()) return;
     let pending = false;
     const poll = setInterval(async () => {
       if (pending || supChatPoll !== poll) return;
