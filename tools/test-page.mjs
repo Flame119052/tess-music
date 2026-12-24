@@ -4,6 +4,7 @@
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
@@ -13,7 +14,10 @@ const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
 
-test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
+// More pages than cores only makes every page late: GitHub's machines have three.
+const pagesAtOnce = Math.max(1, Math.min(5, availableParallelism() - 1));
+
+test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
