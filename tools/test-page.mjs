@@ -49,6 +49,22 @@ const holdArm = (page, sel, toAngle) => page.run(`(() => {
   fire('pointermove', at(${toAngle}));
 })()`);
 const releaseArm = (page, sel) => page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, cancelable: true }))`);
+const armMove = (page, sel, pointerId, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const a = ${toAngle} * Math.PI / 180;
+  arm.dispatchEvent(new PointerEvent('pointermove', { clientX: cx - 80 * Math.sin(a), clientY: cy + 80 * Math.cos(a), pointerId: ${pointerId}, bubbles: true, cancelable: true }));
+})()`);
+const armUp = (page, sel, pointerId) => page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointerup', { pointerId: ${pointerId}, bubbles: true, cancelable: true }))`);
+const armState = (page, sel) => page.run(`(() => {
+  const a = document.querySelector('${sel}');
+  const m = a.style.transform.match(/-?[\\d.]+/);
+  return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.slice() };
+})()`);
 const armInsidePanel = (page, sel) => page.run(`(() => {
   const p = document.querySelector('.Root__right-sidebar-peek').getBoundingClientRect();
   const a = document.querySelector('${sel}').getBoundingClientRect();
@@ -194,6 +210,74 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run('__tess.dispose()');
       assert.equal(await page.run(`document.querySelectorAll('[data-tess-marquee], [data-tess-marquee-text]').length`), 0);
     }),
+    it('the artist line follows the title block, not an earlier artist link', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => {
+        const col = document.querySelector('.tess-npv-col');
+        const other = document.createElement('div');
+        other.className = 'npv-line npv-other';
+        other.innerHTML = '<div><a href="/artist/other"><span>Unrelated Earlier Artist With A Long Name</span></a></div>';
+        col.insertBefore(other, col.firstElementChild);
+      })()`);
+      await page.run(oneFrame);
+      const info = await page.run(`({
+        artistMarked: document.querySelector('.npv-artist').hasAttribute('data-tess-marquee'),
+        artistScrolling: document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling'),
+        otherMarked: !!document.querySelector('.npv-other [data-tess-marquee], .npv-other [data-tess-marquee-text]'),
+        otherScrolling: !!document.querySelector('.npv-other [data-tess-scrolling]'),
+      })`);
+      assert.equal(info.otherMarked, false, 'the earlier unrelated artist link is not marked');
+      assert.equal(info.otherScrolling, false, 'the earlier unrelated artist link does not scroll');
+      assert.equal(info.artistMarked, true, 'the song artist line stays marked');
+      assert.equal(info.artistScrolling, true, 'the song artist line scrolls');
+      await page.run(`(() => {
+        const line = document.querySelector('.npv-artist');
+        const raw = document.createElement('a');
+        raw.href = '/artist/raw';
+        raw.textContent = 'Raw Unrelated Artist With A Long Name';
+        line.parentElement.insertBefore(raw, line);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(`document.querySelector('.npv-artist').hasAttribute('data-tess-marquee') && document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling')`), true, 'a raw unrelated link before the line does not take the mark');
+      assert.equal(await page.run(`document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee') || document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee-text')`), false);
+    }),
+    it('changing the title anchor clears the old artist line mark', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000));
+      await page.run(`(() => {
+        const col = document.querySelector('.tess-npv-col');
+        window.__oldBox = document.querySelector('.npv-artist');
+        window.__oldLine = window.__oldBox.firstElementChild;
+        const meta = document.createElement('div');
+        meta.className = 'npv-meta2';
+        meta.innerHTML = '<div class="npv-line npv-title2"><div><a href="/album/new"><span>New Song</span></a></div></div><div class="npv-line npv-artist2"><div><a href="/artist/new"><span>New Artist With A Very Long Name That Scrolls</span></a></div></div>';
+        const oldTitle = col.querySelector('.npv-title');
+        const oldArtist = col.querySelector('.npv-artist');
+        col.insertBefore(meta, oldTitle);
+        oldTitle.remove();
+        oldArtist.remove();
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist2")?.hasAttribute("data-tess-marquee") && document.querySelector(".npv-artist2").hasAttribute("data-tess-scrolling")', 3000), 'the new artist line is marked');
+      const info = await page.run(`({
+        oldBox: window.__oldBox.hasAttribute('data-tess-marquee') || window.__oldBox.hasAttribute('data-tess-scrolling'),
+        oldLine: window.__oldLine.hasAttribute('data-tess-marquee-text'),
+        oldShift: window.__oldBox.style.getPropertyValue('--tess-marquee-shift'),
+      })`);
+      assert.deepEqual(info, { oldBox: false, oldLine: false, oldShift: '' }, 'the old mark is cleared when the title anchor changes');
+    }),
+    it('the artist line refits when its text changes in place', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`document.querySelector('.npv-artist a span').firstChild.nodeValue = 'Short'`);
+      assert.ok(await page.until('!document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 1500), 'the short name stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+    }),
+    it('the artist line refits when its panel box resizes', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '1000px'; document.getElementById('main').style.right = '1000px'; })()`);
+      assert.ok(await page.until(`(() => { const b = document.querySelector('.npv-artist'), l = b.querySelector('[data-tess-marquee-text]'); return b.clientWidth > l.scrollWidth && !b.hasAttribute('data-tess-scrolling'); })()`, 1500), 'the wider box stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '280px'; document.getElementById('main').style.right = '280px'; })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 1500), 'the narrower box scrolls again');
+    }),
     it('the side record keeps turning under the pointer at a calm speed', 'normal', async (page) => {
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
       await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
@@ -259,6 +343,146 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         await releaseArm(page, '.tess-cover-wrap .tn-arm');
         assert.equal(await page.run('__fake.state.paused'), true, `releasing at the lifted rest pauses at ${width}px`);
       }
+    }),
+    it('the side arm ends up inside the panel when the panel widens with a transition', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.transition = 'none'; p.style.width = '60px'; document.getElementById('main').style.right = '60px'; })()`);
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run(`(async () => {
+        const arm = document.querySelector('.tess-cover-wrap .tn-arm');
+        await new Promise((resolve) => {
+          const mo = new MutationObserver(() => { mo.disconnect(); resolve(); });
+          mo.observe(arm, { attributes: true, attributeFilter: ['style'] });
+        });
+        arm.style.transition = 'none';
+        const p = document.querySelector('.Root__right-sidebar-peek');
+        __fake.setPaused(true);
+        p.style.transition = 'width 80ms linear';
+        p.style.width = '460px';
+        document.getElementById('main').style.right = '460px';
+      })()`);
+      await settle(page, 0);
+      const m = await armInsidePanel(page, '.tess-cover-wrap .tn-arm');
+      assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm ends up inside the widened panel (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
+    }),
+    it('the side arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
+      const sel = '.tess-cover-wrap .tn-arm';
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 250);
+      const before = await armState(page, sel);
+      assert.equal(before.paused, false);
+      const checkBack = async (why) => {
+        const s = await armState(page, sel);
+        assert.equal(s.held, false, `${why}: the arm lets go`);
+        assert.equal(s.paused, false, `${why}: playback stays playing`);
+        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
+      };
+      const reset = () => page.run('__fake.logs.length = 0');
+      await reset();
+      await holdArm(page, sel, 20);
+      assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'the arm is held');
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('pointercancel');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      await checkBack('lostpointercapture');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`window.dispatchEvent(new Event('blur'))`);
+      await checkBack('window blur');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await checkBack('window hiding');
+      await page.run(`Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await reset();
+      await holdArm(page, sel, 20);
+      await armMove(page, sel, 2, -20);
+      assert.ok((await armState(page, sel)).angle > 10, 'another pointer cannot move the held arm');
+      await armUp(page, sel, 2);
+      assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'another pointer cannot drop the held arm');
+      assert.equal(await page.run('__fake.state.paused'), false);
+      assert.deepEqual(await page.run('__fake.logs'), []);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('ignored pointer then cancel');
+      await reset();
+      await holdArm(page, sel, 12);
+      await armUp(page, sel, 1);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      const dropped = await armState(page, sel);
+      assert.equal(dropped.paused, false, 'the normal drop keeps playing');
+      assert.equal(dropped.held, false, 'the normal drop lets go');
+      assert.ok(dropped.logs.some((l) => l.startsWith('seek ')), 'a normal pointerup seeks');
+      assert.equal(dropped.logs.filter((l) => l === 'pause').length, 0, 'lost capture after pointerup does not undo the drop');
+      await reset();
+      const songBeforeUnload = await armState(page, sel);
+      await holdArm(page, sel, 20);
+      await page.run(`window.__arm = document.querySelector('${sel}')`);
+      await page.run('__tess.dispose()');
+      await page.run(oneFrame);
+      const afterUnload = await page.run(`(() => {
+        const a = window.__arm, m = a.style.transform.match(/-?[\\d.]+/);
+        return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.filter((l) => /^(pause|play|seek)/.test(l)) };
+      })()`);
+      assert.equal(afterUnload.held, false, 'unload lets go');
+      assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
+      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
+    }),
+    it('the full-screen arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
+      const sel = '#tess-np .tn-arm';
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('getComputedStyle(document.getElementById("tess-np")).transform === "none" && document.querySelector("#tess-np .tn-arm").style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 250);
+      const before = await armState(page, sel);
+      assert.equal(before.paused, false);
+      const checkBack = async (why) => {
+        const s = await armState(page, sel);
+        assert.equal(s.held, false, `${why}: the arm lets go`);
+        assert.equal(s.paused, false, `${why}: playback stays playing`);
+        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
+      };
+      const reset = () => page.run('__fake.logs.length = 0');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('pointercancel');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      await checkBack('lostpointercapture');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`window.dispatchEvent(new Event('blur'))`);
+      await checkBack('window blur');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await checkBack('window hiding');
+      await page.run(`Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await reset();
+      const songBeforeUnload = await armState(page, sel);
+      await holdArm(page, sel, 20);
+      await page.run(`window.__arm = document.querySelector('${sel}')`);
+      await page.run('__tess.dispose()');
+      await page.run(oneFrame);
+      const afterUnload = await page.run(`(() => {
+        const a = window.__arm, m = a.style.transform.match(/-?[\\d.]+/);
+        return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.filter((l) => /^(pause|play|seek)/.test(l)) };
+      })()`);
+      assert.equal(afterUnload.held, false, 'unload lets go');
+      assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
+      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
     }),
     it('the full-screen arm still lifts to pause and drops to play', 'normal', async (page) => {
       await openPlayer(page);
