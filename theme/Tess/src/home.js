@@ -116,6 +116,7 @@
     return out;
   }
   async function apiCandidates() {
+    dialIncomplete = false;
     const out = [{ uri: DJ_URI, title: 'DJ', subtitle: 'Music and commentary picked for you', img: DJ_IMG, source: 'dj', kind: 'dj', shelfIndex: null, position: 0, lastPlayedAt: null, addedAt: null, ownerIsSpotify: true, pinned: false }];
     try {
       const recent = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
@@ -123,7 +124,7 @@
         if (!c.uri?.startsWith('spotify:')) return;
         out.push({ uri: c.uri, title: c.name, subtitle: c.owner?.displayName || '', img: imageOf(c.images?.[0]?.url), source: 'recent', kind: kindOf(c.uri), shelfIndex: null, position, lastPlayedAt: c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : null, addedAt: null, ownerIsSpotify: (c.owner?.displayName || '') === 'Spotify', pinned: false });
       });
-    } catch {}
+    } catch { dialIncomplete = true; }
     try {
       const lib = await Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 });
       (lib.items || []).forEach((i, position) => {
@@ -131,7 +132,7 @@
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
         out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
       });
-    } catch {}
+    } catch { dialIncomplete = true; }
     return out;
   }
 
@@ -162,29 +163,44 @@
 
   let shownKey = '';
   let lastRefresh = 0;
-  async function refreshDial() {
+  let dialIncomplete = true;
+  let dialReads = 0;
+  let dialRunning = false;
+  let dialAgain = false;
+  async function refreshDial(force = false) {
     // the ring is chosen at most once a minute (and when home first loads), so it never shuffles under your hand
-    if (items.length && performance.now() - lastRefresh < 60000) return;
+    if (items.length && !dialIncomplete && !force && performance.now() - lastRefresh < 60000) return;
+    if (dialRunning) { dialAgain = true; return; }
+    dialRunning = true;
     lastRefresh = performance.now();
-    const cands = [...shelfCandidates(), ...(await apiCandidates())];
-    if (cands.length < 4) return;
-    const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
-    let picked;
-    try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
-    // whatever is playing right now sits on the ring and is the one selected
-    const cur = P.data?.context?.uri;
-    if (cur && !picked.some((i) => i.uri === cur)) {
-      const c = cands.find((x) => x.uri === cur) || currentContextItem();
-      if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
+    dialReads++;
+    try {
+      const cands = [...shelfCandidates(), ...(await apiCandidates())];
+      if (cands.length < 4) return;
+      const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
+      let picked;
+      try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
+      // whatever is playing right now sits on the ring and is the one selected
+      const cur = P.data?.context?.uri;
+      if (cur && !picked.some((i) => i.uri === cur)) {
+        const c = cands.find((x) => x.uri === cur) || currentContextItem();
+        if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
+      }
+      const key = picked.map((i) => i.uri).join();
+      if (key === shownKey) return;
+      shownKey = key;
+      items = picked;
+      try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
+      buildRing();
+      const playingAt = items.findIndex((i) => i.uri === cur);
+      select(playingAt >= 0 ? playingAt : 0, true);
+    } finally {
+      dialRunning = false;
+      if (dialAgain) {
+        dialAgain = false;
+        if (dialIncomplete) refreshDial(true);
+      }
     }
-    const key = picked.map((i) => i.uri).join();
-    if (key === shownKey) return;
-    shownKey = key;
-    items = picked;
-    try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
-    buildRing();
-    const playingAt = items.findIndex((i) => i.uri === cur);
-    select(playingAt >= 0 ? playingAt : 0, true);
   }
   function currentContextItem() {
     const ctx = P.data?.context;
@@ -351,10 +367,13 @@
   const otd = el(`<section id="tess-otd" hidden><div class="otd-head"><h2></h2><small></small></div><div class="otd-row"></div></section>`);
   onDispose(() => otd.remove());
   let otdDay = '';
+  let otdDone = false;
+  let otdReads = 0;
   async function fillOnThisDay() {
     const today = new Date();
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
+    otdReads++;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
@@ -362,7 +381,7 @@
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
-    } catch { otdDay = ''; return; } // try again next time instead of hiding it until tomorrow
+    } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
     const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const gap = (t) => { const a = new Date(t.addedAt); return Math.abs(dayStart(new Date(today.getFullYear(), a.getMonth(), a.getDate())) - dayStart(today)) / 864e5; };
     const past = all.filter((t) => t.addedAt && new Date(t.addedAt).getFullYear() < today.getFullYear());
@@ -370,7 +389,7 @@
     let title = 'On this day';
     if (!picks.length) { picks = past.filter((t) => gap(t) <= 3); title = 'This week, years ago'; }
     if (!picks.length) { picks = past.filter((t) => gap(t) <= 7); title = 'Around now, years ago'; }
-    if (!picks.length) { otd.hidden = true; return; }
+    if (!picks.length) { otd.hidden = true; otdDone = true; return; }
     picks.sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt));
     const years = [...new Set(picks.map((t) => today.getFullYear() - new Date(t.addedAt).getFullYear()))];
     otd.querySelector('h2').textContent = title;
@@ -391,6 +410,7 @@
       return c;
     }));
     otd.hidden = false;
+    otdDone = true;
   }
 
   // ---------- placement ----------
@@ -435,6 +455,15 @@
     idle(() => gone || refreshDial(), { timeout: 800 });
     idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
+  const retryReads = () => {
+    if (gone || !isHome()) return;
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(), { timeout: 800 });
+    if (!otdDone) idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+  };
+  window.addEventListener('tess:library', retryReads);
+  onDispose(() => window.removeEventListener('tess:library', retryReads));
+  self.debug = { reads: () => ({ dial: dialReads ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
