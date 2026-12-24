@@ -81,14 +81,21 @@ case "$0" in
     fi
     ;;
 esac
+# A sandbox names every folder itself: a copied Tess folder still says where the real Spotify is.
+if [ -n "$TESS_TEST" ] && { [ -z "$TESS_HOME" ] || [ -z "$TESS_CONFIG" ] || [ -z "$TESS_SPOTIFY" ]; }; then
+  echo "TESS_TEST needs TESS_HOME, TESS_CONFIG and TESS_SPOTIFY"; exit 1
+fi
 HOME_TESS="${TESS_HOME:-$HOME/Library/Application Support/Tess}"
 [ -f "$HOME_TESS/updater.env" ] && . "$HOME_TESS/updater.env"
 CONF="${TESS_CONFIG:-$HOME/.config/tess-patcher}"
 [ -n "$TESS_CONFIG" ] && export SPICETIFY_CONFIG="$TESS_CONFIG"
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
-BACKUP="${SPICETIFY_STATE:-$HOME/.local/state/tess-patcher}/Backup"
-LA="${TESS_LAUNCH_AGENTS:-$HOME/Library/LaunchAgents}"
-WAIT=30; [ -n "$TESS_TEST" ] && WAIT="${TESS_WAIT:-2}"
+BACKUP="${SPICETIFY_STATE:-$HOME/.local/state/tess-patcher/Backup}"
+LA="$HOME/Library/LaunchAgents"
+WAIT=30
+if [ -n "$TESS_TEST" ]; then
+  BACKUP="${SPICETIFY_STATE:-$TESS_CONFIG/state}"; LA="${TESS_LAUNCH_AGENTS:-$TESS_HOME/LaunchAgents}"; WAIT="${TESS_WAIT:-2}"
+fi
 echo; printf '\033[1m%s\033[0m\n\n' "Removing Tess Music"
 # A launchd label is per user, and so is the running Spotify. A sandbox must reach neither: it may only use stand-ins.
 real() { [ -n "$TESS_TEST" ] && [ "$(command -v "$1")" = "$2" ]; }
@@ -106,19 +113,24 @@ busy() {
 wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; sleep 1; _n=$((_n + 1)); done; }
 
 # Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
-stock() { [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
+stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
 
 LOADED=""; LOCKED=""; STAGED=""
 stop() {  # what went wrong, then what to do about it
   trap '' HUP INT TERM
   [ -n "$STAGED" ] && rm -rf "$STAGED"
   [ -n "$LOCKED" ] && rm -f "$HOME_TESS/.installing"
+  _off=""
   for a in $LOADED; do
     # launchd can still be letting go of the old one for a moment
     for _try in 1 2 3; do lctl bootstrap "gui/$(id -u)" "$LA/$a.plist" && break; sleep 1; done
+    lctl print "gui/$(id -u)/$a" && continue
+    case $a in *.guard) _what="automatic updates" ;; *.wake) _what="the quick update check" ;; *) _what="Tess Mini" ;; esac
+    _off="${_off:+$_off, }$_what"
   done
   echo "  Tess was not removed. $1"
   echo "  $2"
+  [ -n "$_off" ] && echo "  Turned off for now: $_off. To turn that back on, run \"$HOME_TESS/tess\" doctor, or log out and in."
   echo "  Everything Tess needs to repair Spotify is still on this Mac."
   echo
   exit 1
@@ -127,16 +139,18 @@ trap 'stop "It was interrupted." "Run it again to finish."' HUP INT TERM
 
 # --- which Spotify ---
 SPOTIFY="${TESS_SPOTIFY:-$SPOTIFY}"
-has_apps() { [ -d "$1/Contents/Resources/Apps" ]; }
-if ! has_apps "$SPOTIFY"; then
+# The app itself, not its interface folder: a swap that was cut off can leave that folder missing, and Tess's copy is then
+# the only way back.
+is_app() { [ -d "$1/Contents" ]; }
+if ! is_app "$SPOTIFY"; then
   case "$SPOTIFY" in
     /Volumes/*)
       _drive=${SPOTIFY#/Volumes/}; _drive=${_drive%%/*}
       [ -d "/Volumes/$_drive" ] || stop "Spotify is on the drive \"$_drive\", which is not connected." "Connect that drive, then run this again." ;;
   esac
   SPOTIFY=""
-  [ -z "$TESS_TEST" ] && has_apps /Applications/Spotify.app && SPOTIFY=/Applications/Spotify.app
-  [ -z "$SPOTIFY" ] && has_apps "$HOME/Applications/Spotify.app" && SPOTIFY="$HOME/Applications/Spotify.app"
+  if [ -n "$TESS_TEST" ]; then set -- "$TESS_APPLICATIONS"; else set -- /Applications "$HOME/Applications"; fi
+  for d in "$@"; do [ -z "$SPOTIFY" ] && [ -n "$d" ] && is_app "$d/Spotify.app" && SPOTIFY="$d/Spotify.app"; done
 fi
 APPS="$SPOTIFY/Contents/Resources/Apps"
 
@@ -145,11 +159,22 @@ wait_until_idle || true
 # Rescue is not in this list: it may be what started this script, and a Mac that could not be cleaned still needs it.
 for a in music.tess.guard music.tess.wake music.tess.mini; do
   lctl print "gui/$(id -u)/$a" || continue
-  lctl bootout "gui/$(id -u)/$a" && LOADED="$LOADED $a"
+  LOADED="$LOADED $a"
+  lctl bootout "gui/$(id -u)/$a"
+  # bootout can return before the job is gone; one that stays could update Tess in the middle of this
+  _n=0
+  while lctl print "gui/$(id -u)/$a"; do
+    [ "$_n" -ge "$WAIT" ] && stop "One of Tess's background helpers would not stop." "Restart your Mac, then run this again."
+    sleep 1; _n=$((_n + 1))
+  done
 done
 wait_until_idle || stop "Tess is still updating or repairing itself." "Wait a few minutes, then run this again."
 # With nothing running, a lock is only what a run that died left behind.
-if [ -d "$HOME_TESS" ]; then : > "$HOME_TESS/.installing" && LOCKED=1; fi
+if [ -d "$HOME_TESS" ]; then
+  # in its own shell: a failed redirection on `:` ends the shell it runs in
+  ( : > "$HOME_TESS/.installing" ) 2>/dev/null || stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
+  LOCKED=1
+fi
 
 # --- put Spotify back ---
 if [ -n "$SPOTIFY" ] && ! stock "$APPS"; then
