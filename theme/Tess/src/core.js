@@ -556,7 +556,9 @@
     for (const n of change.added) {
       if (n.matches?.('img')) markCardImg(n);
       if (n.firstElementChild) for (const img of n.querySelectorAll('img')) markCardImg(img);
-      const card = n.closest?.('[data-encore-id="card"]');
+    }
+    // an artist link coming or going changes the shape of the card it sits in
+    for (const card of new Set(change.targets.map((n) => n.closest('[data-encore-id="card"]')))) {
       if (card) for (const img of card.querySelectorAll('img')) markCardImg(img);
     }
   };
@@ -596,7 +598,7 @@
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
-  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
+  onDraw(markHomeCards, { roots: ['[data-testid="home-page"] [data-encore-id="card"]'], selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
   onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
@@ -3571,6 +3573,21 @@
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
   });
 
+  const heroPrefs = () => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } };
+  function placeHeroSwitch(artistUri, fallback) {
+    const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
+    const current = heroPrefs()[artistUri] === 'photo' ? 'photo' : 'video';
+    sw.querySelectorAll('button').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.v === current));
+      b.onclick = () => {
+        const prefs = heroPrefs();
+        if (b.dataset.v === 'photo') prefs[artistUri] = 'photo'; else delete prefs[artistUri];
+        try { localStorage.setItem('tess:heroPref', JSON.stringify(prefs)); } catch {}
+        onRoute();
+      };
+    });
+    (document.querySelector('[data-testid="artist-page"] .main-entityHeader-container') || fallback).appendChild(sw);
+  }
   let lastArtistPage = null, lastArtistUri = '', lastRoutedPath = '', lastWantVideo = false, lastArtistSetting = false, routeRun = 0;
   async function onRoute() {
     if (stale()) return;
@@ -3578,8 +3595,7 @@
     const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
     const artistUri = isArtist ? 'spotify:artist:' + path.split('/')[2] : '';
     // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
-    const heroPrefs = isArtist ? (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })() : {};
-    const wantVideo = isArtist && settings.artistVideo && heroPrefs[artistUri] !== 'photo';
+    const wantVideo = isArtist && settings.artistVideo && heroPrefs()[artistUri] !== 'photo';
     const pageNow = isArtist ? document.querySelector('[data-testid="artist-page"]') : null;
     const samePage = pageNow && pageNow === lastArtistPage && pageNow.querySelector('.main-entityHeader-container');
     if (isArtist && samePage && lastArtistUri === artistUri && lastWantVideo === wantVideo && lastArtistSetting === settings.artistVideo &&
@@ -3587,6 +3603,7 @@
       lastRoutedPath = path;
       setHeroHeight();
       heroScroll(artistScroller());
+      if (!document.querySelector('.tess-hero-switch')) placeHeroSwitch(artistUri, heroVideo.parentElement);
       return;
     }
     const run = ++routeRun;
@@ -3676,18 +3693,7 @@
     const hasVideo = settings.artistVideo && !!(await artistCanvas(artistUri));
     if (!fresh()) return;
     if (hasVideo) {
-      const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
-      const current = heroPrefs[artistUri] === 'photo' ? 'photo' : 'video';
-      sw.querySelectorAll('button').forEach((b) => {
-        b.setAttribute('aria-checked', String(b.dataset.v === current));
-        b.onclick = () => {
-          const prefs = (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })();
-          if (b.dataset.v === 'photo') prefs[artistUri] = 'photo'; else delete prefs[artistUri];
-          try { localStorage.setItem('tess:heroPref', JSON.stringify(prefs)); } catch {}
-          onRoute();
-        };
-      });
-      (document.querySelector('[data-testid="artist-page"] .main-entityHeader-container') || bg.parentElement).appendChild(sw);
+      placeHeroSwitch(artistUri, bg.parentElement);
     }
     const fitHero = () => {
       setHeroHeight();
