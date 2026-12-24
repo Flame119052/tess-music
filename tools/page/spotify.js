@@ -868,6 +868,9 @@
   } else if (scenario === 'late-menu') {
     const saved = Spicetify.Menu; delete Spicetify.Menu; expose();
     setTimeout(() => { Spicetify.Menu = saved; }, 1500);
+  } else if (scenario === 'late-rootlistapi') {
+    const saved = Platform.RootlistAPI; delete Platform.RootlistAPI; expose();
+    setTimeout(() => { Platform.RootlistAPI = saved; }, 1500);
   } else if (scenario === 'late-userapi') {
     const saved = Platform.UserAPI; delete Platform.UserAPI; expose();
     setTimeout(() => { Platform.UserAPI = saved; }, 1500);
