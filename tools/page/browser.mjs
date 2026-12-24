@@ -31,11 +31,19 @@ export async function openBrowser(chromePath) {
     '/spotify.js': ['text/javascript', read('tools/page/spotify.js').replace('__RELEASE__', release)],
   };
   const server = http.createServer((req, res) => {
-    const path = req.url.split('?')[0];
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
     const [type, body] = files[path] || (path.startsWith('/art/')
-      ? ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#d94f6a"/></svg>'] : []);
-    res.writeHead(type ? 200 : 404, { 'content-type': type || 'text/plain', 'cache-control': 'no-store' });
-    res.end(body || '');
+      ? ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#d94f6a"/></svg>']
+      : path.startsWith('/seg/')
+        ? ['application/octet-stream', Buffer.alloc(Number(url.searchParams.get('bytes')) || 1024, path)]
+        : []);
+    const delay = Math.min(5000, Math.max(0, Number(url.searchParams.get('delay')) || 0));
+    const send = () => {
+      res.writeHead(type ? 200 : 404, { 'content-type': type || 'text/plain', 'cache-control': 'no-store' });
+      res.end(body || '');
+    };
+    if (delay) setTimeout(send, delay); else send();
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
