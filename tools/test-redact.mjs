@@ -52,6 +52,8 @@ const HOMES = [
   ['/Volumes/Big Disk/kim/Music and /Volumes/Big Disk/kimberly/Music', '~/Music and ~/Music', '/Volumes/Big Disk/kim', 'zz'],
   ['/Volumes/Big Disk/kimberly', '~ (withheld)', '/Volumes/Big Disk/kim', 'zz'],
   ['/Volumes/Old Mac/Users/ann lee/Music', '/Volumes/Old Mac~/Music', Home, 'sam.jones'],
+  ['/users/ann lee/Music and /USERS/bo wu/Music', '~/Music and ~/Music', Home, 'sam.jones'],
+  ['/volumes/big disk/KIM/Music', '~/Music', '/Volumes/Big Disk/kim', 'zz'],
   ['ls /Users/ and /Users', 'ls ~/Users', Home, 'sam.jones'],
   ['ls /Users/', 'ls /Users/', Home, 'sam.jones'],
 ];
@@ -93,11 +95,14 @@ try {
     assert.equal(redact(copies[0], `${text}\n`, home, account), `${left}\n`, `home folder ${home}: ${text}`);
   }
 
-  // What the installer really sends: its own report_failure, with curl replaced by a file.
+  // What the installer really sends: its own report_failure, with curl replaced by a file, and with ls and ps answering
+  // for a made-up Mac so the result never depends on this one.
   const sent = join(box, 'sent.json'), mac = join(box, 'mac');
   mkdirSync(mac);
   writeFileSync(join(bin, 'curl'), `#!/bin/sh\ncat > '${sent}'\n`);
-  chmodSync(join(bin, 'curl'), 0o755);
+  writeFileSync(join(bin, 'ls'), '#!/bin/sh\nfor f; do case $f in -*) ;; *) echo "$f:"; echo "drwxr-xr-x  12 sam  staff  384 15 Nov 12:00 xpui" ;; esac; done\n');
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "/Users/sam jones/Applications/Spotify.app/Contents/MacOS/Spotify"\n');
+  for (const f of ['curl', 'ls', 'ps']) chmodSync(join(bin, f), 0o755);
   const installer = readFileSync(join(root, 'installer/tess-install.sh'), 'utf8');
   const lift = (re) => { const m = installer.match(re); assert.ok(m, `the installer still has ${re}`); return m[0]; };
   const send = [lift(/^jstr\(\) \{.*$/m), copies[1], lift(/^report_failure\(\) \{[\s\S]*?^\}$/m)].join('\n');
@@ -110,6 +115,8 @@ try {
   };
   const report = failure("Can't write to /Users/sam jones/Applications/Spotify.app");
   assert.equal(report.status, "Can't write to ~/Applications/Spotify.app\n", 'the status line is filtered like the report under it');
+  assert.match(report.body, /12 user  staff/, 'the report carries the folder listing');
+  assert.match(report.body, /^~\/Applications\/Spotify\.app\/Contents\/MacOS\/Spotify$/m, 'and what is running');
   assert.ok(!/sam|jones/i.test(JSON.stringify(report).replaceAll(box, '')), 'no part of the name is anywhere in the report');
   // the 300-character limit falls inside a folder name: filtered first, nothing of the name is left at the edge
   const long = failure(`${'x'.repeat(285)} /Users/sam jones/a`);

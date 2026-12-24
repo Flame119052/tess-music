@@ -1217,5 +1217,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   every report is filtered before it is shortened. *Why:* the old filter stopped at the first space, quote or accent, so
   `/Users/<first> <last>/…` left the last name in the report, and a cut made before filtering could drop `/Users/` and
   keep the name. *Trade-off:* a line that names a home folder without a slash after it loses its ending, which is
-  sometimes the useful part. *Limit:* an installed rescue script never updates itself, so a Mac set up before this keeps
-  the old filter in its rescue reports until Tess is installed on it again.
+  sometimes the useful part. *Limit:* the rescue script on a Mac is never replaced, not by an update, a repair or running the
+  install line again, so a Mac set up before this keeps the old filter in its rescue reports. Only a first install, or
+  one made after uninstalling, gets the new one.

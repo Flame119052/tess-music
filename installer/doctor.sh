@@ -135,16 +135,17 @@ tess_redact() {
       return p ? "~" substr(s, p) : "~ (withheld)"
     }
     function own(s,   p, rest) {
-      if (home == "" || !(p = index(s, home))) return s
+      if (home == "" || !(p = index(tolower(s), tolower(home)))) return s
       rest = substr(s, p + length(home))
       return substr(s, 1, p - 1) (rest == "" ? "~" : after(rest))
     }
     {
       line = $0
-      # this home first, in full, because it may be somewhere other than /Users or deeper than one folder
+      # this home first, in full, because it may be somewhere other than /Users or deeper than one folder. Either way
+      # capitals are ignored: /users/<name> is the same folder on a Mac
       while ((next_line = own(line)) != line) line = next_line
       # then a home folder of any account on the Mac, including one whose name starts like this one
-      while (match(line, /\/Users\/+[^\/]/)) line = substr(line, 1, RSTART - 1) after(substr(line, RSTART + RLENGTH - 1))
+      while (match(line, /\/[Uu][Ss][Ee][Rr][Ss]\/+[^\/]/)) line = substr(line, 1, RSTART - 1) after(substr(line, RSTART + RLENGTH - 1))
       gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "(email)", line)
       line = lit(line, host, "this-mac")
       line = lit(line, lhost, "this-mac")
