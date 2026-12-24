@@ -43,6 +43,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     await Promise.resolve(); await Promise.resolve();
     return __tess.debug.pending().queued;
   })()`;
+  // Waits, then lets every running transition finish: how long one takes depends on the machine.
+  const settle = async (page, ms) => {
+    await wait(ms);
+    await page.run(`(async () => {
+      for (let i = 0; i < 5; i++) {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const moving = document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running');
+        if (!moving.length) return;
+        await Promise.all(moving.map((a) => a.finished.catch(() => {})));
+      }
+    })()`);
+  };
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -273,6 +285,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('hidden window: changes collapse to one full pass when visible again', 'normal', async (page) => {
       const out = await page.run(`(async () => {
+        // a frame asked for before the window hides would still run, and count as work done while hidden
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
         const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
         let hidden = true;
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
