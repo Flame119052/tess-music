@@ -215,6 +215,7 @@
     { uri: 'spotify:playlist:37i9dQZF1EJblend', name: 'Blend', type: 'playlist', owner: { name: 'Spotify' }, images: [{ url: art('blend') }], lastPlayedAt: null, pinned: false },
     { uri: 'spotify:local-files', name: 'Local Files', type: 'local-files', images: [], lastPlayedAt: null, pinned: false },
   ];
+  if (scenario === 'late-graphql') libItems[2].images = []; // its cover arrives with GraphQL
   const likedTracks = [
     { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
     { uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], album: { images: [{ url: art('2') }] }, addedAt: new Date(new Date().getFullYear() - 1, new Date().getMonth(), Math.max(1, new Date().getDate() - 1)).toISOString(), duration: { milliseconds: 240000 } },
@@ -353,10 +354,11 @@
       if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
       switch (def?.name) {
         case 'canvas':
-          if (scenario === 'canvas' || scenario === 'artist-video') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
         case 'queryArtistOverview':
           if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
+          if (scenario === 'late-graphql') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
           return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
         case 'watchFeedEntity':
           return Promise.resolve({ data: { getWatchFeedForEntity: { items: [] } } });
@@ -371,6 +373,8 @@
         }
         case 'fetchExtractedColorAndImageForPlaylistEntity':
           return Promise.resolve({ data: { playlistV2: { images: { items: [{ sources: [{ url: art('pl1') }] }] } } } });
+        case 'fetchExtractedColorAndImageForAlbumEntity':
+          return Promise.resolve({ data: { albumUnion: { images: { items: [{ sources: [{ url: location.origin + art('alb1') }] }] } } } });
         default:
           return Promise.resolve({ data: {} });
       }
@@ -563,6 +567,32 @@
     expose();
     // later than the 8 s Tess waits before it starts without them
     setTimeout(() => { Object.assign(Platform, saved); Object.assign(Spicetify, { CosmosAsync: lateCosmos, GraphQL: lateGraphQL }); }, 9500);
+  } else if (scenario === 'late-cosmos') {
+    const saved = Spicetify.CosmosAsync; delete Spicetify.CosmosAsync; expose();
+    setTimeout(() => { Spicetify.CosmosAsync = saved; }, 1500);
+  } else if (scenario === 'late-graphql') {
+    const saved = Spicetify.GraphQL; Spicetify.GraphQL = { Definitions: {} }; expose();
+    setTimeout(() => { Spicetify.GraphQL = saved; }, 3000);
+  } else if (scenario === 'late-libraryapi') {
+    const saved = Platform.LibraryAPI; delete Platform.LibraryAPI; expose();
+    setTimeout(() => { Platform.LibraryAPI = saved; }, 1500);
+  } else if (scenario === 'late-userapi') {
+    const saved = Platform.UserAPI; delete Platform.UserAPI; expose();
+    setTimeout(() => { Platform.UserAPI = saved; }, 1500);
+  } else if (scenario === 'late-playerapi') {
+    const saved = Platform.PlayerAPI; delete Platform.PlayerAPI; expose();
+    setTimeout(() => { Platform.PlayerAPI = saved; }, 1500);
+  } else if (scenario === 'late-playbackapi') {
+    const saved = Platform.PlaybackAPI; delete Platform.PlaybackAPI; expose();
+    setTimeout(() => { Platform.PlaybackAPI = saved; }, 1500);
+  } else if (scenario === 'late-playlistapi') {
+    const saved = Platform.PlaylistAPI; delete Platform.PlaylistAPI; expose();
+    setTimeout(() => { Platform.PlaylistAPI = saved; }, 8500);
+  } else if (scenario === 'late-bar' || scenario === 'very-late-bar') {
+    const bar = document.querySelector('[data-testid="now-playing-bar"]');
+    bar.remove();
+    expose();
+    setTimeout(() => { document.querySelector('.Root')?.appendChild(bar); }, scenario === 'late-bar' ? 1500 : 9000);
   } else if (scenario === 'no-graphql') {
     delete Spicetify.GraphQL;
     expose();

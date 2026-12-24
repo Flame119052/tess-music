@@ -39,12 +39,14 @@
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
   async function learnName() {
     try {
-      for (let n = 0; !gone && !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
+      for (let n = 0; !gone && !Spicetify.Platform?.UserAPI && n < 120; n++) await new Promise((r) => setTimeout(r, 250)); // late on a slow start
       if (gone) return;
       const u = await Spicetify.Platform.UserAPI.getUser();
       let name = u?.displayName || '';
       const looksLikeId = (n) => !n || n === u?.username || /^[a-z0-9]{20,}$/i.test(n);
       if (looksLikeId(name)) {
+        for (let n = 0; !gone && !Spicetify.CosmosAsync && n < 120; n++) await new Promise((r) => setTimeout(r, 250));
+        if (gone) return;
         const prof = await Spicetify.CosmosAsync.get(`https://spclient.wg.spotify.com/user-profile-view/v3/profile/${u.username}?playlist_limit=0&artist_limit=0&episode_limit=0`).catch(() => null);
         name = prof?.name || '';
       }
