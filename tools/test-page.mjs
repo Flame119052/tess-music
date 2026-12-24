@@ -352,6 +352,78 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.ok(await page.run(`${shown('#tess-timeline')} && !${shown('.lib-list')}`));
     }),
 
+    // #185: a new playlist shows in Tess's sidebar even when Spotify sends no library event, stays after its
+    // first song, and leaves when deleted; a rootlist change is heard too.
+    it('a new playlist shows in the sidebar when Spotify announces it', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new1', 'Fresh Mix', { event: true, inLibrary: true })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'the new playlist row appears');
+    }),
+    it('a new playlist with no library event shows from the route change, stays after its first song and leaves when deleted', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'route change + rootlist brings it in');
+      await page.run(`__fake.emitLibEvent('update')`);
+      await wait(400);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')'), 'stays while LibraryAPI lags');
+      const before = await page.run(rows);
+      await page.run('__fake.libraryDown = true; __fake.emitLibEvent("update")');
+      await wait(300);
+      assert.equal(await page.run(rows), before, 'one failed read keeps the list on screen');
+      await page.run('__fake.libraryDown = false');
+      await page.run(`document.querySelector('.main-trackList-rowAddToPlaylistButton').click()`);
+      assert.ok(await page.until('__fake.playlistContents("new1").length === 1', 1000), 'the song lands on the playlist');
+      await wait(500);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')'), 'row stays after its first song');
+      await page.run(`__fake.deletePlaylist('new1', { event: false })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'deleted playlist leaves');
+    }),
+    it('a rootlist event brings in a new playlist without a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.rootOnlyPlaylist('new9', 'Root Mix')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new9"]\')', 2000), 'the rootlist change shows');
+    }),
+
+    // #185: the empty playlist page has a readable title, a Tess placeholder and usable Add / Name and details.
+    it('an empty playlist page looks finished and its actions look available', 'empty-playlist', async (page) => {
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"]\')'));
+      const info = await page.run(`(() => {
+        const page = document.querySelector('[data-testid="playlist-page"]');
+        const title = page.querySelector('.main-entityHeader-container h1');
+        const ts = getComputedStyle(title);
+        const ph = page.querySelector('.main-entityHeader-imagePlaceholder');
+        const ps = getComputedStyle(ph);
+        const svg = ph.querySelector('svg').getBoundingClientRect();
+        const bg = getComputedStyle(page.querySelector('.main-entityHeader-backgroundColor'));
+        const add = page.querySelector('[data-testid="action-bar"] button[aria-label="Add"]');
+        const det = page.querySelector('[data-testid="action-bar"] button[aria-label="Name and details"]');
+        const st = (b) => { const s = getComputedStyle(b); return { opacity: +s.opacity, color: s.color, radius: parseFloat(s.borderRadius), disabled: b.disabled }; };
+        return {
+          title: { size: parseFloat(ts.fontSize), family: ts.fontFamily, weight: +ts.fontWeight },
+          placeholder: { radius: parseFloat(ps.borderRadius), image: ps.backgroundImage, icon: { w: svg.width, h: svg.height } },
+          bg: { color: bg.backgroundColor, image: bg.backgroundImage },
+          add: st(add), det: st(det),
+        };
+      })()`);
+      assert.ok(info.title.size >= 28 && info.title.size <= 32, `title is readable (${info.title.size}px)`);
+      assert.match(info.title.family, /-apple-system|SF Pro|Helvetica/);
+      assert.equal(info.title.weight, 700);
+      assert.ok(info.placeholder.radius >= 8, 'placeholder has Tess corner radius');
+      assert.ok(!info.placeholder.image.includes('201, 203, 212'), 'placeholder is not the pale block');
+      assert.ok(info.placeholder.icon.w <= 90 && info.placeholder.icon.h <= 90, `note icon fits (${info.placeholder.icon.w}px)`);
+      assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(info.bg.color) && info.bg.image === 'none', 'no washed-out header block');
+      for (const [name, b] of [['Add', info.add], ['Name and details', info.det]]) {
+        assert.equal(b.disabled, false);
+        assert.ok(b.opacity >= 0.95, `${name} is not dimmed (opacity ${b.opacity})`);
+        const m = b.color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        assert.ok(m && +m[1] > 200 && +m[2] > 200 && +m[3] > 200, `${name} is readable (${b.color})`);
+        assert.ok(b.radius >= 8, `${name} is a Tess control`);
+      }
+      await page.run(`document.querySelector('[data-testid="action-bar"] button[aria-label="Add"]').click()`);
+      await page.run(`document.querySelector('[data-testid="action-bar"] button[aria-label="Name and details"]').click()`);
+      assert.ok(await page.run('__fake.logs.includes("action-bar Add") && __fake.logs.includes("action-bar Name and details")'), 'the buttons still respond');
+    }),
+
     it('the miniplayer button asks Spotify once when there is no floating window', 'normal', async (page) => {
       await page.run(`Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
         document.querySelector('#tess-bar .tb-mini').click()`);
