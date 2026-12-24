@@ -113,7 +113,12 @@ tess_redact() {
   _ru=$(id -un 2>/dev/null || true)
   _rc=$(scutil --get ComputerName 2>/dev/null || true)
   _rl=$(scutil --get LocalHostName 2>/dev/null || true)
-  LC_ALL=C awk -v home="$_rh" -v acct="$_ru" -v host="$_rc" -v lhost="$_rl" '
+  # through the environment, because awk -v reads a backslash in a name as an escape
+  _TR_HOME="$_rh" _TR_ACCT="$_ru" _TR_HOST="$_rc" _TR_LHOST="$_rl" LC_ALL=C awk '
+    BEGIN {
+      home = ENVIRON["_TR_HOME"]; acct = ENVIRON["_TR_ACCT"]; host = ENVIRON["_TR_HOST"]; lhost = ENVIRON["_TR_LHOST"]
+      sub(/\/+$/, "", home)
+    }
     # Literal replacement. sed and gsub would read a path containing . or & as a pattern, or a & in the replacement.
     function lit(s, from, to,   out, p) {
       if (from == "") return s
@@ -134,11 +139,24 @@ tess_redact() {
       }
       return out s
     }
+    # What follows a home folder. A folder name may hold spaces, quotes and accents, so only a slash ends it; with no
+    # slash left, nothing shows where the name stops and the rest of the line is withheld.
+    function after(s,   p) {
+      p = index(s, "/")
+      return p ? "~" substr(s, p) : "~ (withheld)"
+    }
+    function own(s,   p, rest) {
+      if (home == "" || !(p = index(tolower(s), tolower(home)))) return s
+      rest = substr(s, p + length(home))
+      return substr(s, 1, p - 1) (rest == "" ? "~" : after(rest))
+    }
     {
       line = $0
-      # a home folder of any account on the Mac, including one whose name starts like this one
-      while (match(line, /\/Users\/[A-Za-z0-9._-]+/)) line = substr(line, 1, RSTART - 1) "~" substr(line, RSTART + RLENGTH)
-      line = lit(line, home, "~")
+      # this home first, in full, because it may be somewhere other than /Users or deeper than one folder. Either way
+      # capitals are ignored: /users/<name> is the same folder on a Mac
+      while ((next_line = own(line)) != line) line = next_line
+      # then a home folder of any account on the Mac, including one whose name starts like this one
+      while (match(line, /\/[Uu][Ss][Ee][Rr][Ss]\/+[^\/]/)) line = substr(line, 1, RSTART - 1) after(substr(line, RSTART + RLENGTH - 1))
       gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "(email)", line)
       line = lit(line, host, "this-mac")
       line = lit(line, lhost, "this-mac")
@@ -280,7 +298,7 @@ log "rescue order $serial finished (exit $rc)"
 # tell the inbox it ran, unless reports are off. Only this order's own lines, through the one privacy filter, and only
 # when the install id really is a Tess id (it is pasted into JSON here).
 if [ ! -f "$T/reports-off" ] && [ -n "$id" ] && printf '%s' "$id" | grep -qx '[0-9a-f]\{32\}'; then
-  body=$(tail -c +"$((offset + 1))" "$LOG" 2>/dev/null | tail -c 6000 | tess_redact | awk 'BEGIN { ORS = ""; print "\"" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, ""); gsub(/[\001-\037]/, ""); print $0 "\\n" } END { print "\"" }')
+  body=$(tail -c +"$((offset + 1))" "$LOG" 2>/dev/null | tess_redact | tail -c 6000 | awk 'BEGIN { ORS = ""; print "\"" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, ""); gsub(/[\001-\037]/, ""); print $0 "\\n" } END { print "\"" }')
   _status="order $serial $action exit $rc"
   [ "$_how" = off ] && _status="$_status, stopped by rescue off"
   report="{\"install\":\"$id\",\"kind\":\"rescue\",\"status\":\"$_status\",\"body\":$body}"
