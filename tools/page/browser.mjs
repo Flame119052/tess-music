@@ -17,9 +17,16 @@ export function findChrome() {
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/user.css"><style>
 html,body{margin:0;height:100%;background:#111;color:#fff}
-#Desktop_LeftSidebar_Id{width:320px;float:left;height:100vh;overflow:auto}
-.Root__right-sidebar-peek{width:280px;float:right;height:100vh}
-#main{margin:0 280px 0 320px;height:100vh}
+#Desktop_LeftSidebar_Id{position:fixed;left:0;top:0;width:320px;height:100vh;overflow:auto}
+.Root__right-sidebar-peek{position:fixed;right:0;top:0;width:280px;height:100vh;overflow:auto;padding:14px 14px 0;box-sizing:border-box}
+#main{position:fixed;left:320px;right:280px;top:0;height:100vh}
+.npv-col{padding:10px 2px;display:flex;flex-direction:column;gap:2px}
+.npv-col .npv-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.npv-col .npv-line > div{display:block;min-width:0}
+.npv-col .npv-line a{color:inherit;text-decoration:none;display:inline}
+.npv-title{font:650 15px/1.3 -apple-system,sans-serif}
+.npv-artist{font:400 13px/1.3 -apple-system,sans-serif;color:rgba(255,255,255,.7)}
+.npv-col [data-testid="lyrics-npv-section"]{margin-top:12px;padding:10px;border-radius:10px;background:rgba(255,255,255,.05)}
 </style></head><body><script src="/spotify.js"></script><script src="/theme.js"></script></body></html>`;
 
 export async function openBrowser(chromePath) {

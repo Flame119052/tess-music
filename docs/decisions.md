@@ -1248,3 +1248,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   empty answer never removes anything. An empty playlist gets a finished header, and Suggested songs use Tess's row layout
   so long names stay readable (#186). Check: `node tools/test-page.mjs`. The markup was built from Spotify's known class
   names and still needs a look in the real app.
+- **D-131 · 24 Dec 2026 · Agent** — The record in the side panel has the same arm as the full-screen one (#183): one
+  `createArm` drives both, and the small one works out how far it can lift from the panel's own edges. The side record turns
+  once every 8 seconds and keeps turning under the pointer. An artist line too long for the panel scrolls as one piece, but
+  only when Tess recognises how Spotify built it; otherwise it is left alone. On the library shelf (#188) an item opens as a
+  sleeve in place, the full height of the row, and its neighbours move aside instead of being covered; Local Files gets a
+  folder on its cover. *Replaces* the 272 px pull-out. Check: `node tools/test-page.mjs`.
