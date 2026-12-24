@@ -736,6 +736,20 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(`__fake.addRootPlaylist('late1', 'Late Mix'); __fake.emitLibEvent('update')`);
       assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:late1"]\')', 4000), 'and still follows the account');
     }),
+    it('an empty playlist answer keeps the stand-in list, and deleting the last playlist still empties it', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until('document.getElementById("tess-dial")', 6000), 'the home page has finished its own library read');
+      const reads = '__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length';
+      const before = await page.run(reads);
+      await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${reads} > ${before}`, 3000), 'the library is read again');
+      await settle(page, 100);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+      await page.run(`__fake.rootsEmpty = false; __fake.keepOnlyRootPlaylist('pl1'); __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} === 1`, 3000), 'one playlist left');
+      await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} === 0`, 3000), 'and then none');
+    }),
     it('a failed playlist read keeps the stand-in list', 'empty-library', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.rootFail = 1; __fake.emitLibEvent('update')`);
@@ -745,12 +759,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('someone else with the same display name does not count as the owner', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      await page.run(`__fake.addRootPlaylist('twin1', 'Twin Mix', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test', username: 'another_alex' } })`);
+      await page.run(`__fake.addRootPlaylist('twin1', 'Twin Mix', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test', username: 'another_alex' } }); __fake.addRootPlaylist('twin2', 'Nameless Twin', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test' } })`);
       const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
       await page.run(`__fake.setPath('/playlist/twin1')`);
       assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 3000));
       await page.run(oneFrame);
       assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin1"]\')'), false);
+      const reads2 = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/twin2')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads2}`, 3000));
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin2"]\')'), false, 'nor does one without an account id');
     }),
     it('an older rootlist answer cannot bring a deleted playlist back', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
@@ -784,7 +803,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
     }),
     it('the route shortcut adds only owned playlists; followed ones still come through LibraryAPI', 'new-playlist', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      await page.run(`__fake.addRootPlaylist('mine2', 'Mine', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test' } })`);
+      await page.run(`__fake.addRootPlaylist('mine2', 'Mine', { isOwnedBySelf: undefined, owner: { uri: 'spotify:user:alex_test' } })`);
       await page.run(`__fake.setPath('/playlist/mine2')`);
       assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:mine2"]\')', 3000), 'an owned playlist is added');
       await page.run(`__fake.addRootPlaylist('unknown1', 'Unknown', { isOwnedBySelf: undefined, owner: {} })`);

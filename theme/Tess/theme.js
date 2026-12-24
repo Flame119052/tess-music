@@ -2677,13 +2677,10 @@
     if (it.isOwnedBySelf === true) return true;
     if (it.isOwnedBySelf === false) return false;
     if (!me) return false;
-    const owner = it.owner || {};
-    const lc = (s) => String(s || '').toLowerCase();
-    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map(lc).filter(Boolean);
-    const names = (u) => [u.displayName, u.name].map(lc).filter(Boolean);
-    // display names are not unique, so they only decide when either side has no account id
-    const [mine, theirs] = ids(me).length && ids(owner).length ? [ids(me), ids(owner)] : [[...ids(me), ...names(me)], [...ids(owner), ...names(owner)]];
-    return theirs.some((n) => mine.includes(n));
+    // by account id only: display names are not unique
+    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map((v) => String(v || '').toLowerCase()).filter(Boolean);
+    const mine = ids(me);
+    return ids(it.owner || {}).some((id) => mine.includes(id));
   }
   // An unknown playlist route reads the rootlist alone; only an owned playlist that route still points at
   // may join a non-empty library list (never every folder or nested playlist in the rootlist).
@@ -2754,6 +2751,8 @@
             keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
             all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
           } else {
+            // an empty answer can mean Spotify has not synced yet; only believe it when one playlist was left to delete
+            if (!list.length && libItems.length > 1 && libItems.some((i) => i._tessFallback)) return;
             all = list.map((it) => ({ ...it, _tessFallback: true }));
           }
         } else if (!all.length) {
