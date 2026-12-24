@@ -26,7 +26,14 @@
   if (window.__tess !== self) return; // a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
 
-  const P = Spicetify.Player;
+  // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
+  // only the new one is told about songs. On a slow start Tess is already running by then, so a kept copy would
+  // stay without a title, artwork or lyrics for good (#220). Always ask for whichever one is there now.
+  const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] });
+  // Where the wrapper never finds Spotify's player at all, point it there; it then connects itself.
+  if (!Spicetify.Player.origin) {
+    Object.defineProperty(Spicetify.Player, 'origin', { configurable: true, enumerable: true, get: () => Spicetify.Platform?.PlayerAPI });
+  }
   // origin exists only once Spotify's player has mounted; on a fresh start with nothing loaded it (and
   // CosmosAsync) can be absent for a long time, and the wrapper's getters throw instead of answering (#200).
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
@@ -1810,7 +1817,10 @@
   }
 
   // ---------------- state sync ----------------
+  const songKey = () => [item()?.uri, item()?.name, meta().title, artUrl()].join('|');
+  let shownSong = '';
   function syncTrack() {
+    shownSong = songKey();
     const m = meta();
     const art = artUrl();
     const title = m.title || item()?.name || '';
@@ -1873,7 +1883,7 @@
       setHTML(b, saved ? I.saved : I.unsaved);
       b.setAttribute('aria-label', saved ? 'Saved — change where it is saved' : 'Add to playlist');
     }
-    const vol = P.getVolume();
+    const vol = safe(() => P.getVolume(), 0);
     barVol.value = vol;
     npVol.value = vol;
     const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
@@ -2038,12 +2048,19 @@
     requestAnimationFrame(loop);
   }
 
-  const onSong = () => setTimeout(syncTrack, 50);
+  let songDue = false;
+  const onSong = () => { songDue = true; setTimeout(() => { songDue = false; syncTrack(); }, 50); };
+  // The wrapper says nothing about a song that was already loaded when it connected, or whose details came later.
+  function catchMissedSong() {
+    if (songDue || !item() || songKey() === shownSong) return;
+    syncTrack();
+    window.dispatchEvent(new Event('tess:song'));
+  }
   P.addEventListener('songchange', onSong);
   onDispose(() => P.removeEventListener('songchange', onSong));
   P.addEventListener('onplaypause', syncState);
   onDispose(() => P.removeEventListener('onplaypause', syncState));
-  every(250, () => { if (!npOpen) updateLyrics(safe(() => P.getProgress(), 0)); });
+  every(250, () => { catchMissedSong(); if (!npOpen) updateLyrics(safe(() => P.getProgress(), 0)); });
   every(500, () => { if (!npOpen) checkBarDrift(); });
   // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
   listen(document, 'visibilitychange', () => {
@@ -4445,7 +4462,7 @@
   if (window.__tessHome !== self) return; // a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
-  const P = Spicetify.Player;
+  const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   const isPlaying = () => !!safe(() => P.isPlaying(), false);
   const html = document.documentElement;
@@ -4881,6 +4898,9 @@
   onDispose(() => P.removeEventListener('songchange', onContext));
   P.addEventListener('songchange', onSong);
   P.addEventListener('onplaypause', onSong);
+  const onMissedSong = () => { onContext(); onSong(); };
+  window.addEventListener('tess:song', onMissedSong);
+  onDispose(() => window.removeEventListener('tess:song', onMissedSong));
   onDispose(() => { P.removeEventListener('songchange', onSong); P.removeEventListener('onplaypause', onSong); html.classList.remove('tess-home'); });
   const ro = new ResizeObserver(() => layoutRing());
   ro.observe(wheel);
