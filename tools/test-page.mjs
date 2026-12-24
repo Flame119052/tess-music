@@ -991,7 +991,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         }),
         it('canvas: a newer stream on the same element keeps its own blob URL', 'canvas', async (page) => {
           assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
-          await page.run('__fake.setTrack(__fake.tracks.t2)');
+          assert.ok(await page.until('[...document.querySelectorAll("#tess-np video, .tess-side-cover video")].filter((v) => v.readyState >= 2).length === 1', 3000), 'the side panel already shows a frame');
+          await page.run('__fake.canvasFiles[__fake.tracks.t2.uri] = "vid2"; __fake.setTrack(__fake.tracks.t2)');
           assert.ok(await page.until('__fake.blobUrls.created === 4 && __fake.blobUrls.revoked === 2 && __fake.blobUrls.open.size === 2', 1500), 'the old URLs are revoked and the new streams stay open');
           await page.run('document.querySelector("#tess-np .tn-look [data-look=cover]").click()');
           assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'closing releases the newer URLs');
