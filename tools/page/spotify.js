@@ -576,6 +576,9 @@
   } else if (scenario === 'late-libraryapi') {
     const saved = Platform.LibraryAPI; delete Platform.LibraryAPI; expose();
     setTimeout(() => { Platform.LibraryAPI = saved; }, 1500);
+  } else if (scenario === 'late-menu') {
+    const saved = Spicetify.Menu; delete Spicetify.Menu; expose();
+    setTimeout(() => { Spicetify.Menu = saved; }, 1500);
   } else if (scenario === 'late-userapi') {
     const saved = Platform.UserAPI; delete Platform.UserAPI; expose();
     setTimeout(() => { Platform.UserAPI = saved; }, 1500);
