@@ -1,10 +1,15 @@
-# Runs on every push and pull request: the same safety gate the release uses, plus builds and tests.
+# Runs on every pull request and every push to main: the same safety gate the release uses, plus builds and tests.
 # A red check here means something is broken even if nothing was released.
 name: check
 on:
   push:
+    branches: [main]
   pull_request:
 permissions: { contents: read }
+# A newer push replaces the older run of the same pull request. Runs on main are never cancelled.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: macos-latest
