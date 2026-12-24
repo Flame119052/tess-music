@@ -128,6 +128,11 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       s.env.FAKE_SWAP = 'blocked';
       kept(s, await uninstall(s), /App Management/);
     }),
+    ...[['has nothing inside', (s) => { rmSync(s.spotify, { recursive: true }); mkdirSync(s.spotify); }], ["can't be looked into", (s) => chmodSync(join(s.spotify, 'Contents'), 0)]]
+      .map(([what, spoil]) => it(`a Spotify that is there but ${what} is not a deleted one`, async (s) => {
+        spoil(s);
+        try { kept(s, await uninstall(s), /[Rr]einstall/); } finally { if (existsSync(join(s.spotify, 'Contents'))) chmodSync(join(s.spotify, 'Contents'), 0o755); }
+      })),
     it('a helper that will not stop', async (s) => {
       s.env.FAKE_STUCK = 'music.tess.wake';
       kept(s, await uninstall(s), /[Rr]estart your Mac/);
