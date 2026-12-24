@@ -36,9 +36,12 @@
   // ---------- greeting ----------
   let firstName = '';
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
+  let gone = false;
+  onDispose(() => { gone = true; });
   async function learnName() {
     try {
-      for (let n = 0; !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
+      for (let n = 0; !gone && !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
+      if (gone) return;
       const u = await Spicetify.Platform.UserAPI.getUser();
       let name = u?.displayName || '';
       const looksLikeId = (n) => !n || n === u?.username || /^[a-z0-9]{20,}$/i.test(n);
@@ -48,7 +51,7 @@
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
     } catch { firstName = ''; }
-    render();
+    if (!gone) render();
   }
   const greeting = () => {
     const h = new Date().getHours();
