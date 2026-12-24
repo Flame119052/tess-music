@@ -174,7 +174,7 @@
       Platform.History.push('/playlist/' + id);
       if (event) window.__fake.emitLibEvent('update');
     },
-    deletePlaylist(id = 'new1', { event = false } = {}) {
+    deletePlaylist(id = 'new1', { event = false, navigate = true } = {}) {
       const uri = 'spotify:playlist:' + id;
       for (const list of [libItems, rootItems]) {
         const i = list.findIndex((x) => x.uri === uri);
@@ -182,8 +182,21 @@
       }
       state.pendingLibrary.delete(uri);
       playlistData.delete(uri);
-      if (state.path === '/playlist/' + id) Platform.History.push('/');
+      if (navigate && state.path === '/playlist/' + id) Platform.History.push('/');
       if (event) window.__fake.emitLibEvent('update');
+    },
+    addRootPlaylist(id, name, extra = {}) {
+      const uri = 'spotify:playlist:' + id;
+      state.names.set(uri, name);
+      state.emptyPlaylists.add(id);
+      rootItems.unshift({ uri, name, type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [], lastPlayedAt: null, pinned: false, ...extra });
+      playlistData.set(uri, []);
+    },
+    addLibraryPlaylist(id, name, extra = {}) {
+      const uri = 'spotify:playlist:' + id;
+      state.names.set(uri, name);
+      libItems.unshift({ uri, name, type: 'playlist', isOwnedBySelf: false, owner: { name: 'Someone Else' }, images: [], lastPlayedAt: new Date().toISOString(), pinned: false, ...extra });
+      window.__fake.emitLibEvent('update');
     },
     addSuggested(uri) {
       const t = suggestedTracks.find((x) => x.uri === uri);
@@ -399,10 +412,13 @@
   const RootlistAPI = {
     async getContents() {
       if (scenario === 'library-down' && !window.__fake.rootsBack) throw new Error('RootlistAPI unavailable');
+      if (window.__fake.rootFail) { window.__fake.rootFail--; log('RootlistAPI.getContents'); log('RootlistAPI.fail'); throw new Error('RootlistAPI unavailable'); }
       if (window.__fake.rootsEmpty) return { items: [] };
       if (scenario === 'empty-library-both') return { items: [] };
       log('RootlistAPI.getContents');
-      return { items: rootItems };
+      const snapshot = { items: rootItems.map((it) => ({ ...it, items: it.items ? it.items.map((c) => ({ ...c })) : undefined })) };
+      if (window.__fake.holdRoots) { window.__fake.holdRoots--; return hold(snapshot); }
+      return snapshot;
     },
     getEvents() {
       return {
