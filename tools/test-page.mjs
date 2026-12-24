@@ -4,6 +4,7 @@
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
@@ -94,7 +95,10 @@ const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
 
-test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
+// More pages than cores only makes every page late: GitHub's machines have three.
+const pagesAtOnce = Math.max(1, Math.min(5, availableParallelism() - 1));
+
+test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
@@ -932,9 +936,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
         let hidden = true;
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
-        const realRaf = window.requestAnimationFrame;
-        let rafs = 0;
-        window.requestAnimationFrame = (fn) => { rafs++; return 0; };
+        const before = __tess.debug.pending().flushes;
         const main = document.querySelector('#main-view');
         const btn = document.createElement('button');
         btn.id = 'test-hidden-icon'; btn.setAttribute('aria-label', 'Queue');
@@ -943,20 +945,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         for (let i = 0; i < 300; i++) { const d = document.createElement('div'); main.appendChild(d); d.remove(); }
         await new Promise((r) => setTimeout(r, 0));
         const whileHidden = __tess.debug.pending();
-        const scheduledWhileHidden = rafs;
         hidden = false;
-        window.requestAnimationFrame = realRaf;
         document.dispatchEvent(new Event('visibilitychange'));
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const after = __tess.debug.pending();
         const icon = !!document.querySelector('#test-hidden-icon svg[data-tess-ico]');
         if (desc) Object.defineProperty(document, 'hidden', desc); else delete document.hidden;
         btn.remove();
-        return { whileHidden, scheduledWhileHidden, after, icon };
+        return { before, whileHidden, after, icon };
       })()`);
       assert.ok(out.whileHidden.full, 'hidden changes collapse to a full pass');
       assert.ok(out.whileHidden.records <= 2, `hidden records stay bounded (${out.whileHidden.records})`);
-      assert.equal(out.scheduledWhileHidden, 0, 'no frame is scheduled while hidden');
+      assert.equal(out.whileHidden.queued, false, 'no placement is scheduled while hidden');
+      assert.equal(out.whileHidden.flushes, out.before, 'and none runs');
       assert.equal(out.after.full, false, 'the full pass runs once when visible');
       assert.equal(out.icon, true, 'nodes changed while hidden are placed when visible');
     }),
@@ -981,6 +982,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
         hidden = false;
         document.dispatchEvent(new Event('visibilitychange'));
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(r));
         const after = __tess.debug.pending();
         const iconAfter = !!document.querySelector('#test-hide-queued svg[data-tess-ico]');
         if (desc) Object.defineProperty(document, 'hidden', desc); else delete document.hidden;
@@ -993,7 +995,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       assert.equal(out.whileHidden.records, 0, 'queued records were dropped');
       assert.equal(out.whileHidden.queued, false, 'the queued frame was cancelled');
       assert.equal(out.iconWhileHidden, false, 'the change waits until visible');
-      assert.equal(out.after.flushes, out.before + 1, 'one full pass runs on show');
+      // the regular 3 second pass may get there first; then nothing is left for this one to do
+      assert.ok(out.after.flushes <= out.before + 1, 'at most one more pass runs on show');
       assert.equal(out.after.full, false);
       assert.equal(out.iconAfter, true);
     }),
