@@ -58,7 +58,7 @@
   // Each step says what it depends on; a change only runs the steps it can affect, and steps read only what changed.
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
-  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek';
+  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar';
   const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
@@ -84,7 +84,7 @@
     return false;
   };
   const runStep = (step, change) => { try { step.fn(change); } catch {} };
-  let placeQueued = false, pendingFull = false, flushes = 0;
+  let placeQueued = false, pendingFull = false, flushes = 0, rafId = 0;
   let pendingRecords = [];
   let mainWatch = null;
   const styleWatchers = new Map();
@@ -105,6 +105,11 @@
     return { full: false, added, removed, changed, targets, attrs, records };
   };
   function stopWatch() {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    placeQueued = false;
+    pendingFull = false;
+    pendingRecords.length = 0;
     mainWatch?.disconnect();
     mainWatch = null;
     for (const mo of styleWatchers.values()) mo.disconnect();
@@ -121,6 +126,7 @@
     if (target.matches('#Desktop_LeftSidebar_Id')) attrs.push('class');
     if (target.matches('.Root__right-sidebar-peek')) attrs.push('href');
     if (target.matches('.before-scroll-node')) attrs.push('class');
+    if (target.matches('#global-nav-bar')) attrs.push('role');
     if (!attrs.length) return;
     const mo = new MutationObserver(acceptRecords);
     mo.observe(target, { attributes: true, attributeFilter: attrs, attributeOldValue: true, subtree: true });
@@ -133,16 +139,34 @@
       if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) watchAttrs(t);
     }
   };
+  const unwatchNode = (target) => {
+    if (!styleWatchers.has(target) || target.isConnected) return;
+    styleWatchers.get(target).disconnect();
+    styleWatchers.delete(target);
+  };
+  const unwatchGoneIn = (nodes) => {
+    for (const n of nodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.matches(WATCH_SEL)) unwatchNode(n);
+      if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) unwatchNode(t);
+    }
+  };
   const runPlacers = (change = fullChange()) => {
     placeQueued = false;
     if (stale()) return stopWatch();
-    if (change.full) { pendingFull = false; pendingRecords.length = 0; }
+    if (change.full) {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      pendingFull = false;
+      pendingRecords.length = 0;
+    }
     for (const step of placers) {
       if (change.full || matchesDeps(step.deps, change.records)) runStep(step, change);
     }
     if (change.full) pruneStyleWatchers();
   };
   const flushPlacers = () => {
+    rafId = 0;
     placeQueued = false;
     if (stale()) return stopWatch();
     if (pendingFull) {
@@ -160,7 +184,7 @@
   const schedule = () => {
     if (placeQueued || document.hidden || stale()) return;
     placeQueued = true;
-    requestAnimationFrame(flushPlacers);
+    rafId = requestAnimationFrame(flushPlacers);
   };
   const ownIcon = (n) => n.nodeType === 1 && n.matches('[data-tess-ico]');
   const keepRecord = (m) => {
@@ -181,7 +205,7 @@
     return !t.closest(IGNORE);
   };
   const acceptRecords = (records) => {
-    for (const m of records) if (m.type === 'childList') watchAttrsIn(m.addedNodes);
+    for (const m of records) if (m.type === 'childList') { watchAttrsIn(m.addedNodes); unwatchGoneIn(m.removedNodes); }
     const kept = records.filter(keepRecord);
     if (!kept.length) return;
     if (!placers.some((step) => matchesDeps(step.deps, kept))) return;
@@ -208,11 +232,19 @@
     placers.push({ fn, deps: d });
   };
   every(3000, () => runPlacers());
-  const onVisible = () => {
-    if (!document.hidden && !stale() && (pendingFull || pendingRecords.length)) schedule();
+  const onVisibility = () => {
+    if (document.hidden) {
+      if (placeQueued || pendingRecords.length) {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+        placeQueued = false;
+        pendingRecords.length = 0;
+        pendingFull = true;
+      }
+    } else if (!stale() && (pendingFull || pendingRecords.length)) schedule();
   };
-  document.addEventListener('visibilitychange', onVisible);
-  onDispose(() => document.removeEventListener('visibilitychange', onVisible));
+  document.addEventListener('visibilitychange', onVisibility);
+  onDispose(() => document.removeEventListener('visibilitychange', onVisibility));
   const listen = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); onDispose(() => target.removeEventListener(type, fn, opts)); };
   const imageUrl = (u) => (u && u.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   // Blurred-artwork backgrounds are painted small on a canvas and stretched by the GPU. It looks like a huge
@@ -401,7 +433,7 @@
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
     else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); pendingThemeScroll = false; }
   }
-  onDraw(buildThemeSection, { selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
+  onDraw(buildThemeSection, { roots: ['[data-settings-row]'], selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
 
   // ---------------- marks instead of :has() ----------------
   // Some of Tess's styling targets "the element that holds X" (the box around an image, the row around a link).
@@ -557,7 +589,7 @@
     if (!img.closest('[data-testid="home-page"]')) return;
     const card = img.closest('[data-encore-id="card"]');
     const box = img.parentElement;
-    if (!card || !box || box.hasAttribute('data-tess-art')) return;
+    if (!card || !box) return;
     mark(box, 'data-tess-art', card.querySelector('a[href^="/artist/"]') ? 'round' : '');
   };
   const markHomeCards = (change) => {
@@ -568,6 +600,8 @@
     for (const n of change.added) {
       if (n.matches?.('img')) markCardImg(n);
       if (n.firstElementChild) for (const img of n.querySelectorAll('img')) markCardImg(img);
+      const card = n.closest?.('[data-encore-id="card"]');
+      if (card) for (const img of card.querySelectorAll('img')) markCardImg(img);
     }
   };
   // Spotify's shelf arrows fade in with an animation tied to each shelf's scroll position. Those animations are
@@ -601,12 +635,12 @@
     // shelves grow as art streams in, so re-check scrollability on the same slow pass
     for (const car of document.querySelectorAll('[data-tess-carousel]')) car.__tessArrowSync?.();
   };
-  onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#tess-timeline'] });
+  onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#Desktop_LeftSidebar_Id header', '#tess-timeline'] });
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
-  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img'] });
+  onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
   onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
@@ -1970,9 +2004,9 @@
     if (!sideCover.isConnected) return;
     const wantsCanvas = settings.panelVideo && npLook() === 'canvas';
     (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (syncId !== sideCoverSync || item()?.uri !== uri) return;
+      if (stale() || syncId !== sideCoverSync || item()?.uri !== uri) return;
       const markCanvas = (ok) => {
-        if (syncId !== sideCoverSync || item()?.uri !== uri) return;
+        if (stale() || syncId !== sideCoverSync || item()?.uri !== uri) return;
         sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId);
       };
       playCanvas(v, fileId, markCanvas).then(markCanvas);
@@ -2121,6 +2155,7 @@
     return hit;
   }
   function playCanvas(video, fileId, onState) {
+    if (stale()) { releaseCanvas(video); return Promise.resolve(false); }
     if (fileId && video.dataset.fileId === fileId && video.readyState >= 2) return Promise.resolve(true);
     releaseCanvas(video);
     if (!fileId) return Promise.resolve(false);
@@ -2131,6 +2166,7 @@
     return new Promise((resolve) => {
       let settled = false;
       let started = false;
+      let finished = false;
       const settle = (ok) => { if (!settled) { settled = true; resolve(ok); } };
       const current = () => !ctrl.signal.aborted && !stale() && video.dataset.fileId === fileId;
       const drop = () => releaseCanvas(video);
@@ -2166,31 +2202,56 @@
           const fill = (tpl, ts) => base + tpl.replace('{{profile_id}}', profile.id).replace('{{file_type}}', 'webm').replace('{{segment_timestamp}}', ts);
           const urls = [fill(m.initialization_template)];
           for (let t = 0; t * 1000 < c.end_time_millis; t += c.segment_length) urls.push(fill(m.segment_template, t));
+          if (!current()) return settle(false);
           const ms = new MediaSource();
+          if (!current()) return settle(false);
           video._tessUrl = URL.createObjectURL(ms);
           video.src = video._tessUrl;
           const opened = await new Promise((done) => {
-            const onOpen = () => { ctrl.signal.removeEventListener('abort', onAbort); done(true); };
-            const onAbort = () => { ms.removeEventListener('sourceopen', onOpen); done(false); };
-            ms.addEventListener('sourceopen', onOpen, { once: true });
+            let finished = false;
+            const finish = (ok) => { if (finished) return; finished = true; cleanup(); done(ok); };
+            const cleanup = () => {
+              ms.removeEventListener('sourceopen', onOpen);
+              ms.removeEventListener('sourceclose', onClosed);
+              ms.removeEventListener('sourceended', onClosed);
+              video.removeEventListener('error', onClosed);
+              ctrl.signal.removeEventListener('abort', onAbort);
+            };
+            const onOpen = () => finish(true);
+            const onClosed = () => finish(false);
+            const onAbort = () => finish(false);
+            ms.addEventListener('sourceopen', onOpen);
+            ms.addEventListener('sourceclose', onClosed);
+            ms.addEventListener('sourceended', onClosed);
+            video.addEventListener('error', onClosed);
             ctrl.signal.addEventListener('abort', onAbort, { once: true });
           });
           if (!opened || !current()) return settle(false);
           const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
           const append = (buf) => new Promise((done, fail) => {
             if (!current()) return done(false);
+            let finished = false;
             const cleanup = () => {
               sb.removeEventListener('updateend', onEnd);
               sb.removeEventListener('error', onError);
+              ms.removeEventListener('sourceclose', onClosed);
+              ms.removeEventListener('sourceended', onClosed);
+              video.removeEventListener('error', onClosed);
               ctrl.signal.removeEventListener('abort', onAbort);
             };
-            const onEnd = () => { cleanup(); done(true); };
-            const onError = () => { cleanup(); fail(new Error('Canvas segment could not be appended')); };
-            const onAbort = () => { cleanup(); done(false); };
-            sb.addEventListener('updateend', onEnd, { once: true });
-            sb.addEventListener('error', onError, { once: true });
+            const finish = (ok) => { if (finished) return; finished = true; cleanup(); done(ok); };
+            const reject = (err) => { if (finished) return; finished = true; cleanup(); fail(err); };
+            const onEnd = () => finish(true);
+            const onError = () => reject(new Error('Canvas segment could not be appended'));
+            const onClosed = () => reject(new Error('Canvas stream ended'));
+            const onAbort = () => finish(false);
+            sb.addEventListener('updateend', onEnd);
+            sb.addEventListener('error', onError);
+            ms.addEventListener('sourceclose', onClosed);
+            ms.addEventListener('sourceended', onClosed);
+            video.addEventListener('error', onClosed);
             ctrl.signal.addEventListener('abort', onAbort, { once: true });
-            try { sb.appendBuffer(buf); } catch (err) { cleanup(); fail(err); }
+            try { sb.appendBuffer(buf); } catch (err) { reject(err); }
           });
           const cached = recallCanvas(fileId);
           const firstPlayable = cached ? Math.min(1, cached.buffers.length - 1) : Math.min(1, urls.length - 1);
@@ -2215,6 +2276,7 @@
           if (ms.readyState === 'open') ms.endOfStream();
           if (!started) start();
           if (!cached) rememberCanvas(fileId, buffers, bytes);
+          finished = true;
         } catch {
           if (settled && current()) {
             started = false;
@@ -2228,8 +2290,8 @@
           const owns = canvasControllers.get(video) === ctrl;
           canvasActive.delete(ctrl);
           if (owns) {
-            if (ctrl.signal.aborted) releaseCanvas(video);
-            else canvasControllers.delete(video);
+            if (finished && !ctrl.signal.aborted) canvasControllers.delete(video);
+            else releaseCanvas(video);
           }
         }
       })();
@@ -2266,7 +2328,7 @@
     const uri = item()?.uri;
     np.classList.remove('has-canvas');
     const wantsCanvas = npLook() === 'canvas';
-    const stillWanted = () => item()?.uri === uri && wantsCanvas === (npLook() === 'canvas');
+    const stillWanted = () => !stale() && item()?.uri === uri && wantsCanvas === (npLook() === 'canvas');
     (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
       if (!stillWanted()) return;
       const markCanvas = (ok) => {
@@ -2531,9 +2593,12 @@
   };
   let absent = [
     { ready: () => Spicetify.CosmosAsync, again: () => {
-      if (lyrics.lines.length) return;
-      lyrics = { uri: null, sync: 'NONE', lines: [] };
-      loadLyrics();
+      if (!lyrics.lines.length) {
+        lyrics = { uri: null, sync: 'NONE', lines: [] };
+        loadLyrics();
+      }
+      syncTrack();
+      retryArtist();
     } },
     { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
       syncTrack();
@@ -2541,9 +2606,14 @@
       resolveMissingCovers();
       retryArtist();
     } },
-    { ready: () => Spicetify.Platform.LibraryAPI, again: () => { safe(followLibrary); loadLibrary(); } },
+    { ready: () => Spicetify.Platform.LibraryAPI, again: () => {
+      safe(followLibrary);
+      loadLibrary();
+      window.dispatchEvent(new Event('tess:library'));
+    } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
     { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
+    { ready: () => safe(() => Spicetify.Queue), again: () => { if (npOpen) { renderQueue(); renderFlow(); } } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
@@ -2675,6 +2745,7 @@
   // when an earlier answer had it and a later successful one does not; a partial or unfamiliar answer never
   // drops rows that the library read gave us.
   let rootListSeen = new Set();
+  let rootReadGen = 0;
   function noteRootlist(list) {
     if (!list.length) return new Set(); // Spotify can answer with nothing before its own sync has run
     const now = new Set(list.filter((i) => i.type === 'playlist').map((i) => i.uri));
@@ -2682,25 +2753,58 @@
     rootListSeen = now;
     return gone;
   }
+  const rootOnlyRow = (i) => !!(i._tessRoot || i._tessFallback);
+  // A rootlist omission removes rootlist-only rows at once; rows LibraryAPI gave us are left for a fresh
+  // LibraryAPI read to decide.
+  function reconcileRootlist(gone) {
+    if (!gone.size) return false;
+    let changed = false;
+    if (libItems.some((i) => gone.has(i.uri) && rootOnlyRow(i))) {
+      libItems = libItems.filter((i) => !(gone.has(i.uri) && rootOnlyRow(i)));
+      changed = true;
+    }
+    if (libItems.some((i) => gone.has(i.uri))) queueLibReload();
+    return changed;
+  }
   function afterRootlistChange() {
     libBare = !libItems.length;
     placeTimeline();
     libSig = '';
     renderTimeline();
   }
-  // An unknown playlist route reads the rootlist alone; only the playlist that route points at may join a
-  // non-empty library list (never every folder or nested playlist in the rootlist).
+  let libMe = null;
+  async function libUser() {
+    if (libMe) return libMe;
+    try { const u = await within(4000, Spicetify.Platform.UserAPI.getUser()); if (u) libMe = u; } catch {}
+    return libMe;
+  }
+  function sameUser(it, me) {
+    if (it.isOwnedBySelf === true) return true;
+    if (it.isOwnedBySelf === false) return false;
+    if (!me) return false;
+    const owner = it.owner || {};
+    const lc = (s) => String(s || '').toLowerCase();
+    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map(lc).filter(Boolean);
+    const names = (u) => [u.displayName, u.name].map(lc).filter(Boolean);
+    // display names are not unique, so they only decide when either side has no account id
+    const [mine, theirs] = ids(me).length && ids(owner).length ? [ids(me), ids(owner)] : [[...ids(me), ...names(me)], [...ids(owner), ...names(owner)]];
+    return theirs.some((n) => mine.includes(n));
+  }
+  // An unknown playlist route reads the rootlist alone; only an owned playlist that route still points at
+  // may join a non-empty library list (never every folder or nested playlist in the rootlist).
   async function syncRoutePlaylist(uri) {
+    const rgen = ++rootReadGen;
     const list = await readRootlist({ recent: false, nested: true });
-    if (!list || stale()) return false;
-    const gone = noteRootlist(list);
-    let changed = false;
-    if (gone.size && libItems.some((i) => gone.has(i.uri))) {
-      libItems = libItems.filter((i) => !gone.has(i.uri));
-      changed = true;
-    }
+    if (!list || stale() || rgen !== rootReadGen) return false;
     const item = list.find((i) => i.uri === uri && i.type === 'playlist');
-    if (item && !libItems.some((i) => i.uri === uri)) {
+    let owned = false;
+    if (item) {
+      owned = item.isOwnedBySelf === true || (item.isOwnedBySelf !== false && sameUser(item, await libUser()));
+      if (stale() || rgen !== rootReadGen) return false;
+    }
+    const gone = noteRootlist(list);
+    let changed = reconcileRootlist(gone);
+    if (owned && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
       libItems = [{ ...item, _tessRoot: true }, ...libItems];
       changed = true;
     }
@@ -2712,11 +2816,11 @@
     return !!item;
   }
   async function syncRootlist() {
+    const rgen = ++rootReadGen;
     const list = await readRootlist({ recent: false, nested: true });
-    if (!list || stale()) return;
+    if (!list || stale() || rgen !== rootReadGen) return;
     const gone = noteRootlist(list);
-    if (gone.size && libItems.some((i) => gone.has(i.uri))) {
-      libItems = libItems.filter((i) => !gone.has(i.uri));
+    if (reconcileRootlist(gone)) {
       libLoadGen++;
       afterRootlistChange();
     }
@@ -2736,25 +2840,36 @@
         if (libItems.length) return; // one failed read must not replace the list already shown
         all = [];
       }
+      if (gen !== libLoadGen || stale()) return;
       // LibraryAPI can sit at zero for a whole session (its sync has not run: the stock sidebar grid is
       // empty then too, measured on 1.3.11 — #200 follow-up). RootlistAPI has the account's playlists
       // regardless, so use it when the library has nothing; while a rootlist-only playlist added by a route
       // is on screen, read it again to keep that one row while the rootlist has it and drop it when it goes.
       const needRoots = !all.length || libItems.some((i) => i._tessRoot);
       if (needRoots) {
+        const rgen = ++rootReadGen;
         const list = await readRootlist({ nested: !!all.length });
-        if (list) {
+        if (gen !== libLoadGen || stale()) return;
+        if (list && rgen === rootReadGen) {
+          const gone = noteRootlist(list);
           if (all.length) {
-            const gone = noteRootlist(list);
-            if (gone.size) all = all.filter((i) => !gone.has(i.uri));
             const have = new Set(all.map((i) => i.uri));
             const keep = libItems.filter((i) => i._tessRoot && rootListSeen.has(i.uri) && !gone.has(i.uri) && !have.has(i.uri));
             const order = new Map(list.map((it, idx) => [it.uri, idx]));
             keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
             all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
           } else {
-            all = list;
+            all = list.map((it) => ({ ...it, _tessFallback: true }));
           }
+        } else if (!all.length) {
+          // no usable answer from either service: keep the list on screen, and read again if a newer read overtook this one
+          if (list) { queueLibReload(); return; }
+          if (libItems.length) return;
+        } else {
+          // the rootlist answer failed or was superseded: keep route-added rows while LibraryAPI answers the rest
+          const have = new Set(all.map((i) => i.uri));
+          const keep = libItems.filter((i) => i._tessRoot && !have.has(i.uri));
+          all = keep.concat(all);
         }
       }
       if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
@@ -3565,11 +3680,25 @@
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
   });
 
-  let lastArtistPage = null, lastArtistUri = '', lastRoutedPath = '', routeRun = 0;
+  let lastArtistPage = null, lastArtistUri = '', lastRoutedPath = '', lastWantVideo = false, lastArtistSetting = false, routeRun = 0;
   async function onRoute() {
     if (stale()) return;
-    const run = ++routeRun;
     const path = route();
+    const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
+    const artistUri = isArtist ? 'spotify:artist:' + path.split('/')[2] : '';
+    // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
+    const heroPrefs = isArtist ? (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })() : {};
+    const wantVideo = isArtist && settings.artistVideo && heroPrefs[artistUri] !== 'photo';
+    const pageNow = isArtist ? document.querySelector('[data-testid="artist-page"]') : null;
+    const samePage = pageNow && pageNow === lastArtistPage && pageNow.querySelector('.main-entityHeader-container');
+    if (isArtist && samePage && lastArtistUri === artistUri && lastWantVideo === wantVideo && lastArtistSetting === settings.artistVideo &&
+        heroVideo && heroVideo.isConnected && heroVideo._tessUrl && heroVideo.dataset.fileId) {
+      lastRoutedPath = path;
+      setHeroHeight();
+      heroScroll(artistScroller());
+      return;
+    }
+    const run = ++routeRun;
     lastRoutedPath = path;
     // a newer run (another page, or the Photo/Video switch re-running this one) retires every earlier run:
     // without this, a run still waiting on the video fetch could finish last and put the wrong header back
@@ -3577,7 +3706,6 @@
     if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; }
     clearTimeout(heroStall);
     heroStall = 0;
-    const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
     html.classList.toggle('tess-artist', isArtist);
     html.classList.toggle('tess-discography', /^\/artist\/[^/]+\/discography(?:\/|$)/.test(path));
     html.classList.toggle('tess-on-settings', path.startsWith('/preferences'));
@@ -3590,13 +3718,9 @@
       return;
     }
     setHeroHeight();
-    const artistUri = 'spotify:artist:' + path.split('/')[2];
     // Start the video straight away, before Spotify has even drawn the header, into a video element that waits
     // offstage. The still picture is never hidden while it loads: it shows at once and the video fades in over it
     // once its first frame is ready.
-    // Per artist you can pick Photo or Video (a small switch on the page); the default is the video.
-    const heroPrefs = (() => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } })();
-    const wantVideo = settings.artistVideo && heroPrefs[artistUri] !== 'photo';
     let bg = null;
     const early = wantVideo ? (async () => {
       const fileId = await artistCanvas(artistUri);
@@ -3610,6 +3734,7 @@
       heroVideo = v;
       const ok = await playCanvas(v, fileId, (on) => {
         if (on || !fresh() || heroVideo !== v) return;
+        if (heroVideo === v) heroVideo = null;
         v.classList.remove('ready');
         bg?.classList.remove('video-ready');
         try { v.pause(); } catch {}
@@ -3630,6 +3755,8 @@
     if (!fresh()) return;
     lastArtistPage = document.querySelector('[data-testid="artist-page"]');
     lastArtistUri = artistUri;
+    lastWantVideo = wantVideo;
+    lastArtistSetting = settings.artistVideo;
     for (let tries = 0; tries < 60 && !bg; tries++) {
       // Spotify marks artists without a header photo with a "Norm" header: stop waiting for one
       if (tries > 8 && document.querySelector('[data-testid="artist-page"] .main-entityHeader-container img')) break;
@@ -3702,22 +3829,33 @@
     const v = await early;
     if (!fresh()) return;
     if (!v) return;
+    if (!v._tessUrl || !v.dataset.fileId) {
+      if (heroVideo === v) heroVideo = null;
+      releaseCanvas(v);
+      return;
+    }
     bg.appendChild(v);
-    v.classList.add('ready');
-    bg.classList.add('video-ready');
     if (v.paused) v.play().catch(() => {});
     const showStill = () => { v.classList.remove('ready'); bg.classList.remove('video-ready'); };
     const showVideo = () => {
-      if (!fresh() || !v.isConnected) return;
+      if (!fresh() || !v.isConnected || !v._tessUrl || !v.dataset.fileId) return;
       v.classList.add('ready');
       bg.classList.add('video-ready');
     };
+    if (v.readyState >= 2) showVideo();
+    v.addEventListener('loadeddata', () => { clearTimeout(heroStall); showVideo(); });
     v.addEventListener('waiting', () => {
       clearTimeout(heroStall);
       heroStall = setTimeout(() => { if (fresh() && v.isConnected) showStill(); }, 350);
     });
     v.addEventListener('playing', () => { clearTimeout(heroStall); showVideo(); });
-    v.addEventListener('error', () => { clearTimeout(heroStall); showStill(); });
+    v.addEventListener('error', () => {
+      clearTimeout(heroStall);
+      if (!fresh()) return;
+      showStill();
+      if (heroVideo === v) heroVideo = null;
+      releaseCanvas(v);
+    });
     {
       heroTimer = setInterval(() => {
         if (!v.isConnected) return clearInterval(heroTimer);
@@ -4432,7 +4570,7 @@
     listen(document, 'visibilitychange', () => { if (!document.hidden && supState.state !== 'installed') checkSupportOnFocus(false); });
     listen(window, 'focus', () => { if (supState.state !== 'installed') checkSupportOnFocus(false); });
   }
-  onDraw(syncSupportButton, { selectors: ['[data-testid="user-widget-link"]'] });
+  onDraw(syncSupportButton, { selectors: ['[data-testid="user-widget-link"]', '#tess-sup-btn'] });
   onDispose(() => {
     clearInterval(supInstallPoll);
     clearInterval(supChatPoll);
@@ -4442,10 +4580,10 @@
   });
 
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), whatsNew: () => whatsNew(true), openSupport: () => openSupportUI(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), openSupport: () => openSupportUI(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
   onboarding();
   whatsNew();
-  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label'] });
+  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
   applyGlass();
   startWatch();
   sweepStale();

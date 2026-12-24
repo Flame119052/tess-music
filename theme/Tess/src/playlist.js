@@ -26,11 +26,16 @@
   function markAddSongs() {
     if (gone) return;
     const boxes = document.querySelectorAll('.playlist-playlist-playlistInlineCurationWrapper, .playlist-playlist-recommendedTrackList, .playlist-playlist-searchResultListContainer');
+    const keep = new Set();
     for (const box of boxes) {
       for (const row of box.querySelectorAll('.main-trackList-trackListRow, .playlist-playlist-listItem, [role="row"], [role="listitem"]')) {
-        if (row.querySelector('.main-trackList-rowAddToPlaylistButton, button[aria-label^="Add" i]')) row.setAttribute('data-tess-add-row', '');
+        if (row.querySelector('.main-trackList-rowAddToPlaylistButton, button[aria-label^="Add" i]')) keep.add(row);
       }
     }
+    for (const row of document.querySelectorAll('[data-tess-add-row]')) {
+      if (!keep.has(row)) row.removeAttribute('data-tess-add-row');
+    }
+    for (const row of keep) row.setAttribute('data-tess-add-row', '');
   }
   // Mark a playlist header only while it really shows the placeholder, so normal playlists keep their own header.
   function markEmptyCover() {
