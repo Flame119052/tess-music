@@ -531,6 +531,46 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 2500), 'Video still works');
           assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:heroPref") || "{}")["spotify:artist:art1"]'), undefined);
         }),
+        it('artist-video: leaving after the video loads revokes its blob URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          assert.ok(await page.run('__fake.blobUrls.created === 1 && __fake.blobUrls.open.size === 1'), 'one blob URL is open');
+          await page.run('__fake.setPath("/")');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'leaving revokes the blob URL');
+          assert.equal(await page.run('__fake.blobUrls.revoked'), 1);
+        }),
+        it('artist-video: leaving mid-download stops and revokes its blob URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('__fake.blobUrls.open.size === 1 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 1', 1500), 'the video is loading');
+          await page.run('__fake.setPath("/")');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'leaving mid-download revokes the blob URL');
+          assert.equal(await page.run('__fake.blobUrls.revoked'), 1);
+        }),
+        it('artist-video: choosing Photo revokes the blob URL loaded or mid-download', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'Photo revokes the loaded video URL');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          assert.ok(await page.until('__fake.blobUrls.created === 2 && __fake.blobUrls.open.size === 1', 1500), 'Video starts a new stream');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'Photo revokes the loading video URL');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('artist-video: unloading Tess revokes a loaded header video URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 0, 'unloading revokes the loaded URL');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('artist-video: unloading Tess revokes a loading header video URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('__fake.blobUrls.open.size === 1 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 1', 1500), 'the video is loading');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 0, 'unloading revokes the loading URL');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
         it('artist-video: a failed later segment keeps the still', 'artist-video', async (page) => {
           await page.run(`__fake.failSegAt = 3; ${startHero}`);
           assert.ok(await page.until('window.__m.play != null', 1000), 'the first frame plays');
@@ -577,6 +617,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
           assert.ok(await page.run('!document.getElementById("tess-np").classList.contains("has-canvas")'));
           await page.run('window.__fail = false; __fake.setTrack(__fake.tracks.t2)');
           assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 2000), 'the same song is asked again once GraphQL answers');
+        }),
+        it('canvas: switching to Artwork mid-download releases both blob URLs', 'canvas', async (page) => {
+          assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
+          await page.run('document.querySelector("#tess-np .tn-look [data-look=cover]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'aborted streams release their blob URLs');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('canvas: a newer stream on the same element keeps its own blob URL', 'canvas', async (page) => {
+          assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
+          await page.run('__fake.setTrack(__fake.tracks.t2)');
+          assert.ok(await page.until('__fake.blobUrls.created === 4 && __fake.blobUrls.revoked === 2 && __fake.blobUrls.open.size === 2', 1500), 'the old URLs are revoked and the new streams stay open');
+          await page.run('document.querySelector("#tess-np .tn-look [data-look=cover]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'closing releases the newer URLs');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('canvas: unloading Tess mid-download releases both blob URLs', 'canvas', async (page) => {
+          assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 0, 'unloading releases the shared videos');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
         }),
         it('canvas: downloaded video data stays within a small fixed limit', 'canvas', async (page) => {
           assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && document.querySelector(".tess-side-cover.has-canvas") && __fake.logs.filter((l) => l === "MediaSource.endOfStream").length >= 2', 3000), 'the page starts settled');
