@@ -1227,3 +1227,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   second. *Changes:* an account with an empty library now sees Spotify's own empty library, not a blank column.
   Check: `node tools/test-page.mjs`, which runs the built theme on a stand-in Spotify page, so it proves the logic and not
   how the real app looks.
+- **D-128 · 24 Dec 2026 · Agent** — Tess starts as soon as Spotify's player and the bar are there, and its placement work
+  runs only for the changes that affect it (#200, #58). Every placement step says which part of the page it depends on
+  (`onDraw(fn, { roots, selectors, attrs })`); a change to the page runs only the matching steps, once per frame, and a
+  full pass every 3 seconds is the backup. Only `aria-label` is watched everywhere: watching `style` and `class` across
+  the page cost five times what it saved whenever something animated. A step added without saying what it depends on
+  still runs for every added or removed element, so say it. While the window is hidden nothing is stored; one full pass
+  runs when it is shown. Anything Tess registers once must also be listed under `absent`, because Spotify's services can
+  now arrive after Tess. Measured with `node tools/measure-page.mjs` on the stand-in page with the processor slowed four
+  times: script while scrolling 381 → 36 ms of each second; the bar when services are late 8.2 → 0.13 s.
+  Check: `node tools/test-page.mjs`. Not measured in the real app yet.

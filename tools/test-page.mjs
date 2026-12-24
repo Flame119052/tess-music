@@ -79,6 +79,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run('__fake.save("Just Saved")');
       assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'library changes are followed');
     }),
+    it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
+      assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
+      assert.ok(await page.until('(Spicetify.__menuItems || []).length === 1', 4000), 'the entry is added once');
+      await page.run('__tess.dispose()');
+      assert.equal(await page.run('Spicetify.__menuItems.length'), 0, 'and goes away with Tess');
+    }),
     it('late UserAPI: the greeting learns the name when it arrives', 'late-userapi', async (page) => {
       assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 5000), 'the greeting shows the name');
     }),
@@ -229,6 +235,32 @@ test('the theme on a stand-in Spotify', { skip, concurrency: 5 }, async (t) => {
       await page.run(oneFrame);
       assert.equal(await page.run('__tess.debug.pending().flushes'), before, 'no placement frame ran for unrelated attributes');
       assert.equal(await page.run('__tess.debug.pending().queued'), false);
+    }),
+    it('artist page: styles changing while it scrolls run no placement work', 'normal', async (page) => {
+      await page.run(`(() => {
+        const d = document.createElement('div'); d.setAttribute('data-testid', 'artist-page');
+        d.innerHTML = '<div id="test-artist-inner"></div>';
+        document.querySelector('#main-view').appendChild(d);
+      })()`);
+      await page.run(oneFrame);
+      const before = await page.run('__tess.debug.pending().flushes');
+      await page.run('document.getElementById("test-artist-inner").style.opacity = 0.5; document.getElementById("test-artist-inner").className = "x"');
+      await page.run(oneFrame);
+      assert.equal(await page.run('__tess.debug.pending().flushes'), before);
+    }),
+    it('library: a sidebar Spotify draws again keeps its clear background by the next frame', 'normal', async (page) => {
+      const marked = 'document.getElementById("tess-timeline").parentElement.hasAttribute("data-tess-clear-bg")';
+      assert.equal(await page.run(marked), true);
+      await page.run(`(() => {
+        const old = document.getElementById('tess-timeline').parentElement;
+        const next = old.cloneNode(true);
+        next.removeAttribute('data-tess-clear-bg'); next.querySelector('#tess-timeline').remove();
+        next.removeAttribute('data-tess-sized');
+        old.replaceWith(next);
+      })()`);
+      await page.run(oneFrame);
+      assert.ok(await page.run('document.getElementById("tess-timeline")?.isConnected'), 'the timeline is back');
+      assert.equal(await page.run(marked), true);
     }),
     it('hidden window: changes collapse to one full pass when visible again', 'normal', async (page) => {
       const out = await page.run(`(async () => {

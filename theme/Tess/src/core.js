@@ -58,7 +58,7 @@
   // Each step says what it depends on; a change only runs the steps it can affect, and steps read only what changed.
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
-  const WATCH_SEL = '#Desktop_LeftSidebar_Id, [data-testid="artist-page"], .before-scroll-node, .tess-hero-bg, .Root__right-sidebar-peek';
+  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek';
   const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
@@ -120,7 +120,7 @@
     const attrs = [];
     if (target.matches('#Desktop_LeftSidebar_Id')) attrs.push('class');
     if (target.matches('.Root__right-sidebar-peek')) attrs.push('href');
-    if (target.matches('[data-testid="artist-page"], .before-scroll-node, .tess-hero-bg')) attrs.push('class', 'style');
+    if (target.matches('.before-scroll-node')) attrs.push('class');
     if (!attrs.length) return;
     const mo = new MutationObserver(acceptRecords);
     mo.observe(target, { attributes: true, attributeFilter: attrs, attributeOldValue: true, subtree: true });
@@ -561,7 +561,7 @@
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
-  onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class', 'style'] });
+  onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
   onDraw(markHomeCards, { selectors: ['[data-encore-id="card"] img'] });
   onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
@@ -660,11 +660,12 @@
     menu.prepend(head);
   }
   onDraw(dressAccountMenu, { roots: ['.main-contextMenu-menu'] });
-  if (Spicetify.Menu?.Item) {
+  const addMenuItem = () => {
     const menuItem = new Spicetify.Menu.Item('Tess Music settings', false, openSettings);
     menuItem.register();
     onDispose(() => menuItem.deregister());
-  }
+  };
+  if (Spicetify.Menu?.Item) addMenuItem();
 
   // small glyphs for Settings and the account menu, same family as the player's icons
   const sico = (body) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -2318,6 +2319,7 @@
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
     { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { if (!libItems.length) loadLibrary(); } },
+    { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
   if (absent.length) {
     const id = setInterval(() => {
@@ -2825,7 +2827,7 @@
     const head = lib.querySelector('header')?.parentElement;
     const listBlock = head?.nextElementSibling && head.nextElementSibling !== timeline ? head.nextElementSibling : timeline.nextElementSibling;
     if (!head) return;
-    if (timeline.previousElementSibling !== head) head.after(timeline);
+    if (timeline.previousElementSibling !== head) { head.after(timeline); mark(timeline.parentElement, 'data-tess-clear-bg'); }
     timeline.hidden = libBare;
     head.querySelector('[role="listbox"]')?.closest('header ~ div, header + *')?.classList.toggle('tess-lib-hidden', !libBare);
     if (listBlock && listBlock !== timeline) listBlock.classList.toggle('tess-lib-hidden', !libBare);
