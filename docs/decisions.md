@@ -1212,3 +1212,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   the library and page to the third row. Forcing that row to zero height hid both while the
   search and playback controls stayed visible. The fixed player already leaves the grid flow.
   Run `node tools/test-content-grid.mjs` after building with Spotify's DevTools port open.
+- **D-125 · 24 Dec 2026 · Agent** — Uninstall removes Tess only once Spotify is seen to be clean (#226). It used to ignore
+  a failed restore, print "Spotify is back to normal" and delete the safety copy, which left a changed Spotify and nothing
+  to repair it with, for example when macOS App Management blocked the change. Now it waits for Tess's own runs to end,
+  closes Spotify, puts back the copy for exactly that Spotify version, and looks at the files afterwards. If they are not
+  clean it deletes nothing, starts the helpers again and says what to do. Rescue is unloaded last, because a rescue order
+  may have started the uninstall. *Trade-off:* a Mac with no matching copy has to reinstall Spotify first. The lock shared
+  with a piped installer is still weak; that is #229. Check: `node tools/test-uninstall.mjs`.
