@@ -1,15 +1,15 @@
 # Status
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
-Last updated: 23 Nov 2026.
+Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
 
 ## Releases
 
 | Channel | Who follows it | Version |
 | --- | --- | --- |
 | `dev` | Krish's Mac (internal) | follows every push to `main` |
-| `beta` | beta testers | 0.2.22 (changes only when Krish declares a release) |
-| `stable` | everyone else | 0.2.22 (changes only when Krish promotes the tested beta) |
+| `beta` | beta testers | 0.2.66 (changes only when Krish declares a release) |
+| `stable` | everyone else | 0.2.66 (changes only when Krish promotes the tested beta) |
 
 Declare: Actions → release → Run workflow → action `declare` (or `node tools/declare.mjs`). Promote the resulting
 beta with action `promote` (or `node tools/promote.mjs`).
