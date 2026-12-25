@@ -229,9 +229,6 @@ fi
 SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
 APPS="$SPOTIFY/Contents/Resources/Apps"
 
-# --- stale lock: a run that died more than 30 minutes ago --------------------------------------------------------
-if [ -e "$T/.installing" ] && [ -n "$(find "$T/.installing" -mmin +30 2>/dev/null)" ]; then rm -f "$T/.installing"; fix "cleared a lock left by a run that stopped"; fi
-
 # --- Tess's own programs ------------------------------------------------------------------------------------------
 list_ok=""
 fetch_list() {

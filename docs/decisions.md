@@ -1238,3 +1238,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-154 · 25 Dec 2026 · Agent** — Use the verified downloaded patcher to check Spotify write permissions before asking for ownership (#244). App Management denial is actionable in System Settings; only files owned by another account may enter the signed-bundle ownership path.
 
 - **D-155 · 25 Dec 2026 · Agent** — The health check looks for both stylesheets as well as the wrapper and loader (#228). Missing styles request a signed theme refresh. Stock xpui beside a patched xpui is reported as mixed and can be reapplied by the updater. Without a Spotify location the doctor records absence and does not attempt repairs.
+
+- **D-156 · 25 Dec 2026 · Agent** — Hold a kernel lock for each updater run (#229); it survives sleep and is released on process exit. Keep a per-run marker for older installers and wake checks. Only its owner removes it, and the updater checks ownership before installing downloaded parts. Doctor no longer clears a lock using its age.
