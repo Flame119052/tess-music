@@ -91,6 +91,28 @@ const hoverSleeve = async (page, name) => {
   }
   return false;
 };
+// Sets the window's backdrop, holds the snow still, and counts the pixels the flakes make 24 brightness levels or more
+// brighter than the same window without them.
+const snowShows = async (page, colour) => {
+  await page.run(`document.documentElement.classList.add('tess-tint'); document.documentElement.style.setProperty('--tess-aurora', 'linear-gradient(${colour}, ${colour})')`);
+  await wait(2600);
+  await page.run('__tessSnow.debug.freeze(); document.getAnimations().forEach((a) => a.pause())');
+  const shot = async () => (await page.send('Page.captureScreenshot', { format: 'png' })).data;
+  const with_ = await shot();
+  await page.run('(() => { const c = document.getElementById("tess-snow"); c.getContext("2d").clearRect(0, 0, c.width, c.height); })()');
+  const without = await shot();
+  return page.run(`(async () => {
+    const load = async (d) => createImageBitmap(await (await fetch('data:image/png;base64,' + d)).blob());
+    const [a, b] = await Promise.all([load('${with_}'), load('${without}')]);
+    const x = new OffscreenCanvas(a.width, a.height).getContext('2d', { willReadFrequently: true });
+    const pixels = (i) => { x.drawImage(i, 0, 0); return x.getImageData(0, 0, a.width, a.height).data; };
+    const p = pixels(a), q = pixels(b);
+    let flakes = 0;
+    // brighter only: a flake that shows as a dark ring reads as a bubble, not as snow
+    for (let i = 0; i < p.length; i += 4) if (0.21 * (p[i] - q[i]) + 0.72 * (p[i + 1] - q[i + 1]) + 0.07 * (p[i + 2] - q[i + 2]) >= 24) flakes++;
+    return { flakes };
+  })()`);
+};
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
@@ -1983,6 +2005,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(perSecond >= 5 && perSecond <= 26, `${perSecond} frames in a second`);
       assert.equal(await page.run('document.documentElement.hasAttribute("data-tess-xmas")'), false, 'an ordinary song adds nothing');
     }, { first: DEC25 }),
+    // Counted on screen, through the glass: the pixels the snow visibly changes. The real window can be almost white.
+    ...[['pale', '#eef0f5'], ['dark', '#17151c']].map(([tone, colour]) => it(`snow: it can be seen over a ${tone} backdrop`, 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.running`, 3000));
+      const changed = await snowShows(page, colour);
+      assert.ok(changed.flakes >= 400, `only ${changed.flakes} pixels of snow stand out from what is around them`);
+    }, { first: DEC25 })),
     it('snow: the season is 1 December to 6 January', 'normal', async (page) => {
       const got = await page.run(`['2026-11-30T23:59', '2026-12-01T00:00', '2026-12-31T23:59', '2027-01-06T23:59', '2027-01-07T00:00', '2027-07-01T12:00'].map((d) => __tessSnow.debug.inSeason(new Date(d)))`);
       assert.deepEqual(got, [false, true, true, true, false, false]);
@@ -2040,6 +2068,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${box}?.checked`, 3000), 'the switch is there and on by default');
       await page.run(`${box}.click()`);
       assert.ok(await page.until(`!${snow}.running && !${snow}.scheduled && !document.documentElement.hasAttribute("data-tess-xmas")`, 2000), 'off: nothing left running');
+      assert.equal(await page.run('document.documentElement.hasAttribute("data-tess-snow")'), false, 'and the glass is as it was');
       assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).festiveSnow'), false, 'remembered');
       await page.run(`${box}.click()`);
       assert.ok(await page.until(`${snow}.running`, 2000), 'on again');

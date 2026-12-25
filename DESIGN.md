@@ -66,7 +66,7 @@ generous between groups, more space above a heading than below it.
   rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
   pixel at a time. The full-screen player is the one place continuous motion is allowed (it's what you're watching).
   One seasonal exception, asked for by the owner: light Christmas snow from 1 December to 6 January (#245, D-133), one
-  canvas at 24 frames a second, off with "Festive snow", less motion, or a hidden window.
+  canvas at about 20 frames a second, off with "Festive snow", less motion, or a hidden window.
 - One entrance per page, not the same entrance on every section.
 - `prefers-reduced-motion` turns motion off (global rule at the end of `core.css`).
 
