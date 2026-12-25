@@ -1276,3 +1276,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-134 · 25 Dec 2026 · Agent** — The Dial on Home lays itself out by its own width, not the window's (#266). With
+  both side panels open Home is narrow while the window is wide, so a window rule never fired and the ring covered Play.
+  Words and ring sit side by side while both fit; otherwise the ring goes underneath and the Dial grows taller. Check:
+  the four "points wide" cases in `node tools/test-page.mjs`.
