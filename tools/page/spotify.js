@@ -750,6 +750,25 @@
       <button aria-label="Name and details" data-encore-id="buttonTertiary" ${grey ? 'style="color:#6f6f76;opacity:.55"' : ''}>Name and details</button>
     </div></div>`;
 
+  // a track list as Spotify 1.3.14 lays it out: a sticky heading row over rows on the same grid
+  const trackListHTML = () => `<style>
+      /* Spotify scrolls inside #main-view; this page scrolls around it, so it must not be its own scroll box */
+      html #main-view { overflow: visible !important; }
+      .stock-list { --content-spacing: 24px; padding: 0 24px; }
+      .main-trackList-trackListHeader { z-index: 2; box-sizing: content-box; height: 36px; margin: 0 calc(var(--content-spacing) * -1) calc(var(--content-spacing) - 8px); padding: 0 var(--content-spacing); border-bottom: 1px solid #0000; position: sticky; top: 24px; }
+      .main-trackList-trackListHeaderRow, .stock-list .main-trackList-trackListRow { display: grid; grid-template-columns: 16px minmax(0, 6fr) minmax(0, 4fr) minmax(0, 3fr) 48px; gap: 16px; align-items: center; }
+      .main-trackList-trackListHeaderRow { height: 36px; color: #a7a7a7; border-bottom: 1px solid rgba(255,255,255,.1); }
+      .stock-list .main-trackList-trackListRow { height: 56px; color: #fff; }
+      .stock-list .main-trackList-trackListRow b { display: block; height: 28px; background: #fff; }
+    </style>
+    <div data-testid="playlist-page"><div style="height:240px"></div>
+      <div class="stock-list main-trackList-trackList">
+        <div class="main-trackList-trackListHeader"><div class="main-trackList-trackListHeaderRow" role="row">
+          <div role="columnheader">#</div><div role="columnheader">Title</div><div role="columnheader">Album</div><div role="columnheader">Date added</div><div role="columnheader">Time</div></div></div>
+        ${Array.from({ length: 40 }, (_, i) => `<div class="main-trackList-trackListRow"><span>${i + 1}</span><b></b><span>Album ${i + 1}</span><span>Jul 2, 2024</span><span>3:36</span></div>`).join('')}
+      </div>
+    </div>`;
+
   function pageHTML(path) {
     if (path === '/' || path === '/home') {
       const card = (uri, title, sub, img) => `<div data-encore-id="card"><a href="/${uri.split(':')[1]}/${uri.split(':')[2]}"><img src="${img}"></a><div id="card-title-${uri}">${title}</div><div data-encore-id="cardTitle">${title}</div><div data-encore-id="cardSubtitle">${sub}</div></div>`;
@@ -769,6 +788,7 @@
       const uri = 'spotify:playlist:' + id;
       const title = state.names.get(uri) || (scenario === 'empty-playlist' ? 'My Playlist #1' : 'Test Playlist');
       const isEmpty = scenario === 'empty-playlist' || scenario === 'suggested-long' || state.emptyPlaylists.has(id);
+      if (scenario === 'tracklist') return trackListHTML();
       if (!isEmpty) {
         return `<style>[data-testid="playlist-page"] .main-entityHeader-container, [data-testid="album-page"] .main-entityHeader-container { background: rgb(40, 40, 46); }</style>
         <div data-testid="playlist-page">
