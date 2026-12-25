@@ -1276,3 +1276,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-149 · 25 Dec 2026 · Agent** — Pressing Video on the Now Playing panel's cover also turns "Animated artwork in the
+  Now Playing panel" back on, because the press would otherwise change nothing (#196). Check: `node tools/test-page.mjs`.

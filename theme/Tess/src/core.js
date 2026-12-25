@@ -1066,14 +1066,16 @@
     document.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look)));
     placeSideArm();
   };
-  const setNpLook = (look) => {
+  const setNpLook = (look, inPanel = false) => {
     settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
     if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    // pressing Video on the panel's own cover means a video there, whatever Settings had it at
+    if (inPanel && look === 'canvas') settings.panelVideo = true;
     saveSettings();
     applyNpStyle();
     syncTrack();
   };
-  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look); });
+  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look, root !== np); });
   bindLookButtons(np);
   applyNpStyle();
 
