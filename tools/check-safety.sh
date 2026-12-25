@@ -92,26 +92,125 @@ forwarder_problem() {
       }
       if (w != "") { nt++; TW[nt] = w }
     }
+    function is_sep(tok) {
+      return tok == ";" || tok == "|" || tok == "&" || tok == "(" || tok == ")" || tok == "{" || tok == "}" || tok == "then" || tok == "else" || tok == "do" || tok == "fi" || tok == "done" || tok == "esac"
+    }
     function next_arg(i,   tok) {
       if (i + 1 > nt) return ""
       tok = TW[i + 1]
-      if (tok == ";" || tok == "|" || tok == "&" || tok == "(" || tok == ")" || tok == "{" || tok == "}" || tok == "then" || tok == "else" || tok == "do") return ""
+      if (is_sep(tok)) return ""
       return tok
     }
-    function scan_execs(   i, cmdpos, tok, arg, piped, runs_download) {
+    function record_exec(label, is_ok) {
+      exec_n++
+      EX_ARG[exec_n] = label
+      EX_OK[exec_n] = is_ok
+    }
+    function env_split_runs_download(sarg, piped) {
+      if (sarg ~ /(^|[[:space:]])(sh|bash|zsh)([[:space:]]|$)/) {
+        return (sarg ~ /[$]D\// || piped || sarg ~ /(^|[[:space:]])-l?c([[:space:]]|$)/)
+      }
+      if (sarg ~ /(^|[[:space:]])(source|\.|eval)([[:space:]]|$)/) {
+        return (sarg ~ /[$]D\// || piped)
+      }
+      return 0
+    }
+    # Wrapper commands (exec, command, env, nohup, nice, time) only control how the next command runs,
+    # so skip their options and option arguments without leaving command position. Return -idx for a
+    # non-executing query (`command -v` / `-V`) so its arguments are not treated as executed commands.
+    function skip_wrapper(i, w, piped,   j, opt, sarg, query) {
+      j = i + 1
+      query = 0
+      while (j <= nt && !is_sep(TW[j])) {
+        opt = TW[j]
+        if (opt == "--") { j++; break }
+        if (w == "command") {
+          if (opt ~ /^-/) {
+            if (opt ~ /^-[pVv]+$/ && opt ~ /[vV]/) query = 1
+            j++
+            continue
+          }
+          break
+        }
+        if (w == "exec") {
+          if (opt == "-a" || opt ~ /^-[cl]*a$/) {
+            j++
+            if (j <= nt && !is_sep(TW[j])) j++
+            continue
+          }
+          if (opt ~ /^-/) { j++; continue }
+          break
+        }
+        if (w == "env") {
+          if (opt == "-") { j++; continue }
+          if (opt == "-S" || opt == "--split-string" || opt ~ /^-[0iv]*S$/) {
+            j++
+            if (j <= nt && !is_sep(TW[j])) {
+              sarg = TW[j]
+              if (env_split_runs_download(sarg, piped)) record_exec("env -S " sarg, 0)
+              j++
+            }
+            continue
+          }
+          if (opt ~ /^-[0iv]*S./ || opt ~ /^--split-string=/) {
+            sarg = opt
+            if (opt ~ /^--split-string=/) sub(/^--split-string=/, "", sarg)
+            else sub(/^-[0iv]*S/, "", sarg)
+            if (env_split_runs_download(sarg, piped)) record_exec("env -S " sarg, 0)
+            j++
+            continue
+          }
+          if (opt == "-u" || opt == "-P" || opt == "-C" || opt == "--unset" || opt == "--chdir" || opt ~ /^-[0iv]*[uPC]$/) {
+            j++
+            if (j <= nt && !is_sep(TW[j])) j++
+            continue
+          }
+          if (opt ~ /^-/) { j++; continue }
+          break
+        }
+        if (w == "nice") {
+          if (opt == "-n" || opt == "--adjustment") {
+            j++
+            if (j <= nt && !is_sep(TW[j])) j++
+            continue
+          }
+          if (opt ~ /^-/) { j++; continue }
+          break
+        }
+        if (w == "time") {
+          if (opt == "-o" || opt == "-f" || opt == "--output" || opt == "--format") {
+            j++
+            if (j <= nt && !is_sep(TW[j])) j++
+            continue
+          }
+          if (opt ~ /^-/) { j++; continue }
+          break
+        }
+        if (w == "nohup") {
+          if (opt ~ /^-/) { j++; continue }
+          break
+        }
+        break
+      }
+      if (query) return -(j - 1)
+      return j - 1
+    }
+    function scan_execs(   i, j, cmdpos, cmd_piped, tok, arg, runs_download) {
       cmdpos = 1
+      cmd_piped = 0
       for (i = 1; i <= nt; i++) {
         tok = TW[i]
         # Between `in` and `)`, and after `;;`, words are case patterns. `eval|eval:*` is not a command.
         if (in_pat) {
-          if (tok == "esac") { in_case = 0; in_pat = 0; cmdpos = 1; continue }
-          if (tok == ")") { in_pat = 0; cmdpos = 1 }
+          if (tok == "esac") { in_case = 0; in_pat = 0; cmdpos = 1; cmd_piped = 0; continue }
+          if (tok == ")") { in_pat = 0; cmdpos = 1; cmd_piped = 0 }
           continue
         }
-        if (tok == "esac") { in_case = 0; in_pat = 0; cmdpos = 1; continue }
+        if (tok == "esac") { in_case = 0; in_pat = 0; cmdpos = 1; cmd_piped = 0; continue }
         if (tok == ";" || tok == "|" || tok == "&" || tok == "(" || tok == "{" || tok == "then" || tok == "else" || tok == "do") {
           if (tok == ";" && in_case && i > 1 && TW[i - 1] == ";") in_pat = 1
           cmdpos = 1
+          cmd_piped = (tok == "|") ? 1 : 0
           continue
         }
         if (tok == ")" || tok == "}" || tok == "fi" || tok == "done") continue
@@ -121,18 +220,22 @@ forwarder_problem() {
         }
         if (tok == "!") { cmdpos = 1; continue }
         if (tok ~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
+        if (tok == "exec" || tok == "command" || tok == "env" || tok == "nohup" || tok == "nice" || tok == "time") {
+          j = skip_wrapper(i, tok, cmd_piped)
+          if (j < 0) { i = -j; cmdpos = 0; cmd_piped = 0 }
+          else { i = j }
+          continue
+        }
         if (tok == "case") in_case = 1
         # Count a shell only when it is aimed at a downloaded file, a pipe, or `sh -c`.
         arg = next_arg(i)
-        piped = (i > 1 && TW[i - 1] == "|")
-        runs_download = (tok == "sh" || tok == "bash" || tok == "zsh") && (arg ~ /^[$]D\// || piped || arg ~ /^-l?c$/)
-        runs_download = runs_download || ((tok == "source" || tok == "." || tok == "eval") && (arg ~ /[$]D\// || piped))
+        runs_download = (tok == "sh" || tok == "bash" || tok == "zsh") && (arg ~ /^[$]D\// || cmd_piped || arg ~ /^-l?c$/)
+        runs_download = runs_download || ((tok == "source" || tok == "." || tok == "eval") && (arg ~ /[$]D\// || cmd_piped))
         if (runs_download) {
-          exec_n++
-          EX_ARG[exec_n] = tok " " arg
-          EX_OK[exec_n] = (tok == "sh" && arg == "$D/install.sh" && !piped) ? 1 : 0
+          record_exec(tok " " arg, (tok == "sh" && arg == "$D/install.sh" && !cmd_piped) ? 1 : 0)
         }
         cmdpos = 0
+        cmd_piped = 0
       }
     }
     function take(s,   exec_before, i) {
