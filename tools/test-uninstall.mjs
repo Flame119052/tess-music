@@ -1,7 +1,7 @@
 // Uninstall must leave Spotify clean, or leave everything needed to repair it (#226). Sandbox only: a fake Spotify, a
 // fake patcher, and fake launchctl/pgrep/osascript. Run: node tools/test-uninstall.mjs
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -274,6 +274,18 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       s.env.FAKE_SWAP = 'blocked';
       kept(s, await uninstall(s), /App Management/, ['music.tess.guard', 'music.tess.wake']);
       assert.doesNotMatch(says(s), /^enable/m);
+    }),
+    it('a live owner of the lock that no process check can see stops the removal', async (s) => {
+      // An install from the public line is not one of the paths the process check knows, so only the lock says it runs.
+      const owner = spawn('/bin/sleep', ['15'], { stdio: 'ignore' });
+      try {
+        const start = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(owner.pid)], { encoding: 'utf8' }).trim().replace(/[ :]/g, '');
+        const line = `installer:${owner.pid}:${start}:abc123\n`;
+        writeFileSync(join(s.tess, '.installing'), line);
+        s.busy = true;
+        kept(s, await uninstall(s), /still installing, updating or removing/);
+        assert.equal(readFileSync(join(s.tess, '.installing'), 'utf8'), line, 'its lock is left alone');
+      } finally { owner.kill('SIGKILL'); }
     }),
   ]);
 });

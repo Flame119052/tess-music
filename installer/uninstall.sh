@@ -115,11 +115,26 @@ wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; slee
 # Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
 stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
 
-LOADED=""; LOCKED=""; STAGED=""
+LOADED=""; lock_owner=""; STAGED=""
+LOCK="$HOME_TESS/.installing"
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so a
+# removal can never take over or delete a running update's lock. The start time tells a reused process number apart
+# from the owner. An older Tess's empty marker is left alone: the process check above already proved nothing runs.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  _lo=${1#*:}; _lp=${_lo%%:*}; _lo=${_lo#*:}; _ls=${_lo%%:*}
+  kill -0 "$_lp" 2>/dev/null || return 1
+  [ "$(ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
+}
+release_lock() {
+  [ -n "$lock_owner" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && rm -f "$LOCK"
+  return 0
+}
 stop() {  # what went wrong, then what to do about it
   trap '' HUP INT TERM
   [ -n "$STAGED" ] && rm -rf "$STAGED"
-  [ -n "$LOCKED" ] && rm -f "$HOME_TESS/.installing"
+  release_lock
   _off=""
   for a in $LOADED; do
     # launchd can still be letting go of the old one for a moment
@@ -169,11 +184,15 @@ for a in music.tess.guard music.tess.wake music.tess.mini; do
   done
 done
 wait_until_idle || stop "Tess is still updating or repairing itself." "Wait a few minutes, then run this again."
-# With nothing running, a lock is only what a run that died left behind.
+# With nothing running, a lock is only what a run that died left behind — unless its owner is still alive.
 if [ -d "$HOME_TESS" ]; then
-  # in its own shell: a failed redirection on `:` ends the shell it runs in
-  ( : > "$HOME_TESS/.installing" ) 2>/dev/null || stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
-  LOCKED=1
+  lock_line=$(cat "$LOCK" 2>/dev/null)
+  case $lock_line in
+    *:*:*:*) if lock_owner_alive "$lock_line"; then stop "Tess is still installing, updating or removing itself." "Wait a few minutes, then run this again."; fi ;;
+  esac
+  lock_owner="uninstaller:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+  # in its own shell: a failed redirection on `printf` ends the shell it runs in
+  ( printf '%s\n' "$lock_owner" > "$LOCK" ) 2>/dev/null || stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
 fi
 
 # --- put Spotify back ---
