@@ -765,6 +765,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const moved = await page.run(`(async () => { const t = document.querySelector('#tess-np .tn-track'), a = t.scrollLeft; t.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, bubbles: true, cancelable: true })); return t.scrollLeft - a; })()`);
       assert.ok(moved > 250, `the wheel moves along the row (${moved})`);
     }),
+    it('covers in the queue are solid, so a nearer one hides what is behind it', 'long-queue', async (page) => {
+      await openQueue(page);
+      const see = `[...document.querySelectorAll('#tess-np .tn-card')].filter((c) => c.style.visibility !== 'hidden').map((c) => +getComputedStyle(c).opacity)`;
+      assert.ok(await page.until(`${see}.every((o) => o === 1)`, 3000), 'no cover is see-through: ' + await page.run(see));
+      const z = await page.run(`(() => { const all = [...document.querySelectorAll('#tess-np .tn-card')]; const i = all.findIndex((c) => c.dataset.when === 'now'); return [0, 1, 2].map((d) => +all[i + d].style.zIndex); })()`);
+      assert.ok(z[0] > z[1] && z[1] > z[2], 'nearer covers sit on top: ' + z);
+    }),
+    it('the queue row leaves room for the whole shadow of a cover, at every window size', 'long-queue', async (page) => {
+      await openQueue(page);
+      for (const [width, height] of [[1440, 900], [1024, 680], [800, 600]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        const room = `(() => { const card = document.querySelector('#tess-np .tn-card[data-when=now]'); const [x, y, blur] = getComputedStyle(card).boxShadow.match(/-?[\\d.]+px/g).map(parseFloat);
+          return card.closest('.tn-track').getBoundingClientRect().bottom - card.getBoundingClientRect().bottom - y - blur; })()`;
+        assert.ok(await page.until(`${room} >= 0`, 3000), `the row cuts the shadow off at ${width}x${height}: ` + await page.run(room));
+      }
+    }),
     it('clicking a song in the queue starts that song, without pressing Next over and over', 'long-queue', async (page) => {
       await openQueue(page);
       await settle(page, 750);

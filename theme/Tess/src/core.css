@@ -2624,7 +2624,7 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   position: absolute;
   left: calc(50% - 50vw);
   width: 100vw;
-  top: -48px;
+  top: -80px;
   z-index: 1;
 }
 .tn-track {
@@ -2632,7 +2632,8 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  height: calc(var(--tn-card) + 96px);
+  /* 80px above and below a cover: its shadow reaches 72px, and the row clips whatever goes past */
+  height: calc(var(--tn-card) + 160px);
   /* half a screen at each end, so the first and last song can sit in the middle */
   padding: 0 calc(50% - var(--tn-card) * 0.31);
   overflow-x: auto;
@@ -2659,6 +2660,15 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 #tess-np .tn-card:hover,
 #tess-np .tn-card:focus-visible { filter: none; }
 #tess-np .tn-card:active { filter: brightness(1.12); }
+#tess-np .tn-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #0b0b10;
+  opacity: var(--tn-far, 0);
+  pointer-events: none;
+}
+#tess-np .tn-card:is(:hover, :focus-visible)::after { opacity: 0; }
 .tn-card img {
   width: 100%;
   height: 100%;
@@ -2699,7 +2709,7 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 }
 #tess-np .tn-flow-now {
   position: absolute;
-  top: 6px;
+  top: 38px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 200;

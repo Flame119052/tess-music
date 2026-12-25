@@ -1294,10 +1294,12 @@
     cards.forEach((c, i) => {
       const d = (first + i * pitch - mid) / pitch, far = Math.abs(d) > reach;
       c.style.visibility = far ? 'hidden' : '';
+      c.style.opacity = '';
       if (far) return;
       const side = Math.max(-1, Math.min(1, d)), away = Math.min(4, Math.abs(d));
       c.style.transform = `perspective(1200px) translateX(${side * size * 0.24}px) rotateY(${-side * 32}deg) scale(${1 - Math.abs(side) * 0.14 - away * 0.03})`;
-      c.style.opacity = String(1 - away * 0.13);
+      // a shade, never see-through: the covers overlap, and the one behind must not show through
+      c.style.setProperty('--tn-far', String(Math.min(0.5, away * 0.12)));
       c.style.zIndex = String(100 - Math.round(Math.abs(d) * 10));
     });
     const now = nowCard();
