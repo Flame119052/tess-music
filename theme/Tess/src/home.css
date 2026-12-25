@@ -38,6 +38,8 @@ html.tess [data-testid="home-ads-container"] {
   outline: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  /* the description never touches the ring's first cover */
+  column-gap: 28px;
   align-items: center;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px rgba(0, 0, 0, 0.45);
 }

@@ -432,7 +432,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-shade {
   position: absolute;
   inset: 0;
-  background: rgba(20, 24, 30, 0.32);
+  background: rgba(20, 24, 30, var(--tn-shade, 0.32));
 }
 
 .tn-pill {
@@ -2078,6 +2078,8 @@ html.tess #global-nav-bar button[aria-label="Home"],
 html.tess #global-nav-bar a[aria-label="Home"] {
   /* a fixed circle the flex bar cannot narrow: otherwise Home shrinks into a squashed oval beside search */
   box-sizing: border-box;
+  /* Spotify's row stretches its children: at 36px high beside a 48px search field Home sat 6px high */
+  align-self: center;
   flex: 0 0 36px;
   width: 36px !important;
   min-width: 36px;
@@ -2946,6 +2948,10 @@ html.tess .tess-liquid {
     0 0.5px 0 rgba(0, 0, 0, 0.18),
     0 12px 34px rgba(0, 0, 0, 0.22) !important;
   border: 0 !important;
+}
+/* glass that carries words, over whatever picture is under it, is dimmed enough for them to read on white */
+html.tess .tess-liquid:is(#tess-bar, .tess-side-look) {
+  background-color: rgba(18, 18, 22, 0.56) !important;
 }
 /* text and icons on clear glass need a soft shadow to stay legible over any picture */
 html.tess .tess-liquid:not(.ts-panel) > :is(svg, span, b, small, input, a),
@@ -4498,6 +4504,8 @@ html.tess [data-testid="home-ads-container"] {
   outline: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  /* the description never touches the ring's first cover */
+  column-gap: 28px;
   align-items: center;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px rgba(0, 0, 0, 0.45);
 }

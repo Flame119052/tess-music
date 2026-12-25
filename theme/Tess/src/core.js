@@ -841,6 +841,10 @@
 
 
   // ---------------- window tint (album colors behind the panels) ----------------
+  // The one limit on how light anything painted behind Tess's text may be: a paler colour is scaled down to it,
+  // keeping its hue, so white text and the 62% white of second lines still read through the glass.
+  const WASH_MAX = 135;
+  const calm = (rgb) => { const l = luma(rgb); return l > WASH_MAX ? rgb.map((v) => (v * WASH_MAX) / l) : rgb; };
   // Aurora: soft light fields in the artwork's colours behind the panels. Painted ONCE per song (and when the time
   // of day changes) onto a tiny 96x54 canvas, cross-faded from the previous one; the slow drift is a CSS transform
   // on the graphics chip, so it costs the main thread nothing and nothing re-renders while it moves.
@@ -910,7 +914,7 @@
     const key = JSON.stringify(auroraColors) + from + settings.circadian;
     if (key === auroraKey) return;
     auroraKey = key;
-    const colors = auroraColors.map((c) => c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix) * bright * (j === 2 ? blue : 1))));
+    const colors = auroraColors.map((c) => calm(c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix) * bright * (j === 2 ? blue : 1)))));
     const sat = auroraColors.reduce((s, c) => s + (Math.max(...c) - Math.min(...c)), 0) / (auroraColors.length * 255);
     ambient.style.setProperty('--drift', Math.round(80 - sat * 40) + 's');
     const back = auroraCanvases[1 - auroraFront];
@@ -2399,7 +2403,11 @@
       npArt = img;
       paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
       // the window tint is static: fade out, repaint, fade in
-      songColors = paletteOf(img) || songColors;
+      const fresh = paletteOf(img);
+      songColors = fresh || songColors;
+      // the full-screen player has no panel between its glow and its text: a pale cover gets a deeper shade
+      const glow = fresh ? fresh.reduce((t, c) => t + luma(c), 0) / fresh.length : 0;
+      np.style.setProperty('--tn-shade', Math.max(0.32, (glow - 95) / Math.max(1, glow - 22)).toFixed(2));
       if (!artistColors) { auroraColors = songColors; paintAurora(); }
     });
     const video = q(np, '.tn-cover video');

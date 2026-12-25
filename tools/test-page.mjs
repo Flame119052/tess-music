@@ -1688,6 +1688,49 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await readable(page, '#tess-timeline .tt-group');
       await readable(page, '#tess-timeline .tt-item:not(.here) small');
     }),
+    it('a light cover washes the window without washing out the library search hint', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run('__fake.setTrack({ ...__fake.tracks.t2, metadata: { ...__fake.tracks.t2.metadata, image_xlarge_url: location.origin + "/art/light.svg" } })');
+      await page.run('__fake.state.path === "/" && 0');
+      assert.ok(await page.until('document.documentElement.style.getPropertyValue("--tess-aurora") !== ""', 3000));
+      await settle(page, 700);
+      await readable(page, '#tess-timeline .tt-search input', 4.5, '::placeholder');
+      await readable(page, '#tess-timeline .tt-group');
+      await readable(page, '#tess-timeline .tt-item:not(.here) small');
+      assert.match(await page.run('document.documentElement.style.getPropertyValue("--tess-glass-tint")'), /rgba\((?:1[0-3]\d|\d{1,2}), /, 'the wash taken from a white cover is held down');
+    }),
+    it('a light cover: the full-screen player and the bar stay readable', 'normal', async (page) => {
+      await page.run('__fake.setTrack({ ...__fake.tracks.t2, metadata: { ...__fake.tracks.t2.metadata, image_xlarge_url: location.origin + "/art/light.svg" } })');
+      await openPlayer(page);
+      assert.ok(await page.until('parseFloat(document.getElementById("tess-np").style.getPropertyValue("--tn-shade")) > 0.32', 3000), 'the shade deepens for a pale cover');
+      await settle(page, 1200);
+      await readable(page, '#tess-np .tn-text h2');
+      await readable(page, '#tess-np .tn-text p', 3);
+      await readable(page, '#tess-np .tn-cur', 3);
+    }),
+    it('the Home button sits level with the search field', 'normal', async (page) => {
+      await settle(page, 200);
+      const off = await page.run(`(() => {
+        const mid = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.top + r.height / 2; };
+        return mid('#global-nav-bar button[aria-label="Home"]') - mid('#global-nav-bar form[role="search"]');
+      })()`);
+      assert.ok(Math.abs(off) <= 1, `Home is ${off}px off the search field's centre`);
+    }),
+    it('the Dial\'s description stops short of its first cover at 1440 wide', 'normal', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      assert.ok(await page.until(`${homeRead} && document.querySelector('#tess-dial .td-cover')`, 6000));
+      const gap = await page.run(`(async () => {
+        const sub = document.querySelector('#tess-dial .td-sub');
+        sub.textContent = 'A long description that says a great deal about what this playlist holds and why it is on your Dial today';
+        await new Promise((r) => setTimeout(r, 700));
+        const range = document.createRange();
+        range.selectNodeContents(sub);
+        const text = Math.max(...[...range.getClientRects()].map((r) => Math.min(r.right, sub.getBoundingClientRect().right)));
+        const cover = Math.min(...[...document.querySelectorAll('#tess-dial .td-cover')].map((c) => c.getBoundingClientRect().left));
+        return cover - text;
+      })()`);
+      assert.ok(gap >= 16, `the description stops ${gap}px from the first cover`);
+    }),
 
     it('the welcome keeps the keyboard inside and Escape skips it', 'welcome', async (page) => {
       assert.ok(await page.until('document.getElementById("tess-welcome")'));
