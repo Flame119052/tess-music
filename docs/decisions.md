@@ -1232,3 +1232,4 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-146 · 25 Dec 2026 · Agent** — Stopping rescue checks the recorded order window and matches the Tess path literally (#116). If the process record cannot be verified, the command leaves the process group alone.
