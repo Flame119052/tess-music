@@ -277,18 +277,7 @@ spotify_is_spotifys_own() {
 has_control_chars() {
   ( LC_ALL=C; case "$1" in *[[:cntrl:]]*) exit 0 ;; esac; exit 1 )
 }
-if [ ! -w "$SPOTIFY/Contents/Resources" ]; then
-  # canonicalise first, so a link or a ".." chain cannot point the chown somewhere else
-  SPOTIFY=$(cd "$SPOTIFY" && pwd -P) || fail "Spotify's folder can't be read, so nothing was changed."
-  # The name Tess was given can be clean while the one it resolves to is not: `pwd -P` follows a link whose target's
-  # name carries the line break. Refused here, before the bundle id, the signature or spctl is read.
-  has_control_chars "$SPOTIFY" \
-    && fail "Spotify's folder has a line break or another control character in its path, which Tess can't save. Move Spotify somewhere else and run this again."
-  spotify_is_spotifys_own "$SPOTIFY" \
-    || fail "The Spotify at $SPOTIFY isn't Spotify's own signed app, so Tess left it alone. Install Spotify from https://www.spotify.com/download/mac/ and run this again."
-  step "Spotify belongs to another user; asking for your password to let Tess update it"
-  run_sudo chown -R "$(id -un)" "$SPOTIFY" || fail "Couldn't get permission to update Spotify."
-fi
+
 
 # Spotify's interface must be here (stock, or modified by an earlier Tess), or Tess's own safety copy of it
 A0="$SPOTIFY/Contents/Resources/Apps"
@@ -353,6 +342,27 @@ fi
 fetch() { curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 "$(part "$1" 3)" -o "$2" && [ "$(shasum -a 256 "$2" | cut -d' ' -f1)" = "$(part "$1" 2)" ]; }
 fetch patcher "$TMP/patcher.tgz" || fail "Download failed. Check your connection and try again."
 mkdir -p "$TMP/p" && tar -xzf "$TMP/patcher.tgz" -C "$TMP/p"
+cw=0
+"$TMP/p/tess-patcher" can-write "$SPOTIFY/Contents/Resources" >/dev/null 2>&1 || cw=$?
+case "$cw" in
+  0) ;;
+  3) fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on tess-patcher (and your terminal app), then run this again." ;;
+  4)
+  owner=$(stat -f %u "$SPOTIFY/Contents/Resources" 2>/dev/null) || fail "Couldn't check who owns Spotify. Nothing was changed."
+  [ "$owner" != "$(id -u)" ] || fail "Spotify's files are not writable. Check their permissions in Finder and run this again."
+  # canonicalise first, so a link or a ".." chain cannot point the chown somewhere else
+  SPOTIFY=$(cd "$SPOTIFY" && pwd -P) || fail "Spotify's folder can't be read, so nothing was changed."
+  # The name Tess was given can be clean while the one it resolves to is not: `pwd -P` follows a link whose target's
+  # name carries the line break. Refused here, before the bundle id, the signature or spctl is read.
+  has_control_chars "$SPOTIFY" \
+    && fail "Spotify's folder has a line break or another control character in its path, which Tess can't save. Move Spotify somewhere else and run this again."
+  spotify_is_spotifys_own "$SPOTIFY" \
+    || fail "The Spotify at $SPOTIFY isn't Spotify's own signed app, so Tess left it alone. Install Spotify from https://www.spotify.com/download/mac/ and run this again."
+  step "Spotify belongs to another user; asking for your password to let Tess update it"
+  run_sudo chown -R "$(id -un)" "$SPOTIFY" || fail "Couldn't get permission to update Spotify."
+  ;;
+  *) fail "Couldn't check whether Tess may change Spotify (code $cw). Nothing was changed." ;;
+esac
 fetch theme "$TMP/theme.tgz" || fail "Download failed. Check your connection and try again."
 fetch updater "$TMP/updater.sh" || fail "Download failed. Check your connection and try again."
 fetch mini "$TMP/mini.zip" || rm -f "$TMP/mini.zip"
