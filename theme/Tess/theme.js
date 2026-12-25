@@ -60,7 +60,7 @@
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar';
-  const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
+  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
   const fullChange = () => ({ full: true, added: [], removed: [], changed: [], targets: [], attrs: new Map(), records: [] });
@@ -998,6 +998,7 @@
         <button class="tb-devices" aria-label="Connect to a device">${I.devices}</button>
         <button class="tb-mini" aria-label="Open Miniplayer">${I.mini}</button>
         <div class="tb-vol">${I.volume}<input type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
+        <button class="tb-more" aria-label="More controls" aria-haspopup="menu" aria-expanded="false" aria-controls="tess-more">${I.more}</button>
       </div>
     </div>`));
 
@@ -1020,7 +1021,6 @@
   const stockDj = () => [...document.querySelectorAll('[data-testid="now-playing-bar"] button:not([aria-label]):not([data-testid])')]
     .find((b) => b.querySelector('svg'));
   q(bar, '.tb-dj').onclick = () => stockDj()?.click();
-  q(bar, '.tb-queue').onclick = () => spotifyButton('[data-testid="control-button-queue"]')?.click();
   q(bar, '.tb-mini').onclick = () => openMini();
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   q(bar, '.tb-prog').onclick = (e) => {
@@ -1535,6 +1535,173 @@
     continueBtn.onclick = () => close();
     card.focus({ preventScroll: true });
   }
+
+  // ---------------- layout by available room (#268) ----------------
+  // The page column wins. The side panels are capped, the queue / now-playing panel floats over the page as a sheet
+  // when docking it would leave the page less than PAGE_MIN, and the bar sits inside the page column, giving up its
+  // lesser controls to a "More" menu as it narrows. All of it is Tess's own CSS marks: Spotify's elements stay where
+  // React put them and its saved panel sizes are never written. (The library's narrow rail is Spotify's own.)
+  const PAGE_MIN = 640;
+  const floating = () => html.dataset.tessLayout === 'float';
+  const sidePanel = () => document.querySelector('.Root__right-sidebar');
+  const sideShown = () => (sidePanel()?.offsetWidth || 0) > 60;
+  const setVar = (name, value) => { if (html.style.getPropertyValue(name) !== value) html.style.setProperty(name, value); };
+  function setSheet(open) {
+    if (!floating()) return;
+    html.dataset.tessSheet = open ? 'open' : 'closed';
+    q(bar, '.tb-queue').setAttribute('aria-pressed', String(open));
+  }
+  let sideWas;
+  const columnWatch = new ResizeObserver(() => fitLayout());
+  const watched = new WeakSet();
+  onDispose(() => {
+    columnWatch.disconnect();
+    delete html.dataset.tessLayout;
+    delete html.dataset.tessSheet;
+    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
+  });
+  function fitLayout() {
+    const nav = document.querySelector('.Root__nav-bar');
+    const main = document.querySelector('.Root__main-view');
+    if (!nav || !main) return;
+    for (const n of [nav, main, sidePanel()]) if (n && !watched.has(n)) { watched.add(n); columnWatch.observe(n); }
+    const clamp = (lo, v, hi) => Math.round(Math.min(hi, Math.max(lo, v)));
+    const caps = { lib: clamp(250, innerWidth * 0.21, 340), side: clamp(280, innerWidth * 0.22, 360) };
+    // worked out from what Spotify asks for, not from what is on screen, so the two layouts cannot chase each other
+    const asked = parseFloat(getComputedStyle(nav).getPropertyValue('--left-sidebar-width')) || nav.offsetWidth;
+    // the expanded library is Spotify's own full-width view: never capped
+    const expanded = asked > 640;
+    setVar('--tess-lib-cap', expanded ? 'none' : caps.lib + 'px');
+    setVar('--tess-side-cap', caps.side + 'px');
+    const lib = asked > 90 ? Math.min(asked, caps.lib) : asked;
+    const float = !expanded && innerWidth - lib - caps.side - 32 < PAGE_MIN;
+    if (float !== floating()) {
+      html.dataset.tessLayout = float ? 'float' : 'dock';
+      if (float) setSheet(false);
+      else { delete html.dataset.tessSheet; q(bar, '.tb-queue').removeAttribute('aria-pressed'); }
+      sideWas = sideShown();
+    }
+    // something asked for the panel: show the sheet
+    const shown = sideShown();
+    if (float && shown && sideWas === false) setSheet(true);
+    sideWas = shown;
+    const r = main.getBoundingClientRect();
+    if (html.classList.contains('tess-lib-wide') || r.width < 360) {
+      html.style.removeProperty('--tess-col-c');
+      html.style.removeProperty('--tess-col-w');
+    } else {
+      setVar('--tess-col-c', Math.round(r.left + r.width / 2) + 'px');
+      setVar('--tess-col-w', Math.min(820, Math.round(r.width - 24)) + 'px');
+    }
+    fitBar();
+  }
+  function fitBar() {
+    const w = bar.offsetWidth;
+    if (!w) return;
+    const fit = String(w >= 760 ? 0 : w >= 600 ? 1 : w >= 470 ? 2 : 3);
+    if (bar.dataset.fit === fit) return;
+    bar.dataset.fit = fit;
+    closeMore();
+  }
+  q(bar, '.tb-queue').onclick = () => {
+    const stock = spotifyButton('[data-testid="control-button-queue"]');
+    if (!floating()) return stock?.click();
+    const queueUp = sideShown() && (stock?.getAttribute('aria-pressed') === 'true' || !!document.querySelector('#Desktop_PanelContainer_Id[aria-label="Queue"]'));
+    if (queueUp) return setSheet(html.dataset.tessSheet !== 'open');
+    stock?.click();
+    setSheet(true);
+  };
+  listen(document, 'pointerdown', (e) => {
+    if (!floating() || html.dataset.tessSheet !== 'open' || !(e.target instanceof Element)) return;
+    if (!e.target.closest('.Root__right-sidebar, #tess-bar, #tess-more, #tess-np, #global-nav-bar, [data-tippy-root], #context-menu, [role="menu"], [role="dialog"]')) setSheet(false);
+  }, true);
+  listen(document, 'keydown', (e) => {
+    if (e.key === 'Escape' && !npOpen && floating() && html.dataset.tessSheet === 'open') setSheet(false);
+  });
+  // Spotify's friend activity button toggles the panel: with the sheet tucked away, the first press only brings it out
+  listen(document, 'click', (e) => {
+    const b = e.target instanceof Element && e.target.closest('#global-nav-bar button[aria-label*="ctivity"]');
+    if (!b || !floating()) return;
+    if (html.dataset.tessSheet === 'closed' && b.getAttribute('aria-pressed') === 'true' && sideShown()) { e.preventDefault(); e.stopPropagation(); }
+    setSheet(true);
+  }, true);
+
+  // ---------------- the bar's "More" menu ----------------
+  // [bar control it stands for, label, the bar width step (data-fit) from which the bar hides it]
+  const MORE = [['shuffle', 'Shuffle', 2], ['repeat', 'Repeat', 2], ['dj', 'DJ: switch it up', 2], ['lyrics', 'Lyrics', 3], ['queue', 'Queue', 3], ['devices', 'Connect to a device', 2], ['mini', 'Miniplayer', 1]];
+  const moreBtn = q(bar, '.tb-more');
+  const moreMenu = mount(el(`
+    <div id="tess-more" role="menu" aria-label="More controls" hidden>
+      ${MORE.map(([k, label]) => `<button type="button" role="${k === 'shuffle' || k === 'repeat' ? 'menuitemcheckbox' : 'menuitem'}" data-k="${k}" tabindex="-1">${I[k] || I.more}<span>${label}</span><em></em></button>`).join('')}
+      <div class="tm-vol">${I.volume}<input type="range" min="0" max="1" step="0.01" aria-label="Volume" tabindex="-1"></div>
+      <div class="tm-quality"></div>
+    </div>`));
+  const moreVol = q(moreMenu, '.tm-vol input');
+  moreVol.oninput = () => P.setVolume(Number(moreVol.value));
+  function syncMore() {
+    const fit = Number(bar.dataset.fit) || 0;
+    for (const item of moreMenu.querySelectorAll('button')) {
+      const [k, , from] = MORE.find((m) => m[0] === item.dataset.k);
+      const own = q(bar, '.tb-' + k);
+      item.hidden = fit < from || own.hidden;
+      if (k === 'shuffle' || k === 'repeat') {
+        const on = own.classList.contains('active');
+        item.setAttribute('aria-checked', String(on));
+        q(item, 'em').textContent = !on ? 'Off' : own.classList.contains('one') ? 'One' : 'On';
+      }
+    }
+    q(moreMenu, '.tm-vol').hidden = fit < 1;
+    moreVol.value = barVol.value;
+    q(moreMenu, '.tm-quality').textContent = fit >= 1 ? q(bar, '.tb-quality').textContent : '';
+  }
+  function closeMore(refocus) {
+    const menu = document.getElementById('tess-more');
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    moreBtn.setAttribute('aria-expanded', 'false');
+    if (refocus) moreBtn.focus();
+  }
+  const moreItems = () => [...moreMenu.querySelectorAll('button:not([hidden]), .tm-vol:not([hidden]) input')];
+  moreBtn.onclick = (e) => {
+    if (!moreMenu.hidden) return closeMore();
+    syncMore();
+    moreMenu.hidden = false;
+    moreBtn.setAttribute('aria-expanded', 'true');
+    const b = bar.getBoundingClientRect();
+    moreMenu.style.bottom = Math.round(innerHeight - b.top + 10) + 'px';
+    moreMenu.style.right = Math.max(8, Math.round(innerWidth - b.right)) + 'px';
+    // from the keyboard (no pointer), focus goes into the menu
+    if (!e.detail) moreItems()[0]?.focus();
+  };
+  moreMenu.addEventListener('click', (e) => {
+    const item = e.target.closest('button[data-k]');
+    if (!item) return;
+    q(bar, '.tb-' + item.dataset.k).click();
+    if (item.dataset.k === 'shuffle' || item.dataset.k === 'repeat') later(200, syncMore);
+    else closeMore(e.detail === 0);
+  });
+  moreMenu.addEventListener('keydown', (e) => {
+    const all = moreItems(), i = all.indexOf(document.activeElement);
+    const to = e.key === 'ArrowDown' ? all[(i + 1) % all.length] : e.key === 'ArrowUp' ? all[(i - 1 + all.length) % all.length]
+      : e.key === 'Home' ? all[0] : e.key === 'End' ? all[all.length - 1] : null;
+    if (to) { e.preventDefault(); e.stopPropagation(); to.focus(); }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMore(true); }
+  });
+  listen(document, 'pointerdown', (e) => { if (e.target instanceof Element && !e.target.closest('#tess-more, .tb-more')) closeMore(); }, true);
+
+  // the full-screen player's left pill follows the player's edge
+  const npWatch = new ResizeObserver(() => {
+    const left = q(np, '.tn-player').offsetLeft;
+    if (left) np.style.setProperty('--np-left', Math.max(92, left) + 'px');
+  });
+  npWatch.observe(q(np, '.tn-player'));
+  npWatch.observe(q(np, '.tn-stage'));
+  onDispose(() => npWatch.disconnect());
+  listen(window, 'resize', () => { closeMore(); fitLayout(); });
+  onDraw(fitLayout, { selectors: ['.Root__nav-bar', '.Root__main-view', '.Root__right-sidebar', '.Root__top-container'], roots: ['.Root__right-sidebar'] });
+  // the columns are not always drawn when Tess starts
+  every(2000, fitLayout);
+  fitLayout();
 
   // ---------------- liquid glass ----------------
   // Each floating control gets an SVG filter drawn for its own size and corner radius, used as its backdrop-filter:
