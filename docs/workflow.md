@@ -3,6 +3,11 @@
 
 > **Shared review hub (D-120, #169):** As of 23 Nov 2026, the hosted review engine, all 7 provider logins, the 4-day Codex refresher, and the multi-repo watchers live in [`Flame119052/agent-review`](https://github.com/Flame119052/agent-review). This repo keeps only the caller workflow (`.github/workflows/agent-review.yml`) and its repo-specific rules (`.github/review.json`). Both `@review` and `@tess-review` tags work.
 
+**Hosted reviews are paused.** Leave the hosted review workflows and schedules as configured. The
+macOS CI check still runs. While hosted reviews are paused, an independent review by a different
+provider counts when the coordinating agent arranges it and records the verdict on the issue or PR.
+The review requirements below still apply. The repository owner decides all merges.
+
 This is the owner's process for every change to Tess (D-63, #71). Agents and people both follow it.
 
 ## The three channels
@@ -23,11 +28,11 @@ Only `beta` and `stable` are public. The release workflow does it:
 1. **Issue.** Every change starts as an issue. It says the goal, the check, and what blocks it.
 2. **Branch from fresh `origin/main`.** Run `git fetch origin main` and cut the branch from `origin/main` — never from a stale local `main` or whatever branch the checkout happens to be on. Keep one issue (or one tight slice) per PR rather than bundling a dozen unrelated issues on one branch.
 3. **Approach.** The agent picking up the issue posts its plan as a comment: what changes, which files, how it will be checked.
-4. **Approach review.** For sensitive changes (see tiers below), get `@tess-review approach` approved **before coding**. By default a reviewer agent runs on a fresh GitHub-hosted Linux machine (an ordinary GitHub Actions job, free for this public repo); `machine=mac` or `machine=omarchy` runs it as a T3 thread on that machine instead. It reads the issue and the plan, and replies **approve** or **changes needed**.
+4. **Approach review.** For sensitive changes (see tiers below), get the approach approved **before coding**. Use `@tess-review approach` when hosted reviews are enabled. When hosted reviews are enabled, the default runs through the shared hub on GitHub. A configured machine watcher can run a review as a T3 thread on `mac` or `omarchy`. It reads the issue and the plan, and replies **approve** or **changes needed**.
 5. **PR.** Always push the branch and open a pull request into `main` with `(#issue)` in its title (after confirming `git merge-base --is-ancestor origin/main HEAD`). Never stop at an unpushed local branch to ask permission to open a PR — opening a PR is the normal path (D-63).
 6. **Checks.** CI (`check.yml`: safety gate, builds, tests) must pass. No AI reviewer runs on a PR whose checks haven't passed.
-7. **PR review.** The agent tags `@tess-review pr`, naming the reviewer and the author as below. The reviewer reads the diff against the approved plan and the issue's check, and posts a review.
-8. **Merge to `dev` & close.** Once CI is green and every required `@tess-review` has approved, merge into `main` (which builds only the internal **`dev`** channel for Krish's Mac) when Krish asked you to fix/ship the issue onto `dev` — never bypass a required review, and never merge to `main` on unreviewed sensitive work. **Close the GitHub issue only after its PR is merged into `main`** (never on unpushed/unmerged local commits). If `support/mac/` profile files changed, follow up right after merge to re-pin `PROFILE_COMMIT` in `support/mac/install.sh` to the merged commit on `main` (D-105).
+7. **PR review.** When hosted reviews are enabled, the agent tags `@tess-review pr`, naming the reviewer and the author as below. The reviewer reads the diff against the approved plan and the issue's check, and posts a review.
+8. **Merge to `dev` & close.** The repository owner decides whether to merge into `main` after CI passes and all required reviews approve. The same gates apply when the coordinating agent arranges a review during the hosted pause. Merging builds the internal `dev` channel. **Close the GitHub issue only after its PR is merged into `main`** (never on unpushed/unmerged local commits). If `support/mac/` profile files changed, follow up right after merge to re-pin `PROFILE_COMMIT` in `support/mac/install.sh` to the merged commit on `main` (D-105).
 9. **Public release (`beta` / `stable`).** Always waits on Krish's explicit word and GitHub's `release` approval gate. When Krish tells any agent to declare/promote, `declare` copies `dev` to `beta` and `promote` copies `beta` to `stable`.
 
 ## How much review a change needs (tiers)
@@ -91,7 +96,7 @@ round skips to the next model. Gemini 4 Neon runs in this job on `machine=github
 
 ### Where a review runs: `machine=`
 
-- **`machine=github`**, or no `machine=` at all: today's path. A fresh GitHub-hosted Linux VM per review, bubblewrap
+- **`machine=github`**, or no `machine=` at all, selects the hosted path when enabled. A fresh GitHub-hosted Linux VM per review, bubblewrap
   around the reviewer, and only that reviewer's provider login on it (below).
 - **`machine=mac` / `machine=omarchy`**: the review opens as a **T3 thread on that machine**, so Krish can watch or
   steer it while it runs. GitHub's job reads the tag, checks it, and stops after posting `Review queued for mac`; a small
@@ -421,7 +426,7 @@ These rules come from mistakes made while setting this up: agents started from t
 | Machine | Does | Never |
 | --- | --- | --- |
 | Krish's Mac | Holds the signing and rescue keys. Runs the real Spotify on `dev`. Krish's own commands. The T3 threads. The review watcher, when it is installed, opens a `machine=mac` tag as a T3 thread. | Hosts a GitHub runner. Holds secrets in the repo or in an external drive's `.env`. Reviews a diff nobody here trusts: that is GitHub's job. |
-| GitHub's Linux machines | Every review (`agent-review.yml`): a fresh `ubuntu-latest` VM per review, holding only that review's one provider key and a comment-scoped `GITHUB_TOKEN`. | Gets a fork PR, a second provider's key, or any Tess key. |
+| GitHub's Linux machines | The shared hub runs enabled hosted reviews on GitHub. Tess's caller forwards eligible requests. | Gets a fork PR, a second provider's key, or any Tess key. |
 | GitHub's macOS machines | CI (`check.yml`) and every build and signature (`release.yml`). They are the only place the signing secrets are used. | Runs code from a fork PR without Krish's approval. |
 | `paperclip-vps` (reach with `ssh vps`), `omarchy` | Paperclip on the VPS; an agent scratch machine on omarchy. `omarchy` may run the review watcher (`machine=omarchy`). | Holds a Tess key. Hosts a reviewer runner. Runs the watcher on the VPS: `machine=vps` is refused. |
 | Instabox | Optional Linux scratch box for an agent. | Holds a Tess key. Builds Tess, which needs macOS. Hosts a reviewer runner. |
@@ -442,4 +447,4 @@ These rules come from mistakes made while setting this up: agents started from t
 ## CI
 
 - `check.yml` runs on GitHub's macOS machines, which are free for public repos. It's the deterministic gate: the safety check, theme build, patcher build and tests.
-- `agent-review.yml` runs a review on a fresh GitHub-hosted Linux machine, also free for this public repo. One VM per review, deleted afterwards; it can't build Tess Mini or run the macOS checks, which is `check.yml`'s job.
+- `agent-review.yml` sends eligible requests to the shared review hub when enabled. The hub owns the hosted jobs and machine watcher routing.
