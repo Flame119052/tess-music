@@ -154,7 +154,12 @@ case "$url" in
     cp "$TESS_SUPPORT_INSTALL" "$out" ;;
   *dist/manifest.json) send '{"version":"10.0.0"}' 200 ;;
   test://doctor) cp "$TESS_DOCTOR_ASSET" "$out" ;;
-  test://installer) cp "$TESS_ASSET" "$out" ;;
+  test://installer)
+    if [ -n "$TESS_CURL_PAUSE" ]; then
+      touch "$TESS_CURL_PAUSE.entered"
+      while [ ! -f "$TESS_CURL_PAUSE.release" ]; do sleep 0.05; done
+    fi
+    cp "$TESS_ASSET" "$out" ;;
   test://invite) cp "$TESS_INVITE_ASSET" "$out" ;;
   *) exit 22 ;;
 esac
@@ -229,6 +234,47 @@ exit "\${TESS_INSTALL_EXIT:-0}"
 }
 
 try {
+  for (const loseOwnership of [false, true]) {
+    const s = sandbox({ realDoctor: true });
+    const pause = join(s.box, 'curl-pause');
+    const lock = join(s.tess, '.installing');
+    const child = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], {
+      env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    try {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(pause + '.entered') && Date.now() < deadline) {
+        execFileSync('/bin/sleep', ['0.05']);
+      }
+      assert.ok(existsSync(pause + '.entered'), 'first updater holds the lock during download');
+      if (loseOwnership) {
+        writeFileSync(lock, 'installer');
+      } else {
+        const owner = readFileSync(lock, 'utf8');
+        const old = new Date(Date.now() - 60 * 60 * 1000);
+        utimesSync(lock, old, old);
+        execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), '--validate'], { env: s.env });
+        assert.ok(existsSync(lock), 'doctor does not remove a live but aged lock');
+        const before = readFileSync(join(s.box, 'curl.log'), 'utf8');
+        s.run();
+        s.run();
+        assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), before, 'neither the second nor third updater starts downloading');
+        assert.equal(readFileSync(lock, 'utf8'), owner, 'the first updater keeps ownership after sleep');
+        assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), 'old installed installer\n');
+      }
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+    if (loseOwnership) {
+      assert.equal(readFileSync(lock, 'utf8'), 'installer', 'a run that lost ownership cannot delete the next owner’s marker');
+      assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), 'old installed installer\n', 'lost ownership stops before installation');
+    } else {
+      assert.ok(!existsSync(lock), 'the owner releases the marker when it finishes');
+      assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset);
+    }
+  }
   {
     const s = sandbox({ realDoctor: true });
     s.run();
