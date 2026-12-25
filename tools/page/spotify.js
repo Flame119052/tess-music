@@ -1009,6 +1009,32 @@
   } else if (scenario === 'no-playbackapi') {
     delete Spicetify.Platform.PlaybackAPI;
     expose();
+  } else if (scenario === 'pip') {
+    // Document Picture-in-Picture with frames standing in for the floating windows: only one at a time, as in the app
+    const pip = new EventTarget();
+    let frame = null;
+    pip.window = null;
+    pip.requestWindow = ({ width, height }) => {
+      frame?.remove();
+      frame = document.createElement('iframe');
+      frame.className = 'fake-pip';
+      frame.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${height}px;border:0;z-index:2147483647;background:#121212`;
+      document.documentElement.appendChild(frame);
+      pip.window = frame.contentWindow;
+      const enter = new Event('enter');
+      enter.window = pip.window;
+      pip.dispatchEvent(enter);
+      return Promise.resolve(pip.window);
+    };
+    Object.defineProperty(window, 'documentPictureInPicture', { value: pip, configurable: true });
+    // Spotify's own miniplayer: the window its button opens, with a view of its own inside
+    window.__fake.openSpotifyMini = async (width = 300, height = 300) => {
+      const win = await pip.requestWindow({ width, height });
+      await new Promise((done) => setTimeout(done, 80));
+      win.document.body.insertAdjacentHTML('beforeend', '<div style="color:#fff;font:14px sans-serif;padding:110px 20px">Spotify view <button data-testid="spotify-devices">Devices</button></div>');
+    };
+    document.addEventListener('click', (e) => { if (e.target.closest?.('[data-testid="pip-toggle-button"]')) window.__fake.openSpotifyMini(); });
+    expose();
   } else if (scenario === 'no-queue') {
     delete Spicetify.Queue;
     expose();
