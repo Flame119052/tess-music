@@ -1232,3 +1232,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+
+- **D-160 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts` Worker
+  on `updates.janus.ing` (#248). Workers Static Assets hold the files. Release jobs upload one complete snapshot
+  after publishing to GitHub, with uploads off until enabled. The Worker serves only GET and the fixed file list,
+  with a short cache for release lists and an immutable cache for files named by their content hashes.
+  *Why.* One deployment serves the mirror without a new database or storage bucket. The inbox is deployed separately.
+  The Free plan's Worker request budget is shared, so GitHub remains available if the mirror hits that limit.
