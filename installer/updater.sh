@@ -617,6 +617,12 @@ swap_apps() {
 reapply() {
   [ -f "$APPS/xpui.spa" ] && [ ! -d "$APPS/xpui" ] || return 0
   local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
+  # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
+  local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
+  if [ ! -f "$HOME/Library/Application Support/Spotify/prefs" ] && [ ! -f "$prefs" ]; then
+    log "Spotify $spv: waiting for Spotify to be opened once"
+    return 0
+  fi
   local tried="$STATE/.reapply-tried-$spv"
   local cw=0 rechecked=""
   if [ -z "$1" ] && [ -f "$tried" ]; then
