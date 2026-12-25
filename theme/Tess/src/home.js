@@ -10,10 +10,15 @@
   const self = {};
   window.__tessHome = self;
   self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
-  while (!window.Spicetify?.Platform?.History || !Spicetify.Player) await new Promise((r) => setTimeout(r, 300));
+  // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
+  const homeT0 = Date.now();
+  while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 300));
   if (window.__tessHome !== self) return; // a newer copy started while this one waited
+  if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
   const P = Spicetify.Player;
+  const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
+  const isPlaying = () => !!safe(() => P.isPlaying(), false);
   const html = document.documentElement;
   const route = () => Spicetify.Platform.History.location?.pathname || '';
   const isHome = () => route() === '/' || route() === '/home';
@@ -235,7 +240,7 @@
     dial.querySelector('.td-record i').style.backgroundImage = `url("${live && songArt ? songArt : it.img}")`;
     dial.classList.toggle('live', live);
     if (live && song) {
-      dial.querySelector('.td-sub').textContent = `${P.isPlaying() ? 'Playing now' : 'Paused'} · ${song.name || song.metadata?.title || ''} · ${song.metadata?.artist_name || ''}`;
+      dial.querySelector('.td-sub').textContent = `${isPlaying() ? 'Playing now' : 'Paused'} · ${song.name || song.metadata?.title || ''} · ${song.metadata?.artist_name || ''}`;
     }
     const playingIt = isPlayingNow(it);
     dial.querySelector('.td-play span').textContent = playingIt ? 'Pause' : 'Play';
@@ -245,7 +250,7 @@
   }
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
-  const isPlayingNow = (it) => P.isPlaying() && isCurrent(it);
+  const isPlayingNow = (it) => isPlaying() && isCurrent(it);
   function step(d) { turns += d; select(index + d); }
   function turnTo(i) {
     const n = items.length;
