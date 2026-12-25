@@ -81,24 +81,141 @@ case "$0" in
     fi
     ;;
 esac
+# A sandbox names every folder itself: a copied Tess folder still says where the real Spotify is.
+if [ -n "$TESS_TEST" ] && { [ -z "$TESS_HOME" ] || [ -z "$TESS_CONFIG" ] || [ -z "$TESS_SPOTIFY" ]; }; then
+  echo "TESS_TEST needs TESS_HOME, TESS_CONFIG and TESS_SPOTIFY"; exit 1
+fi
 HOME_TESS="${TESS_HOME:-$HOME/Library/Application Support/Tess}"
 [ -f "$HOME_TESS/updater.env" ] && . "$HOME_TESS/updater.env"
 CONF="${TESS_CONFIG:-$HOME/.config/tess-patcher}"
 [ -n "$TESS_CONFIG" ] && export SPICETIFY_CONFIG="$TESS_CONFIG"
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
-echo; printf '\033[1m%s\033[0m\n\n' "Removing Tess Music"
-# A launchd label is per user. A sandbox must not call /bin/launchctl, which is the owner's real job.
-real_launchctl() { [ -n "$TESS_TEST" ] && [ "$(command -v launchctl)" = /bin/launchctl ]; }
-real_launchctl || launchctl enable "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
-if [ -z "$TESS_TEST" ]; then
-  for a in music.tess.guard music.tess.mini music.tess.rescue music.tess.wake; do
-    launchctl bootout "gui/$(id -u)/$a" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$a.plist"
-  done
-  if pgrep -x Spotify >/dev/null; then osascript -e 'tell application "Spotify" to quit' >/dev/null 2>&1; sleep 2; fi
+BACKUP="${SPICETIFY_STATE:-$HOME/.local/state/tess-patcher/Backup}"
+LA="$HOME/Library/LaunchAgents"
+WAIT=30
+if [ -n "$TESS_TEST" ]; then
+  BACKUP="${SPICETIFY_STATE:-$TESS_CONFIG/state}"; LA="${TESS_LAUNCH_AGENTS:-$TESS_HOME/LaunchAgents}"; WAIT="${TESS_WAIT:-2}"
 fi
-[ -x "$PATCHER" ] && "$PATCHER" restore --no-restart >/dev/null 2>&1 || true
+echo; printf '\033[1m%s\033[0m\n\n' "Removing Tess Music"
+# A launchd label is per user, and so is the running Spotify. A sandbox must reach neither: it may only use stand-ins.
+real() { [ -n "$TESS_TEST" ] && [ "$(command -v "$1")" = "$2" ]; }
+lctl() { real launchctl /bin/launchctl && return 1; launchctl "$@" >/dev/null 2>&1; }
+spotify_open() { real pgrep /usr/bin/pgrep && return 1; pgrep -x Spotify >/dev/null; }
+quit_spotify() { real osascript /usr/bin/osascript && return 1; osascript -e 'tell application "Spotify" to quit' >/dev/null 2>&1; }
+
+# Anything of Tess's that can write to Spotify's folder, including a patcher that outlived the updater that started it.
+busy() {
+  ps -axww -o command= 2>/dev/null | TESS_DIR="$HOME_TESS" LC_ALL=C awk '
+    BEGIN { n = split("/updater.sh /installer.sh /doctor.sh /bin/patcher/tess-patcher", name, " ") }
+    { for (i = 1; i <= n; i++) if (index($0, ENVIRON["TESS_DIR"] name[i])) found = 1 }
+    END { exit !found }'
+}
+wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; sleep 1; _n=$((_n + 1)); done; }
+
+# Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
+stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
+
+LOADED=""; LOCKED=""; STAGED=""
+stop() {  # what went wrong, then what to do about it
+  trap '' HUP INT TERM
+  [ -n "$STAGED" ] && rm -rf "$STAGED"
+  [ -n "$LOCKED" ] && rm -f "$HOME_TESS/.installing"
+  _off=""
+  for a in $LOADED; do
+    # launchd can still be letting go of the old one for a moment
+    for _try in 1 2 3; do lctl bootstrap "gui/$(id -u)" "$LA/$a.plist" && break; sleep 1; done
+    lctl print "gui/$(id -u)/$a" && continue
+    case $a in *.guard) _what="automatic updates" ;; *.wake) _what="the quick update check" ;; *) _what="Tess Mini" ;; esac
+    _off="${_off:+$_off, }$_what"
+  done
+  echo "  Tess was not removed. $1"
+  echo "  $2"
+  [ -n "$_off" ] && echo "  Turned off for now: $_off. To turn that back on, run \"$HOME_TESS/tess\" doctor, or log out and in."
+  echo "  Everything Tess needs to repair Spotify is still on this Mac."
+  echo
+  exit 1
+}
+trap 'stop "It was interrupted." "Run it again to finish."' HUP INT TERM
+
+# --- which Spotify ---
+SPOTIFY="${TESS_SPOTIFY:-$SPOTIFY}"
+# The app itself, whatever state it is in: a swap that was cut off can leave its interface folder missing, and Tess's copy
+# is then the only way back. Only an app that is not there at all counts as deleted.
+is_app() { [ -n "$1" ] && [ -e "$1" ]; }
+if ! is_app "$SPOTIFY"; then
+  case "$SPOTIFY" in
+    /Volumes/*)
+      _drive=${SPOTIFY#/Volumes/}; _drive=${_drive%%/*}
+      [ -d "/Volumes/$_drive" ] || stop "Spotify is on the drive \"$_drive\", which is not connected." "Connect that drive, then run this again." ;;
+  esac
+  SPOTIFY=""
+  if [ -n "$TESS_TEST" ]; then set -- "$TESS_APPLICATIONS"; else set -- /Applications "$HOME/Applications"; fi
+  for d in "$@"; do [ -z "$SPOTIFY" ] && [ -n "$d" ] && is_app "$d/Spotify.app" && SPOTIFY="$d/Spotify.app"; done
+fi
+APPS="$SPOTIFY/Contents/Resources/Apps"
+
+# --- nothing else may write to Spotify from here on ---
+wait_until_idle || true
+# Rescue is not in this list: it may be what started this script, and a Mac that could not be cleaned still needs it.
+for a in music.tess.guard music.tess.wake music.tess.mini; do
+  lctl print "gui/$(id -u)/$a" || continue
+  LOADED="$LOADED $a"
+  lctl bootout "gui/$(id -u)/$a"
+  # bootout can return before the job is gone; one that stays could update Tess in the middle of this
+  _n=0
+  while lctl print "gui/$(id -u)/$a"; do
+    [ "$_n" -ge "$WAIT" ] && stop "One of Tess's background helpers would not stop." "Restart your Mac, then run this again."
+    sleep 1; _n=$((_n + 1))
+  done
+done
+wait_until_idle || stop "Tess is still updating or repairing itself." "Wait a few minutes, then run this again."
+# With nothing running, a lock is only what a run that died left behind.
+if [ -d "$HOME_TESS" ]; then
+  # in its own shell: a failed redirection on `:` ends the shell it runs in
+  ( : > "$HOME_TESS/.installing" ) 2>/dev/null || stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
+  LOCKED=1
+fi
+
+# --- put Spotify back ---
+if [ -n "$SPOTIFY" ] && ! stock "$APPS"; then
+  if spotify_open; then
+    quit_spotify
+    _n=0; while spotify_open && [ "$_n" -lt "$((WAIT / 2 + 1))" ]; do sleep 1; _n=$((_n + 1)); done
+    spotify_open && stop "Spotify is still open." "Quit Spotify, then run this again."
+  fi
+  [ -x "$PATCHER" ] || stop "The part of Tess that changes Spotify is missing." "Run \"$HOME_TESS/tess\" repair, then run this again."
+  # Files from another version would leave Spotify unable to start, so only an exact match is ever used.
+  SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || SPV=""
+  _from=""
+  if [ -n "$SPV" ] && stock "$HOME_TESS/original-$SPV"; then
+    _from="$HOME_TESS/original-$SPV"
+  elif [ -n "$SPV" ] && stock "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
+    STAGED=$(mktemp -d) && cp "$BACKUP"/*.spa "$STAGED/" && _from="$STAGED"
+  fi
+  [ -n "$_from" ] || stop "Tess has no copy of Spotify's own files for version ${SPV:-unknown}." "Reinstall Spotify from https://www.spotify.com/download/mac/ (or move it to the Trash if you no longer want it), then run this again."
+  _rc=0; "$PATCHER" swap-apps "$APPS" "$_from" >/dev/null 2>&1 || _rc=$?
+  if ! stock "$APPS"; then
+    case $_rc in
+      3) stop "macOS did not let Tess change Spotify." "Open System Settings > Privacy & Security > App Management, turn on tess-patcher, then run this again." ;;
+      4) stop "Spotify's files belong to another user of this Mac." "Run this from the account that installed Spotify, or reinstall Spotify." ;;
+      *) stop "Tess's changes are still in Spotify." "Run this again. If that does not help, reinstall Spotify from https://www.spotify.com/download/mac/, then run this again." ;;
+    esac
+  fi
+fi
+
+# --- Spotify is clean: remove Tess ---
+trap '' HUP INT TERM
+[ -n "$STAGED" ] && rm -rf "$STAGED"
 [ -z "$TESS_TEST" ] && rm -rf "$HOME/Applications/Tess Mini.app"
 rm -rf "$HOME_TESS" "$CONF"
-echo "  Spotify is back to normal. (Your Spotify account, library and downloads were never touched.)"
+if [ -n "$SPOTIFY" ]; then
+  echo "  Spotify is back to normal. (Your Spotify account, library and downloads were never touched.)"
+else
+  echo "  Tess is removed. Spotify isn't on this Mac, so there was nothing to put back."
+fi
 echo
+for a in music.tess.guard music.tess.wake music.tess.mini music.tess.rescue; do rm -f "$LA/$a.plist"; done
+# "tess rescue off" is remembered by launchd, so a later install would start with rescue off for no visible reason.
+lctl enable "gui/$(id -u)/music.tess.rescue"
+lctl bootout "gui/$(id -u)/music.tess.rescue"
+exit 0
