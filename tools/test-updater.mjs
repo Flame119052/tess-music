@@ -260,7 +260,7 @@ try {
     const s = sandbox({ stock: true, firstOpen: true });
     s.run();
     assert.ok(existsSync(join(s.apps, 'xpui.spa')), 'Spotify stays stock until first open');
-    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'first open does not consume the retry');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'first open does not consume the retry');
     assert.ok(!existsSync(join(s.box, 'patcher.log')), 'patcher is not called before prefs exists');
     assert.doesNotMatch(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /couldn't apply yet/);
     writeFileSync(s.prefs, '');
@@ -274,12 +274,34 @@ try {
     rmSync(support, { recursive: true });
     symlinkSync(drive, support);
     s.run();
-    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'unplugged storage does not consume the retry');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'unplugged storage does not consume the retry');
     assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /reconnect its storage/);
     mkdirSync(drive);
     writeFileSync(join(drive, 'prefs'), '');
     s.run();
     assert.ok(existsSync(join(s.apps, 'xpui', 'index.html')), 'Tess applies after the drive returns');
+  }
+  {
+    const s = sandbox({ stock: true, realDoctor: true, firstOpen: true });
+    const doctor = () => execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), 'check'], {
+      env: s.env, encoding: 'utf8',
+    });
+    assert.match(doctor(), /open Spotify once/i, 'doctor says what a new Spotify needs');
+    const support = dirname(s.prefs);
+    rmSync(support, { recursive: true });
+    symlinkSync(join(s.box, 'unplugged'), support);
+    const report = doctor();
+    assert.match(report, /reconnect.*storage/i, 'doctor identifies unavailable linked storage');
+    assert.doesNotMatch(report, /within 5 minutes/);
+  }
+  {
+    const s = sandbox({ stock: true });
+    writeFileSync(join(s.state, '.reapply-tried-1.3.9.2055'), '');
+    s.run({ TESS_APPLY_FAIL: '1' });
+    const patcherLog = join(s.box, 'patcher.log');
+    assert.equal(readFileSync(patcherLog, 'utf8'), 'apply\n', 'old failed attempt gets one new attempt');
+    s.run({ TESS_APPLY_FAIL: '1' });
+    assert.equal(readFileSync(patcherLog, 'utf8'), 'apply\n', 'a genuine failure does not retry again');
   }
   const doctorCalls = (s) => {
     const file = join(s.box, 'doctor.log');
@@ -511,7 +533,7 @@ esac
     const s = sandbox({ stock: true });
     s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '1' });
     assert.ok(!existsSync(join(s.box, 'patcher.log')), 'playing defers Spotify apply');
-    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'playing does not consume the retry');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'playing does not consume the retry');
     assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'downloads continue while playing');
     s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '0' });
     assert.match(readFileSync(join(s.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'idle run applies Tess');
@@ -1136,14 +1158,14 @@ exit 2
 
     // After 3+ days (> 4320 min), gently re-offers; when the user turns it on and clicks Apply, Spotify gets patched and stamps clear.
     const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
-    utimesSync(join(s.state, '.reapply-tried-1.3.9.2055'), fourDaysAgo, fourDaysAgo);
+    utimesSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055'), fourDaysAgo, fourDaysAgo);
     writeFileSync(join(s.box, 'invite-argv.log'), '');
     s.run({ ...extra, TESS_TEST_PERMISSION_UI: '1', TESS_CW_FILE: cwFile, TESS_GRANT_CW: '1', TESS_FAKE_PERM_RC: '0', TESS_SUPPORT_TOKEN: LEAKED });
     assert.equal(inviteLog(s, 'invite-argv.log').trim(), 'permission --timeout 900', 're-offers permission card after 3 days');
     const permEnv = inviteLog(s, 'invite-permission.env').split('\n').filter((l) => !l.startsWith('TESS_INVITE_CLAIM_JSON=')).join('\n');
     assert.ok(!permEnv.includes(LEAKED) && !/TESS_SUPPORT_TOKEN/.test(permEnv), 'permission card never receives TESS_SUPPORT_TOKEN');
     assert.match(readFileSync(join(s.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'clicking I turned it on applies Tess immediately');
-    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')) && !existsSync(join(s.state, '.asked-1.3.9.2055')) && !existsSync(join(s.state, '.perm-card-v2-1.3.9.2055')), 'successful reapply clears all permission stamps');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')) && !existsSync(join(s.state, '.reapply-tried-1.3.9.2055')) && !existsSync(join(s.state, '.asked-1.3.9.2055')) && !existsSync(join(s.state, '.perm-card-v2-1.3.9.2055')), 'successful reapply clears all permission stamps');
   }
 
   {
