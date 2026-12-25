@@ -433,16 +433,33 @@ if [ "${TESS_SUPPORT_ACTION:-}" = "install" ]; then
 fi
 
 [ -n "$SPOTIFY" ] && [ -d "$SPOTIFY" ] || exit 0
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
+# install can never take over or delete a running update's lock, and an update never starts beside an install. The
+# start time tells a reused process number apart from the owner. An older Tess left an empty marker, which still
+# counts as held until it is half an hour old.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  local rest=${1#*:} pid start
+  pid=${rest%%:*}; rest=${rest#*:}; start=${rest%%:*}
+  kill -0 "$pid" 2>/dev/null || return 1
+  [ "$(ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' :')" = "$start" ]
+}
 # A kernel lock survives sleep and is released when its owner exits. Keep its inode even when nobody owns it.
 zmodload zsh/system || exit 0
 : >> "$LOCK.guard" || exit 0
 zsystem flock -t 0 -f update_lock_fd "$LOCK.guard" 2>/dev/null || exit 0
-# Older installers still use an empty timestamp marker. Respect it until it is stale.
-if [ -e "$LOCK" ] && [[ "$(cat "$LOCK" 2>/dev/null)" != updater:* ]] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then
-  exit 0
-fi
-lock_owner="updater:$$:$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-printf '%s\n' "$lock_owner" > "$LOCK" || exit 0
+lock_line=$(cat "$LOCK" 2>/dev/null)
+case $lock_line in
+  updater:*) ;;                                     # another update: the kernel lock above already decided
+  *:*:*:*) if lock_owner_alive "$lock_line"; then exit 0; fi ;;
+  *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
+esac
+lock_owner="updater:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+# Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
+# folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
+[ -d "$LOCK" ] && rm -rf "$LOCK"
+printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" || exit 0
 owns_update_lock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ]; }
 require_update_lock() { owns_update_lock || exit 0; }
 release_update_lock() {
