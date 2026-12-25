@@ -23,6 +23,7 @@ try {
   script(join(fixtures, 'p/tess-patcher'), `#!/bin/sh
 case "$*" in
   *config*) mkdir -p "$TESS_CONFIG"; touch "$TESS_CONFIG/config-xpui.ini" ;;
+  swap-apps*) rm -rf "$2" && cp -R "$3" "$2" ;;
   *restore*) rm -rf "$TESS_SPOTIFY/Contents/Resources/Apps/xpui" ;;
   *"backup apply"*) mkdir -p "$TESS_SPOTIFY/Contents/Resources/Apps/xpui"; echo spicetifyWrapper > "$TESS_SPOTIFY/Contents/Resources/Apps/xpui/index.html" ;;
 esac
@@ -50,7 +51,7 @@ case "$url" in
 esac
 `);
   script(join(bin, 'pgrep'), '#!/bin/sh\nexit 1\n');
-  script(join(bin, 'launchctl'), '#!/bin/sh\necho "$@" >> "$FIXTURES/launchctl.log"\nexit 0\n');
+  script(join(bin, 'launchctl'), '#!/bin/sh\necho "$@" >> "$FIXTURES/launchctl.log"\n[ "$1" = print ] && exit 113\nexit 0\n');
   const output = execFileSync('/bin/sh', [join(root, 'installer/tess-install.sh')], { env: { ...process.env, HOME: home, TESS_TEST: '1', TESS_HOME: tess, TESS_CONFIG: config, TESS_SPOTIFY: spotify, TESS_VERIFY: join(fixtures, 'p/tess-verify'), FIXTURES: fixtures, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
   assert.match(output, /Test install.*finished/);
   assert.match(output, /The Tess rescue line isn't set up on this Mac\./, 'no rescue line yet: the notice says so');
@@ -77,6 +78,8 @@ esac
   writeFileSync(join(fixtures, 'launchctl.log'), '');
   const uninstall = execFileSync('/bin/sh', [join(tess, 'tess'), 'uninstall'], { env, encoding: 'utf8' });
   assert.match(uninstall, /Spotify is back to normal/);
+  assert.ok(!existsSync(join(spotify, 'Contents/Resources/Apps/xpui')), 'Tess is out of Spotify');
+  assert.equal(readFileSync(join(spotify, 'Contents/Resources/Apps/xpui.spa'), 'utf8'), 'fake stock Spotify');
   assert.match(readFileSync(join(fixtures, 'launchctl.log'), 'utf8'), /enable .*music.tess.rescue/, 'uninstall clears disabled state');
   assert.ok(!existsSync(tess), 'tess uninstall removes TESS_HOME');
   assert.ok(!existsSync(config), 'tess uninstall removes sandbox config');
