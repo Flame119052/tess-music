@@ -985,7 +985,7 @@
       </div>
       <div class="tn-stage">
         <div class="tn-player">
-          <div class="tn-flow" aria-hidden="true"></div>
+          <div class="tn-flow"><div class="tn-track" aria-label="Queue: every song, in running order"></div><button class="tn-flow-now" hidden>Back to now</button></div>
           <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video><i class="tn-spindle"></i></div>${ARM_SVG}</div>
           <div class="tn-meta">
             <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
@@ -1005,7 +1005,6 @@
         <div class="tn-lyrics"><div class="tn-lines"></div><div class="tn-note"></div>
           <div class="tn-sync" aria-label="Lyrics timing"><button data-d="-0.5" aria-label="Lyrics earlier">−</button><button class="tn-sync-now" aria-label="Lyrics follow the song">In sync</button><button data-d="0.5" aria-label="Lyrics later">+</button></div>
         </div>
-        <div class="tn-queue"><h4>Playing Next</h4><div class="tn-qlist"></div></div>
       </div>
       <div class="tn-pill bl tn-nolyr" hidden>${I.lyrics}<span>No lyrics for this song</span></div>
       <div class="tn-pill br">
@@ -1023,14 +1022,12 @@
     if (stale()) return;
     clearTimeout(npSleep);
     if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; npArm?.reset(); }
-    renderFlow();
     npOpen = true;
     setMode(mode || 'lyrics');
     np.classList.add('open');
     np.setAttribute('aria-hidden', 'false');
-    renderQueue();
     requestAnimationFrame(fitMarquees);
-    if (np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
+    if (filmShows()) q(np, '.tn-cover video').play().catch(() => {});
     loop();
   }
   function closeNP() {
@@ -1042,12 +1039,15 @@
     npSleep = setTimeout(() => { if (!npOpen) np.classList.add('asleep'); }, 650);
   }
   np.classList.add('asleep');
+  const filmShows = () => np.classList.contains('has-canvas') && !np.classList.contains('mode-queue');
   function setMode(m) {
     np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
     np.classList.add('mode-' + m);
     q(np, '.tn-lyr').classList.toggle('on', m === 'lyrics');
     q(np, '.tn-q').classList.toggle('on', m === 'queue');
-    if (m === 'queue') { renderQueue(); renderFlow(); }
+    // the queue takes the record's place, and a video nobody can see is stopped
+    if (m === 'queue') { q(np, '.tn-cover video').pause(); openFlow(); }
+    else if (npOpen && filmShows()) q(np, '.tn-cover video').play().catch(() => {});
     lastLine = -2;
     requestAnimationFrame(fitMarquees);
   }
@@ -1243,31 +1243,178 @@
     sideArm.place(safe(() => P.getProgress(), 0));
   }
 
-  // Cover Flow of the queue around the cover: what played before on the left, what's next on the right.
-  // Click a card to jump to it.
-  function renderFlow() {
-    const st = safe(() => Spicetify.Platform.PlayerAPI.getState()) || {};
-    const prev = (st.previousItems || []).slice(-3);
-    const next = (st.nextItems || []).filter((t) => t.uri?.startsWith('spotify:track') || t.uri?.startsWith('spotify:episode')).slice(0, 4);
-    const flow = q(np, '.tn-flow');
-    const cards = [...prev.map((t, i) => [t, i - prev.length]), ...next.map((t, i) => [t, i + 1])];
-    flow.replaceChildren(...cards.map(([t, k]) => {
-      const c = el('<button class="tn-card"><img alt=""><span><b></b><small></small></span></button>');
-      const a = Math.abs(k), dir = Math.sign(k);
-      // fanned out to each side, turned toward the middle, further ones smaller and dimmer
-      c.style.transform = `translateX(${dir * (62 + (a - 1) * 34)}%) translateZ(${-a * 160}px) rotateY(${-dir * 32}deg) scale(${1 - a * 0.08})`;
-      c.style.opacity = String(1 - a * 0.25);
-      c.style.zIndex = String(10 - a);
-      q(c, 'img').src = imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || '');
-      q(c, 'b').textContent = t.name || '';
-      q(c, 'small').textContent = (t.artists || []).map((a) => a.name).join(', ');
-      c.onclick = async () => {
-        if (k < 0) { for (let n = 0; n < -k; n++) await P.back(); }
-        else { for (let n = 0; n < k; n++) await P.next(); }
-      };
-      return c;
+  // ---------------- the queue: every song, in running order (#173) ----------------
+  // The lists Spotify itself counts as the DJ, the ones it shows "The DJ doesn't have a queue" for.
+  const DJ_LISTS = ['37i9dQZF1EYkqdzj48dyYq', '37i9dQZF1EYkqdzj8OSOas', '37i9dQZF1EYkqdzjdvy3mw', '37i9dQZF1EYkqdzjicdiyA', '37i9dQZF1EYkqdzjmSSxKE', '37i9dQZF1EYkqdzjrzxMWI'].map((id) => 'spotify:playlist:' + id);
+  const isDj = (context) => !!context && (DJ_LISTS.includes(context.uri) || context.metadata?.lexicon_set_type === 'your_dj');
+  // Spotify's list also holds markers that are not songs, and the DJ's spoken links.
+  const isSong = (t) => /^spotify:(track|episode|local):/.test(t?.uri || '') && t.metadata?.is_narration !== 'true';
+  // The one place the running order is read. Spotify 1.3.14 has no Spicetify.Queue, so the player itself is asked:
+  // what has played from its state, what is coming from its queue (songs added by hand play first).
+  function queueNow() {
+    const api = safe(() => Spicetify.Platform.PlayerAPI);
+    const st = safe(() => api.getState()) || {};
+    const queue = safe(() => api.getQueue());
+    const older = () => (safe(() => Spicetify.Queue.nextTracks) || []).map(({ contextTrack: t = {}, provider }) => ({
+      uri: t.uri, uid: t.uid, provider, metadata: t.metadata, name: t.metadata?.title, artists: [{ name: t.metadata?.artist_name }], images: [{ url: t.metadata?.image_url }],
     }));
+    const coming = queue ? [...(queue.queued || []), ...(queue.nextUp || [])] : older();
+    return { context: st.context || P.data?.context, current: queue?.current || st.item || item(), played: (st.previousItems || []).filter(isSong), coming: coming.filter(isSong) };
   }
+
+  const flowBox = q(np, '.tn-flow'), track = q(flowBox, '.tn-track'), backNow = q(flowBox, '.tn-flow-now');
+  const flowShown = () => npOpen && np.classList.contains('mode-queue');
+  let flowSig = '', flowFrame = 0, flowSettle = 0;
+  const nowCard = () => track.querySelector('.tn-card[data-when="now"]');
+  const centreOf = (node) => node.offsetLeft + node.offsetWidth / 2;
+  const viewCentre = () => track.scrollLeft + track.clientWidth / 2;
+  const centreOn = (node, behavior = 'auto') => { if (node) track.scrollTo({ left: centreOf(node) - track.clientWidth / 2, behavior }); };
+  const cardPitch = (cards) => (cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : cards[0]?.offsetWidth || 1);
+
+  function playFromQueue(t, when, context) {
+    if (when === 'now') { if (!isPlaying()) P.play(); return; }
+    const api = safe(() => Spicetify.Platform.PlayerAPI);
+    // The player can only skip forward to a given song. A song already played starts its list again from there; one
+    // that was never part of the list (added by hand, or by Autoplay) plays on its own.
+    const restart = () => (api?.play && context?.uri && t.uid && !isDj(context) && !['queue', 'autoplay'].includes(t.provider)
+      ? api.play({ uri: context.uri }, {}, { skipTo: { uri: t.uri, uid: t.uid } })
+      : P.playUri(t.uri));
+    const go = when === 'coming' && api?.skipTo ? () => api.skipTo(t) : restart;
+    Promise.resolve().then(go).catch(() => P.playUri(t.uri)).catch(() => {});
+  }
+
+  // Cover flow: the song in the middle faces you, the others turn toward it. Worked out only when the row moves.
+  function layoutFlow() {
+    flowFrame = 0;
+    if (!flowShown()) return;
+    const cards = track.querySelectorAll('.tn-card');
+    if (!cards.length) return;
+    const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), mid = viewCentre();
+    const reach = track.clientWidth / 2 / pitch + 2;
+    cards.forEach((c, i) => {
+      const d = (first + i * pitch - mid) / pitch, far = Math.abs(d) > reach;
+      c.style.visibility = far ? 'hidden' : '';
+      if (far) return;
+      const side = Math.max(-1, Math.min(1, d)), away = Math.min(4, Math.abs(d));
+      c.style.transform = `perspective(1200px) translateX(${side * size * 0.24}px) rotateY(${-side * 32}deg) scale(${1 - Math.abs(side) * 0.14 - away * 0.03})`;
+      c.style.opacity = String(1 - away * 0.13);
+      c.style.zIndex = String(100 - Math.round(Math.abs(d) * 10));
+    });
+    const now = nowCard();
+    backNow.hidden = !now || Math.abs(centreOf(now) - mid) < pitch * 1.2;
+  }
+  const moveFlow = () => { if (!flowFrame) flowFrame = requestAnimationFrame(layoutFlow); };
+
+  function renderFlow(fresh = false) {
+    if (!flowShown()) return;
+    const { context, current, played, coming } = queueNow();
+    const list = [...played.map((t) => [t, 'played']), ...(current ? [[current, 'now']] : []), ...coming.map((t) => [t, 'coming'])];
+    const seen = new Map();
+    const songs = list.map(([t, when]) => {
+      const id = t.uid || t.uri, n = (seen.get(id) || 0) + 1;
+      seen.set(id, n);
+      return { t, when, key: `${id}#${n}` };
+    });
+    const note = coming.length ? '' : isDj(context) ? 'The DJ picks each song as it goes, so there is nothing lined up yet.' : 'Nothing queued. Spotify Autoplay picks what comes next.';
+    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name]), note, context?.uri]);
+    if (sig === flowSig && !fresh) return;
+    flowSig = sig;
+    const old = new Map([...track.querySelectorAll('.tn-card')].map((c) => [c.dataset.key, c]));
+    // Where the person was looking, so a change of song does not pull the row away from what they scrolled to.
+    let kept = null, before = null;
+    if (!fresh && old.size) {
+      const cards = [...old.values()], mid = viewCentre(), now = nowCard();
+      before = now?.dataset.key;
+      if (now && Math.abs(centreOf(now) - mid) > cardPitch(cards) * 1.2) {
+        const near = cards.reduce((a, b) => (Math.abs(centreOf(b) - mid) < Math.abs(centreOf(a) - mid) ? b : a));
+        kept = { key: near.dataset.key, off: centreOf(near) - mid };
+      }
+    }
+    const nodes = songs.map(({ t, when, key }) => {
+      const c = old.get(key) || el('<button class="tn-card"><img alt="" loading="lazy"><span><b></b><small></small></span></button>');
+      c.dataset.key = key;
+      c.dataset.when = when;
+      c.setAttribute('aria-current', String(when === 'now'));
+      const img = q(c, 'img'), src = imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
+      if (src && img.getAttribute('src') !== src) img.src = src;
+      const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(', ');
+      q(c, 'b').textContent = t.name || t.metadata?.title || '';
+      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' · ') : who;
+      c.onclick = () => playFromQueue(t, when, context);
+      return c;
+    });
+    if (note) { const n = el('<p class="tn-flow-note"></p>'); n.textContent = note; nodes.push(n); }
+    track.replaceChildren(...nodes);
+    const by = (key) => nodes.find((n) => n.dataset?.key === key);
+    const stay = kept && by(kept.key);
+    if (stay) track.scrollLeft = centreOf(stay) - kept.off - track.clientWidth / 2;
+    else {
+      const now = nowCard(), was = before && by(before);
+      if (was && was !== now) { centreOn(was); centreOn(now, 'smooth'); }
+      else centreOn(now || nodes[0]);
+    }
+    layoutFlow();
+  }
+
+  // Opening: the record becomes the middle card and the rest slide out from behind it.
+  function openFlow() {
+    renderFlow(true);
+    if (!flowShown()) return;
+    clearTimeout(flowSettle);
+    flowBox.classList.remove('opening');
+    const mid = viewCentre();
+    for (const c of track.querySelectorAll('.tn-card')) {
+      c.style.transform = `translateX(${mid - centreOf(c)}px) scale(0.92)`;
+      if (c.dataset.when !== 'now') c.style.opacity = '0';
+    }
+    void track.offsetWidth;
+    flowBox.classList.add('opening');
+    layoutFlow();
+    flowSettle = later(700, () => flowBox.classList.remove('opening'));
+  }
+  track.addEventListener('scroll', moveFlow, { passive: true });
+  // a mouse wheel only turns up and down; here that means along the row
+  track.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault();
+    track.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 40 : 1);
+  }, { passive: false });
+  backNow.onclick = () => centreOn(nowCard(), 'smooth');
+  listen(window, 'resize', () => { if (flowShown()) { centreOn(nowCard()); layoutFlow(); } });
+
+  // While the DJ plays, Spotify's side panel says there is no queue. When Spotify does hand over the DJ's next songs
+  // the full-screen queue shows them, so that card goes: the two must not tell different stories.
+  const DJ_CARD_KEY = 'web-player.your-dj.npv.queue.title';
+  function markDjCard() {
+    const marked = document.querySelector('[data-tess-dj-card]');
+    if (!isDj(P.data?.context) || !queueNow().coming.length) { marked?.removeAttribute('data-tess-dj-card'); return; }
+    if (marked) return;
+    // Spotify's own words in the person's language; its class names change with every version
+    const titles = [safe(() => Spicetify.Locale.get(DJ_CARD_KEY)), "The DJ doesn't have a queue"].filter((t) => t && t !== DJ_CARD_KEY);
+    for (const side of document.querySelectorAll('.Root__right-sidebar, .Root__right-sidebar-peek')) {
+      const title = [...side.querySelectorAll('h2, h3, h4, div, span, p')].find((n) => !n.firstElementChild && titles.includes(n.textContent.trim()));
+      if (!title) continue;
+      let card = title;
+      for (let up = 0; up < 3 && card.textContent.trim() === title.textContent.trim(); up++) card = card.parentElement;
+      // never anything bigger than the card itself
+      if (card !== side && card.textContent.length < 400) card.setAttribute('data-tess-dj-card', '');
+      return;
+    }
+  }
+  onDraw(markDjCard, { roots: ['.Root__right-sidebar', '.Root__right-sidebar-peek'] });
+  onDispose(() => document.querySelector('[data-tess-dj-card]')?.removeAttribute('data-tess-dj-card'));
+
+  // songs added, removed or reordered without the playing song changing
+  let queueEvents = null;
+  const onQueue = () => { if (!stale()) { renderFlow(); markDjCard(); } };
+  function followQueue() {
+    const events = queueEvents ? null : safe(() => Spicetify.Platform.PlayerAPI.getEvents());
+    if (!events?.addListener) return;
+    queueEvents = events;
+    events.addListener('queue_update', onQueue);
+    onDispose(() => safe(() => events.removeListener('queue_update', onQueue)));
+  }
+  followQueue();
   q(np, '.tn-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   q(np, '.tn-gear').onclick = openSettings;
   q(np, '.tn-lyr').onclick = () => setMode(np.classList.contains('mode-lyrics') ? 'none' : 'lyrics');
@@ -2143,25 +2290,6 @@
   // after the step above, which marks the column it looks in
   onDraw(markSideMarquee, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
 
-  // ---------------- queue ----------------
-  function renderQueue() {
-    const list = q(np, '.tn-qlist');
-    const next = (Spicetify.Queue?.nextTracks || []).filter((t) => t?.contextTrack?.metadata?.title).slice(0, 30);
-    list.innerHTML = '';
-    if (!next.length) {
-      list.appendChild(el('<p class="tn-qempty">Nothing queued. Spotify Autoplay picks what comes next.</p>'));
-      return;
-    }
-    for (const t of next) {
-      const m = t.contextTrack.metadata;
-      const row = el('<div class="tn-qrow"><img alt=""><div><b></b><span></span></div></div>');
-      row.querySelector('img').src = imageUrl(m.image_url || m.image_small_url);
-      row.querySelector('b').textContent = m.title;
-      row.querySelector('span').textContent = m.artist_name || '';
-      list.appendChild(row);
-    }
-  }
-
   // ---------------- canvas video ----------------
   // Spotify's built-in Chromium cannot decode the H.264 canvas MP4s, so this does what
   // Spotify's own player does: read the video manifest and feed the VP9 WebM segments to MediaSource.
@@ -2390,14 +2518,14 @@
       const markCanvas = (ok) => {
         if (!stillWanted()) return;
         np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl');
-        if (!ok || !npOpen) video.pause();
+        if (!ok || !npOpen || np.classList.contains('mode-queue')) video.pause();
       };
       playCanvas(video, fileId, markCanvas).then(markCanvas);
     });
     loadLyrics();
-    if (npOpen) renderFlow();
+    renderFlow();
+    markDjCard();
     syncSideCover();
-    if (npOpen) renderQueue();
     syncState();
     requestAnimationFrame(fitMarquees);
   }
@@ -2632,7 +2760,7 @@
   every(500, () => { if (!npOpen) checkBarDrift(); });
   // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
   listen(document, 'visibilitychange', () => {
-    if (!document.hidden && npOpen && np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
+    if (!document.hidden && npOpen && filmShows()) q(np, '.tn-cover video').play().catch(() => {});
   });
   every(2000, syncState);
   syncTrack();
@@ -2668,8 +2796,8 @@
       window.dispatchEvent(new Event('tess:library'));
     } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
-    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
-    { ready: () => safe(() => Spicetify.Queue), again: () => { if (npOpen) { renderQueue(); renderFlow(); } } },
+    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); followQueue(); renderFlow(); } },
+    { ready: () => safe(() => Spicetify.Queue), again: () => renderFlow() },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));

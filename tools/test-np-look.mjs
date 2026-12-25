@@ -81,7 +81,7 @@ function harness() {
     },
     loadLyrics: () => {},
     renderFlow: () => {},
-    renderQueue: () => {},
+    markDjCard: () => {},
     syncSideCover: () => {},
     syncState: () => {},
     requestAnimationFrame: () => {},
