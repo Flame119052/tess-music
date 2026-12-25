@@ -708,3 +708,170 @@ test('has(), throwing Spicetify root getter, throwing subscriber, rootlist array
     assert.equal(afterDispose, 0, 'disposed link receives no further player events');
   } finally { env2.close(); }
 });
+
+test('queue (#259): Spotify PlayerAPI.getQueue first (queued before nextUp), Spicetify.Queue second, poll-free queue.on()', async () => {
+  const calls = [];
+  const qListeners = new Map();
+  let currentQueue = {
+    current: { uri: 'spotify:track:cur', name: 'Current' },
+    queued: [
+      {
+        type: 'track', uri: 'spotify:track:q1', uid: 'u1', name: 'User Queued',
+        artists: [{ name: 'Artist A' }, { name: 'Artist B' }],
+        album: { images: [{ url: 'https://img/a' }] },
+        images: [{ url: 'https://img/q1' }],
+        provider: 'queue', metadata: {},
+      },
+    ],
+    nextUp: [
+      {
+        type: 'track', uri: 'spotify:track:n1', uid: 'u2', name: 'Next Context',
+        artists: [{ name: 'Artist C' }],
+        album: { images: [{ url: 'https://img/n1' }] },
+        provider: 'context', metadata: {}, images: [],
+      },
+    ],
+  };
+  const emit = (name, ev) => (qListeners.get(name) || []).slice().forEach((fn) => fn(ev));
+  const spotifyOnly = {
+    Platform: {
+      PlayerAPI: {
+        getQueue: () => currentQueue,
+        addToQueue: async (uris) => { calls.push(['spotify.addToQueue', uris]); },
+        getEvents: () => ({
+          addListener: (n, fn) => (qListeners.get(n) || qListeners.set(n, []).get(n)).push(fn),
+          removeListener: (n, fn) => { const a = qListeners.get(n); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+        }),
+      },
+    },
+    // Spicetify.Queue and Spicetify.addToQueue are undefined, just like Spotify 1.3.14
+  };
+  const env = loadLink({ Spicetify: spotifyOnly });
+  try {
+    assert.equal(env.link.has('queue'), true);
+    assert.equal(env.link.debug.sources().queue, 'spotify');
+    const items = plain(env.link.queue.nextTracks());
+    assert.deepEqual(items, [
+      { uri: 'spotify:track:q1', uid: 'u1', title: 'User Queued', artist: 'Artist A, Artist B', image: 'https://img/q1', queued: true },
+      { uri: 'spotify:track:n1', uid: 'u2', title: 'Next Context', artist: 'Artist C', image: 'https://img/n1', queued: false },
+    ]);
+    assert.equal(await env.link.queue.add([{ uri: 'spotify:track:x1' }]), true);
+    assert.equal(calls[0][0], 'spotify.addToQueue');
+
+    // Poll-free queue.on(): fires on queue_update, ignores unrelated update, fires when update changes queue
+    let changes = 0;
+    const unsub = env.link.queue.on(() => { changes++; });
+    assert.equal(typeof unsub, 'function');
+    emit('update', { type: 'update' });
+    assert.equal(changes, 0, 'unrelated state update does not spam queue listener');
+    emit('queue_update', { type: 'queue_update' });
+    assert.equal(changes, 1, 'queue_update notifies listener immediately');
+    currentQueue = { ...currentQueue, queued: [] };
+    emit('update', { type: 'update' });
+    assert.equal(changes, 2, 'state update that changed the queue notifies listener');
+    unsub();
+    emit('queue_update', { type: 'queue_update' });
+    assert.equal(changes, 2, 'unsubscribe detaches cleanly');
+  } finally { env.close(); }
+
+  // Spicetify-only fallback produces the exact same normalized shape
+  const legacyCalls = [];
+  const legacyOnly = {
+    Queue: {
+      nextTracks: [
+        { contextTrack: { uri: 'spotify:track:l1', uid: 'lu1', metadata: { title: 'Legacy Song', artist_name: 'Legacy Artist', image_url: 'https://img/l1' } }, provider: 'queue' },
+      ],
+    },
+    addToQueue: async (uris) => { legacyCalls.push(uris); },
+  };
+  const envLegacy = loadLink({ Spicetify: legacyOnly });
+  try {
+    assert.equal(envLegacy.link.has('queue'), true);
+    assert.equal(envLegacy.link.debug.sources().queue, 'spicetify');
+    assert.deepEqual(plain(envLegacy.link.queue.nextTracks()), [
+      { uri: 'spotify:track:l1', uid: 'lu1', title: 'Legacy Song', artist: 'Legacy Artist', image: 'https://img/l1', queued: true },
+    ]);
+    assert.equal(await envLegacy.link.queue.add([{ uri: 'spotify:track:l2' }]), true);
+    assert.equal(legacyCalls.length, 1);
+    assert.equal(envLegacy.link.queue.on(() => {}), null, 'no PlayerAPI events -> null');
+  } finally { envLegacy.close(); }
+});
+
+test('graphql (#259): Spotify Platform.GraphQLLoader first, Spicetify.GraphQL.Request second', async () => {
+  const seen = [];
+  const spotifyOnly = {
+    Platform: {
+      GraphQLLoader: async (def, vars) => { seen.push(['spotify', def.name, vars]); return { data: { ok: 'spotify' } }; },
+    },
+    GraphQL: {
+      Definitions: { canvas: { name: 'canvas', sha256Hash: 'b'.repeat(64) } },
+      // Request is undefined, just like Spotify 1.3.14
+    },
+  };
+  const env = loadLink({ Spicetify: spotifyOnly });
+  try {
+    assert.equal(env.link.has('graphql'), true);
+    assert.equal(env.link.graphql.has('canvas'), true);
+    assert.equal(env.link.debug.sources().graphql, 'spotify');
+    const r = await env.link.graphql.request('canvas', { trackUri: 'spotify:track:t1' });
+    assert.equal(r.data.ok, 'spotify');
+    assert.equal(seen[0][0], 'spotify');
+
+    // When both exist, Spotify's GraphQLLoader wins
+    spotifyOnly.GraphQL.Request = async () => { seen.push(['spicetify']); return { data: { ok: 'spicetify' } }; };
+    const r2 = await env.link.graphql.request('canvas', { trackUri: 'spotify:track:t2' });
+    assert.equal(r2.data.ok, 'spotify');
+    assert.equal(seen.length, 2);
+  } finally { env.close(); }
+
+  // Spicetify-only fallback
+  const legacyOnly = {
+    Platform: {},
+    GraphQL: {
+      Definitions: { canvas: { name: 'canvas' } },
+      Request: async (def, vars) => ({ data: { ok: 'spicetify', name: def.name, vars } }),
+    },
+  };
+  const envLegacy = loadLink({ Spicetify: legacyOnly });
+  try {
+    assert.equal(envLegacy.link.has('graphql'), true);
+    assert.equal(envLegacy.link.debug.sources().graphql, 'spicetify');
+    const r = await envLegacy.link.graphql.request('canvas', { trackUri: 'spotify:track:t1' });
+    assert.equal(r.data.ok, 'spicetify');
+  } finally { envLegacy.close(); }
+});
+
+test('ui.notify (#259): Spicetify.Snackbar.enqueueSnackbar first, Spicetify.showNotification second', () => {
+  const seen = [];
+  const spotifyOnly = {
+    Snackbar: {
+      enqueueSnackbar: (msg, opts) => { seen.push(['snackbar', msg, opts]); },
+    },
+    // showNotification is undefined, just like Spotify 1.3.14
+  };
+  const env = loadLink({ Spicetify: spotifyOnly });
+  try {
+    assert.equal(env.link.has('notify'), true);
+    assert.equal(env.link.debug.sources().notify, 'spotify');
+    assert.equal(env.link.ui.notify('Copied', false, 3000), true);
+    assert.deepEqual(plain(seen[0]), ['snackbar', 'Copied', { variant: 'default', autoHideDuration: 3000 }]);
+    assert.equal(env.link.ui.notify('Oops', true), true);
+    assert.deepEqual(plain(seen[1]), ['snackbar', 'Oops', { variant: 'error' }]);
+
+    // If enqueueSnackbar throws, falls back to showNotification when present
+    spotifyOnly.Snackbar.enqueueSnackbar = () => { throw new Error('snackbar broke'); };
+    spotifyOnly.showNotification = (m, err) => { seen.push(['legacy', m, err]); };
+    assert.equal(env.link.ui.notify('Fallback', true), true);
+    assert.deepEqual(seen[2], ['legacy', 'Fallback', true]);
+  } finally { env.close(); }
+
+  // Spicetify-only fallback
+  const legacySeen = [];
+  const envLegacy = loadLink({ Spicetify: { showNotification: (m) => legacySeen.push(m) } });
+  try {
+    assert.equal(envLegacy.link.has('notify'), true);
+    assert.equal(envLegacy.link.debug.sources().notify, 'spicetify');
+    assert.equal(envLegacy.link.ui.notify('Hi'), true);
+    assert.deepEqual(legacySeen, ['Hi']);
+  } finally { envLegacy.close(); }
+});
