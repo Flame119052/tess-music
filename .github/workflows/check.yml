@@ -82,6 +82,8 @@ jobs:
           node tools/test-manifest.mjs
           node tools/test-loader.mjs
           node tools/test-mini-gate.mjs
+          node tools/test-mini-playback.mjs
+          (cd patcher && go test ./src/cmd/ -run TestDarwinSpotifyOpenArgs -count=1)
           node tools/test-pi-support.mjs
           node tools/test-install-line.mjs
           node tools/test-forwarder-gate.mjs

@@ -1232,3 +1232,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+
+- **D-157 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
