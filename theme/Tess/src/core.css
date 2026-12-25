@@ -1812,6 +1812,7 @@ html.tess #tess-timeline[hidden] {
 }
 .tt-search {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -4465,6 +4466,8 @@ html.tess :is(.tn-cur, .tn-rem, .tb-time, [data-testid="playback-position"], [da
 /* ================= top strip: one height, one centre line ================= */
 html.tess #global-nav-bar form[role="search"] input {
   height: var(--tess-ctl) !important;
+  min-height: var(--tess-ctl);
+  padding-block: 0 !important;
 }
 html.tess #global-nav-bar form[role="search"] {
   height: var(--tess-ctl);
@@ -4526,6 +4529,14 @@ html.tess[data-tess-layout="float"] .Root__right-sidebar .main-nowPlayingView-co
 }
 html.tess[data-tess-layout="float"] .Root__right-sidebar [class*="LayoutResizer"] {
   display: none;
+}
+
+/* the queue's tabs start on the same margin as the rows under them */
+html.tess .Root__right-sidebar .main-nowPlayingView-headerWrapper > div {
+  margin-inline: 0 !important;
+}
+html.tess .Root__right-sidebar .main-nowPlayingView-headerContainer {
+  padding-inline: 16px;
 }
 
 /* motion off when the system asks for it */
