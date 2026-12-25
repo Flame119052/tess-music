@@ -324,6 +324,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('document.querySelector("#tess-np .tn-look button[data-look=canvas]").click()');
       assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 5000), 'the full-screen video plays too');
     }),
+    it("video plays where Spicetify has no GraphQL.Request and only Spotify's own loader answers (1.3.14)", "loader-canvas", async (page) => {
+      await sideReady(page);
+      assert.ok(await page.until(`${sideState}.video`, 5000), "the panel plays it");
+      await openPlayer(page);
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 5000), "so does full screen");
+    }),
     it('the chosen look is still chosen after a restart', 'normal', async (page) => {
       await sideReady(page);
       await page.run(`${sideBtn('vinyl')}.click()`);
