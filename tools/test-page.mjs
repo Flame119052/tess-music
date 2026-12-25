@@ -135,6 +135,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
   };
 
+  const sideBtn = (look) => `document.querySelector('.tess-cover-wrap .tess-side-look button[data-look=${look}]')`;
+  const sideReady = async (page) => assert.ok(await page.until(`${sideBtn('cover')}?.checkVisibility()`, 4000), 'the panel switcher is there');
+  const sideState = `(() => {
+    const w = document.querySelector('.tess-cover-wrap'), v = w.querySelector('video');
+    const checked = (root) => document.querySelector(root + ' button[aria-checked="true"]')?.dataset.look;
+    return { video: w.querySelector('.tess-side-cover').classList.contains('has-canvas') && !!v.getAttribute('src'), record: w.classList.contains('vinyl'), loaded: !!v.getAttribute('src'), panel: checked('.tess-side-look'), full: checked('#tess-np .tn-look') };
+  })()`;
+
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
   await Promise.all([
@@ -298,6 +306,56 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
       await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '280px'; document.getElementById('main').style.right = '280px'; })()`);
       assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 1500), 'the narrower box scrolls again');
+    }),
+    // ---- Artwork, Video and Vinyl in the Now Playing panel (#196) ----
+    it('the panel switches between Artwork, Video and Vinyl and agrees with full screen', 'canvas', async (page) => {
+      await sideReady(page);
+      assert.ok(await page.until(`${sideState}.video`, 5000), 'Video, the starting look, plays in the panel');
+      for (const [look, want] of [['cover', { video: false, record: false, loaded: false }], ['vinyl', { video: false, record: true, loaded: false }], ['canvas', { video: true, record: false, loaded: true }]]) {
+        await page.run(`${sideBtn(look)}.click()`);
+        assert.ok(await page.until(`${sideState}.video === ${want.video}`, 5000), `${look}: the panel follows`);
+        await settle(page, 150);
+        assert.deepEqual(await page.run(sideState), { ...want, panel: look, full: look }, `${look} in the panel and in full screen`);
+        if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `196-panel-${look}.png`), await page.screenshot());
+      }
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until(`${sideState}.record && ${sideState}.panel === 'vinyl'`, 2000), 'a choice made full screen reaches the panel');
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=canvas]").click()');
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 5000), 'the full-screen video plays too');
+    }),
+    it("video plays where Spicetify has no GraphQL.Request and only Spotify's own loader answers (1.3.14)", "loader-canvas", async (page) => {
+      await sideReady(page);
+      assert.ok(await page.until(`${sideState}.video`, 5000), "the panel plays it");
+      await openPlayer(page);
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 5000), "so does full screen");
+    }),
+    it('the chosen look is still chosen after a restart', 'normal', async (page) => {
+      await sideReady(page);
+      await page.run(`${sideBtn('vinyl')}.click()`);
+      const url = await page.run('location.href');
+      const loaded = page.loaded();
+      await page.send('Page.navigate', { url: url + '&keep=1' });
+      await loaded;
+      assert.ok(await page.until('window.__tessReady && document.querySelector(".tess-cover-wrap.vinyl .tess-side-look")?.checkVisibility()', 14000), 'the panel comes back as a record');
+      assert.equal(await page.run(sideState + '.full'), 'vinyl');
+    }),
+    it('choosing Video in the panel works even if panel video was off in Settings', 'artist-video', async (page) => {
+      await sideReady(page);
+      await page.run(`${sideBtn('canvas')}.click()`);
+      assert.ok(await page.until(`${sideState}.video`, 5000), 'the video plays');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).panelVideo'), true);
+    }),
+    it('the switcher fits inside a narrow panel', 'normal', async (page) => {
+      await sideReady(page);
+      await page.run(`document.querySelector('.Root__right-sidebar-peek').style.width = '220px'; document.getElementById('main').style.right = '220px'`);
+      await settle(page, 500);
+      for (const look of ['cover', 'vinyl']) {
+        await page.run(`${sideBtn(look)}.click()`);
+        await settle(page, 300);
+        const m = await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek').getBoundingClientRect(), s = document.querySelector('.tess-side-look').getBoundingClientRect(); return { inside: s.left >= p.left && s.right <= p.right, width: s.width, panel: p.width }; })()`);
+        assert.ok(m.inside, `${look}: ${JSON.stringify(m)}`);
+      }
     }),
     it('the side record keeps turning under the pointer at a calm speed', 'normal', async (page) => {
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));

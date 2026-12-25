@@ -42,6 +42,12 @@
     let timer;
     return Promise.race([answer, new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
   };
+  // Spotify 1.3.14 has the query definitions but no Spicetify.GraphQL.Request (#259); its own loader answers them.
+  const canAsk = (name) => !!safe(() => Spicetify.GraphQL.Definitions[name] && (Spicetify.GraphQL.Request || Spicetify.Platform.GraphQLLoader));
+  const ask = (name, variables) => {
+    const definition = Spicetify.GraphQL.Definitions[name];
+    return Spicetify.GraphQL.Request ? Spicetify.GraphQL.Request(definition, variables) : Spicetify.Platform.GraphQLLoader(definition, variables);
+  };
   const isPlaying = () => !!safe(() => P.isPlaying(), false);
   const el = (html) => {
     const t = document.createElement('template');
@@ -1066,14 +1072,16 @@
     document.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look)));
     placeSideArm();
   };
-  const setNpLook = (look) => {
+  const setNpLook = (look, inPanel = false) => {
     settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
     if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    // pressing Video on the panel's own cover means a video there, whatever Settings had it at
+    if (inPanel && look === 'canvas') settings.panelVideo = true;
     saveSettings();
     applyNpStyle();
     syncTrack();
   };
-  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look); });
+  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look, root !== np); });
   bindLookButtons(np);
   applyNpStyle();
 
@@ -2656,7 +2664,7 @@
       syncTrack();
       retryArtist();
     } },
-    { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
+    { ready: () => canAsk('canvas'), again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
@@ -3623,9 +3631,9 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
+    if (!canAsk('canvas')) return '';
     if (!trackCanvasCache.has(trackUri)) {
-      const p = Promise.resolve().then(() => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri }))
+      const p = Promise.resolve().then(() => ask('canvas', { trackUri }))
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
         .catch(() => '');
       trackCanvasCache.set(trackUri, p);
@@ -3643,7 +3651,7 @@
   }, true);
   async function artistCanvas(artistUri) {
     if (!artistUri) return '';
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.queryArtistOverview)) return '';
+    if (!canAsk('queryArtistOverview')) return '';
     const cached = canvasCache.get(artistUri);
     if (cached) {
       canvasCache.delete(artistUri);
@@ -3653,12 +3661,12 @@
     const p = (async () => {
       let fileId = '';
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, {
+        const r = await ask('queryArtistOverview', {
           uri: artistUri, locale: '', includePrerelease: false,
         });
         const tracks = r?.data?.artistUnion?.discography?.topTracks?.items || [];
         // ask about all six at once; take the first in chart order that has a video
-        const found = await Promise.all(tracks.slice(0, 6).map((t) => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri: t.track.uri })
+        const found = await Promise.all(tracks.slice(0, 6).map((t) => ask('canvas', { trackUri: t.track.uri })
           .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
           .catch(() => '')));
         fileId = found.find(Boolean) || '';
@@ -3667,7 +3675,7 @@
           // Spotify's "related music videos" row reads) lists a wider set of tracks with the video attached
           const feedUri = r?.data?.artistUnion?.watchFeedEntrypoint?.entrypointUri;
           if (feedUri) {
-            const feed = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.watchFeedEntity, { watchFeedUri: feedUri }).catch(() => null);
+            const feed = await ask('watchFeedEntity', { watchFeedUri: feedUri }).catch(() => null);
             const item = feed?.data?.getWatchFeedForEntity?.items?.find((it) => it?.data?.canvas?.fileId && String(it.data.canvas.type).startsWith('VIDEO'));
             fileId = item?.data?.canvas?.fileId || '';
           }
