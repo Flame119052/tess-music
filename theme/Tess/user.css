@@ -1484,6 +1484,38 @@ html.tess .Root__right-sidebar-peek button[class*="legacy-button-secondary"],
 html.tess .Root__right-sidebar-peek button[data-encore-id="buttonSecondary"] {
   border-radius: 999px !important;
 }
+/* related music videos (#192): one fills the panel, two share it, more scroll with the next one showing.
+   Spotify gives every card a fixed width, which left a hole beside a single one. */
+html.tess [data-tess-video-track] {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+html.tess [data-tess-video-row] {
+  box-sizing: border-box;
+  width: 100%;
+  gap: 8px;
+  /* in line with the heading above, which Spotify indents by this much */
+  padding-inline: var(--full-bleed-gap, 16px);
+}
+html.tess [data-tess-video-row] > [role="row"] {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+html.tess [data-tess-video-row] > [role="row"]:first-child:nth-last-child(2),
+html.tess [data-tess-video-row] > [role="row"]:first-child:nth-last-child(2) ~ [role="row"] {
+  flex-basis: calc(50% - 4px);
+}
+html.tess [data-tess-video-row] > [role="row"]:first-child:nth-last-child(n + 3),
+html.tess [data-tess-video-row] > [role="row"]:first-child:nth-last-child(n + 3) ~ [role="row"] {
+  flex-basis: 44%;
+}
+html.tess [data-tess-video-row] [data-carousel-item],
+html.tess [data-tess-video-row] [data-video-preview-card] {
+  width: 100% !important;
+  margin: 0 !important;
+  padding-inline: 0 !important;
+}
+html.tess [data-tess-videos-empty] { display: none !important; }
 
 /* the right panel's cover: always square, Canvas inside it */
 html.tess .tess-npv-root:not(.tess-mv-mode) > :not(.tess-cover-wrap):not(.tess-npv-col),
