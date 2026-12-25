@@ -60,7 +60,7 @@
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar';
-  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
+  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
   const fullChange = () => ({ full: true, added: [], removed: [], changed: [], targets: [], attrs: new Map(), records: [] });
@@ -269,7 +269,9 @@
     ctx.fillStyle = '#0b0b0d';
     ctx.fillRect(0, 0, w, h);
     if (!img) return;
-    ctx.filter = 'blur(5px) saturate(160%)';
+    // the cover itself, blurred and turned down until text reads over it; nothing is painted on top, so a grey
+    // cover stays graphite and a red one stays red
+    ctx.filter = `blur(9px) brightness(${glowDim(img)})`;
     for (const [cx, cy, size, alpha, speed] of layers) {
       const d = size * Math.max(w, h);
       ctx.save();
@@ -279,60 +281,32 @@
       ctx.drawImage(img, -d / 2, -d / 2, d, d);
       ctx.restore();
     }
-    const tone = glowTone(img);
-    ctx.save();
-    ctx.filter = 'none';
-    if (tone.flat) {
-      const wash = ctx.createLinearGradient(0, 0, w, h);
-      wash.addColorStop(0, 'rgb(78, 84, 168)');
-      wash.addColorStop(0.55, 'rgb(128, 82, 156)');
-      wash.addColorStop(1, 'rgb(46, 112, 138)');
-      ctx.globalCompositeOperation = 'color';
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = wash;
-      ctx.fillRect(0, 0, w, h);
-      // hue alone leaves a grey cover flat: two soft pools of light give it depth
-      ctx.globalCompositeOperation = 'source-over';
-      for (const [x, y, colour] of [[0.14, 0.18, '92, 100, 214'], [0.86, 0.86, '30, 130, 150']]) {
-        const pool = ctx.createRadialGradient(w * x, h * y, 0, w * x, h * y, w * 0.6);
-        pool.addColorStop(0, `rgba(${colour}, 0.55)`);
-        pool.addColorStop(1, `rgba(${colour}, 0)`);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = pool;
-        ctx.fillRect(0, 0, w, h);
-      }
-    }
-    if (tone.light > 0.36) {
-      const v = Math.round(255 * 0.36 / tone.light);
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
-      ctx.fillRect(0, 0, w, h);
-    }
-    ctx.restore();
   }
-  const glowTones = new WeakMap();
-  function glowTone(img) {
-    let tone = glowTones.get(img);
-    if (tone) return tone;
-    tone = { flat: false, light: 0 };
+  // Averaged over 6x6 (about what the blur leaves): the mean lands near sRGB 0.17 and the brightest area under 0.28.
+  const glowDims = new WeakMap();
+  function glowDim(img) {
+    let dim = glowDims.get(img);
+    if (dim !== undefined) return dim;
+    dim = 0.25;
     try {
-      const c = document.createElement('canvas');
-      c.width = c.height = 6;
-      const x = c.getContext('2d');
-      x.drawImage(img, 0, 0, 6, 6);
-      const d = x.getImageData(0, 0, 6, 6).data;
-      let chroma = 0, light = 0;
+      const d = pixels(img, 6);
+      let sum = 0, peak = 0;
       for (let i = 0; i < d.length; i += 4) {
-        const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]);
-        chroma = Math.max(chroma, (hi - lo) / 255);
-        // as the eye sees it: a yellow is far brighter than its mid lightness says
-        light += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        sum += l;
+        peak = Math.max(peak, l);
       }
-      tone = { flat: chroma < 0.14, light: light / 36 };
+      dim = Math.min(0.85, 43 / Math.max(1, sum / 36), 72 / Math.max(1, peak));
     } catch {}
-    glowTones.set(img, tone);
-    return tone;
+    glowDims.set(img, dim);
+    return dim;
+  }
+  function pixels(img, size) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0, size, size);
+    return x.getImageData(0, 0, size, size).data;
   }
   const item = () => P.data?.item;
   const meta = () => item()?.metadata || {};
@@ -402,9 +376,9 @@
     ['panelVideo', 'Animated artwork in the Now Playing panel', 'Loops the Canvas inside the square cover in the right-hand panel.'],
     ['artistVideo', 'Moving video on artist pages', 'Fills the top of an artist’s page with a Canvas from their top songs; it blurs as you scroll.'],
     ['sideLyrics', 'Live lyrics in the Now Playing panel', 'Synced lyrics that follow the song. Off shows Spotify’s preview card.'],
-    ['tintWindow', 'Tint the window with the artwork colours', 'The panels pick up the colours of what’s playing.'],
+    ['tintWindow', 'Tint the window with the cover’s colour', 'A quiet shade of the colour of what’s playing.'],
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
-    ['circadian', 'Follow the time of day', 'Warm in the morning, neutral midday, golden in the evening, dim and low in blue at night.'],
+    ['circadian', 'Dimmer at night', 'The window gets a little darker after 8 pm.'],
   ];
   const settingChanged = () => { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
@@ -875,113 +849,57 @@
   };
 
 
-  // ---------------- window tint (album colors behind the panels) ----------------
-  // Aurora: soft light fields in the artwork's colours behind the panels. Painted ONCE per song (and when the time
-  // of day changes) onto a tiny 96x54 canvas, cross-faded from the previous one; the slow drift is a CSS transform
-  // on the graphics chip, so it costs the main thread nothing and nothing re-renders while it moves.
-  const ambient = mount(el('<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="54"></canvas><canvas width="96" height="54"></canvas></div>'));
-  const auroraCanvases = [...ambient.querySelectorAll('canvas')];
-  let auroraFront = 0;
-  let auroraColors = [[40, 50, 90], [70, 40, 90], [30, 60, 80], [20, 20, 30]];
-  // the window hums with the song's colours, or the artist's photo while you're on their page
-  let songColors = auroraColors;
-  let artistColors = null;
-  function paletteOf(img) {
+  // ---------------- window tint (the cover's own hue) ----------------
+  // One hue for the whole window, the cover's own, never more saturated than the cover and never past 25%. A cover
+  // with almost no colour gives no tint. Flat fills, so there is nothing to animate or repaint.
+  let songTint = null;
+  // the artist's photo while you're on their page; undefined means "not on an artist page"
+  let artistTint;
+  function coverTint(img) {
     try {
-      const c = document.createElement('canvas');
-      c.width = c.height = 4;
-      const x = c.getContext('2d');
-      x.drawImage(img, 0, 0, 4, 4);
-      const d = x.getImageData(0, 0, 4, 4).data;
-      const out = [];
-      for (const k of [0, 12, 40, 52]) out.push([d[k], d[k + 1], d[k + 2]]);
-      return out;
+      const d = pixels(img, 32);
+      const bins = Array.from({ length: 36 }, () => ({ w: 0, x: 0, y: 0, s: 0 }));
+      let chroma = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        const max = Math.max(r, g, b), c = max - Math.min(r, g, b);
+        chroma += c / 255;
+        // absolute chroma, not saturation: a near-black pixel can be "fully saturated" and show no colour at all
+        if (c < 20) continue;
+        const h = 60 * (max === r ? ((g - b) / c + 6) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4);
+        const bin = bins[Math.floor(h / 10) % 36];
+        bin.w += c;
+        bin.x += c * Math.cos((h * Math.PI) / 180);
+        bin.y += c * Math.sin((h * Math.PI) / 180);
+        bin.s += c * (c / max);
+      }
+      if (chroma / (d.length / 4) < 0.05) return null;
+      const near = (i) => [35, 0, 1].map((k) => bins[(i + k) % 36]);
+      const weight = (i) => near(i).reduce((t, b) => t + b.w, 0);
+      const best = bins.reduce((a, _, i) => (weight(i) > weight(a) ? i : a), 0);
+      const sum = near(best).reduce((t, b) => ({ w: t.w + b.w, x: t.x + b.x, y: t.y + b.y, s: t.s + b.s }), { w: 0, x: 0, y: 0, s: 0 });
+      if (!sum.w) return null;
+      return { h: ((Math.atan2(sum.y, sum.x) * 180) / Math.PI + 360) % 360, s: Math.min(0.25, sum.s / sum.w) };
     } catch { return null; }
   }
-  // Colour psychology. The artwork sets the hue; the hour bends it (soft warm light in the morning, clean neutral
-  // light midday, golden in the evening, dim and low in blue at night so it doesn't fight your sleep); vivid
-  // artwork drifts a little faster, muted artwork calmer; it holds still while paused.
-  const DAYPARTS = [
-    // [from hour, tone rgb, how much tone to mix in, brightness, blue kept]
-    [5, [255, 176, 110], 0.15, 1.05, 0.96],  // morning: warm, gentle sunrise light
-    [11, [200, 215, 235], 0.1, 1.08, 1],     // midday: clean, neutral, bright
-    [16, [255, 150, 90], 0.16, 1.0, 0.92],   // golden hour / evening: warm amber
-    [20, [120, 70, 60], 0.12, 0.86, 0.82],   // night: a little dimmer and warmer, the song's colour still clear
-  ];
-  const daypart = () => {
-    const h = new Date().getHours();
-    return [...DAYPARTS].reverse().find((d) => h >= d[0]) || DAYPARTS[3];
+  // the neutral window and panel, or the same two lightnesses carrying the cover's hue
+  const SURFACES = { window: ['#121214', 0.075], panel: ['#1c1c1e', 0.11] };
+  const surface = (name, tint, dim) => {
+    const [neutral, light] = SURFACES[name];
+    const [h, s, l] = tint ? [tint.h, tint.s, light * dim] : [240, 0.053, (name === 'window' ? 0.0745 : 0.1137) * dim];
+    if (!tint && dim === 1) return neutral;
+    return `hsl(${h.toFixed(1)}, ${(s * 100).toFixed(1)}%, ${(l * 100).toFixed(2)}%)`;
   };
-  // A grey, white or black cover would turn the whole window one flat grey. Every field gets a hue (the cover's own
-  // strongest, or a quiet blue-violet when it has none), its own step of lightness, and a ceiling on brightness that
-  // keeps white text readable over it.
-  const toHsl = ([r, g, b]) => {
-    r /= 255; g /= 255; b /= 255;
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
-    const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return { h: h * 60, s: d ? d / (1 - Math.abs(2 * l - 1)) : 0, l, chroma: d };
-  };
-  const fromHsl = (h, s, l) => {
-    const a = s * Math.min(l, 1 - l);
-    return [0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); });
-  };
-  const luminance = (c) => c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
-  function lively(colors) {
-    const all = colors.map(toHsl);
-    const best = all.reduce((a, c) => (c.chroma > a.chroma ? c : a));
-    const hue = best.chroma < 0.12 ? 238 : best.h;
-    return all.map((c, i) => {
-      const flat = c.chroma < 0.12;
-      let out = fromHsl((flat ? hue + [0, 46, -34, 78][i % 4] + 360 : c.h) % 360, flat ? 0.42 : Math.min(0.8, Math.max(0.42, c.s)), [0.44, 0.3, 0.2, 0.37][i % 4]);
-      const lum = luminance(out);
-      if (lum > 0.13) out = out.map((v) => v * Math.pow(0.13 / lum, 1 / 2.2));
-      return out;
-    });
+  // for the Dial (home.js): the panel colour carrying a given cover's hue
+  self.panelFor = (img) => surface('panel', settings.tintWindow ? coverTint(img) : null, 1);
+  function paintWindow() {
+    if (stale()) return;
+    const hour = new Date().getHours();
+    const dim = settings.circadian && (hour >= 20 || hour < 5) ? 0.82 : 1;
+    const tint = !settings.tintWindow ? null : artistTint !== undefined ? artistTint : songTint;
+    for (const name of Object.keys(SURFACES)) html.style.setProperty('--tess-' + name, surface(name, tint, dim));
   }
-  function paintFields(canvas, colors, seed) {
-    const x = canvas.getContext('2d');
-    const w = canvas.width, h = canvas.height;
-    // the whole window carries the colour: a dim wash of the average first (no black corners), then the fields,
-    // placed evenly round the window so every panel sits over some of the light
-    const avg = [0, 1, 2].map((j) => colors.reduce((t, c) => t + c[j], 0) / colors.length);
-    x.filter = 'none';
-    x.fillStyle = `rgb(${avg.map((v) => Math.round(v * 0.32)).join(',')})`;
-    x.fillRect(0, 0, w, h);
-    x.filter = 'blur(9px) saturate(140%)';
-    const spots = [[0.18, 0.3], [0.82, 0.28], [0.3, 0.8], [0.78, 0.78]];
-    colors.forEach((c, i) => {
-      const a = seed + i * 1.7;
-      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.9)`;
-      x.beginPath();
-      x.ellipse(w * (spots[i % 4][0] + 0.08 * Math.cos(a)), h * (spots[i % 4][1] + 0.08 * Math.sin(a)), w * 0.38, h * 0.5, a, 0, Math.PI * 2);
-      x.fill();
-    });
-  }
-  let auroraKey = '';
-  function paintAurora() {
-    if (!settings.tintWindow || stale()) return;
-    const [from, tone, mix, bright, blue] = settings.circadian ? daypart() : [0, [0, 0, 0], 0, 1, 1];
-    const key = JSON.stringify(auroraColors) + from + settings.circadian;
-    if (key === auroraKey) return;
-    auroraKey = key;
-    const colors = lively(auroraColors).map((c) => c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix * 0.5) * bright * (j === 2 ? blue : 1))));
-    const sat = auroraColors.reduce((s, c) => s + (Math.max(...c) - Math.min(...c)), 0) / (auroraColors.length * 255);
-    ambient.style.setProperty('--drift', Math.round(80 - sat * 40) + 's');
-    const back = auroraCanvases[1 - auroraFront];
-    paintFields(back, colors, (Date.now() / 6e4) % 6);
-    back.classList.add('on');
-    auroraCanvases[auroraFront].classList.remove('on');
-    auroraFront = 1 - auroraFront;
-    // the same picture also becomes the page's own background, so every panel and the top bar sit on it
-    // regardless of how Spotify stacks its layers
-    html.style.setProperty('--tess-aurora', `url("${back.toDataURL()}")`);
-    // Apple's glass takes a whisper of the scene's colour; desaturate the dominant hue so it tints without dying
-    const t = colors[0];
-    const lum = Math.round(t[0] * 0.2126 + t[1] * 0.7152 + t[2] * 0.0722);
-    const tint = t.map((v) => Math.round(v * 0.55 + lum * 0.45));
-    html.style.setProperty('--tess-glass-tint', `rgba(${tint[0]}, ${tint[1]}, ${tint[2]}, 0.16)`);
-  }
-  every(60000, paintAurora); // picks up the next part of the day
+  every(60000, paintWindow); // the window dims after 8 pm
 
   // ---------------- floating playing bar ----------------
   const bar = mount(el(`
@@ -1045,7 +963,7 @@
   const ARM_SVG = '<svg class="tn-arm" viewBox="0 0 60 220" aria-hidden="true"><circle cx="30" cy="22" r="18" fill="rgba(255,255,255,.18)" stroke="rgba(255,255,255,.5)"/><circle cx="30" cy="22" r="6" fill="#ddd"/><path d="M30 22 L30 170 L44 200" stroke="#e8e8ea" stroke-width="5" fill="none" stroke-linecap="round"/><rect x="36" y="194" width="16" height="22" rx="3" fill="#cfcfd4"/></svg>';
   const np = mount(el(`
     <div id="tess-np" class="mode-lyrics" aria-hidden="true">
-      <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas><div class="tn-shade"></div></div>
+      <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas></div>
       <div class="tn-pill tl">
         <button class="tn-close" aria-label="Close">${I.close}</button>
         <button class="tn-mini" aria-label="Open Miniplayer">${I.mini}</button>
@@ -1425,8 +1343,8 @@
           <div class="tw-step" data-step="2">
             <h2>The window</h2>
             <div class="tw-toggles">
-              <label><span><b>Colour from the music</b><small>The window takes on the colours of what's playing.</small></span><input type="checkbox" data-key="tintWindow"></label>
-              <label><span><b>Follow the time of day</b><small>Warm mornings, neutral afternoons, low blue at night.</small></span><input type="checkbox" data-key="circadian"></label>
+              <label><span><b>Colour from the music</b><small>A quiet shade of the cover's colour.</small></span><input type="checkbox" data-key="tintWindow"></label>
+              <label><span><b>Dimmer at night</b><small>The window gets a little darker after 8 pm.</small></span><input type="checkbox" data-key="circadian"></label>
               <label><span><b>Moving artist pages</b><small>Artist pages open on a looping video when there is one.</small></span><input type="checkbox" data-key="artistVideo"></label>
               <label><span><b>Live lyrics beside the music</b><small>Synced lyrics in the Now Playing panel.</small></span><input type="checkbox" data-key="sideLyrics"></label>
             </div>
@@ -1976,7 +1894,7 @@
     .m-lyric:empty{opacity:0}
     .m-glass{position:absolute;left:10px;right:10px;bottom:10px;padding:12px 14px 10px;border-radius:22px;
       background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.06));
-      -webkit-backdrop-filter:blur(26px) saturate(1.9);backdrop-filter:blur(26px) saturate(1.9);
+      -webkit-backdrop-filter:blur(26px) saturate(1.2);backdrop-filter:blur(26px) saturate(1.2);
       box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(0,0,0,.2),inset 0 0 0 1px rgba(255,255,255,.12),0 10px 30px rgba(0,0,0,.35)}
     .m-text{display:flex;flex-direction:column;gap:2px;min-width:0}
     .m-text b,.m-text small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2693,9 +2611,8 @@
       if (artUrl() !== art) return;
       npArt = img;
       paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
-      // the window tint is static: fade out, repaint, fade in
-      songColors = paletteOf(img) || songColors;
-      if (!artistColors) { auroraColors = songColors; paintAurora(); }
+      songTint = img && coverTint(img);
+      paintWindow();
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
@@ -4101,7 +4018,7 @@
     html.style.setProperty('--tess-scroll-p', '0');
     clearInterval(heroTimer);
     if (!isArtist) {
-      if (artistColors) { artistColors = null; auroraColors = songColors; paintAurora(); }
+      if (artistTint !== undefined) { artistTint = undefined; paintWindow(); }
       return;
     }
     setHeroHeight();
@@ -4193,7 +4110,7 @@
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      if (fresh()) { artistColors = paletteOf(img); if (artistColors) { auroraColors = artistColors; paintAurora(); } }
+      if (fresh()) { artistTint = coverTint(img); paintWindow(); }
       const light = headerIsLight(img);
       if (light !== null && fresh()) html.classList.toggle('tess-hero-light', light);
     };
@@ -5687,7 +5604,7 @@
   // ---------- the dial ----------
   const dial = el(`
     <section id="tess-dial" class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
-      <canvas class="td-bg" width="96" height="54"></canvas><canvas class="td-bg" width="96" height="54"></canvas>
+      
       <div class="td-label">
         <b class="td-title"></b>
         <span class="td-sub"></span>
@@ -5954,42 +5871,15 @@
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(items[index]); }
   });
 
-  // ---------- aurora behind the dial, from the selected record's colours ----------
-  // The dial's own aurora: painted once per selection, cross-faded, drifting on the graphics chip (see core.js).
-  const bgs = [...dial.querySelectorAll('.td-bg')];
-  let bgFront = 0;
-  const palettes = new Map();
-  function paintDialBg(p) {
-    const back = bgs[1 - bgFront];
-    const x = back.getContext('2d');
-    x.filter = 'none'; x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
-    x.filter = 'blur(9px) saturate(150%)';
-    p.forEach((c, i) => {
-      const a = i * 1.7 + 0.6;
-      x.fillStyle = `rgba(${c.join(',')},0.85)`;
-      x.beginPath();
-      x.ellipse(96 * (0.5 + 0.38 * Math.cos(a)), 54 * (0.5 + 0.4 * Math.sin(a * 1.3)), 40, 30, a, 0, Math.PI * 2);
-      x.fill();
-    });
-    back.classList.add('on');
-    bgs[bgFront].classList.remove('on');
-    bgFront = 1 - bgFront;
-  }
+  // ---------- the Dial's panel takes the selected cover's faint hue (see coverTint in core.js) ----------
   let bgWant = '';
   function loadPalette(src) {
     bgWant = src;
-    if (palettes.has(src)) { paintDialBg(palettes.get(src)); return; }
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 4;
-        const x = c.getContext('2d'); x.drawImage(img, 0, 0, 4, 4);
-        const d = x.getImageData(0, 0, 4, 4).data;
-        const p = [0, 12, 40, 52].map((k) => [d[k], d[k + 1], d[k + 2]]);
-        palettes.set(src, p);
-        if (bgWant === src) paintDialBg(p);
-      } catch {}
+      const colour = bgWant === src && window.__tess?.panelFor?.(img);
+      if (colour) dial.style.setProperty('--td-panel', colour);
     };
     img.src = src;
   }
