@@ -9,8 +9,11 @@
   const self = {};
   window.__tessPlaylist = self;
   self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
-  while (!window.Spicetify?.Platform?.PlaylistAPI || !Spicetify.Platform.History) await new Promise((r) => setTimeout(r, 300));
+  // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
+  const playlistT0 = Date.now();
+  while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 8000) await new Promise((r) => setTimeout(r, 300));
   if (window.__tessPlaylist !== self) return; // a newer copy started while this one waited
+  if (!window.Spicetify?.Platform?.PlaylistAPI || !Spicetify.Platform.History) return;
 
   const route = () => Spicetify.Platform.History.location?.pathname || '';
   const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };

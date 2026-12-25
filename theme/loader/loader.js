@@ -87,7 +87,7 @@
 
   // A release that fails to start (it never reports ready) is remembered as bad and skipped from then on; Tess runs
   // the last copy that did start instead. So one broken release can never leave anyone with a broken Spotify.
-  const fresh = await Promise.race([fetchRelease(), new Promise((r) => setTimeout(() => r(null), 6000))]);
+  const fresh = await Promise.race([fetchRelease(), new Promise((r) => setTimeout(() => r(null), 3000))]);
   const good = ls('tess:good');
   const goodHere = good && good.channel === channel;
   const bad = ls('tess:bad');
@@ -115,8 +115,10 @@
   if (!bundle || !bundle.js.includes('__tessReady')) return; // the baseline, or a release from before this check
 
   // Spotify itself can take a while to be ready; only then does the release get 20 seconds to start.
-  const spotifyUp = () => window.Spicetify?.Player?.data !== undefined && document.querySelector('[data-testid="now-playing-bar"]');
-  for (let i = 0; i < 600 && !spotifyUp(); i++) await new Promise((r) => setTimeout(r, 500));
+  // Player.data is not required: it only exists once a track is loaded, so a fresh start would wait the
+  // full five minutes here and then mark a healthy release bad (#200).
+  const spotifyUp = () => window.Spicetify?.Player && document.querySelector('[data-testid="now-playing-bar"]');
+  for (let i = 0; i < 120 && !spotifyUp() && !window.__tessReady; i++) await new Promise((r) => setTimeout(r, 500));
   for (let i = 0; i < 40 && !window.__tessReady; i++) await new Promise((r) => setTimeout(r, 500));
   if (window.__tessReady) {
     put('tess:good', bundle);
