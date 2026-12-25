@@ -178,12 +178,39 @@ set_env() {  # file KEY value: replace that key's line, keeping every other line
 ID=$(cat "$T/install-id")
 say "Tess doctor  $(date '+%F %T')"
 
-# --- stale lock: a run that died more than 30 minutes ago --------------------------------------------------------
-if [ -e "$T/.installing" ] && [ -n "$(find "$T/.installing" -mmin +30 2>/dev/null)" ]; then rm -f "$T/.installing"; fix "cleared a lock left by a run that stopped"; fi
+TMP=$(mktemp -d); trap 'rm -f "$OUT"; rm -rf "$TMP"' EXIT
+# --- report ------------------------------------------------------------------------------------------------------------
+send() {
+  [ -f "$T/reports-off" ] && return 0
+  local kind=$1 tv=$(cat "$T/state/version" 2>/dev/null)
+  { cat "$OUT"; echo; echo "--- guard.log"; tail -120 "$T/guard.log" 2>/dev/null; echo; echo "--- rescue.log"; tail -40 "$T/rescue/rescue.log" 2>/dev/null; echo; echo "--- files"
+    [ -n "$APPS" ] && ls -la "$APPS" 2>&1; ls "$T" 2>&1; } > "$TMP/body"
+  # nothing personal leaves the Mac: the same filter the installer and the rescue line use removes home folders,
+  # account names, computer names and email addresses
+  local jstr='BEGIN { ORS = ""; print "\"" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, ""); gsub(/[\001-\037]/, ""); print $0 "\\n" } END { print "\"" }'
+  printf '{"install":"%s","kind":"%s","tess":"%s","spotify":"%s","macos":"%s","status":%s,"body":%s}' "$ID" "$kind" "$tv" "$SPV" \
+    "$(sw_vers -productVersion)" "$(printf '%s' "${st[*]}" | awk "$jstr")" "$(tess_redact < "$TMP/body" | tail -c 20000 | awk "$jstr")" > "$TMP/r.json" || return 1
+  [ -n "$TESS_TEST" ] && { cp "$TMP/r.json" "$T/last-report.json"; return 0; }
+  curl -fsS --max-time 30 -H "content-type: application/json" --data-binary @"$TMP/r.json" "$INBOX/v1/report" >/dev/null 2>&1
+}
+finish() {
+  recent=$(tail -200 "$T/guard.log" 2>/dev/null | grep -iE "fail|mismatch|couldn|bad|error|ignored" | tail -5)
+  [ -n "$recent" ] && { say "  recent problems in the helper's log:"; echo "$recent" | sed 's/^/    /' | while read -r l; do say "$l"; done; }
+  say "$problems problem(s), $fixed fixed."
+
+  case "$MODE" in
+    --report) send doctor && echo "Report sent. Your install id: $ID" || echo "Couldn't send the report (reports off, or offline)." ;;
+    --auto) [ "$problems" -gt 0 ] || [ "$fixed" -gt 0 ] && send problem ;;
+    --heartbeat) send heartbeat ;;
+    --validate) [ "$problems" -eq 0 ] ;;
+  esac
+  [ "$MODE" = --validate ] && [ "$problems" -gt 0 ] && exit 1
+  exit 0
+}
 
 # --- which Spotify ----------------------------------------------------------------------------------------------
 running=$(ps -axo comm= 2>/dev/null | sed -n 's|^\(.*/Spotify\.app\)/Contents/MacOS/Spotify$|\1|p' | head -1)
-if [ -z "$SPOTIFY" ] || [ ! -d "$SPOTIFY" ] || { [ -n "$running" ] && [ -z "$TESS_TEST" ] && [ "$running" != "$SPOTIFY" ]; }; then
+if [ -z "$TESS_TEST" ] && { [ -z "$SPOTIFY" ] || [ ! -d "$SPOTIFY" ] || { [ -n "$running" ] && [ "$running" != "$SPOTIFY" ]; }; }; then
   new=""
   for p in "$running" "/Applications/Spotify.app" "$HOME/Applications/Spotify.app"; do
     [ -n "$p" ] && { [ -f "$p/Contents/Resources/Apps/xpui.spa" ] || [ -d "$p/Contents/Resources/Apps/xpui" ]; } && { new="$p"; break; }
@@ -194,12 +221,18 @@ if [ -z "$SPOTIFY" ] || [ ! -d "$SPOTIFY" ] || { [ -n "$running" ] && [ -z "$TES
     fix "Tess now follows the Spotify at $new"
   fi
 fi
-[ -n "$SPOTIFY" ] && [ -d "$SPOTIFY" ] || { bad "can't find Spotify"; st+=(spotify=missing); }
+if [ -z "$SPOTIFY" ] || [ ! -d "$SPOTIFY" ]; then
+  SPV=""; APPS=""
+  bad "can't find Spotify"; st+=(spotify=missing)
+  finish
+fi
 SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
 APPS="$SPOTIFY/Contents/Resources/Apps"
 
+# --- stale lock: a run that died more than 30 minutes ago --------------------------------------------------------
+if [ -e "$T/.installing" ] && [ -n "$(find "$T/.installing" -mmin +30 2>/dev/null)" ]; then rm -f "$T/.installing"; fix "cleared a lock left by a run that stopped"; fi
+
 # --- Tess's own programs ------------------------------------------------------------------------------------------
-TMP=$(mktemp -d); trap 'rm -f "$OUT"; rm -rf "$TMP"' EXIT
 list_ok=""
 fetch_list() {
   [ -n "$list_ok" ] && return 0
@@ -255,9 +288,16 @@ swap_apps() {
   return 1
 }
 # --- Spotify's interface -------------------------------------------------------------------------------------------
-if [ -f "$APPS/xpui/index.html" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
-  if grep -q TESS_BASELINE "$APPS/xpui/extensions/theme.js" 2>/dev/null; then ok "Tess is in Spotify $SPV"; st+=(spotify=tess)
-  else bad "Spotify is modified but Tess's loader is missing"; st+=(spotify=noloader); rm -f "$T/state/theme"; fi
+if [ -d "$APPS/xpui" ] && [ -f "$APPS/xpui.spa" ]; then
+  bad "Spotify has stock interface files beside Tess's interface"; st+=(spotify=mixed)
+elif [ -f "$APPS/xpui/index.html" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
+  if ! grep -q TESS_BASELINE "$APPS/xpui/extensions/theme.js" 2>/dev/null; then
+    bad "Spotify is modified but Tess's loader is missing"; st+=(spotify=noloader); rm -f "$T/state/theme"
+  elif [ ! -f "$APPS/xpui/user.css" ] || [ ! -f "$APPS/xpui/colors.css" ]; then
+    bad "Spotify is modified but Tess's stylesheets are missing"; st+=(spotify=nostyles); rm -f "$T/state/theme"
+  else
+    ok "Tess is in Spotify $SPV"; st+=(spotify=tess)
+  fi
 elif [ -f "$APPS/xpui.spa" ]; then
   st+=(spotify=stock)
   if [ "$MODE" = check ] || [ "$MODE" = --report ]; then
@@ -321,29 +361,4 @@ if [ "$MODE" != --validate ]; then
   else bad "can't reach GitHub for updates"; st+=(net=down); fi
 fi
 
-recent=$(tail -200 "$T/guard.log" 2>/dev/null | grep -iE "fail|mismatch|couldn|bad|error|ignored" | tail -5)
-[ -n "$recent" ] && { say "  recent problems in the helper's log:"; echo "$recent" | sed 's/^/    /' | while read -r l; do say "$l"; done; }
-say "$problems problem(s), $fixed fixed."
-
-# --- report ------------------------------------------------------------------------------------------------------------
-send() {
-  [ -f "$T/reports-off" ] && return 0
-  local kind=$1 tv=$(cat "$T/state/version" 2>/dev/null)
-  { cat "$OUT"; echo; echo "--- guard.log"; tail -120 "$T/guard.log" 2>/dev/null; echo; echo "--- rescue.log"; tail -40 "$T/rescue/rescue.log" 2>/dev/null; echo; echo "--- files"
-    ls -la "$APPS" 2>&1; ls "$T" 2>&1; } > "$TMP/body"
-  # nothing personal leaves the Mac: the same filter the installer and the rescue line use removes home folders,
-  # account names, computer names and email addresses
-  local jstr='BEGIN { ORS = ""; print "\"" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, ""); gsub(/[\001-\037]/, ""); print $0 "\\n" } END { print "\"" }'
-  printf '{"install":"%s","kind":"%s","tess":"%s","spotify":"%s","macos":"%s","status":%s,"body":%s}' "$ID" "$kind" "$tv" "$SPV" \
-    "$(sw_vers -productVersion)" "$(printf '%s' "${st[*]}" | awk "$jstr")" "$(tess_redact < "$TMP/body" | tail -c 20000 | awk "$jstr")" > "$TMP/r.json" || return 1
-  [ -n "$TESS_TEST" ] && { cp "$TMP/r.json" "$T/last-report.json"; return 0; }
-  curl -fsS --max-time 30 -H "content-type: application/json" --data-binary @"$TMP/r.json" "$INBOX/v1/report" >/dev/null 2>&1
-}
-case "$MODE" in
-  --report) send doctor && echo "Report sent. Your install id: $ID" || echo "Couldn't send the report (reports off, or offline)." ;;
-  --auto) [ "$problems" -gt 0 ] || [ "$fixed" -gt 0 ] && send problem ;;
-  --heartbeat) send heartbeat ;;
-  --validate) [ "$problems" -eq 0 ] ;;
-esac
-[ "$MODE" = --validate ] && [ "$problems" -gt 0 ] && exit 1
-exit 0
+finish

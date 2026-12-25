@@ -1236,3 +1236,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-153 · 25 Dec 2026 · Agent** — Wait for Spotify to create its preferences before attempting to put Tess back (#243). A fresh Spotify is stock and usable; consuming the retry before its first launch prevents recovery on the same version.
 
 - **D-154 · 25 Dec 2026 · Agent** — Use the verified downloaded patcher to check Spotify write permissions before asking for ownership (#244). App Management denial is actionable in System Settings; only files owned by another account may enter the signed-bundle ownership path.
+
+- **D-155 · 25 Dec 2026 · Agent** — The health check looks for both stylesheets as well as the wrapper and loader (#228). Missing styles request a signed theme refresh. Stock xpui beside a patched xpui is reported as mixed and can be reapplied by the updater. Without a Spotify location the doctor records absence and does not attempt repairs.

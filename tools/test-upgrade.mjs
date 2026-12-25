@@ -91,6 +91,7 @@ case "\$1" in
     mkdir -p "\$apps/xpui/extensions"
     cp "\$theme/theme.js" "\$apps/xpui/extensions/theme.js"
     cp "\$theme/user.css" "\$apps/xpui/user.css"
+    echo colors > "\$apps/xpui/colors.css"
     exit 0 ;;
   backup)
     apps="\$(path_of)/Apps"; theme="\$CONF/Themes/Tess"
@@ -99,6 +100,7 @@ case "\$1" in
     printf '%s\\n' '<html>spicetifyWrapper</html>' > "\$stage/xpui/index.html"
     cp "\$theme/theme.js" "\$stage/xpui/extensions/theme.js"
     cp "\$theme/user.css" "\$stage/xpui/user.css"
+    echo colors > "\$stage/xpui/colors.css"
     do_swap "\$apps" "\$stage"
     rm -rf "\$stage"
     exit 0 ;;
