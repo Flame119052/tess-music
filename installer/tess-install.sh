@@ -346,7 +346,7 @@ cw=0
 "$TMP/p/tess-patcher" can-write "$SPOTIFY/Contents/Resources" >/dev/null 2>&1 || cw=$?
 case "$cw" in
   0) ;;
-  3) fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on tess-patcher (and your terminal app), then run this again." ;;
+  3) fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on your terminal app and tess-patcher if it is listed, then run this again." ;;
   4)
   owner=$(stat -f %u "$SPOTIFY/Contents/Resources" 2>/dev/null) || fail "Couldn't check who owns Spotify. Nothing was changed."
   [ "$owner" != "$(id -u)" ] || fail "Spotify's files are not writable. Check their permissions in Finder and run this again."
@@ -439,7 +439,7 @@ rm -rf "$CONF/Backup" 2>/dev/null || true
 if ! "$PATCHER" backup apply --no-restart >"$TMP/apply.log" 2>&1; then
   put_back || fail "Tess couldn't put Spotify's files back, so Spotify may not open. Run the install line again, or reinstall Spotify (https://www.spotify.com/download/mac/); your account, library and downloads are kept."
   if grep -q "operation not permitted" "$TMP/apply.log"; then
-    fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on tess-patcher (and your terminal app), then run this again."
+    fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on your terminal app and tess-patcher if it is listed, then run this again."
   fi
   tail -5 "$TMP/apply.log" 2>/dev/null || true
   fail "Couldn't apply Tess to Spotify $SPV. Spotify was put back exactly as it was."

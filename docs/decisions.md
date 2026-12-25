@@ -1238,3 +1238,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-154 · 25 Dec 2026 · Agent** — Use the verified downloaded patcher to check Spotify write permissions before asking for ownership (#244). App Management denial is actionable in System Settings; only files owned by another account may enter the signed-bundle ownership path.
 
 - **D-155 · 25 Dec 2026 · Agent** — The health check looks for both stylesheets as well as the wrapper and loader (#228). Missing styles request a signed theme refresh. Stock xpui beside a patched xpui is reported as mixed and can be reapplied by the updater. Without a Spotify location the doctor records absence and does not attempt repairs.
+
+- **D-157 · 25 Dec 2026 · Agent** — The App Management advice names the terminal app first, then tess-patcher if it is listed (#244). macOS judges the program that asks, so the app the person ran is the one they must turn on; tess-patcher only appears on Macs that already allowed it. The install test again checks, read only, that the exact signing requirement Tess uses accepts the real /Applications/Spotify.app when one is installed.
