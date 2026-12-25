@@ -22,6 +22,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 
 ## Architecture
 
+- **D-161 · 25 Dec 2026 · Agent** — The Spotify loader races the update mirror against its existing file
+  downloads after checking the GitHub channel manifest (#248). The mirror has a 750 ms timeout.
+  *Why.* A slow or missing mirror adds no network wait to a working GitHub or CDN download. A verified
+  theme already in the cache needs no new file downloads.
+
 - **D-10 · Nov 2026 · Owner** — One repository (`Flame119052/tess-music`) for theme, patcher, installer, Tess Mini,
   companion and tools; `Flame119052/tess-releases` stays as a read-only mirror. *0.1.x installs read the mirror;
   archiving it would strand them.* Never archive it.

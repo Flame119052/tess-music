@@ -11,10 +11,10 @@
   // The GitHub contents API is read live (raw.githubusercontent and CDNs cache a branch for minutes to hours, which
   // is what made updates arrive late). jsDelivr is only a fallback on the channel branch; it is not commit-pinned.
   const API = `https://api.github.com/repos/${REPO}/contents/dist/`;
-  const raw = (path) => fetch(`${API}${path}?ref=${channel}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw' } })
+  const text = (url, options) => fetch(url, options)
     .then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); });
-  const cdn = (path) => fetch(`https://cdn.jsdelivr.net/gh/${REPO}@${channel}/dist/${path}`, { cache: 'no-store' })
-    .then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); });
+  const raw = (path, signal) => text(`${API}${path}?ref=${channel}`, { signal, cache: 'no-store', headers: { Accept: 'application/vnd.github.raw' } });
+  const cdn = (path, signal) => text(`https://cdn.jsdelivr.net/gh/${REPO}@${channel}/dist/${path}`, { signal, cache: 'no-store' });
   const SOURCES = [raw, cdn];
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const enc = new TextEncoder();
@@ -54,35 +54,73 @@
     }
     return true;
   }
-  async function fetchRelease() {
+
+  async function readBundle(m, signed, get) {
+    const [js, css] = await Promise.all([get(m.js, m.jsSha), get(m.css, m.cssSha)]);
+    // Both sources use the same signatures and compare the bytes to the hashes in the envelope.
+    if (!(await verify(js, m.sig.js)) || !(await verify(css, m.sig.css))) throw new Error('Invalid theme signature');
+    if (signed && ((await hex(js)) !== m.jsSha || (await hex(css)) !== m.cssSha)) throw new Error('Invalid theme hash');
+    return { version: m.version, channel, rev: signed ? Number(m.rev) : 0, js, css, sigJs: m.sig.js, sigCss: m.sig.css,
+      env: signed ? envelope(m) : null, sigEnv: signed ? m.sig.envelope : null };
+  }
+
+  async function fetchGitHub(signal, startMirror) {
     for (const get of SOURCES) {
+      if (signal.aborted) break;
       try {
-        const m = JSON.parse(await get('manifest.json'));
+        const m = JSON.parse(await get('manifest.json', signal));
         const signed = !!(m.sig && typeof m.sig.envelope === 'string');
         const rev = signed ? Number(m.rev) : 0;
         // Once this Mac has run a release with a rev, an older, pre-rev manifest is a downgrade too.
         if (!signed && floor() > 0) continue;
         if (signed) {
           if (!Number.isInteger(rev) || rev < 1) continue;
+          if (![m.jsSha, m.cssSha].every((hash) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))) continue;
           if (!(await verify(envelope(m), m.sig.envelope))) continue;
           if (rev < floor()) continue;
         }
         const cached = ls('tess:bundle');
-        if (cached && cached.version === m.version && cached.channel === channel && (Number(cached.rev) || 0) === rev && (await verified(cached))) return cached;
+        if (cached && cached.version === m.version && cached.channel === channel && (Number(cached.rev) || 0) === rev && (await verified(cached))) {
+          return { bundle: cached, cached: true };
+        }
         // The manifest names a file inside dist/ and nothing else. A `../` or a second path segment would be fetched
         // and, if those bytes were ever signed, run. One segment, no slash, no query.
         const partFile = (name) => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name);
         if (!partFile(m.js) || !partFile(m.css)) continue;
-        const [js, css] = await Promise.all([get(m.js), get(m.css)]);
-        if (!(await verify(js, m.sig.js)) || !(await verify(css, m.sig.css))) continue;
-        // The signatures prove each file, the envelope proves which files this rev is allowed to use.
-        if (signed && ((await hex(js)) !== m.jsSha || (await hex(css)) !== m.cssSha)) continue;
-        const bundle = { version: m.version, channel, rev, js, css, sigJs: m.sig.js, sigCss: m.sig.css, env: signed ? envelope(m) : null, sigEnv: signed ? m.sig.envelope : null };
-        put('tess:bundle', bundle);
-        return bundle;
+        const download = readBundle(m, signed, (name) => get(name, signal));
+        // Only the GitHub channel list can select a release. Its signature does not bind the channel name.
+        if (signed) startMirror(m);
+        return { bundle: await download };
       } catch {}
     }
     return null;
+  }
+
+  async function fetchRelease() {
+    const github = new AbortController();
+    const mirror = new AbortController();
+    let pendingMirror;
+    const startMirror = (m, resolve) => {
+      if (pendingMirror || !['dev', 'beta', 'stable'].includes(channel) || m.js !== 'theme.js' || m.css !== 'user.css') return;
+      const timeout = setTimeout(() => mirror.abort(), 750);
+      const get = (name, hash) => text(`https://updates.janus.ing/${channel}/parts/${hash}/${name}`, {
+        credentials: 'omit', redirect: 'error', signal: mirror.signal,
+      });
+      pendingMirror = readBundle(m, true, get).then((bundle) => ({ bundle }), () => null).finally(() => {
+        clearTimeout(timeout);
+        mirror.abort();
+      });
+      pendingMirror.then((result) => { if (result) resolve(result); });
+    };
+    // Keep the existing GitHub and CDN attempts running while the mirror responds.
+    const result = await new Promise((resolve) => {
+      fetchGitHub(github.signal, (m) => startMirror(m, resolve))
+        .then(async (fromGitHub) => resolve(fromGitHub || await pendingMirror || null));
+    });
+    github.abort();
+    mirror.abort();
+    if (result && !result.cached) put('tess:bundle', result.bundle);
+    return result?.bundle || null;
   }
 
   // A release that fails to start (it never reports ready) is remembered as bad and skipped from then on; Tess runs
