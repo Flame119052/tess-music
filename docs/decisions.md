@@ -1276,3 +1276,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-144 · 25 Dec 2026 · Agent** — The column header over a song list has nothing behind it at rest, and once stuck is a
+  rounded piece of glass inset from the page edges, not a dark bar from edge to edge (#182). The songs under it are
+  blurred to colour, and the columns do not move. Check: `node tools/test-page.mjs`.
