@@ -1284,3 +1284,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   behind it, and a pale playlist or album header turns its words dark. The settings-only radio rule had been wiping the
   selected pill of the Photo/Video switch. Check: `node tools/test-page.mjs` measures contrast from screenshots. Spotify's
   own save-check error could not be traced to Tess in the source and still needs a look in the real app.
+- **D-139 · 25 Dec 2026 · Agent** — The same rule for the shared surfaces (#246), kept in its own commit so the shared
+  redesign (#268) can take it or replace it: a wash colour lighter than 135 of 255 is scaled down keeping its hue, the
+  full-screen player's shade deepens for a pale cover, glass that carries words is dimmed, Home is centred beside the
+  search field, and the Dial keeps a gap between its words and its ring. Check: `node tools/test-page.mjs`.
