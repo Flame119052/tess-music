@@ -27,7 +27,36 @@ html,body{margin:0;height:100%;background:#111;color:#fff}
 .npv-title{font:650 15px/1.3 -apple-system,sans-serif}
 .npv-artist{font:400 13px/1.3 -apple-system,sans-serif;color:rgba(255,255,255,.7)}
 .npv-col [data-testid="lyrics-npv-section"]{margin-top:12px;padding:10px;border-radius:10px;background:rgba(255,255,255,.05)}
+/* the artist page as Spotify lays it out, for the tests that read what is behind its words */
+.main-view-container__scroll-node:has([data-testid="artist-page"].shaped){height:100vh !important}
+.shaped{position:relative;min-height:80vh}
+.shaped .before-scroll-node{position:absolute;top:0;left:0;right:0;height:100vh}
+.shaped .artist-bg{position:absolute;inset:0}
+.shaped .main-entityHeader-container,.shaped [data-testid="action-bar"]{position:relative;z-index:2}
+/* Spotify's colour sets: some of what it draws is dark text on a light surface */
+:root{--text-base:#fff;--text-subdued:#b3b3b3;--background-base:#121212}
+.encore-light-theme,.encore-inverted-light-set{--text-base:#000;--text-subdued:#6a6a6a;--background-base:#fff;background-color:var(--background-base);color:var(--text-base)}
+.encore-negative-set{--text-base:#fff;--background-base:#e22134;background-color:var(--background-base);color:var(--text-base)}
+[data-encore-id="buttonTertiary"],[data-encore-id="buttonSecondary"]{font:600 14px/1 -apple-system,sans-serif;color:var(--text-base);background:transparent;border:0;border-radius:999px;cursor:pointer}
+.encore-light-theme [data-encore-id="buttonTertiary"],.encore-light-theme .encore-text{color:var(--text-base)}
+[data-encore-id="chip"]{all:unset;cursor:pointer}
+[data-encore-id="chip"] > span,[data-encore-id="buttonSecondary"] > span{display:inline-block;padding:9px 14px;border-radius:999px}
+.GenericModal__overlay{position:fixed;inset:0;z-index:100;display:grid;place-items:center}
+.GenericModal{width:420px;border-radius:12px;overflow:hidden}
+.GenericModal > div{padding:28px}
+#global-nav-bar .nav-mid{display:flex;gap:8px;height:48px}
+#global-nav-bar .nav-mid input{height:48px;width:260px;box-sizing:border-box}
+#global-nav-bar .nav-mid button{width:48px}
 </style></head><body><script src="/spotify.js"></script><script src="/theme.js"></script></body></html>`;
+
+// Plain covers by name: light*, dark*, "band" (white down to 62%, dark below), and pink for the rest.
+const fill = (colour, height = 300) => `<rect width="300" height="${height}" fill="${colour}"/>`;
+// "half": light down to 73%, so the play row under the name sits on the dark foot of a light photo
+const artBody = (name) => (name.startsWith('light') ? fill('#f4f4f6')
+  : name.startsWith('dark') ? fill('#0e0e12')
+  : name.startsWith('band') ? fill('#0e0e12') + fill('#f4f4f6', 186)
+  : name.startsWith('half') ? fill('#0e0e12') + fill('#f4f4f6', 220)
+  : fill('#d94f6a'));
 
 export async function openBrowser(chromePath) {
   const release = read('theme/Tess/src/core.js').match(/WHATS_NEW = \{\s*id: '([^']+)'/)[1];
@@ -41,7 +70,7 @@ export async function openBrowser(chromePath) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     const [type, body] = files[path] || (path.startsWith('/art/')
-      ? ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#d94f6a"/></svg>']
+      ? ['image/svg+xml', `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">${artBody(path.slice(5))}</svg>`]
       : path.startsWith('/seg/')
         ? ['application/octet-stream', Buffer.alloc(Number(url.searchParams.get('bytes')) || 1024, path)]
         : []);

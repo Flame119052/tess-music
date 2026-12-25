@@ -1276,3 +1276,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-138 · 25 Dec 2026 · Agent** — With no song, the player is empty and says so (#246): "Nothing playing", a Play
+  button, a plain disc, nothing to save, and Tess asks Spotify nothing about it. Spicetify reports "playing" at a position
+  of decades in that state, so "playing" now also needs a song. Readable text is decided by rule, not button by button:
+  what Tess repaints dark gets light text (Spotify's light colour sets get dark values inside Tess's surfaces), buttons
+  over an artist picture carry their own dark glass, the artist's name is picked from the part of the picture really
+  behind it, and a pale playlist or album header turns its words dark. The settings-only radio rule had been wiping the
+  selected pill of the Photo/Video switch. Check: `node tools/test-page.mjs` measures contrast from screenshots. Spotify's
+  own save-check error could not be traced to Tess in the source and still needs a look in the real app.
+- **D-139 · 25 Dec 2026 · Agent** — The same rule for the shared surfaces (#246), kept in its own commit so the shared
+  redesign (#268) can take it or replace it: a wash colour lighter than 135 of 255 is scaled down keeping its hue, the
+  full-screen player's shade deepens for a pale cover, glass that carries words is dimmed, Home is centred beside the
+  search field, and the Dial keeps a gap between its words and its ring. Check: `node tools/test-page.mjs`.
