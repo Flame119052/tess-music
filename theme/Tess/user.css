@@ -91,6 +91,24 @@ html.tess [data-tippy-root] [class*="tooltip"] {
 
 
 
+/* ================= readable text =================
+   What Tess repaints dark gets light text. Spotify draws some things dark on light (its confirmations, the Add, Mix
+   and Name & details pills), and repainting only the surface left dark text on dark glass. So inside Tess's surfaces
+   its light colour sets get dark values, and every such button follows, not only the ones known by name. */
+html.tess :is(#main-view, [role="dialog"], .GenericModal) :is(.encore-light-theme, .encore-inverted-light-set) {
+  --text-base: #fff;
+  --text-subdued: #b3b3b8;
+  --background-base: rgba(255, 255, 255, 0.12);
+  --background-highlight: rgba(255, 255, 255, 0.18);
+  --background-press: rgba(255, 255, 255, 0.08);
+}
+/* a pale album or playlist header (marked by the script): its words turn dark */
+html.tess .main-entityHeader-container[data-tess-ink="dark"] .main-entityHeader-headerText,
+html.tess .main-entityHeader-container[data-tess-ink="dark"] .main-entityHeader-headerText * {
+  color: #111 !important;
+  text-shadow: none;
+}
+
 /* ================= playing bar =================
    Spotify's own bar stays mounted (its popovers for devices and the queue still anchor to it)
    but is invisible; the Tess bar floats above the content in its place. */
@@ -188,6 +206,26 @@ html.tess .main-view-container__scroll-node-child {
   background: rgba(255, 255, 255, 0.06);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   overflow: hidden;
+}
+#tess-bar.empty .tb-art {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+}
+/* no song: a plain disc where the cover goes, and nothing to save */
+.tb-art img:not([src]),
+.tn-cover img:not([src]),
+.tess-side-cover img:not([src]) {
+  visibility: hidden;
+}
+#tess-bar.empty :is(.tb-heart, .tb-dj),
+#tess-np.empty .tn-heart {
+  display: none;
+}
+#tess-np.empty .tn-cover {
+  background: rgba(255, 255, 255, 0.07);
 }
 .tb-art img {
   width: 36px;
@@ -1013,9 +1051,15 @@ html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"]
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"] button {
   color: #fff;
 }
-html.tess.tess-artist.tess-hero-light [data-testid="artist-page"] [data-testid="action-bar-row"] button:not([aria-label="Play"]):not([aria-label="Pause"]) {
-  color: #111 !important;
-  border-color: rgba(0, 0, 0, 0.35) !important;
+/* the buttons under the name carry their own dark glass, so they never depend on the picture behind them */
+html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"] button:not([aria-label="Play"]):not([aria-label="Pause"]) {
+  --text-base: #fff;
+  --text-subdued: #fff;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 999px;
+  background-color: rgba(16, 16, 20, 0.66) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
 }
 
 /* the header background: full height, slow drift, Canvas video on top, fade into the page */
@@ -1157,6 +1201,7 @@ html.tess #Desktop_LeftSidebar_Id button[aria-label="Create"]:hover {
 /* filter chips: soft segmented pills */
 /* chips: style Spotify's own pill (the inner span), never a box around it, so there is exactly one shape */
 html.tess [data-encore-id="chip"] > span {
+  color: var(--tess-text) !important;
   background: rgba(255, 255, 255, 0.07) !important;
   border-radius: 999px !important;
   box-shadow: inset 0 0 0 1px var(--tess-hairline);
@@ -1724,6 +1769,10 @@ html.tess #tess-timeline[hidden] {
   font-size: 13px;
   color: #fff;
 }
+/* the browser's own grey hint all but vanished on a light wash */
+.tt-search input::placeholder {
+  color: var(--tess-dim);
+}
 .tt-filter {
   all: unset;
   cursor: pointer;
@@ -1847,7 +1896,7 @@ html.tess #tess-timeline[hidden] {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--tess-dim);
 }
 .tt-group::before {
   content: "";
@@ -1953,7 +2002,7 @@ html.tess #tess-timeline[hidden] {
 }
 .tt-text small {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--tess-dim);
 }
 .tt-empty {
   padding: 30px 20px;
@@ -2550,11 +2599,15 @@ html.tess #main-view .main-view-container {
   padding: 5px 12px;
   border-radius: 999px;
   font: 600 12px/1 var(--tess-font);
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.92);
 }
 .tess-hero-switch button[aria-checked="true"] {
   background: rgba(255, 255, 255, 0.9);
   color: #111;
+}
+/* it floats over any artist photo: clear glass left "Photo" unreadable on a light one */
+html.tess .tess-hero-switch.tess-liquid {
+  background-color: rgba(16, 16, 20, 0.72) !important;
 }
 
 /* only the visible aurora layer moves; the faded-out one holds still */
@@ -3770,7 +3823,7 @@ html.tess-playing .tess-cover-wrap.vinyl .tess-side-cover { animation-play-state
 .tess-cover-wrap.look-canvas .tess-side-cover:not(.has-canvas) img {
   animation: tess-cover-drift 26s ease-in-out infinite alternate;
 }
-html.tess #main-view [role="radiogroup"] *:not(input):not([class*="indicator"]) {
+html.tess [data-testid="settings-page"] [role="radiogroup"] *:not(input):not([class*="indicator"]) {
   background-color: transparent !important;
 }
 

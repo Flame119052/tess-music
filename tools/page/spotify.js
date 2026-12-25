@@ -23,6 +23,9 @@
     if (scenario === 'restore-settings2') {
       localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: true, npStyle: 'cover', coverVideo: false, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true }));
     }
+    if (scenario === 'artist-light-video') {
+      localStorage.setItem('tess:settings', JSON.stringify({ coverVideo: false, panelVideo: false }));
+    }
     if (scenario === 'artist-video') {
       localStorage.setItem('tess:settings', JSON.stringify({ coverVideo: false, panelVideo: false }));
     }
@@ -75,15 +78,16 @@
   })();
 
   // ---------- state ----------
-  const initialPath = scenario === 'empty-playlist' ? '/playlist/new1' : scenario === 'suggested-long' ? '/playlist/pl1' : '/';
+  const initialPath = scenario === 'empty-playlist' ? '/playlist/new1' : scenario === 'suggested-long' || scenario.startsWith('header-') ? '/playlist/pl1' : '/';
   const state = {
     path: initialPath,
     paused: false,
     shuffle: false,
     repeat: 0,
     volume: 0.7,
-    position: 30000,
-    timestamp: Date.now(),
+    // with nothing chosen Spotify has no position and no timestamp, so Spicetify's clock reads decades
+    position: edgeTrack ? 30000 : 0,
+    timestamp: edgeTrack ? Date.now() : 0,
     duration: edgeTrack?.duration?.milliseconds || 214000,
     item: edgeTrack,
     context: edgeTrack ? { uri: 'spotify:playlist:pl1', metadata: { context_description: 'Test Playlist' } } : null,
@@ -225,6 +229,13 @@
       }
     },
     playlistContents(id) { return (playlistData.get('spotify:playlist:' + id) || []).map((t) => t.uri); },
+    // Spotify's confirmations are drawn dark text on white
+    openDialog() {
+      document.body.appendChild(html(`<div class="GenericModal__overlay"><div class="GenericModal" role="dialog" aria-label="Delete from Your Library?">
+        <div class="encore-light-theme"><h2 class="encore-text">Delete from Your Library?</h2><p class="encore-text">This will delete Test Playlist from your library.</p>
+          <button data-encore-id="buttonTertiary" class="dialog-cancel">Cancel</button>
+          <button data-encore-id="buttonSecondary" class="dialog-delete"><span class="encore-negative-set">Delete</span></button></div></div></div>`));
+    },
     syncPlayerData() { Player.data = { item: state.item, context: state.context }; },
   };
 
@@ -392,7 +403,8 @@
     async getContents(uri, { limit = 500, offset = 0 } = {}) {
       maybeFail('PlaylistAPI');
       if (scenario === 'suggested-long' || (uri === 'spotify:playlist:new1' && scenario === 'empty-playlist')) return { items: [], totalLength: 0 };
-      const all = playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
+      // one song: too few for Tess's cover wall, so Spotify's header colour stays
+      const all = scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
       return { items: all.slice(offset, offset + limit), totalLength: all.length };
     },
   };
@@ -461,7 +473,7 @@
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
       if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
       if (url.includes('/manifests/')) {
-        if (scenario === 'canvas' || scenario === 'artist-video') {
+        if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'artist-light-video') {
           const bytes = window.__fake.segBytes ? `&bytes=${window.__fake.segBytes}` : '';
           return Promise.resolve({
             contents: [{ profiles: [{ id: 'vp9-720', file_type: 'webm', video_codec: 'vp9', video_height: 720 }], end_time_millis: 8000, segment_length: 2 }],
@@ -501,11 +513,11 @@
             return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
           }
           if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
-          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
+          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'artist-light-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
         case 'queryArtistOverview':
           if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
-          if (scenario === 'late-graphql') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
+          if (scenario === 'late-graphql' || scenario === 'artist-light-video') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
           if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t2' } }] } } } } });
           return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
         case 'watchFeedEntity':
@@ -590,7 +602,7 @@
   // ---------- MediaSource (canvas/artist-video) ----------
   // Headless Chrome has no cheap real VP9 WebM to stream, so these scenarios prove the MediaSource
   // order of events (append init, append first segment, play, append the rest, end) with a stand-in.
-  if (scenario === 'canvas' || scenario === 'artist-video') {
+  if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'artist-light-video') {
     let fakeUrls = 0;
     const realCreate = URL.createObjectURL.bind(URL);
     const realRevoke = URL.revokeObjectURL.bind(URL);
@@ -764,6 +776,31 @@
         </div>
       </div>`;
     }
+    if (path.startsWith('/playlist/') && scenario.startsWith('header-')) {
+      const colour = scenario === 'header-pale' ? 'rgb(214, 232, 240)' : 'rgb(58, 34, 92)';
+      return `<style>[data-testid="playlist-page"] .main-entityHeader-container { position: relative; height: 260px; }
+        [data-testid="playlist-page"] .main-entityHeader-backgroundColor { position: absolute; inset: 0; }
+        [data-testid="playlist-page"] .main-entityHeader-contentWrapper { position: relative; display: flex; gap: 24px; padding: 32px; }
+        [data-testid="playlist-page"] .main-entityHeader-image { width: 160px; height: 160px; }
+        [data-testid="playlist-page"] [data-testid="action-bar-row"], .playlist-tools { display: flex; gap: 8px; align-items: center; padding: 8px 32px; }</style>
+        <div data-testid="playlist-page">
+          <div class="main-entityHeader-container">
+            <div class="main-entityHeader-backgroundColor" style="background-color: ${colour}"></div>
+            <div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('pl1')}"></div>
+              <div class="main-entityHeader-headerText"><span class="main-entityHeader-pretitle">Public Playlist</span><div class="main-entityHeader-title"><h1>Test Playlist</h1></div>
+                <div class="main-entityHeader-creatorWrapper"><a href="/user/alex">Alex Test</a></div><div class="main-entityHeader-metaData"><span>1 song</span></div></div></div>
+          </div>
+          <div data-testid="action-bar"><div data-testid="action-bar-row">
+            <button aria-label="Play"><span></span></button>
+            <button aria-label="More options" data-encore-id="buttonTertiary">\u2022\u2022\u2022</button>
+          </div></div>
+          <div class="playlist-tools">
+            <button data-encore-id="chip" class="tool-add"><span class="encore-inverted-light-set">Add</span></button>
+            <button data-encore-id="chip" class="tool-mix"><span class="encore-inverted-light-set">Mix</span></button>
+            <button data-encore-id="buttonSecondary" class="tool-name"><span class="encore-inverted-light-set">Name &amp; details</span></button>
+          </div>
+        </div>`;
+    }
     if (path.startsWith('/playlist/')) {
       const id = path.split('/')[2] || 'pl1';
       const uri = 'spotify:playlist:' + id;
@@ -801,12 +838,14 @@
         </div>`;
     }
     if (path.startsWith('/artist/')) {
-      const bg = scenario === 'artist-nophoto' ? '' : `<div class="artist-bg" style="background-image:url('${art('artist1')}')"></div>`;
-      return `<div data-testid="artist-page">
+      const header = scenario.startsWith('artist-light') ? 'light' : scenario === 'artist-band' ? 'band' : scenario === 'artist-half' ? 'half' : 'artist1';
+      const bg = scenario === 'artist-nophoto' ? '' : `<div class="artist-bg" style="background-image:url('${art(header)}')"></div>`;
+      const shaped = /^artist-(light|band|half)/.test(scenario);
+      return `<div data-testid="artist-page"${shaped ? ' class="shaped"' : ''}>
         <div class="before-scroll-node-placeholder"></div>
-        <div class="before-scroll-node">${bg}</div>
+        <div class="before-scroll-node">${shaped ? `<div>${bg}</div>` : bg}</div>
         <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><img src="${art('artist1')}"><div class="main-entityHeader-headerText"><h1>${'The Testers'}</h1></div></div></div>
-        <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button><button aria-label="Follow">Follow</button></div></div>
+        <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button><button aria-label="Enable shuffle" data-encore-id="buttonTertiary" class="page-shuffle">\u21c4</button><button aria-label="Follow" data-encore-id="buttonSecondary" class="page-follow">Follow</button></div></div>
         <div class="artist-body" style="height:2000px"></div>
       </div>`;
     }
@@ -842,7 +881,7 @@
             </div>
           </div>
         </div>
-        <div id="global-nav-bar"><form role="search"><input placeholder="Search"></form><button aria-label="Home"><svg width="16" height="16"><path d="M0 0"/></svg></button><button aria-label="Go back"><svg width="16" height="16"><path d="M0 0"/></svg></button></div>
+        <div id="global-nav-bar"><div class="nav-mid"><button aria-label="Home"><svg width="16" height="16"><path d="M0 0"/></svg></button><form role="search"><input placeholder="Search"></form></div><button aria-label="Go back"><svg width="16" height="16"><path d="M0 0"/></svg></button></div>
         <div class="main-topBar-container"><span>Top</span></div>
         <aside data-testid="now-playing-bar">
           <button data-testid="control-button-queue" aria-label="Queue">Queue</button>
@@ -850,7 +889,9 @@
           <button data-testid="pip-toggle-button" aria-label="Open Miniplayer">PiP</button>
           <span data-testid="context-item-info-quality">Very High</span>
           <button class="dj-stock"><svg width="16" height="16"><circle cx="8" cy="8" r="4"/></svg></button>
-          <div data-testid="now-playing-widget-v2"><button aria-label="Add to Liked Songs" class="save-btn">Save</button></div>
+          <div data-testid="now-playing-widget-v2">${scenario === 'nothing-playing'
+            ? '<button class="save-btn"><svg width="16" height="16"><path d="M8 3v10M3 8h10"/></svg></button>'
+            : '<button aria-label="Add to Liked Songs" class="save-btn">Save</button>'}</div>
           <button aria-label="Lyrics">Lyrics</button>
           <button aria-label="Expand Now Playing view">Expand</button>
         </aside>

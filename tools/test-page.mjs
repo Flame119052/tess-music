@@ -91,6 +91,52 @@ const hoverSleeve = async (page, name) => {
   }
   return false;
 };
+// WCAG contrast of an element's text (or icon) colour against what is really painted behind it: the text is made
+// invisible, the screen is captured, and the pixels under it are read. `part` is a pseudo-element such as ::placeholder.
+const contrast = (page, selector, part = '') => (async () => {
+  const q = JSON.stringify(selector);
+  const seen = await page.run(`(() => {
+    const n = document.querySelector(${q});
+    if (!n) return null;
+    const ink = getComputedStyle(n, ${JSON.stringify(part || null)}).color;
+    const r = n.getBoundingClientRect();
+    const hide = document.createElement('style');
+    hide.id = '__ink';
+    hide.textContent = ${part
+      ? `'${selector.replaceAll("'", "\\'")}${part} { color: transparent !important; }'`
+      : `'${selector.replaceAll("'", "\\'")}, ${selector.replaceAll("'", "\\'")} * { color: transparent !important; text-shadow: none !important; transition: none !important; fill: transparent !important; stroke: transparent !important; caret-color: transparent !important; }'`};
+    document.head.appendChild(hide);
+    return { ink, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, width: innerWidth };
+  })()`);
+  assert.ok(seen && seen.rect.w > 0 && seen.rect.h > 0, `${selector} is on screen`);
+  await page.run('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const shot = (await page.screenshot()).toString('base64');
+  return page.run(`(async () => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,${shot}';
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    const k = img.width / ${seen.width};
+    const r = ${JSON.stringify(seen.rect)};
+    const d = x.getImageData(Math.max(0, r.x * k), Math.max(0, r.y * k), Math.max(1, r.w * k), Math.max(1, r.h * k)).data;
+    const bg = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) bg[j] += d[i + j] / (d.length / 4);
+    const [red, green, blue, alpha = 1] = '${seen.ink}'.match(/[\\d.]+/g).map(Number);
+    const ink = [red, green, blue].map((v, j) => v * alpha + bg[j] * (1 - alpha));
+    const lum = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((t, v, j) => t + v * [0.2126, 0.7152, 0.0722][j], 0);
+    const [hi, lo] = [lum(ink), lum(bg)].sort((a, b) => b - a);
+    document.getElementById('__ink')?.remove();
+    return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+  })()`);
+})();
+const readable = async (page, what, least = 4.5, part = '') => {
+  const ratio = await contrast(page, what, part);
+  assert.ok(ratio >= least, `${what}${part} reads at ${ratio}:1, needs ${least}:1`);
+};
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
@@ -1542,6 +1588,105 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('nothing playing: the player opens with its no-lyrics layout', 'nothing-playing', async (page) => {
       await openPlayer(page);
       assert.ok(await page.until('document.getElementById("tess-np").classList.contains("no-lyrics")', 2000));
+    }),
+
+    // ---- #246: no song, and text that vanishes ----
+    it('no song: the bar is calm, with Play, no picture, no plus and nothing asked about it', 'nothing-playing', async (page) => {
+      await page.run(`(() => {
+        window.__asked = { heart: 0, resize: 0 };
+        const real = Spicetify.Player.getHeart;
+        Spicetify.Player.getHeart = () => { window.__asked.heart++; return real(); };
+        addEventListener('resize', () => window.__asked.resize++);
+      })()`);
+      await wait(2400); // past the shared 2 s state sync
+      const bar = await page.run(`(() => {
+        const seen = (s) => document.querySelector(s).checkVisibility({ checkVisibilityCSS: true });
+        const stock = document.querySelector('.save-btn');
+        return {
+          playIsPause: !!document.querySelector('#tess-bar .tb-play rect'),
+          plus: seen('#tess-bar .tb-heart') || seen('#tess-bar .tb-dj'),
+          playerPlus: seen('#tess-np .tn-heart') && getComputedStyle(document.querySelector('#tess-np .tn-heart')).display !== 'none',
+          picture: seen('#tess-bar .tb-art img'),
+          src: document.querySelector('#tess-bar .tb-art img').getAttribute('src'),
+          title: document.querySelector('#tess-bar .tb-title span').textContent,
+          line: new DOMMatrix(getComputedStyle(document.querySelector('#tess-bar .tb-prog i')).transform).a,
+          playing: document.documentElement.classList.contains('tess-playing'),
+          stockMoved: stock.style.transform,
+          asked: window.__asked,
+        };
+      })()`);
+      assert.equal(bar.playIsPause, false, 'it shows Play, not Pause');
+      assert.equal(bar.plus, false, 'no plus, from the heart or from a copy of Spotify\'s button');
+      assert.equal(bar.playerPlus, false, 'nor in the full-screen player');
+      assert.equal(bar.picture, false, 'no broken picture');
+      assert.equal(bar.src, null);
+      assert.equal(bar.title, 'Nothing playing');
+      assert.equal(bar.line, 0, 'the progress line is empty');
+      assert.equal(bar.playing, false, 'nothing animates as if music played');
+      assert.equal(bar.stockMoved, '', 'Spotify\'s save button is left where it is');
+      assert.deepEqual(bar.asked, { heart: 0, resize: 0 }, 'Tess asks nothing about no song and does not make Spotify redraw');
+      await openPlayer(page);
+      assert.deepEqual(await page.run('[document.querySelector("#tess-np .tn-cur").textContent, document.querySelector("#tess-np .tn-rem").textContent]'), ['0:00', '-0:00']);
+    }),
+    it('a song ending with nothing after it empties the bar, and the next song fills it again', 'normal', async (page) => {
+      assert.ok(await page.until(`${title} === 'Midnight City Lights'`));
+      await page.run('__fake.setTrack(null)');
+      assert.ok(await page.until(`${title} === 'Nothing playing' && document.querySelector('#tess-bar').classList.contains('empty')`, 3000), 'the bar empties');
+      await page.run('__fake.setTrack(__fake.tracks.t2)');
+      assert.ok(await page.until(`${title} === 'Paper Planes' && !document.querySelector('#tess-bar').classList.contains('empty')`, 3000), 'and fills again');
+      assert.ok(await page.run('document.querySelector("#tess-bar .tb-art img").checkVisibility({ checkVisibilityCSS: true })'));
+    }),
+    it('a pale playlist header gets dark text, its own buttons stay readable', 'header-pale', async (page) => {
+      assert.ok(await page.until('document.querySelector(".main-entityHeader-container").dataset.tessInk === "dark"', 3000), 'the header is read as pale');
+      const head = '[data-testid="playlist-page"] .main-entityHeader-';
+      for (const part of ['title h1', 'creatorWrapper a', 'metaData span', 'pretitle']) await readable(page, head.slice(0, -1) + '-' + part);
+      for (const tool of ['.tool-add > span', '.tool-mix > span', '.tool-name > span']) await readable(page, tool);
+    }),
+    it('a dark playlist header keeps light text', 'header-dark', async (page) => {
+      await settle(page, 400);
+      assert.equal(await page.run('document.querySelector(".main-entityHeader-container").hasAttribute("data-tess-ink")'), false);
+      const head = '[data-testid="playlist-page"] .main-entityHeader-';
+      for (const part of ['title h1', 'creatorWrapper a', 'metaData span']) await readable(page, head.slice(0, -1) + '-' + part);
+      assert.equal(await page.run('getComputedStyle(document.querySelector(".main-entityHeader-title h1")).color'), 'rgb(255, 255, 255)');
+      for (const tool of ['.tool-add > span', '.tool-mix > span', '.tool-name > span']) await readable(page, tool);
+    }),
+    it('a confirmation from Spotify reads on Tess\'s dark glass', 'header-dark', async (page) => {
+      await page.run('__fake.openDialog()');
+      await settle(page, 200);
+      for (const text of ['.GenericModal h2', '.GenericModal p', '.dialog-cancel']) await readable(page, text);
+      await readable(page, '.dialog-delete > span', 3);
+    }),
+    it('a light artist picture: Follow, shuffle and the Video switch stay readable', 'artist-light-video', async (page) => {
+      await page.run('__fake.setPath("/artist/art1")');
+      assert.ok(await page.until('document.querySelector(".tess-hero-switch") && document.documentElement.classList.contains("tess-hero-light")', 6000));
+      await settle(page, 900);
+      await readable(page, '.page-follow');
+      await readable(page, '.page-shuffle', 3);
+      await readable(page, '.tess-hero-switch button[aria-checked="true"]');
+      await readable(page, '.tess-hero-switch button[aria-checked="false"]');
+      await readable(page, '[data-testid="artist-page"] .main-entityHeader-headerText h1', 3);
+    }),
+    it('the artist name follows what is behind the name, not the bottom of the file', 'artist-band', async (page) => {
+      await page.run('__fake.setPath("/artist/art1")');
+      assert.ok(await page.until('document.querySelector(".tess-hero-bg")', 6000));
+      await settle(page, 900);
+      await readable(page, '[data-testid="artist-page"] .main-entityHeader-headerText h1', 3);
+      await readable(page, '.page-follow');
+    }),
+    it('a light photo with a dark foot: the play row stays readable under a dark name', 'artist-half', async (page) => {
+      await page.run('__fake.setPath("/artist/art1")');
+      assert.ok(await page.until('document.querySelector(".tess-hero-bg")', 6000));
+      await settle(page, 900);
+      await readable(page, '.page-follow');
+      await readable(page, '.page-shuffle', 3);
+      await readable(page, '[data-testid="artist-page"] .main-entityHeader-headerText h1', 3);
+    }),
+    it('the library hint and labels read on the panel', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await settle(page, 400);
+      await readable(page, '#tess-timeline .tt-search input', 4.5, '::placeholder');
+      await readable(page, '#tess-timeline .tt-group');
+      await readable(page, '#tess-timeline .tt-item:not(.here) small');
     }),
 
     it('the welcome keeps the keyboard inside and Escape skips it', 'welcome', async (page) => {
