@@ -12,7 +12,7 @@
   --tess-text: #fff;
   --tess-dim: rgba(255, 255, 255, 0.74);
   /* floating glass: one fill and one rim */
-  --tess-glass-fill: rgba(14, 14, 20, 0.34);
+  --tess-glass-fill: rgba(14, 14, 20, 0.36);
   /* one height for controls that sit in a row, one for the bar */
   --tess-ctl: 40px;
   --tess-bar-h: 64px;
@@ -537,12 +537,14 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   column-gap: clamp(28px, 5vw, 88px);
-  padding: 0 var(--np-edge);
+  padding: 68px var(--np-edge) 8px;
+  box-sizing: border-box;
   align-items: center;
 }
 .tn-player {
   justify-self: center;
-  width: min(600px, 100%, 56vh);
+  /* never so tall that it reaches under the top pills */
+  width: min(600px, 100%, 56vh, 100vh - 330px);
   transition: width 0.6s var(--tess-spring);
 }
 #tess-np.mode-none .tn-stage { grid-template-columns: 1fr; }
@@ -642,7 +644,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   position: relative;
   height: 100%;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 78%, transparent 100%);
+  /* lines fade out above the corner pills */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 150px), transparent calc(100% - 60px));
 }
 .tn-lines {
   position: absolute;
@@ -754,7 +757,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   display: none;
   height: 100%;
   overflow: auto;
-  padding: 96px 0 90px;
+  padding: 28px 0 80px;
 }
 #tess-np.mode-queue .tn-lyrics { display: none; }
 #tess-np.mode-queue .tn-queue { display: block; }
@@ -2660,8 +2663,8 @@ html.tess #main-view .main-view-container {
   font: 600 12px/1 var(--tess-font);
   color: rgba(255, 255, 255, 0.8);
 }
-.tess-hero-switch button[aria-checked="true"] {
-  background: rgba(255, 255, 255, 0.9);
+html.tess .tess-hero-switch button[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.92) !important;
   color: #111;
 }
 

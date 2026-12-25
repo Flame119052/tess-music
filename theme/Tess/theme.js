@@ -291,6 +291,16 @@
       ctx.globalAlpha = 0.85;
       ctx.fillStyle = wash;
       ctx.fillRect(0, 0, w, h);
+      // hue alone leaves a grey cover flat: two soft pools of light give it depth
+      ctx.globalCompositeOperation = 'source-over';
+      for (const [x, y, colour] of [[0.14, 0.18, '92, 100, 214'], [0.86, 0.86, '30, 130, 150']]) {
+        const pool = ctx.createRadialGradient(w * x, h * y, 0, w * x, h * y, w * 0.6);
+        pool.addColorStop(0, `rgba(${colour}, 0.55)`);
+        pool.addColorStop(1, `rgba(${colour}, 0)`);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = pool;
+        ctx.fillRect(0, 0, w, h);
+      }
     }
     if (tone.light > 0.36) {
       const v = Math.round(255 * 0.36 / tone.light);
@@ -1732,6 +1742,8 @@
   glassDefs.style.position = 'absolute';
   mount(glassDefs);
   const IOR = 1.6;
+  // dark stays as it is, bright is pressed down: white text on the glass keeps 4.5:1 even over a white page
+  const TONE = '0 0.23 0.42 0.54 0.6';
   // how far a ray entering a convex squircle bezel lands from where it went in, sampled from the rim inwards
   function refractionProfile(thickness, bezel, samples = 96) {
     const eta = 1 / IOR;
@@ -1808,7 +1820,8 @@
       <feGaussianBlur in="SourceGraphic" stdDeviation="${short > 48 ? 7 : 5}" edgeMode="duplicate" result="soft"/>
       <feImage href="${map}" x="0" y="0" width="${w}" height="${h}" result="map"/>
       <feDisplacementMap in="soft" in2="map" scale="${Math.min(max * 1.4, short * 0.9).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>
-      <feColorMatrix in="bent" type="saturate" values="1.7" result="rich"/>
+      <feColorMatrix in="bent" type="saturate" values="1.7" result="sat"/>
+      <feComponentTransfer in="sat" result="rich"><feFuncR type="table" tableValues="${TONE}"/><feFuncG type="table" tableValues="${TONE}"/><feFuncB type="table" tableValues="${TONE}"/></feComponentTransfer>
       <feImage href="${spec}" x="0" y="0" width="${w}" height="${h}" result="spec"/>
       <feBlend in="spec" in2="rich" mode="screen"/>`;
     glassDefs.appendChild(f);
