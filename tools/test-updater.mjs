@@ -492,6 +492,23 @@ try {
     assert.doesNotMatch(report, /within 5 minutes/);
   }
   {
+    // #254: a mixed Spotify is put right by the updater, but only when it may try again and macOS lets the patcher
+    // write. `tess doctor` clears the marker for this version and names App Management when it is in the way, exactly
+    // as it does for a stock Spotify; the doctor's own runs from the updater leave the marker alone.
+    const s = sandbox({ realDoctor: true });
+    writeFileSync(join(s.apps, 'xpui.spa'), 'new stock Spotify');
+    const doctor = (mode, extra = {}) => execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), mode], {
+      env: { ...s.env, ...extra }, encoding: 'utf8',
+    });
+    const marker = join(s.state, '.reapply-tried-1.3.9.2055');
+    writeFileSync(marker, '');
+    doctor('--heartbeat');
+    assert.ok(existsSync(marker), 'the doctor run the updater makes does not give a mixed Spotify a new attempt');
+    doctor('check');
+    assert.ok(!existsSync(marker), 'tess doctor lets a mixed Spotify try again');
+    assert.match(doctor('check', { TESS_CAN_WRITE: '3' }), /macOS is blocking tess-patcher/, 'App Management is named for a mixed Spotify');
+  }
+  {
     const s = sandbox({ stock: true });
     writeFileSync(join(s.state, '.reapply-tried-1.3.9.2055'), '');
     s.run({ TESS_APPLY_FAIL: '1' });

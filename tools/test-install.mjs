@@ -314,7 +314,11 @@ exec /usr/bin/stat "$@"
     assert.match(otherTeam.stdout, /isn't Spotify's own signed app/, 'the refusal says what is wrong');
     assert.equal(existsSync(chownLog), false, 'no password was asked for');
     assert.equal(statSync(join(adhoc, 'Contents/Resources')).mode & 0o777, 0o555, 'ownership was not changed');
-
+    // the real Spotify, read only: the exact requirement Tess uses accepts Spotify's own signature
+    if (existsSync('/Applications/Spotify.app')) {
+      assert.equal(codesignAccepts(['--verify', '--strict', '--ignore-resources', `-R=${requirement}`, '/Applications/Spotify.app']), true,
+        "the real Spotify satisfies the team requirement");
+    }
   }
 
   const okOwn = await install({ TESS_SPOTIFY: locked, TESS_HOME: join(box, 'tess-locked'), PATH: `${bin}:${process.env.PATH}`, TESS_FOREIGN_OWNER: '1' });
@@ -343,7 +347,7 @@ exec /usr/bin/stat "$@"
   assert.equal(await readBack2('SPOTIFY'), moved, 'the doctor stores a folder name with a quote and an & exactly');
   assert.equal(await readBack2('TESS_PARTS_CHANNEL'), 'beta', 'and does not disturb the rest of the file');
 
-  console.log('install tests passed (signed list first; lower and pre-rev refusal; fresh pre-rev; bad verifier stops before the patcher; quoted path; line break refused; verified ownership only, by team requirement and not by text in a path; a control character in the canonical path refused before codesign; real codesign refuses another team; App Management denial without sudo; doctor adoption)');
+  console.log('install tests passed (signed list first; lower and pre-rev refusal; fresh pre-rev; bad verifier stops before the patcher; quoted path; line break refused; verified ownership only, by team requirement and not by text in a path; a control character in the canonical path refused before codesign; real codesign refuses another team and accepts the real Spotify; App Management denial without sudo; doctor adoption)');
 } finally {
   await new Promise((r) => server.close(r));
   // a refused bundle keeps the read-only settings it was given, and a sandbox that cannot be removed would hide the
