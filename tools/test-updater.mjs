@@ -47,6 +47,7 @@ function sandbox({ stock = false, fresh = false, realDoctor = false, tessName = 
     writeFileSync(join(apps, 'xpui', 'index.html'), 'spicetifyWrapper\n');
     writeFileSync(join(apps, 'xpui', 'extensions', 'theme.js'), 'TESS_BASELINE\n');
     writeFileSync(join(apps, 'xpui', 'user.css'), 'old css\n');
+    writeFileSync(join(apps, 'xpui', 'colors.css'), 'old colors\n');
   }
 
   writeFileSync(join(tess, 'updater.sh'), readFileSync(join(root, 'installer', 'updater.sh')));
@@ -99,13 +100,15 @@ case "$*" in
     stage="$APPS.tess-fake"; rm -rf "$stage"; mkdir -p "$stage/xpui/extensions"
     echo spicetifyWrapper > "$stage/xpui/index.html"
     echo TESS_BASELINE > "$stage/xpui/extensions/theme.js"
+    echo css > "$stage/xpui/user.css"
+    echo colors > "$stage/xpui/colors.css"
     if [ "$TESS_APPLY_FAIL" = 1 ]; then
       echo partial > "$stage/xpui/index.html"
       rm -rf "$APPS"; mv "$stage" "$APPS"; exit 1
     fi
     rm -rf "$APPS"; mv "$stage" "$APPS"; exit 0 ;;
   *" -v"*|-v) exit 0 ;;
-  *config*) exit 0 ;;
+  *config*) echo "$@" >> "$TESS_PATCHER_LOG"; exit 0 ;;
 esac
 exit 0
 `);
@@ -226,6 +229,33 @@ exit "\${TESS_INSTALL_EXIT:-0}"
 }
 
 try {
+  {
+    const s = sandbox({ realDoctor: true });
+    s.run();
+    const doctor = (mode) => execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), mode], { env: s.env, encoding: 'utf8' });
+    const report = () => { doctor('--heartbeat'); return JSON.parse(readFileSync(join(s.tess, 'last-report.json'), 'utf8')); };
+    doctor('--validate');
+    assert.match(report().status, /spotify=tess/, 'healthy Spotify is reported as running Tess');
+    for (const css of ['user.css', 'colors.css']) {
+      const file = join(s.apps, 'xpui', css);
+      rmSync(file);
+      assert.doesNotMatch(report().status, /spotify=tess/, 'missing ' + css + ' is reported');
+      assert.throws(() => doctor('--validate'), 'missing ' + css + ' is a problem');
+      writeFileSync(file, 'css');
+    }
+    writeFileSync(join(s.apps, 'xpui.spa'), 'new stock Spotify');
+    assert.match(report().status, /spotify=mixed/, 'mixed files are reported');
+    assert.throws(() => doctor('--validate'), 'mixed files are a problem');
+    s.run();
+    assert.ok(!existsSync(join(s.apps, 'xpui.spa')), 'updater repairs the mixed state');
+    doctor('--validate');
+
+    rmSync(s.spotify, { recursive: true });
+    writeFileSync(join(s.tess, 'updater.env'), "SPOTIFY=''\n");
+    rmSync(join(s.box, 'patcher.log'), { force: true });
+    assert.match(report().status, /spotify=missing/);
+    assert.ok(!existsSync(join(s.box, 'patcher.log')), 'doctor does not change the patcher config without Spotify');
+  }
   {
     const s = sandbox({ stock: true, firstOpen: true });
     s.run();

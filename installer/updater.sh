@@ -615,7 +615,7 @@ swap_apps() {
   return 1
 }
 reapply() {
-  [ -f "$APPS/xpui.spa" ] && [ ! -d "$APPS/xpui" ] || return 0
+  [ -f "$APPS/xpui.spa" ] || return 0
   local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
   # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
   local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
@@ -659,7 +659,7 @@ reapply() {
   log "Spotify $spv is stock; applying Tess"
   local bak="$HOME_TESS/.apps-before-reapply"
   rm -rf "$bak"; ditto "$APPS" "$bak" || return 0
-  if "$PATCHER" backup apply --no-restart >> "$LOG" 2>&1 && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
+  if "$PATCHER" backup apply --no-restart >> "$LOG" 2>&1 && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
     rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
     log "Tess applied to Spotify $spv"
     [ -n "$running" ] && restart_spotify_when_idle || true
