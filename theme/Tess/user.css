@@ -444,7 +444,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 #tess-np.mode-none .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-none .tn-player { width: min(680px, 64vh); }
 #tess-np.mode-none .tn-lyrics,
-#tess-np.mode-none .tn-queue { display: none; }
+#tess-np.mode-queue .tn-lyrics { display: none; }
 
 .tn-cover {
   position: relative;
@@ -644,30 +644,6 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   font-weight: 700;
   color: var(--tess-dim);
 }
-
-/* queue */
-.tn-queue {
-  display: none;
-  height: 100%;
-  overflow: auto;
-  padding: 96px 7vw 90px 0;
-}
-#tess-np.mode-queue .tn-lyrics { display: none; }
-#tess-np.mode-queue .tn-queue { display: block; }
-.tn-queue h4 { margin: 0 0 10px; font-size: 16px; font-weight: 700; }
-.tn-qrow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 8px;
-  border-radius: 8px;
-  font-size: 14px;
-}
-.tn-qrow:hover { background: rgba(255, 255, 255, 0.08); }
-.tn-qrow img { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; }
-.tn-qrow b { display: block; font-weight: 500; }
-.tn-qrow span { display: block; font-size: 12px; color: var(--tess-dim); }
-.tn-qempty { color: var(--tess-dim); font-size: 14px; }
 
 /* ================= album and playlist pages ================= */
 html.tess :is([data-testid="album-page"], [data-testid="playlist-page"]) .main-entityHeader-container {
@@ -2643,31 +2619,47 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.22), transparent 28%, transparent 70%, rgba(255, 255, 255, 0.06));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
+/* ---- the queue (#173): every song side by side, played to the left of the one playing, coming to the right ---- */
 .tn-flow {
+  --tn-card: min(440px, 30vw, 46vh);
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  aspect-ratio: 1;
+  left: calc(50% - 50vw);
+  width: 100vw;
+  top: -48px;
   z-index: 1;
-  transform-style: preserve-3d;
-  pointer-events: none;
 }
+.tn-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: calc(var(--tn-card) + 96px);
+  /* half a screen at each end, so the first and last song can sit in the middle */
+  padding: 0 calc(50% - var(--tn-card) * 0.31);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tn-track::-webkit-scrollbar { display: none; }
 #tess-np .tn-card {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 0 0 var(--tn-card);
+  height: var(--tn-card);
+  margin: 0 calc(var(--tn-card) * -0.19);
   display: block;
   cursor: pointer;
-  pointer-events: auto;
   border-radius: 14px;
   overflow: hidden;
-  filter: brightness(0.8) saturate(0.9);
-  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  transition: transform 0.7s var(--tess-spring), opacity 0.5s, filter 0.3s;
+  background: #222228;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  transition: filter 0.3s;
 }
-#tess-np .tn-card:hover {
-  filter: brightness(1) saturate(1);
-}
+.tn-flow.opening .tn-card { transition: transform 0.6s var(--tess-spring), opacity 0.45s var(--tess-ease-out), filter 0.3s; }
+#tess-np .tn-card[data-when="played"] { filter: brightness(0.55) saturate(0.7); }
+#tess-np .tn-card[data-when="coming"] { filter: brightness(0.82) saturate(0.95); }
+#tess-np .tn-card:hover,
+#tess-np .tn-card:focus-visible { filter: none; }
+#tess-np .tn-card:active { filter: brightness(1.12); }
 .tn-card img {
   width: 100%;
   height: 100%;
@@ -2685,7 +2677,7 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   gap: 2px;
   padding: 9px 12px;
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.08));
+  background: linear-gradient(180deg, rgba(20, 20, 24, 0.5), rgba(20, 20, 24, 0.66));
   -webkit-backdrop-filter: blur(18px) saturate(1.8);
   backdrop-filter: blur(18px) saturate(1.8);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
@@ -2699,12 +2691,39 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 }
 .tn-card b { font-size: 13px; font-weight: 700; color: #fff; }
 .tn-card small { font-size: 11.5px; color: rgba(255, 255, 255, 0.78); }
-/* the cover flow is the queue view: centred, full width, captions on glass (lyrics/none views show one cover) */
-#tess-np:not(.mode-queue) .tn-flow,
-#tess-np.mode-queue .tn-queue { display: none; }
+.tn-flow-note {
+  flex: 0 0 calc(var(--tn-card) * 0.7);
+  margin: 0 0 0 calc(var(--tn-card) * 0.3);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--tess-dim);
+}
+#tess-np .tn-flow-now {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--tess-pill);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+}
+#tess-np .tn-flow-now[hidden] { display: none; }
+#tess-np .tn-flow-now:active { transform: translateX(-50%) scale(0.96); }
+#tess-np:not(.mode-queue) .tn-flow { display: none; }
 #tess-np.mode-queue .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-queue .tn-player { width: min(440px, 30vw, 46vh); }
-#tess-np.mode-queue.vinyl .tn-flow { display: block; }
+/* the row takes the record's place; its title and controls stay under it, above the row's edge */
+.tn-disc { transition: opacity 0.35s var(--tess-ease-out); }
+#tess-np.mode-queue .tn-disc { opacity: 0; visibility: hidden; transition: opacity 0.35s var(--tess-ease-out), visibility 0s 0.35s; }
+#tess-np.mode-queue :is(.tn-meta, .tn-scrub, .tn-times, .tn-btns) { position: relative; z-index: 2; }
+/* Spotify's "the DJ doesn't have a queue", only while its songs are shown in the queue */
+html.tess [data-tess-dj-card] { display: none !important; }
 
 /* vinyl: the cover becomes the label of a spinning record, a tonearm swings on while it plays */
 #tess-np .tn-arm,
