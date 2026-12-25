@@ -15,6 +15,8 @@ const command = readFileSync(join(root, 'installer', 'tess-command.sh'), 'utf8')
 // the same file: otherwise those Macs run a different `tess` than the one the command part installs.
 const embedded = installer.match(/cat > "\$HOME_TESS\/tess\.new" <<'TESS_COMMAND'\n([\s\S]*?)\nTESS_COMMAND\n/);
 assert.ok(embedded, 'the installer carries a copy of the tess command');
+assert.doesNotMatch(command, /pgrep -f/, 'the rescue command path is matched literally');
+assert.doesNotMatch(command, /awk .* -v t=/, 'awk must read the Tess path without interpreting escapes');
 assert.equal(embedded[1] + '\n', command, "the installer's copy of the tess command is tess-command.sh, byte for byte");
 for (const name of ['README.md', 'installer/README.md', 'SECURITY.md']) {
   const text = readFileSync(join(root, name), 'utf8');
@@ -30,7 +32,7 @@ assert.match(installer, /can run any script on this Mac as you, without asking/)
 assert.match(installer, /rescue off/);
 
 const box = mkdtempSync(join(tmpdir(), 'tess-rescue-control-'));
-const tess = join(box, 'Tess');
+const tess = join(box, 'Tess[box]\\test');
 const state = join(tess, 'state');
 const rescue = join(tess, 'rescue');
 const agents = join(tess, 'LaunchAgents');
@@ -316,7 +318,7 @@ esac
   const fakePs = (stat, startTime, etime) => {
     writeFileSync(join(bin, 'ps'), `#!/bin/sh
 case " $* " in
-  *"etime="*) echo "${reuseLeader.pid} S+ ${etime} /bin/sh ${reuseChildScript}"; exit 0 ;;
+  *"etime="*) printf '%s\\n' '${reuseLeader.pid} S+ ${etime} /bin/sh ${reuseChildScript}'; exit 0 ;;
 esac
 case " $* " in
   *" -p ${reuseLeader.pid} "*)
@@ -336,9 +338,15 @@ exec /bin/ps "$@"
   writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
   assert.doesNotMatch(run('status'), /an order is running now/, 'a member older than the longest order is not read as the order');
   assert.ok(alive(reuseChild), 'and is left alone');
-  // Gone leader, young member: still the order the leader left behind.
+  // A young member cannot make an expired order current again.
   fakePs('', 'Thu Jan  1 00:00:00 2026', '00:10');
-  assert.match(run('status'), /an order is running now/, 'a young member left by a gone leader is still the order');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'an expired order stays expired even with a young member');
+  const recentStart = execFileSync('/bin/date', ['-r', String(Math.floor(Date.now() / 1000) - 20), '+%a %b %e %T %Y'], { env: { ...env, LC_ALL: 'C' }, encoding: 'utf8' }).trim();
+  writeOrderPid(reuseLeader.pid, recentStart);
+  fakePs('', '', '00:45');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'a member that predates the order is ignored');
+  fakePs('', '', '00:10');
+  assert.match(run('status'), /an order is running now/, 'a member inside the order window is recognized with literal path matching');
   // Zombie leader whose recorded start does not match is a number that moved on, not the order.
   fakePs('Z+', 'Thu Jan  1 00:00:00 2026', '00:10');
   writeOrderPid(reuseLeader.pid, 'Fri Jan  2 00:00:00 2026');
