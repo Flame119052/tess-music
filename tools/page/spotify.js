@@ -461,7 +461,7 @@
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
       if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
       if (url.includes('/manifests/')) {
-        if (scenario === 'canvas' || scenario === 'artist-video') {
+        if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'loader-canvas') {
           const bytes = window.__fake.segBytes ? `&bytes=${window.__fake.segBytes}` : '';
           return Promise.resolve({
             contents: [{ profiles: [{ id: 'vp9-720', file_type: 'webm', video_codec: 'vp9', video_height: 720 }], end_time_millis: 8000, segment_length: 2 }],
@@ -501,7 +501,7 @@
             return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
           }
           if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
-          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
+          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'loader-canvas' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
         case 'queryArtistOverview':
           if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
@@ -590,7 +590,7 @@
   // ---------- MediaSource (canvas/artist-video) ----------
   // Headless Chrome has no cheap real VP9 WebM to stream, so these scenarios prove the MediaSource
   // order of events (append init, append first segment, play, append the rest, end) with a stand-in.
-  if (scenario === 'canvas' || scenario === 'artist-video') {
+  if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'loader-canvas') {
     let fakeUrls = 0;
     const realCreate = URL.createObjectURL.bind(URL);
     const realRevoke = URL.revokeObjectURL.bind(URL);
@@ -1008,6 +1008,12 @@
     expose();
   } else if (scenario === 'no-playbackapi') {
     delete Spicetify.Platform.PlaybackAPI;
+    expose();
+  } else if (scenario === 'loader-canvas') {
+    // Spotify 1.3.14: the definitions are there, Spicetify's way of asking is not; Spotify's own loader answers
+    Platform.GraphQLLoader = (definition, variables) => GraphQL.Request(definition, variables);
+    Spicetify.GraphQL = { Definitions };
+    delete Spicetify.showNotification;
     expose();
   } else if (scenario === 'no-queue') {
     delete Spicetify.Queue;
