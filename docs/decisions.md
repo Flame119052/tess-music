@@ -1276,3 +1276,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-143 · 25 Dec 2026 · Agent** — An artist page is one surface down to the bottom (#184). Every block under the header
+  is the same dark glass card tinted from the header photo, instead of Spotify's shelves on black. The About the artist
+  card takes its colour from its own photo and shows six whole lines of the biography; the details sheet shows all of
+  it, keeps each photo uncropped over a soft copy of itself, and sets the figures out as tiles. Spotify 1.3.14 gives the
+  card and sheet no stable names, so they are found by their shape, read from the installed app; they still need a look
+  in the running app. The artist video asks Spotify's own loader when Spicetify has no `GraphQL.Request` (#259). Check:
+  `node tools/test-page.mjs`.

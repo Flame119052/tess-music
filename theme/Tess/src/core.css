@@ -1056,6 +1056,146 @@ html:not(.tess-artist) .tess-hero-video {
   display: none;
 }
 
+/* ---- below the header: one surface down to the bottom (#184) ----
+   Every block Spotify draws there (popular, releases, videos, shows, about, related artists) is the same dark glass card,
+   tinted by the artist's picture, so the page no longer runs out into black. */
+html.tess.tess-artist [data-testid="artist-page"] .contentSpacing {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: linear-gradient(180deg, transparent, rgb(var(--tess-wash-a, 90 90 104) / 0.2) 160px, rgb(var(--tess-wash-b, 60 60 72) / 0.12));
+}
+html.tess.tess-artist [data-testid="artist-page"] .contentSpacing > :not(:empty) {
+  margin: 0 0 16px !important;
+  padding: 6px 20px 18px !important;
+  border-radius: 20px;
+  background: linear-gradient(165deg, rgb(var(--tess-wash-a, 90 90 104) / 0.3), rgb(var(--tess-wash-b, 60 60 72) / 0.14) 70%), rgba(20, 20, 23, 0.62);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess.tess-artist [data-testid="artist-page"] .contentSpacing h2 {
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em !important;
+  margin-top: 14px !important;
+  margin-bottom: 12px !important;
+}
+/* show dates: a small glass tile, like the rest of the page */
+html.tess.tess-artist [data-testid="artist-page"] a[href^="/concert/"] > div:first-child {
+  background: rgba(255, 255, 255, 0.09) !important;
+  border-radius: 12px !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+/* the About block's large picture card */
+html.tess.tess-artist [data-testid="artist-page"] button[aria-label][style*="background-image"] {
+  border-radius: 16px !important;
+  overflow: hidden;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+}
+
+/* ---- About the artist, in the side panel: the photo melts into its own colour (#184) ---- */
+html.tess .Root__right-sidebar-peek [data-tess-about] {
+  border-radius: 18px !important;
+  background: linear-gradient(180deg, rgb(var(--tess-wash-a, 90 90 104) / 0.42), rgb(var(--tess-wash-b, 60 60 72) / 0.2)), rgba(20, 20, 23, 0.6) !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-head] {
+  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent);
+  mask-image: linear-gradient(180deg, #000 70%, transparent);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6);
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-body] {
+  background: transparent !important;
+  padding: 6px 16px 18px !important;
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-body] > a {
+  font-size: 19px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em;
+}
+/* whole lines only, ending in an ellipsis; the sheet behind the card has all of it */
+html.tess .Root__right-sidebar-peek [data-tess-about-bio] {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6 !important;
+  overflow: hidden;
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.82) !important;
+  font-size: 13.5px !important;
+  line-height: 20px !important;
+}
+
+/* ---- artist details sheet: the same glass, the whole biography (#184) ---- */
+html.tess [data-tess-sheet] {
+  width: min(760px, 92vw) !important;
+  max-width: 92vw !important;
+  max-height: 86vh !important;
+  border: 0 !important;
+  border-radius: 22px !important;
+  color: #fff;
+  background: linear-gradient(180deg, rgb(var(--tess-wash-a, 90 90 104) / 0.36), rgb(var(--tess-wash-b, 60 60 72) / 0.16) 70%), var(--tess-panel-solid) !important;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--tess-glass-line) !important;
+}
+html.tess dialog[data-tess-sheet]::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+html.tess [data-tess-sheet-strip] {
+  background: transparent !important;
+}
+html.tess [data-tess-sheet-slide] {
+  position: relative;
+  overflow: hidden;
+}
+html.tess [data-tess-sheet-slide]::before {
+  content: "";
+  position: absolute;
+  inset: -48px;
+  background: var(--tess-slide) center / cover;
+  filter: blur(40px) saturate(1.3) brightness(0.7);
+}
+html.tess [data-tess-sheet-slide] img {
+  position: relative;
+}
+html.tess [data-tess-sheet-columns] {
+  gap: 24px;
+}
+html.tess [data-tess-sheet-figures] {
+  flex: 0 0 200px;
+  margin: 0 !important;
+}
+html.tess [data-tess-sheet-figures] > :not(button) {
+  margin: 0 0 8px !important;
+  padding: 12px 14px;
+  border-radius: var(--tess-radius);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-tess-sheet-story] {
+  flex: 1;
+  width: auto !important;
+  min-width: 0;
+  margin: 0 !important;
+}
+html.tess [data-tess-sheet-story] > [dir="auto"] {
+  display: block !important;
+  -webkit-line-clamp: unset !important;
+  overflow: visible !important;
+  overflow-wrap: break-word;
+  color: rgba(255, 255, 255, 0.85) !important;
+  font-size: 15px !important;
+  line-height: 1.6 !important;
+}
+html.tess [data-tess-sheet-card] {
+  border-radius: var(--tess-radius) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-tess-sheet] > button[aria-label] {
+  border-radius: 50%;
+  background: rgba(20, 20, 24, 0.66) !important;
+  box-shadow: inset 0 0 0 1px var(--tess-glass-line);
+}
+
 /* ================= window tint and panels =================
    Dia-style: one material for every panel, the window behind it tinted by the album art. */
 :root {
