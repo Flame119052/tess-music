@@ -1233,5 +1233,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
 - **D-135 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
-  CI and the existing review gates still apply. The repository owner chooses the review path when
-  the hosted path is unavailable. The shared hub owns hosted jobs and machine watcher routing (D-120).
+  CI and the existing review gates still apply. A review by a different provider arranged by the
+  coordinating agent counts during the pause. The repository owner decides merges. The shared hub owns hosted jobs and machine watcher routing (D-120).
