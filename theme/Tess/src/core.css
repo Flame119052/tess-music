@@ -644,7 +644,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   height: 100%;
   overflow: hidden;
   /* lines fade out above the corner pills */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 150px), transparent calc(100% - 60px));
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 116px), transparent calc(100% - 48px));
 }
 .tn-lines {
   position: absolute;
@@ -2662,7 +2662,7 @@ html.tess #main-view .main-view-container {
   font: 600 12px/1 var(--tess-font);
   color: rgba(255, 255, 255, 0.8);
 }
-html.tess .tess-hero-switch button[aria-checked="true"] {
+html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="true"] {
   background: rgba(255, 255, 255, 0.92) !important;
   color: #111;
 }
