@@ -1589,7 +1589,7 @@
     } catch { return false; }
   }
   function miniURL(path) { return `${MINI}${path}?k=${encodeURIComponent(miniKey)}`; }
-  let askingSpotify = false; // Tess's own click on Spotify's button, which the click listener below must let through
+  let ownMiniOpening = false;
   async function openMini() {
     try {
       if (!await miniReady(true)) throw new Error('no mini');
@@ -1599,17 +1599,24 @@
     if (stale()) return;
     if (mini && !mini.closed) { mini.focus(); return; }
     if (!window.documentPictureInPicture) {
-      askingSpotify = true;
-      try { spotifyButton('[data-testid="pip-toggle-button"]')?.click(); } finally { askingSpotify = false; }
+      spotifyButton('[data-testid="pip-toggle-button"]')?.click();
       return;
     }
-    mini = await documentPictureInPicture.requestWindow({ width: 340, height: 380 });
+    ownMiniOpening = true;
+    try { mini = await documentPictureInPicture.requestWindow({ width: 340, height: 380 }); } finally { ownMiniOpening = false; }
     if (stale()) return mini.close();
     const d = mini.document;
     const css = d.createElement('style');
     css.textContent = MINI_CSS;
     d.head.appendChild(css);
-    d.body.innerHTML = `
+    const stop = miniFace(mini, d.body);
+    mini.addEventListener('pagehide', () => { stop(); mini = null; });
+  }
+
+  // The small player's face and its wiring, the same in both windows. Returns what stops it. Its timer is the small
+  // window's own: that one stays on screen, and keeps time, while Spotify's main window is minimised.
+  function miniFace(win, face, each = () => {}) {
+    face.innerHTML = `
       <div class="m-art"><img alt=""><div class="m-glow"></div></div>
       <div class="m-lyric"></div>
       <div class="m-glass">
@@ -1621,38 +1628,97 @@
           <button class="m-next" aria-label="Next">${I.next}</button>
         </div>
       </div>`;
-    const mq = (sel) => d.querySelector(sel);
+    const mq = (sel) => face.querySelector(sel);
     mq('.m-prev').onclick = () => P.back();
     mq('.m-next').onclick = () => P.next();
     mq('.m-play').onclick = () => P.togglePlay();
     mq('.m-prog').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration())); };
     mq('.m-art').ondblclick = () => { window.focus(); openNP('lyrics'); };
+    let title = '';
     const sync = () => {
-      if (!mini || mini.closed) return;
+      if (win.closed) return;
       mq('.m-art img').src = artUrl();
-      mq('.m-text b').textContent = item()?.name || meta().title || '';
+      title = item()?.name || meta().title || '';
       mq('.m-text small').textContent = meta().artist_name || '';
       mq('.m-play').innerHTML = isPlaying() ? I.pause : I.play;
     };
     const tick = () => {
-      if (!mini || mini.closed) return;
+      if (win.closed) return;
       const ms = P.getProgress();
       mq('.m-prog i').style.width = Math.min(100, (ms / (P.getDuration() || 1)) * 100) + '%';
       const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + 120) : -1;
       const text = i >= 0 ? lyrics.lines[i].text : '';
       if (mq('.m-lyric').textContent !== text) mq('.m-lyric').textContent = text;
-      d.body.classList.toggle('strip', mini.innerHeight < 200);
+      const strip = win.innerHeight < 200;
+      face.classList.toggle('strip', strip);
+      // a strip has no room above the controls, so the line takes the title's place, as in Tess Mini
+      const head = (strip && text) || title;
+      if (mq('.m-text b').textContent !== head) mq('.m-text b').textContent = head;
+      each();
     };
     sync();
-    const id = setInterval(tick, 250);
+    tick();
+    const id = win.setInterval(tick, 250);
     P.addEventListener('songchange', sync);
     P.addEventListener('onplaypause', sync);
-    mini.addEventListener('pagehide', () => { clearInterval(id); P.removeEventListener('songchange', sync); P.removeEventListener('onplaypause', sync); mini = null; });
+    return () => { win.clearInterval(id); P.removeEventListener('songchange', sync); P.removeEventListener('onplaypause', sync); };
   }
-  onDispose(() => { try { mini?.close(); } catch {} });
+
+  // Spotify's own miniplayer is a window the app opens for itself, so Tess's stylesheet never reaches it (#174). The
+  // face goes over it inside a shadow root: neither side's styles touch the other, and Spotify's view stays underneath.
+  let undress = () => {};
+  onDispose(() => undress());
+  function dressSpotifyMini(win) {
+    if (stale() || !win || win.closed || win === mini || win.document.querySelector('.tess-mini, body > .m-art')) return;
+    const d = win.document;
+    const host = d.createElement('div');
+    host.className = 'tess-mini';
+    host.style.cssText = 'position:fixed;z-index:2147483647';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<style>:host{all:initial}${MINI_CSS}</style><div class="m-face over"></div><button class="m-swap"></button>`;
+    d.body.appendChild(host);
+    const face = root.querySelector('.m-face');
+    const swap = root.querySelector('.m-swap');
+    let theirs = false;
+    let shown = '';
+    const show = () => {
+      // a video or an advert is Spotify's to show
+      const video = !!d.querySelector('[data-testid="video-player-document-pip"]') || item()?.type === 'ad';
+      const state = `${theirs}${video}`;
+      if (state === shown) return;
+      shown = state;
+      face.hidden = theirs || video;
+      swap.hidden = video;
+      swap.setAttribute('aria-label', theirs ? "Show Tess's miniplayer" : "Show Spotify's controls");
+      swap.title = swap.getAttribute('aria-label');
+      swap.innerHTML = theirs ? I.mini : I.more;
+    };
+    swap.onclick = () => { theirs = !theirs; show(); };
+    const stop = miniFace(win, face, show);
+    const off = () => { stop(); host.remove(); };
+    win.addEventListener('pagehide', off);
+    undress = off;
+  }
+  if (window.documentPictureInPicture) {
+    listen(documentPictureInPicture, 'enter', (e) => {
+      const own = ownMiniOpening, win = e.window;
+      later(0, () => { if (!own) dressSpotifyMini(win); });
+    });
+    // one may already be open when the theme starts
+    later(0, () => dressSpotifyMini(documentPictureInPicture.window));
+  }
+
   const MINI_CSS = `
     *{box-sizing:border-box;margin:0}
     html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    [hidden]{display:none!important}
+    button:hover{opacity:.82}
+    button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:999px}
+    .m-swap{position:fixed;top:10px;right:10px;width:30px;height:30px;border-radius:999px;background:rgba(20,20,24,.6);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+    .over .m-lyric{right:52px}
+    .over.strip .m-glass{right:46px}
+    .strip:not([hidden])~.m-swap{top:calc(50% - 15px);right:8px}
     .m-art{position:absolute;inset:0}
     .m-art img{width:100%;height:100%;object-fit:cover;display:block}
     .m-glow{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.25),transparent 30%,transparent 45%,rgba(0,0,0,.55))}
@@ -1673,10 +1739,10 @@
     button{all:unset;cursor:pointer;display:grid;place-items:center;color:#fff;transition:transform .2s}
     button:active{transform:scale(.88)}
     .m-play svg{width:20px;height:22px}
-    body.strip .m-lyric{display:none}
-    body.strip .m-glass{top:8px;bottom:8px;left:8px;right:8px;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;align-items:center;column-gap:12px;padding:8px 14px}
-    body.strip .m-prog{grid-column:1/-1;margin:6px 0 0}
-    body.strip .m-ctl{gap:18px}
+    .strip .m-lyric{display:none}
+    .strip .m-glass{top:8px;bottom:8px;left:8px;right:8px;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;align-items:center;column-gap:12px;padding:8px 14px}
+    .strip .m-prog{grid-column:1/-1;margin:6px 0 0}
+    .strip .m-ctl{gap:18px;grid-area:1/2}
   `;
 
   // ---------------- lyrics (Spotify's own, time-synced) ----------------
@@ -2093,8 +2159,6 @@
   listen(document, 'click', (e) => {
     const b = e.target instanceof Element && e.target.closest('button');
     const label = b?.getAttribute('aria-label') || '';
-    if (b?.dataset.testid === 'pip-toggle-button' && askingSpotify) return;
-    if (b?.dataset.testid === 'pip-toggle-button' && !b.closest('#tess-bar, #tess-np')) { e.preventDefault(); e.stopImmediatePropagation(); openMini(); return; }
     if (!/^(Expand Now Playing view|Lyrics|Open lyrics|Show lyrics)$/i.test(label) || b.closest('#tess-bar, #tess-np, .tess-side-lyrics')) return;
     e.preventDefault();
     e.stopImmediatePropagation();

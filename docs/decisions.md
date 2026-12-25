@@ -1276,3 +1276,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-151 · 25 Dec 2026 · Agent** — Spotify's own miniplayer wears the same face as Tess's floating one (#174): art, the
+  line being sung, and the controls, as a tile or a strip. Spotify's miniplayer button opens Spotify's window again
+  instead of being sent to the floating one; Tess's own button still opens the floating one. The face sits over
+  Spotify's view in a shadow root, so neither side's styles reach the other, one press shows Spotify's own controls,
+  and a video or advert is left uncovered. *Why.* Spotify builds that window itself, so restyling its inside would mean
+  chasing hashed class names. Check: `node tools/test-page.mjs`. Not tried in the real app.
