@@ -112,6 +112,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     } finally { page.close(); }
   });
 
+  const snow = '__tessSnow.debug.state()';
+  // the page believes it is this moment (local time), and the clock still runs
+  const at = (iso) => `{ const R = Date, shift = new R('${iso}').getTime() - R.now(); window.Date = class extends R { constructor(...a) { super(...(a.length ? a : [R.now() + shift])); } static now() { return R.now() + shift; } }; }`;
+  const DEC25 = at('2026-12-25T18:00:00'), NOV30 = at('2026-11-30T18:00:00');
+  // a Christmas song for the stand-in player, ready once the page's own script has made __fake
+  const XMAS_TRACK = `addEventListener('DOMContentLoaded', () => { __fake.xmas = { ...__fake.tracks.t2, uri: 'spotify:track:xm', name: 'Last Christmas', metadata: { ...__fake.tracks.t2.metadata, title: 'Last Christmas' } }; });`;
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
   const homeRead = '__tessHome.debug.reads().dial !== "pending"';
@@ -1965,6 +1971,107 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         }),
       ];
     })(),
+    // ---------- Christmas snow (#245) ----------
+    it('snow: in season it falls behind the content, never takes a click, and draws about 24 frames a second or fewer', 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.running && ${snow}.frames > 3`, 3000), 'snow is falling');
+      const look = await page.run(`(() => { const c = document.getElementById('tess-snow'), s = getComputedStyle(c);
+        return { z: s.zIndex, pointer: s.pointerEvents, hit: document.elementFromPoint(innerWidth / 2, innerHeight / 2) === c, canvases: document.querySelectorAll('#tess-snow').length }; })()`);
+      assert.deepEqual(look, { z: '-1', pointer: 'none', hit: false, canvases: 1 });
+      const a = await page.run(`${snow}.frames`);
+      await wait(1000);
+      const perSecond = (await page.run(`${snow}.frames`)) - a;
+      assert.ok(perSecond >= 5 && perSecond <= 26, `${perSecond} frames in a second`);
+      assert.equal(await page.run('document.documentElement.hasAttribute("data-tess-xmas")'), false, 'an ordinary song adds nothing');
+    }, { first: DEC25 }),
+    it('snow: the season is 1 December to 6 January', 'normal', async (page) => {
+      const got = await page.run(`['2026-11-30T23:59', '2026-12-01T00:00', '2026-12-31T23:59', '2027-01-06T23:59', '2027-01-07T00:00', '2027-07-01T12:00'].map((d) => __tessSnow.debug.inSeason(new Date(d)))`);
+      assert.deepEqual(got, [false, true, true, true, false, false]);
+    }),
+    it('snow: out of season nothing is drawn and nothing is scheduled', 'normal', async (page) => {
+      await wait(600);
+      await page.run('__fake.setTrack(__fake.xmas)');
+      await wait(300);
+      const s = await page.run(snow);
+      assert.deepEqual([s.running, s.frames, s.scheduled], [false, 0, false]);
+      assert.equal(await page.run('document.getElementById("tess-snow").checkVisibility() || document.documentElement.hasAttribute("data-tess-xmas")'), false);
+    }, { first: NOV30 + XMAS_TRACK }),
+    it('snow: a Christmas song brings more flakes, one gust and a settle on the bar; resuming brings no second gust', 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.frames > 3`, 3000));
+      const before = await page.run(snow);
+      await page.run('__fake.setTrack(__fake.xmas)');
+      assert.ok(await page.until(`${snow}.flakes > ${before.flakes} * 1.6`, 3000), 'more flakes');
+      assert.equal((await page.run(snow)).gusts, before.gusts + 1, 'one gust');
+      assert.ok(await page.until('getComputedStyle(document.getElementById("tess-bar"), "::after").opacity > 0.5', 4000), 'snow settles on the bar');
+      await page.run('__fake.setPaused(true)');
+      assert.ok(await page.until(`${snow}.wanted === ${before.wanted}`, 2000), 'paused: no extra flakes are asked for');
+      await page.run('__fake.setPaused(false)');
+      assert.ok(await page.until(`${snow}.wanted > ${before.wanted}`, 2000));
+      assert.equal((await page.run(snow)).gusts, before.gusts + 1, 'resuming is not a new song');
+      await page.run('__fake.setTrack(__fake.tracks.t2)');
+      assert.ok(await page.until(`!document.documentElement.hasAttribute("data-tess-xmas") && ${snow}.wanted === ${before.wanted}`, 2000), 'an ordinary song ends it');
+    }, { first: DEC25 + XMAS_TRACK }),
+    it('snow: the playlist that is playing counts, the artist does not', 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.running`, 3000));
+      const xmas = 'document.documentElement.hasAttribute("data-tess-xmas")';
+      await page.run(`__fake.setTrack(__fake.tracks.t2, { context: { uri: 'spotify:artist:x', metadata: { context_description: 'Christmas' } } })`);
+      await wait(200);
+      assert.equal(await page.run(xmas), false, 'an artist called Christmas is not a Christmas song');
+      await page.run(`__fake.setTrack(__fake.tracks.t3, { context: { uri: 'spotify:playlist:x1', metadata: { context_description: 'Christmas Hits' } } })`);
+      assert.ok(await page.until(xmas, 2000), 'the playlist name from the player');
+      await page.run(`__fake.setTrack(__fake.tracks.t2, { context: { uri: 'spotify:playlist:x2', metadata: {} } })`);
+      assert.ok(await page.until(`!${xmas}`, 2000));
+      await page.run(`Spicetify.Platform.PlaylistAPI.getMetadata = async (uri) => ({ name: uri === 'spotify:playlist:x3' ? 'Xmas 2026' : 'Gym' });
+        __fake.setTrack(__fake.tracks.t1, { context: { uri: 'spotify:playlist:x3', metadata: {} } })`);
+      assert.ok(await page.until(xmas, 2000), 'the playlist name asked from Spotify when the player does not say');
+    }, { first: DEC25 }),
+    it('snow: recognises Christmas names and leaves look-alikes alone', 'normal', async (page) => {
+      const yes = ['All I Want for Christmas Is You', 'Last Christmas', 'Feliz Navidad', 'Jingle Bell Rock', 'Let It Snow! Let It Snow! Let It Snow!', 'Santa Tell Me', 'Santa Claus Is Comin’ to Town', 'Rockin\u2019 Around the Christmas Tree', 'Xmas Vibes', 'O Holy Night', 'Noël', 'The First Noel', 'Rudolph the Red-Nosed Reindeer', 'Christmastime Is Here', 'Weihnachtslieder', 'Sleigh Ride', 'Underneath the Tree'];
+      const no = ['Santana', 'Santa Monica', 'Hells Bells', 'Holiday', 'Noel Gallagher\u2019s High Flying Birds', 'Kerstin', 'Christine', 'Let It Go', 'Snowfall', 'Christian Rock', 'Jingle', 'Midnight City Lights', ''];
+      const ask = (list) => page.run(`${JSON.stringify(list)}.map((song) => __tessSnow.debug.isChristmas({ song }))`);
+      const y = await ask(yes), n = await ask(no);
+      assert.deepEqual(yes.filter((_, i) => !y[i]), [], 'missed');
+      assert.deepEqual(no.filter((_, i) => n[i]), [], 'wrongly matched');
+      assert.equal(await page.run(`__tessSnow.debug.isChristmas({ song: 'Snowman', album: 'Everyday Is Christmas' })`), true, 'the album counts');
+    }),
+    it('snow: the Festive snow switch in Settings turns it all off and on again', 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.running`, 3000));
+      await page.run('__fake.setTrack(__fake.xmas); __fake.setPath("/preferences")');
+      const box = 'document.getElementById("tess.settings.festiveSnow")';
+      assert.ok(await page.until(`${box}?.checked`, 3000), 'the switch is there and on by default');
+      await page.run(`${box}.click()`);
+      assert.ok(await page.until(`!${snow}.running && !${snow}.scheduled && !document.documentElement.hasAttribute("data-tess-xmas")`, 2000), 'off: nothing left running');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).festiveSnow'), false, 'remembered');
+      await page.run(`${box}.click()`);
+      assert.ok(await page.until(`${snow}.running`, 2000), 'on again');
+    }, { first: DEC25 + XMAS_TRACK }),
+    it('snow: with less motion asked for nothing moves, also when asked while it is falling', 'normal', async (page) => {
+      await wait(500);
+      assert.deepEqual(await page.run(`[${snow}.running, ${snow}.frames, ${snow}.scheduled]`), [false, 0, false]);
+      await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      assert.ok(await page.until(`${snow}.running`, 2000));
+      await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      assert.ok(await page.until(`!${snow}.running && !${snow}.scheduled`, 2000));
+    }, { first: DEC25, reduced: true }),
+    it('snow: a hidden window stops it completely', 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.frames > 3`, 3000));
+      const hide = (v) => page.run(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${v} }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await hide(true);
+      const at = await page.run(`${snow}.frames`);
+      await wait(500);
+      assert.deepEqual(await page.run(`[${snow}.frames, ${snow}.scheduled]`), [at, false]);
+      await hide(false);
+      assert.ok(await page.until(`${snow}.frames > ${at} + 3`, 3000), 'it carries on when shown');
+    }, { first: DEC25 }),
+    it('snow: it follows you into the full-screen player, and unloading removes it', 'normal', async (page) => {
+      assert.ok(await page.until(`${snow}.running`, 3000));
+      await openPlayer(page);
+      assert.ok(await page.until('document.getElementById("tess-snow").parentElement.matches("#tess-np .tn-bg")', 2000), 'behind the player’s own content');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      assert.ok(await page.until('document.getElementById("tess-snow").parentElement === document.body', 2000));
+      await page.run('__tessSnow.dispose()');
+      await wait(200);
+      assert.equal(await page.run('!!document.getElementById("tess-snow")'), false);
+    }, { first: DEC25 }),
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
