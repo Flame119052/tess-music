@@ -30,6 +30,8 @@ jobs:
   release:
     if: github.event_name == 'push' || inputs.action == 'release'
     runs-on: macos-latest
+    outputs:
+      published: ${{ steps.publish.outcome == 'success' }}
     steps:
       - name: Check the signing key is set
         id: key
@@ -51,6 +53,7 @@ jobs:
         if: steps.key.outputs.ok
         run: node tools/test-upgrade.mjs
       - name: Build, sign and publish
+        id: publish
         if: steps.key.outputs.ok
         env:
           TESS_SIGNING_KEY: ${{ secrets.TESS_SIGNING_KEY }}
@@ -126,3 +129,35 @@ jobs:
           else
             node tools/promote.mjs
           fi
+
+  upload-mirror:
+    name: Upload update mirror
+    needs: [release, declare, promote]
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      vars.TESS_CLOUDFLARE_UPLOAD == 'true' &&
+      (needs.release.outputs.published == 'true' ||
+       needs.declare.result == 'success' ||
+       needs.promote.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Stage the current GitHub channels
+        run: |
+          node --test hosting/hosting.test.mjs
+          git fetch --depth=1 --no-tags origin dev:refs/remotes/origin/dev beta:refs/remotes/origin/beta stable:refs/remotes/origin/stable
+          node hosting/stage.mjs hosting/assets
+      - name: Upload the complete snapshot to Cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.TESS_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.TESS_CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the TESS_CLOUDFLARE_ACCOUNT_ID variable}"
+          : "${CLOUDFLARE_API_TOKEN:?Set the TESS_CLOUDFLARE_API_TOKEN secret}"
+          npx --yes wrangler@4.177.0 deploy --config hosting/wrangler.toml

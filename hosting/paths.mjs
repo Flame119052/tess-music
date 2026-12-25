@@ -1,5 +1,4 @@
 export const channels = ['dev', 'beta', 'stable'];
-export const lists = ['manifest.json', 'components.txt', 'components.sig', 'install.sh', 'install.sig'];
 export const themeFiles = { 'theme.js': 'jsSha', 'user.css': 'cssSha' };
 export const macFiles = {
   command: 'tess-command.sh',
