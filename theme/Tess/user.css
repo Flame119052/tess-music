@@ -2003,17 +2003,27 @@ html.tess:not(.tess-artist) .before-scroll-node [data-testid="background-image"]
   -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 30%, transparent 100%);
 }
-/* the sticky column header (# / Title / Album) gets glass once it sticks, so rows never show through it */
+/* the sticky column header (# / Title / Album): nothing behind it at rest; once stuck, a floating piece of glass over
+   the rows, not a bar from edge to edge, so songs under it are only colour (#182) */
 html.tess .main-trackList-trackListHeader {
   background: transparent;
 }
-/* glass from the moment Spotify itself marks it stuck, so rows never show through while scrolling */
 html.tess .main-trackList-trackListHeader.main-trackList-trackListHeaderStuck,
 html.tess .main-trackList-trackListHeader.tess-stuck {
-  background: rgba(22, 22, 26, 0.82) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  backdrop-filter: blur(20px) saturate(1.5);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: transparent !important;
+  border-bottom-color: transparent;
+  box-shadow: none;
+}
+html.tess .main-trackList-trackListHeader:is(.main-trackList-trackListHeaderStuck, .tess-stuck)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 8px;
+  border-radius: 12px;
+  background: linear-gradient(var(--tess-glass-tint, transparent), var(--tess-glass-tint, transparent)), rgba(34, 34, 41, 0.72);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline), 0 8px 20px rgba(0, 0, 0, 0.22);
 }
 
 /* expanded library sits over the page: solid, and the covered page stops painting */
