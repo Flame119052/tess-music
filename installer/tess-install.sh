@@ -941,7 +941,7 @@ case "$1" in
     echo "Tess $VERSION ($(channel))"
     lctl print "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 && echo "Updater: running" || echo "Updater: stopped"
     lctl print "gui/$(id -u)/music.tess.wake" >/dev/null 2>&1 && echo "Wake check: running" || echo "Wake check: stopped"
-    FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1)
+    FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1 | tr -d '\\')
     [ -n "$FP" ] || FP=not-installed
     ORD=$(order_group "$T/rescue")
     # Status is how a person checks the line. "On" with no verifier describes a line that is not there.
