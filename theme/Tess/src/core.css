@@ -11,7 +11,7 @@
   --tess-text: #fff;
   --tess-dim: rgba(255, 255, 255, 0.74);
   /* floating glass: one fill and one rim */
-  --tess-glass-fill: rgba(14, 14, 20, 0.36);
+  --tess-glass-fill: rgba(14, 14, 20, 0.42);
   /* one height for controls that sit in a row, one for the bar */
   --tess-ctl: 40px;
   --tess-bar-h: 64px;

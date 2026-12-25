@@ -1276,3 +1276,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-133 · 25 Dec 2026 · Agent** — The page column wins (#268). The side panels are capped; when docking the queue /
+  now-playing panel would leave the page under 640 points it floats over the page as a glass sheet, tucked away until
+  asked for. The bar sits inside the page column and moves lesser controls into a "More" menu by its own width. All of it
+  is CSS and `data-tess-*` marks: Spotify's elements are not moved and its saved panel sizes are not written. Real
+  refraction (adapted from archisvaze/liquid-glass, MIT) is for floating controls only. Look awaiting the owner.
