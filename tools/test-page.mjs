@@ -135,6 +135,25 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
   };
 
+  // Spotify's miniplayer, or Tess's own floating one: whichever window is open now
+  const pipDoc = 'document.querySelector(".fake-pip")?.contentDocument';
+  const miniRoot = `${pipDoc}?.querySelector('.tess-mini')?.shadowRoot`;
+  const mm = (sel) => `${miniRoot}?.querySelector('${sel}')`;
+  const openSpotifyMini = async (page) => {
+    await page.run('document.querySelector(\'[data-testid="pip-toggle-button"]\').click()');
+    assert.ok(await page.until(`${mm('.m-text b')}?.textContent`, 4000), "Spotify's miniplayer opens with Tess's face");
+  };
+  // a picture of the small window alone
+  const shot = async (page, name) => {
+    if (!process.env.SHOTS) return;
+    await page.send('Emulation.setScrollbarsHidden', { hidden: true });
+    const [width, height] = await page.run('(() => { const f = document.querySelector(".fake-pip"); return [f.offsetWidth, f.offsetHeight]; })()');
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
+    await settle(page, 600);
+    writeFileSync(join(process.env.SHOTS, name), await page.screenshot());
+    await page.send('Emulation.clearDeviceMetricsOverride');
+  };
+
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
   await Promise.all([
@@ -1511,12 +1530,64 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('__fake.pipClicks'), 1, 'one click, not a loop');
       assert.ok(await page.run('__fake.logs.includes("spotify-miniplayer")'), "Spotify's own miniplayer gets it");
     }),
-    it("Spotify's miniplayer button still opens Tess's", 'normal', async (page) => {
-      await page.run(`window.asked = 0;
-        Object.defineProperty(window, 'documentPictureInPicture', { value: { requestWindow: () => { asked++; return new Promise(() => {}); } }, configurable: true });
-        document.querySelector('[data-testid="pip-toggle-button"]').click()`);
-      assert.ok(await page.until('asked === 1', 1500));
-      assert.ok(!await page.run('__fake.logs.includes("spotify-miniplayer")'));
+    // ---- Spotify's own miniplayer (#174) ----
+    it("Spotify's miniplayer button opens Spotify's own, which gets Tess's face", 'pip', async (page) => {
+      await openSpotifyMini(page);
+      assert.ok(await page.run('__fake.logs.includes("spotify-miniplayer")'), 'the press reaches Spotify');
+      await page.run('Spicetify.Player.seek(31000)');
+      assert.ok(await page.until(`${mm('.m-lyric')}?.textContent.length > 0`, 3000), 'the line being sung is there');
+      const face = await page.run(`(() => { const r = ${miniRoot}; return {
+        art: !!r.querySelector('.m-art img').getAttribute('src'), title: r.querySelector('.m-text b').textContent,
+        controls: ['.m-prev', '.m-play', '.m-next'].every((c) => r.querySelector(c).checkVisibility()), strip: r.querySelector('.m-face').classList.contains('strip') }; })()`);
+      assert.deepEqual(face, { art: true, title: 'Midnight City Lights', controls: true, strip: false });
+      assert.equal(await page.run(`${pipDoc}.elementFromPoint(150, 120).className`), 'tess-mini', "it covers Spotify's view");
+      await shot(page, '174-spotify-square.png');
+      await page.run(`document.querySelector('.fake-pip').style.cssText += ';width:420px;height:150px'`);
+      assert.ok(await page.until(`${mm('.m-face')}.classList.contains('strip')`, 2000), 'a short wide window becomes a strip');
+      const inside = await page.run(`(() => { const r = ${miniRoot}; return ['.m-text', '.m-prog', '.m-play', '.m-next', '.m-swap'].filter((c) => { const b = r.querySelector(c).getBoundingClientRect(); return b.top < 0 || b.left < 0 || b.right > 420 || b.bottom > 150; }); })()`);
+      assert.deepEqual(inside, [], 'nothing is cut off in the strip');
+      const row = await page.run(`(() => { const r = ${miniRoot}, t = r.querySelector('.m-text').getBoundingClientRect(), c = r.querySelector('.m-ctl').getBoundingClientRect(); return { line: r.querySelector('.m-text b').textContent, beside: c.left >= t.right && c.top < t.bottom && c.bottom > t.top }; })()`);
+      assert.deepEqual(row, { line: 'Second line is here', beside: true }, 'the strip shows the line being sung, with the controls beside it');
+      const overlap = await page.run(`(() => { const r = ${miniRoot}, a = r.querySelector('.m-next').getBoundingClientRect(), b = r.querySelector('.m-swap').getBoundingClientRect(); return a.right > b.left && a.bottom > b.top && a.top < b.bottom; })()`);
+      assert.equal(overlap, false, 'the two buttons stay apart');
+      await shot(page, '174-spotify-strip.png');
+      await page.run(`document.querySelector('.fake-pip').style.cssText += ';width:300px;height:300px'`);
+      assert.ok(await page.until(`${mm('.m-text b')}.textContent === 'Midnight City Lights'`, 2000), 'square again, the title is back');
+      await page.run(`__fake.logs.length = 0; ${mm('.m-next')}.click()`);
+      assert.ok(await page.run('__fake.logs.includes("next")'), 'Next reaches the player');
+      await page.run('__fake.setTrack({ ...Spicetify.Player.data.item, uri: "spotify:track:other", name: "Another song" })');
+      assert.ok(await page.until(`${mm('.m-text b')}.textContent === 'Another song'`, 3000), 'the title follows the music');
+    }),
+    it("Spotify's own controls are one press away, and a video is left to Spotify", 'pip', async (page) => {
+      await openSpotifyMini(page);
+      const devices = `(() => { const r = ${pipDoc}.querySelector('[data-testid="spotify-devices"]').getBoundingClientRect(); return ${pipDoc}.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.dataset.testid || ''; })()`;
+      await page.run(`${mm('.m-swap')}.click()`);
+      assert.ok(await page.until(`${devices} === 'spotify-devices'`, 2000), "Spotify's controls can be used");
+      await page.run(`${mm('.m-swap')}.click()`);
+      assert.ok(await page.until(`${devices} === ''`, 2000), "and Tess's face comes back");
+      await page.run(`${pipDoc}.body.insertAdjacentHTML('beforeend', '<div data-testid="video-player-document-pip"></div>')`);
+      assert.ok(await page.until(`!${mm('.m-face')}.checkVisibility() && !${mm('.m-swap')}.checkVisibility()`, 2000), 'the video is not covered');
+    }),
+    it('closing one small player leaves the other working', 'pip', async (page) => {
+      await openSpotifyMini(page);
+      await page.run(`document.querySelector('#tess-bar .tb-mini').click()`);
+      assert.ok(await page.until(`${pipDoc}?.querySelector('body > .m-art')`, 3000), "Tess's own button still opens the floating one");
+      await wait(300);
+      assert.equal(await page.run(`${pipDoc}.querySelectorAll('.tess-mini').length`), 0, 'which is not dressed a second time');
+      await page.run(`document.querySelector('.fake-pip').style.cssText += ';width:340px;height:340px'`);
+      await wait(300);
+      await shot(page, '174-floating-square.png');
+      await page.run(`document.querySelector('.fake-pip').style.cssText += ';width:420px;height:150px'`);
+      await wait(400);
+      await shot(page, '174-floating-strip.png');
+      await openSpotifyMini(page);
+      await page.run(`document.querySelector('.fake-pip').remove(); Spicetify.Player.seek(1000)`);
+      await page.run(`document.querySelector('#tess-bar .tb-mini').click()`);
+      assert.ok(await page.until(`${pipDoc}?.querySelector('body > .m-art')`, 3000), 'the floating one opens after Spotify\'s was closed');
+      await page.run(`document.querySelector('.fake-pip').remove()`);
+      await openSpotifyMini(page);
+      await page.run('__tess.dispose()');
+      assert.equal(await page.run(`${pipDoc}.querySelectorAll('.tess-mini').length`), 0, "unloading Tess gives Spotify's window back");
     }),
 
     it('lyrics go when the music is cleared', 'normal', async (page) => {
