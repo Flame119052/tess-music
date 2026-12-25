@@ -135,6 +135,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
   };
 
+  const openQueue = async (page) => {
+    await openPlayer(page);
+    await page.run('document.querySelector("#tess-np .tn-q").click()');
+    assert.ok(await page.until('document.querySelector("#tess-np .tn-card[data-when=now]")?.checkVisibility()', 3000), 'the queue opens');
+  };
+  // how far the song playing is from the middle of the window
+  const offCentre = '(() => { const n = document.querySelector("#tess-np .tn-card[data-when=now]"); const t = n.closest(".tn-track"); return n.offsetLeft + n.offsetWidth / 2 - t.scrollLeft - t.clientWidth / 2; })()';
+
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
   await Promise.all([
@@ -721,15 +729,119 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
-      await page.run('__fake.arrive()');
-      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-flow .tn-card").length > 0', 5000), 'queue cards appear once PlayerAPI arrives');
+      await page.run('document.querySelector("#tess-np .tn-q").click(); __fake.arrive()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-flow .tn-card").length === 3', 5000), 'queue cards appear once PlayerAPI arrives');
     }),
-    it('late Queue: the open player fills its queue rows when Queue arrives', 'late-queue', async (page) => {
+    it('the queue reads the player, so it does not wait for Spicetify.Queue', 'late-queue', async (page) => {
       await openPlayer(page);
-      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-qrow").length'), 0, 'the queue is empty while Queue is missing');
-      await page.run('__fake.arrive()');
-      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-qrow").length === 2 && document.getElementById("tess-np").textContent.includes("Queued Song")', 5000), 'queue rows appear once Queue arrives');
-      assert.ok(await page.run('document.querySelectorAll("#tess-np .tn-flow .tn-card").length > 0'), 'queue cards are there too');
+      await page.run('document.querySelector("#tess-np .tn-q").click()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-flow .tn-card").length === 3', 3000), 'previous, playing and next are there');
+    }),
+    it('where the player has no getQueue, the queue falls back to Spicetify.Queue', 'old-queue', async (page) => {
+      await openQueue(page);
+      assert.deepEqual(await page.run('[...document.querySelectorAll("#tess-np .tn-card[data-when=coming] b")].map((b) => b.textContent)'), ['Queued Song', 'Another Queued']);
+    }),
+    // ---- the full-screen queue (#173) ----
+    it('the queue holds every song and scrolls both ways from the one playing', 'long-queue', async (page) => {
+      await openQueue(page);
+      const songs = await page.run(`[...document.querySelectorAll('#tess-np .tn-card')].map((c) => ({ name: c.querySelector('b').textContent, when: c.dataset.when }))`);
+      assert.equal(songs.length, 88, '30 played, the one playing and 57 coming; the marker and the DJ narration are not songs');
+      assert.equal(await page.run('document.querySelector("#tess-np .tn-lyrics").checkVisibility()'), false, 'no lyrics under the queue');
+      assert.deepEqual([songs[0].name, songs[30].name, songs[30].when, songs[87].name], ['Running order song 0', 'Midnight City Lights', 'now', 'Running order song 89']);
+      assert.deepEqual([songs[31].name, songs[31].when], ['Tape on my disk', 'coming'], 'a local file is a song, and what was added by hand comes next');
+      assert.ok(await page.until(`Math.abs(${offCentre}) < 3`, 3000), 'the song playing sits in the middle');
+      assert.equal(await page.run(`document.querySelector('#tess-np .tn-card[data-when="now"] small').textContent`), 'Playing now · The Testers');
+      assert.ok(await page.until('getComputedStyle(document.querySelector("#tess-np .tn-disc")).opacity === "0"', 2000), 'the row takes the record’s place');
+      assert.equal(await page.run('document.querySelector("#tess-np .tn-flow-now").hidden'), true);
+      const onScreen = (n) => `(() => { const r = document.querySelectorAll('#tess-np .tn-card')[${n}].getBoundingClientRect(); return r.right > 0 && r.left < innerWidth && getComputedStyle(document.querySelectorAll('#tess-np .tn-card')[${n}]).visibility === 'visible'; })()`;
+      await page.run(`document.querySelector('#tess-np .tn-track').scrollLeft = 0`);
+      assert.ok(await page.until(onScreen(0), 2000), 'the first song played can be reached on the left');
+      assert.ok(await page.until('!document.querySelector("#tess-np .tn-flow-now").hidden', 1000), 'a way back appears');
+      await page.run(`document.querySelector('#tess-np .tn-track').scrollLeft = 1e7`);
+      assert.ok(await page.until(onScreen(87), 2000), 'the last song coming can be reached on the right');
+      await page.run('document.querySelector("#tess-np .tn-flow-now").click()');
+      assert.ok(await page.until(`Math.abs(${offCentre}) < 3`, 3000), 'Back to now returns');
+      // a mouse wheel only turns up and down
+      const moved = await page.run(`(async () => { const t = document.querySelector('#tess-np .tn-track'), a = t.scrollLeft; t.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, bubbles: true, cancelable: true })); return t.scrollLeft - a; })()`);
+      assert.ok(moved > 250, `the wheel moves along the row (${moved})`);
+    }),
+    it('covers in the queue are solid, so a nearer one hides what is behind it', 'long-queue', async (page) => {
+      await openQueue(page);
+      const see = `[...document.querySelectorAll('#tess-np .tn-card')].filter((c) => c.style.visibility !== 'hidden').map((c) => +getComputedStyle(c).opacity)`;
+      assert.ok(await page.until(`${see}.every((o) => o === 1)`, 3000), 'no cover is see-through: ' + await page.run(see));
+      const z = await page.run(`(() => { const all = [...document.querySelectorAll('#tess-np .tn-card')]; const i = all.findIndex((c) => c.dataset.when === 'now'); return [0, 1, 2].map((d) => +all[i + d].style.zIndex); })()`);
+      assert.ok(z[0] > z[1] && z[1] > z[2], 'nearer covers sit on top: ' + z);
+    }),
+    it('the queue row leaves room for the whole shadow of a cover, at every window size', 'long-queue', async (page) => {
+      await openQueue(page);
+      for (const [width, height] of [[1440, 900], [1024, 680], [800, 600]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        const room = `(() => { const card = document.querySelector('#tess-np .tn-card[data-when=now]'); const [x, y, blur] = getComputedStyle(card).boxShadow.match(/-?[\\d.]+px/g).map(parseFloat);
+          return card.closest('.tn-track').getBoundingClientRect().bottom - card.getBoundingClientRect().bottom - y - blur; })()`;
+        assert.ok(await page.until(`${room} >= 0`, 3000), `the row cuts the shadow off at ${width}x${height}: ` + await page.run(room));
+      }
+    }),
+    it("the queue row covers none of the player's buttons, at every window size", "long-queue", async (page) => {
+      await openQueue(page);
+      for (const [width, height] of [[1440, 900], [1024, 680], [800, 600]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await settle(page, 900);
+        const hidden = await page.run(`[...document.querySelectorAll("#tess-np button")].filter((b) => !b.closest(".tn-flow") && b.checkVisibility({ visibilityProperty: true })).filter((b) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".tn-flow"); }).map((b) => b.getAttribute("aria-label") || b.className)`);
+        assert.deepEqual(hidden, [], `under the queue row at ${width}x${height}`);
+      }
+    }),
+    it('clicking a song in the queue starts that song, without pressing Next over and over', 'long-queue', async (page) => {
+      await openQueue(page);
+      await settle(page, 750);
+      await page.run('__fake.logs.length = 0');
+      // the card right of the middle, clicked with the pointer as a person does
+      const at = await page.run(`(() => { const r = document.querySelector('#tess-np .tn-card[data-key="u31#1"]').getBoundingClientRect(); return { x: r.left + r.width * 0.7, y: r.top + r.height / 2 }; })()`);
+      await clickAt(page, at.x, at.y);
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("skipTo "))', 2000), 'the click reaches the card');
+      assert.ok(await page.until(`Math.abs(${offCentre}) < 3 && document.querySelector('#tess-np .tn-card[data-when="now"]').dataset.key === 'u31#1'`, 3000), 'the row slides to it');
+      // several ahead, and the same song twice told apart
+      await page.run('__fake.logs.length = 0; document.querySelector(\'#tess-np .tn-card[data-key="u33#1"]\').click()');
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("skipTo "))', 2000));
+      await settle(page, 200);
+      assert.deepEqual(await page.run('__fake.logs.filter((l) => /^(skipTo|next|back|playUri|PlayerAPI)/.test(l))'), ['skipTo spotify:track:q5 u33']);
+      // back to one already played: the same list starts again from it
+      await page.run('__fake.logs.length = 0; document.querySelector(\'#tess-np .tn-card[data-key="u28#1"]\').click()');
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("PlayerAPI.play"))', 2000));
+      assert.deepEqual(await page.run('__fake.logs.filter((l) => /^(skipTo|next|back|playUri|PlayerAPI)/.test(l))'),
+        ['PlayerAPI.play {"uri":"spotify:playlist:pl1"} {"skipTo":{"uri":"spotify:track:q28","uid":"u28"}}']);
+    }),
+    it('songs added to the queue show up without moving what you were looking at', 'long-queue', async (page) => {
+      await openQueue(page);
+      await settle(page, 750);
+      await page.run(`document.querySelector('#tess-np .tn-track').scrollLeft = 1200`);
+      await settle(page, 200);
+      const middle = () => page.run(`[...document.querySelectorAll('#tess-np .tn-card')].find((c) => { const r = c.getBoundingClientRect(); return r.left < innerWidth / 2 + 80 && r.right > innerWidth / 2 - 80; }).dataset.key`);
+      const was = await middle();
+      await page.run('__fake.queueSongs(3)');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-card").length === 91', 2000), 'the three new songs are in the row');
+      assert.equal(await middle(), was, 'the row did not jump');
+    }),
+    it('the queue shows in all three looks and gives the record back when closed', 'normal', async (page) => {
+      await openQueue(page);
+      for (const look of ['cover', 'canvas', 'vinyl']) {
+        await page.run(`document.querySelector('#tess-np .tn-look button[data-look=${look}]').click()`);
+        assert.ok(await page.until('document.querySelector("#tess-np .tn-track").checkVisibility() && getComputedStyle(document.querySelector("#tess-np .tn-disc")).visibility === "hidden"', 2000), `the row shows in the ${look} look`);
+      }
+      await page.run('document.querySelector("#tess-np .tn-q").click()');
+      assert.ok(await page.until('getComputedStyle(document.querySelector("#tess-np .tn-disc")).opacity === "1" && !document.querySelector("#tess-np .tn-track").checkVisibility()', 2000), 'the record is back');
+    }),
+    it('with the DJ on, its next songs are in the queue and the side panel no longer says there is none', 'dj-queue', async (page) => {
+      assert.ok(await page.until('getComputedStyle(document.querySelector(".npv-dj")).display === "none"', 4000), 'Spotify’s “no queue” card goes, in any language');
+      await openQueue(page);
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-card[data-when=coming]").length'), 59);
+      await page.run('Spicetify.Platform.PlayerAPI.getState().context.uri = "spotify:playlist:pl1"; __fake.queueSongs(0)');
+      assert.ok(await page.until('getComputedStyle(document.querySelector(".npv-dj")).display !== "none"', 2000), 'and comes back when the DJ stops');
+    }),
+    it('when the DJ has nothing lined up, the queue says so and invents nothing', 'dj-empty', async (page) => {
+      await openQueue(page);
+      assert.deepEqual(await page.run('({ coming: document.querySelectorAll("#tess-np .tn-card[data-when=coming]").length, cards: document.querySelectorAll("#tess-np .tn-card").length, note: document.querySelector("#tess-np .tn-flow-note")?.textContent })'),
+        { coming: 0, cards: 12, note: 'The DJ picks each song as it goes, so there is nothing lined up yet.' });
+      assert.equal(await page.run('getComputedStyle(document.querySelector(".npv-dj")).display'), 'block', 'Spotify’s own card stays');
     }),
     it('late PlaybackAPI: the volume fills in when it arrives', 'late-playbackapi', async (page) => {
       await page.run('__fake.arrive()');
