@@ -262,13 +262,23 @@ elif [ -f "$APPS/xpui.spa" ]; then
   st+=(spotify=stock)
   if [ "$MODE" = check ] || [ "$MODE" = --report ]; then
     # asked for by the user: let the helper try again now (it never retries on its own after a failure)
-    rm -f "$T/state/.reapply-tried-$SPV"
-    say "  · Spotify $SPV is stock; Tess goes back in within 5 minutes"
-    "$T/bin/patcher/tess-patcher" can-write "$APPS" >/dev/null 2>&1
-    if [ $? -eq 3 ]; then
-      bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher"
-      [ -z "$TESS_TEST" ] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
-      st+=(appmgmt=blocked)
+    rm -f "$T/state/.reapply-tried-$SPV" "$T/state/.reapply-tried-prefs-$SPV"
+    prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
+    support_dir="$HOME/Library/Application Support/Spotify"
+    if [ ! -f "$support_dir/prefs" ] && [ ! -f "$prefs" ]; then
+      if [ -L "$support_dir" ] && [ ! -d "$support_dir" ]; then
+        say "  · Spotify $SPV is stock; reconnect its preferences storage, then open Spotify"
+      else
+        say "  · Spotify $SPV is stock; open Spotify once so Tess can put its look back"
+      fi
+    else
+      say "  · Spotify $SPV is stock; Tess will try to put its look back on the next update check"
+      "$T/bin/patcher/tess-patcher" can-write "$APPS" >/dev/null 2>&1
+      if [ $? -eq 3 ]; then
+        bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher"
+        [ -z "$TESS_TEST" ] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
+        st+=(appmgmt=blocked)
+      fi
     fi
   else
     say "  · Spotify $SPV is stock"
