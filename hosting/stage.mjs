@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { channels, lists, macFiles, themeFiles, validHash } from './paths.mjs';
+import { channels, macFiles, themeFiles, validHash } from './paths.mjs';
 
 const releaseOrigin = 'https://github.com/Flame119052/tess-music/releases/download/';
 const limit = 25 * 1024 * 1024;
@@ -32,15 +32,14 @@ export async function stageSnapshot(destination, readDist, download) {
   };
 
   for (const channel of channels) {
-    const channelLists = new Map(lists.map((name) => [name, readDist(channel, name)]));
-    const manifest = JSON.parse(channelLists.get('manifest.json'));
+    const manifest = JSON.parse(readDist(channel, 'manifest.json'));
     if (manifest.channel !== channel || manifest.js !== 'theme.js' || manifest.css !== 'user.css') {
       throw new Error(channel + ' has an unexpected theme manifest');
     }
     for (const [file, field] of Object.entries(themeFiles)) {
       await writePart(channel, file, manifest[field], readDist(channel, file));
     }
-    for (const line of channelLists.get('components.txt').toString().split('\n')) {
+    for (const line of readDist(channel, 'components.txt').toString().split('\n')) {
       const [name, hash, url] = line.trim().split(/\s+/);
       if (!Object.hasOwn(macFiles, name)) continue;
       const file = macFiles[name];
@@ -48,8 +47,8 @@ export async function stageSnapshot(destination, readDist, download) {
       if (!downloads.has(url)) downloads.set(url, await download(url));
       await writePart(channel, file, hash, downloads.get(url));
     }
-    for (const [file, bytes] of channelLists) await write(channel + '/dist/' + file, bytes);
   }
+  await copyFile(new URL('_headers', import.meta.url), join(destination, '_headers'));
 }
 
 async function download(url) {

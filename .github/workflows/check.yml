@@ -52,6 +52,8 @@ jobs:
         run: |
           node tools/test-inbox.mjs
           node tools/test-redact.mjs
+      - name: Update mirror staging tests (no Cloudflare account)
+        run: node --test hosting/hosting.test.mjs
       - name: Dial picking tests
         run: node tools/test-dial-pick.mjs
       - name: Support bot triage and setup tests
