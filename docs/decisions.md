@@ -1276,3 +1276,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-166 · 25 Dec 2026 · Agent** — All Spotify access moves behind one module, `theme/Tess/src/link.js` (`window.TessLink`),
+  bundled first into `theme/Tess/theme.js` (#247). Every function returns a defined fallback when Spotify is not ready or
+  throws (`false` for actions/booleans, `0` for numbers, `''` for paths, `[]` for queue lists, `null` for async reads so
+  callers tell "unavailable, retry later" apart from a genuine empty answer) and never throws into Tess. Player state is
+  honest: with no song loaded, `isPlaying()` is `false` and `getProgress()` is `0` instead of Spicetify's `true` and
+  current clock time. Check: `node tools/test-link.mjs`.
