@@ -1,9 +1,10 @@
 name: pr-size
 # Labels every PR size:XS..XL so a reviewer can see at a glance how big it is.
-# Runs as pull_request_target (it needs a write token for labels), so it must never check out or run PR code:
-# it reads only the file list through the API. Tests count only when a PR is nothing but tests.
+# It reads only the file list through the API. Tests count only when a PR is nothing but tests.
+# Not pull_request_target: GitHub blocks it on public repositories, and it would hand forks a write token. A fork's own
+# token is read-only and cannot add labels, so its PRs are skipped.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 permissions:
   contents: read
@@ -12,6 +13,7 @@ permissions:
 concurrency: { group: 'pr-size-${{ github.event.pull_request.number }}', cancel-in-progress: true }
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
