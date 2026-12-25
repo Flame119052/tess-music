@@ -290,6 +290,16 @@ swap_apps() {
 # --- Spotify's interface -------------------------------------------------------------------------------------------
 if [ -d "$APPS/xpui" ] && [ -f "$APPS/xpui.spa" ]; then
   bad "Spotify has stock interface files beside Tess's interface"; st+=(spotify=mixed)
+  if [ "$MODE" = check ] || [ "$MODE" = --report ]; then
+    # asked for by the user: let the helper try again now (it never retries on its own after a failure)
+    rm -f "$T/state/.reapply-tried-$SPV"
+    "$T/bin/patcher/tess-patcher" can-write "$APPS" >/dev/null 2>&1
+    if [ $? -eq 3 ]; then
+      bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher"
+      [ -z "$TESS_TEST" ] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
+      st+=(appmgmt=blocked)
+    fi
+  fi
 elif [ -f "$APPS/xpui/index.html" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
   if ! grep -q TESS_BASELINE "$APPS/xpui/extensions/theme.js" 2>/dev/null; then
     bad "Spotify is modified but Tess's loader is missing"; st+=(spotify=noloader); rm -f "$T/state/theme"
