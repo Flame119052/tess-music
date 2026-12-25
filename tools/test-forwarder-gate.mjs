@@ -31,15 +31,22 @@ const run = (body) => {
   }
 };
 
+let cases = 0;
+const ok = (body, why) => {
+  cases++;
+  const r = run(body);
+  assert.equal(r.status, 0, `${why}: ${r.out}`);
+  assert.match(r.out, /forwarder-ok/, why);
+};
+
 const blocked = (body, why) => {
+  cases++;
   const r = run(body);
   assert.notEqual(r.status, 0, why);
   assert.match(r.out, /forwarder-blocked/, why);
 };
 
-let r = run(accepted);
-assert.equal(r.status, 0, r.out);
-assert.match(r.out, /forwarder-ok/, 'the verified installer is the one shell of a download');
+ok(accepted, 'the verified installer is the one shell of a download');
 
 blocked('sh "$D/install.sh"\n', 'a shell before tess-verify is refused');
 blocked(`${accepted}sh "$D/legacy.sh"\n`, 'a second downloaded script is refused');
@@ -52,9 +59,54 @@ blocked('curl -fsSL "$BASE/$CH/dist/install.sh" | sh\n' + accepted, 'a pipe into
 blocked('curl "$BASE/main/installer/verify/x" -o "$D/install.sh"\n' + accepted, 'a verifier path written over the installer is refused');
 blocked('M=main\ncurl -fsSL "$API/contents/dist/install.sh?ref=$M" -o "$D/install.sh"\n' + accepted, 'a ref variable set to main is refused');
 
-r = run(readFileSync(join(root, 'installer/install.sh'), 'utf8'));
-assert.equal(r.status, 0, r.out);
-assert.match(r.out, /forwarder-ok/, 'installer/install.sh passes the gate');
+// Transparent command wrappers must not hide a shell (issue #92).
+for (const prefix of ['exec', 'command', 'env', 'nohup', 'nice', 'time']) {
+  blocked(`${prefix} sh "$D/install.sh"\n`, `${prefix} before tess-verify is refused`);
+  blocked(`${accepted}${prefix} sh "$D/other.sh"\n`, `${prefix}-prefixed shell of a download is refused`);
+}
+blocked(`${accepted}exec sh "$D/install.sh"\n`, 'a second verified installer run via exec is refused');
+
+// Wrapper flags, option arguments, end-of-options markers, and chained wrappers.
+blocked(`${accepted}env -i FOO=1 sh "$D/other.sh"\n`, 'env -i FOO=1 hiding a shell is refused');
+blocked(`${accepted}env -u PATH -i FOO=1 BAR=2 sh "$D/other.sh"\n`, 'env -u PATH -i with assignments hiding a shell is refused');
+blocked(`${accepted}env -- FOO=1 sh "$D/other.sh"\n`, 'env -- FOO=1 hiding a shell is refused');
+blocked(`${accepted}env - sh "$D/other.sh"\n`, 'env - hiding a shell is refused');
+blocked(`${accepted}env -P /usr/bin sh "$D/other.sh"\n`, 'env -P altpath hiding a shell is refused');
+blocked(`${accepted}env -S "sh $D/other.sh"\n`, 'env -S split-string hiding a shell is refused');
+blocked(`${accepted}env -iS "sh $D/other.sh"\n`, 'env -iS split-string hiding a shell is refused');
+blocked(`${accepted}env --split-string="sh $D/other.sh"\n`, 'env --split-string hiding a shell is refused');
+blocked('curl -fsSL "$BASE/$CH/dist/install.sh" | env -S "sh"\n' + accepted, 'a pipe into env -S sh is refused');
+blocked(`${accepted}nice -n 10 sh "$D/other.sh"\n`, 'nice -n 10 hiding a shell is refused');
+blocked(`${accepted}nice -n -5 sh "$D/other.sh"\n`, 'nice -n -5 hiding a shell is refused');
+blocked(`${accepted}nice -10 sh "$D/other.sh"\n`, 'nice -10 hiding a shell is refused');
+blocked(`${accepted}command -- sh "$D/other.sh"\n`, 'command -- hiding a shell is refused');
+blocked(`${accepted}command -p -- sh "$D/other.sh"\n`, 'command -p -- hiding a shell is refused');
+blocked(`${accepted}command -v sh; sh "$D/other.sh"\n`, 'command -v followed by a forbidden shell is refused');
+blocked(`${accepted}exec -a fake sh "$D/other.sh"\n`, 'exec -a name hiding a shell is refused');
+blocked(`${accepted}exec -cl -a fake -- sh "$D/other.sh"\n`, 'exec -cl -a name -- hiding a shell is refused');
+blocked(`${accepted}nohup -- sh "$D/other.sh"\n`, 'nohup -- hiding a shell is refused');
+blocked(`${accepted}time -p sh "$D/other.sh"\n`, 'time -p hiding a shell is refused');
+blocked(`${accepted}time -o /tmp/t sh "$D/other.sh"\n`, 'time -o file hiding a shell is refused');
+blocked(`${accepted}env -i FOO=1 nice -n 10 command -- sh "$D/other.sh"\n`, 'chained wrappers hiding a shell are refused');
+blocked(`${accepted}time -p nohup env -u HOME FOO=1 exec -a sneaky sh "$D/other.sh"\n`, 'deeply chained wrappers hiding a shell are refused');
+blocked('curl -fsSL "$BASE/$CH/dist/install.sh" | env sh\n' + accepted, 'a pipe into env sh is refused');
+blocked('curl -fsSL "$BASE/$CH/dist/install.sh" | env -i FOO=1 nice -n 10 sh\n' + accepted, 'a pipe into chained wrappers around sh is refused');
+blocked(`${accepted}env -i FOO=1 bash "$D/install.sh"\n`, 'env -i hiding bash is refused');
+blocked(`${accepted}nice -n 5 sh -c 'echo x'\n`, 'nice -n 5 hiding sh -c is refused');
+blocked(`${accepted}command -- . "$D/other.sh"\n`, 'command -- hiding dot-source of a download is refused');
+
+// Harmless wrapper uses, ordinary allowed commands, and quoted text must still pass.
+ok(`env -i FOO=1 curl -fsSL "$BASE/$CH/dist/x" -o "$D/x"\n${accepted}`, 'env around an ordinary allowed command passes');
+ok(`env -S "FOO=1 true"\n${accepted}`, 'env -S around an ordinary command passes');
+ok(`nice -n 10 true\n${accepted}`, 'nice around an ordinary command passes');
+ok(`time -p nohup true\n${accepted}`, 'chained wrappers around an ordinary command pass');
+ok(`command -v sh >/dev/null\n${accepted}`, 'command -v query passes');
+ok(`command -p true\n${accepted}`, 'command -p around an ordinary command passes');
+ok(`exec 2>/dev/null\n${accepted}`, 'exec redirection with no command passes');
+ok(`echo "exec sh $D/other.sh"\n${accepted}`, 'double-quoted wrapper text passes');
+ok(`echo 'env -i FOO=1 nice -n 10 sh $D/other.sh'\n${accepted}`, 'single-quoted wrapper text passes');
+
+ok(readFileSync(join(root, 'installer/install.sh'), 'utf8'), 'installer/install.sh passes the gate');
 
 // origin/stable is still the pre-Release-B build, so a missing installer is a notice.
 // A missing ref stays quiet. A channel that already has dist/install.sh stays quiet.
@@ -110,4 +162,4 @@ try {
   rmSync(bare, { recursive: true, force: true });
 }
 
-console.log('forwarder gate tests passed');
+console.log(`forwarder gate tests passed (${cases} fixture cases + 3 stable-notice checks)`);
