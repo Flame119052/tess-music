@@ -1276,3 +1276,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-150 · 25 Dec 2026 · Agent** — Related music videos in the side panel size to how many there are (#192): one fills
+  the panel, two share it, three or more show two with the next peeking in and scroll; a row with none is hidden.
+  Spotify gives every card a fixed 210 px, which left the hole. The row is found by its `data-video-preview-card`
+  cards, so it works in any language. *Replaces* PR #215, which matched the English label. Check:
+  `node tools/test-page.mjs` (on a copy of Spotify's markup and rules). Not tried in the real app.
