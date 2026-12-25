@@ -20,7 +20,7 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 const INSTALL_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const SUPPORT_TOKEN = `tess_${'e'.repeat(64)}`;
 
-function sandbox({ stock = false, fresh = false, realDoctor = false, tessName = 'Tess', denyDitto = false } = {}) {
+function sandbox({ stock = false, fresh = false, realDoctor = false, tessName = 'Tess', denyDitto = false, firstOpen = false } = {}) {
   const box = mkdtempSync(join(tmpdir(), 'tess-updater-test-'));
   boxes.push(box);
   const tess = join(box, tessName);
@@ -30,6 +30,10 @@ function sandbox({ stock = false, fresh = false, realDoctor = false, tessName = 
   const apps = join(spotify, 'Contents', 'Resources', 'Apps');
   const config = join(box, 'config');
   const fixtures = join(box, 'fixtures');
+  const home = join(box, 'home');
+  const prefs = join(home, 'Library/Application Support/Spotify/prefs');
+  mkdirSync(dirname(prefs), { recursive: true });
+  if (!firstOpen) writeFileSync(prefs, '');
   for (const dir of [state, bin, apps, config, fixtures, join(tess, 'bin', 'patcher')]) mkdirSync(dir, { recursive: true });
 
   writeFileSync(join(spotify, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
@@ -191,7 +195,9 @@ exit "\${TESS_INSTALL_EXIT:-0}"
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     TESS_TEST: '1',
+    HOME: home,
     TESS_HOME: tess,
+    TESS_SPOTIFY: spotify,
     TESS_CONFIG: config,
     TESS_TEST_SPOTIFY: spotify,
     TESS_FORCE: '1',
@@ -216,10 +222,21 @@ exit "\${TESS_INSTALL_EXIT:-0}"
     TESS_OPEN_LOG: join(box, 'open.log'),
   };
   const run = (extra = {}) => execFileSync('/bin/zsh', [join(tess, 'updater.sh')], { env: { ...env, ...extra }, encoding: 'utf8' });
-  return { box, tess, state, spotify, apps, config, fixtures, env, asset, assetSha, run };
+  return { box, tess, state, spotify, apps, config, fixtures, env, asset, assetSha, prefs, run };
 }
 
 try {
+  {
+    const s = sandbox({ stock: true, firstOpen: true });
+    s.run();
+    assert.ok(existsSync(join(s.apps, 'xpui.spa')), 'Spotify stays stock until first open');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'first open does not consume the retry');
+    assert.ok(!existsSync(join(s.box, 'patcher.log')), 'patcher is not called before prefs exists');
+    assert.doesNotMatch(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /couldn't apply yet/);
+    writeFileSync(s.prefs, '');
+    s.run();
+    assert.ok(existsSync(join(s.apps, 'xpui', 'index.html')), 'Tess applies once Spotify creates prefs');
+  }
   const doctorCalls = (s) => {
     const file = join(s.box, 'doctor.log');
     return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
