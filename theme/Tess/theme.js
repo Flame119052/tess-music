@@ -1702,7 +1702,8 @@
   // the full-screen player's left pill follows the player's edge
   const npWatch = new ResizeObserver(() => {
     const left = q(np, '.tn-player').offsetLeft;
-    if (left) np.style.setProperty('--np-left', Math.max(92, left) + 'px');
+    // only in the two-column looks: a centred player would drag the pill into the one on the right
+    if (left) np.style.setProperty('--np-left', Math.max(92, left < np.offsetWidth / 4 ? left : 0) + 'px');
   });
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));
