@@ -7,6 +7,7 @@
 // resize to switch between the square tile and the slim strip.
 
 import AppKit
+import Combine
 import SwiftUI
 import Network
 
@@ -26,40 +27,82 @@ final class Spotify: ObservableObject {
   @Published var linesDuration: Double = 1
   @Published var running = false
   private var lastPoll = Date()
-  private var artFor = ""
+  private var artRequest: UUID?
+  private var polling = false
 
   private func run(_ source: String) -> NSAppleEventDescriptor? {
     var err: NSDictionary?
     return NSAppleScript(source: source)?.executeAndReturnError(&err)
   }
 
+  private let loadArtwork: (URL, @escaping (NSImage?) -> Void) -> Void
+  init(loadArtwork: @escaping (URL, @escaping (NSImage?) -> Void) -> Void = { url, done in
+    URLSession.shared.dataTask(with: url) { data, _, _ in
+      done(data.flatMap { NSImage(data: $0) })
+    }.resume()
+  }) {
+    self.loadArtwork = loadArtwork
+  }
+
   func poll() {
-    let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty == false
-    DispatchQueue.main.async { self.running = running }
-    guard running else { return }
+    guard !polling else { return }
+    polling = true
+    DispatchQueue.global(qos: .userInitiated).async {
+      let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+      let sample = running ? self.readTrack() : nil
+      DispatchQueue.main.async {
+        self.polling = false
+        self.acceptSample(running: running, track: sample)
+      }
+    }
+  }
+
+  private func readTrack() -> Track? {
     let s = """
-    tell application "Spotify"
+    tell application id "com.spotify.client"
       set t to current track
       return {id of t, name of t, artist of t, album of t, artwork url of t, (duration of t) / 1000, player position, (player state is playing)}
     end tell
     """
-    guard let r = run(s), r.numberOfItems >= 8 else { return }
+    guard let r = run(s), r.numberOfItems >= 8 else { return nil }
     func str(_ i: Int) -> String { r.atIndex(i)?.stringValue ?? "" }
     var t = Track()
     t.id = str(1); t.name = str(2); t.artist = str(3); t.album = str(4); t.artURL = str(5)
     t.duration = max(1, Double(str(6)) ?? 1)
     t.position = Double(str(7)) ?? 0
     t.playing = r.atIndex(8)?.booleanValue ?? false
-    lastPoll = Date()
-    DispatchQueue.main.async {
-      if t.id != self.track.id { self.lyric = ""; self.lines = [] }
-      self.track = t
+    return t
+  }
+
+  func acceptSample(running: Bool, track t: Track?) {
+    self.running = running
+    guard let t else {
+      if track.playing {
+        var paused = track
+        paused.position = livePosition
+        paused.playing = false
+        track = paused
+      }
+      artRequest = nil
+      return
     }
-    if t.artURL != artFor, let url = URL(string: t.artURL) {
-      artFor = t.artURL
-      URLSession.shared.dataTask(with: url) { data, _, _ in
-        if let data, let img = NSImage(data: data) { DispatchQueue.main.async { self.art = img } }
-      }.resume()
+    let changed = t.id != track.id || t.artURL != track.artURL
+    lastPoll = Date()
+    if t.id != track.id { lyric = ""; lines = [] }
+    track = t
+    if changed {
+      art = nil
+      artRequest = nil
+    }
+    if art == nil, artRequest == nil, let url = URL(string: t.artURL), !t.artURL.isEmpty {
+      let request = UUID()
+      artRequest = request
+      loadArtwork(url) { image in
+        DispatchQueue.main.async {
+          guard self.artRequest == request else { return }
+          self.art = image
+        }
+      }
     }
   }
 
@@ -68,12 +111,18 @@ final class Spotify: ObservableObject {
     track.playing ? min(track.duration, track.position + Date().timeIntervalSince(lastPoll)) : track.position
   }
 
-  func playPause() { _ = run("tell application \"Spotify\" to playpause"); refreshSoon() }
-  func next() { _ = run("tell application \"Spotify\" to next track"); refreshSoon() }
-  func previous() { _ = run("tell application \"Spotify\" to previous track"); refreshSoon() }
-  func seek(_ seconds: Double) { _ = run("tell application \"Spotify\" to set player position to \(seconds)"); refreshSoon() }
-  func openSpotify() { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Spotify.app")) }
-  private func refreshSoon() { DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { self.poll() } }
+  func playPause() { _ = run("tell application id \"com.spotify.client\" to playpause"); refreshSoon() }
+  func next() { _ = run("tell application id \"com.spotify.client\" to next track"); refreshSoon() }
+  func previous() { _ = run("tell application id \"com.spotify.client\" to previous track"); refreshSoon() }
+  func seek(_ seconds: Double) { _ = run("tell application id \"com.spotify.client\" to set player position to \(seconds)"); refreshSoon() }
+  func openSpotify() {
+    let bundleID = "com.spotify.client"
+    if let url = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
+      ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+      NSWorkspace.shared.open(url)
+    }
+  }
+  private func refreshSoon() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.poll() } }
 }
 
 // MARK: - Liquid glass view
@@ -274,13 +323,13 @@ final class App: NSObject, NSApplicationDelegate {
 
     pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
       guard let self, self.panel.isVisible else { return }
-      DispatchQueue.global(qos: .userInitiated).async { self.sp.poll() }
+      self.sp.poll()
     }
     startServer()
     if CommandLine.arguments.contains("--show") { show() }
   }
 
-  func show() { DispatchQueue.global().async { self.sp.poll() }; panel.orderFrontRegardless() }
+  func show() { sp.poll(); panel.orderFrontRegardless() }
   func hide() { panel.orderOut(nil) }
   func toggle() { panel.isVisible ? hide() : show() }
 
@@ -911,6 +960,7 @@ final class PiSupportBridge {
   }
 }
 
+#if !TESS_MINI_TEST
 @main
 enum Main {
   static let delegate = App()
@@ -921,3 +971,4 @@ enum Main {
     app.run()
   }
 }
+#endif
