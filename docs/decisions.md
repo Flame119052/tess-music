@@ -1276,3 +1276,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-133 · 25 Dec 2026 · Owner + Agent** — Light snow from 1 December to 6 January (#245): one canvas behind the glass,
+  drawn about 20 times a second, with more flakes, one gust and a thin drift on the player bar for a Christmas song,
+  album or playlist (read from their names, never the artist's). In the full-screen player the same canvas moves behind
+  its content. So that it can be seen when the artwork turns the window almost white, the snow layer also dusks the
+  window (a 42% navy wash: strong on a pale window, barely visible on a dark one) and the panel glass is a little
+  clearer while it falls (60% to 48%). *Tried and dropped:* white flakes alone could not be seen through glass over a
+  pale window, and dark-edged flakes looked like bubbles. It stops completely when the window is hidden, macOS asks for
+  less motion, "Festive snow" is off, or out of season; the drift on the bar is a still picture and stays with less
+  motion. *Exception to* DESIGN.md's "Nothing moves for ever". Cost on an M4 with the stand-in page at 1280×800 Retina:
+  about +15 points of one core on a still screen (graphics and page processes), a point or two when the Dial's backdrop
+  is already drifting. A lower-resolution canvas did not help; the frame rate is the lever if this is too much.

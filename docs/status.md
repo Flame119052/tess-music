@@ -1,7 +1,7 @@
 # Status
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
-Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
+Christmas snow, 25 Dec 2026. Light snow from 1 December to 6 January, more on Christmas songs (#245), passes tests on the stand-in page. It has not run in the real Spotify app yet. Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
 
 ## Releases
 
