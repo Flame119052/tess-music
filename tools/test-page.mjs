@@ -91,6 +91,26 @@ const hoverSleeve = async (page, name) => {
   }
   return false;
 };
+// The average colour the screen shows in a part of the page.
+const colourAt = async (page, { x, y, w, h }) => {
+  const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+  return page.run(`(async () => {
+    const i = new Image(); i.src = 'data:image/png;base64,${data}'; await i.decode();
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const s = i.width / innerWidth, g = c.getContext('2d');
+    g.drawImage(i, ${x} * s, ${y} * s, ${w} * s, ${h} * s, 0, 0, 1, 1);
+    return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  })()`);
+};
+const openArtist = async (page) => {
+  await page.run('__fake.setPath("/artist/art1")');
+  assert.ok(await page.until('document.documentElement.classList.contains("tess-artist") && document.querySelector(".tess-hero-bg")', 6000), 'the artist header is up');
+};
+// Each block under the header of an artist page: where it is and what paints it.
+const artistBlocks = `[...document.querySelectorAll('[data-testid="artist-page"] .contentSpacing:not([data-testid="action-bar"]) > *')].filter((n) => n.childElementCount || n.textContent.trim()).map((n) => {
+  const r = n.getBoundingClientRect(), s = getComputedStyle(n);
+  return { left: Math.round(r.left), width: Math.round(r.width), top: Math.round(r.top), bottom: Math.round(r.bottom), radius: s.borderTopLeftRadius, painted: s.backgroundImage !== 'none' };
+})`;
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
@@ -1965,6 +1985,115 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         }),
       ];
     })(),
+    it('the artist page is one surface down to the bottom, in the artist picture\'s colour', 'artist-full', async (page) => {
+      await openArtist(page);
+      assert.ok(await page.until('document.documentElement.style.getPropertyValue("--tess-wash-a")', 4000), 'the wash is taken from the header picture');
+      const blocks = await page.run(artistBlocks);
+      assert.ok(blocks.length >= 6, `releases, videos, shows and about are all there (${blocks.length})`);
+      assert.equal(new Set(blocks.map((b) => `${b.left} ${b.width} ${b.radius}`)).size, 1, 'every block has the same edges and corners');
+      assert.ok(blocks.every((b) => b.painted && parseFloat(b.radius) >= 14), 'every block is a card');
+      const gaps = blocks.slice(1).map((b, i) => b.top - blocks[i].bottom);
+      assert.equal(new Set(gaps).size, 1, `the blocks are evenly spaced (${gaps})`);
+      assert.equal(await page.run(`new Set([...document.querySelectorAll('.contentSpacing h2')].map((h) => getComputedStyle(h).fontSize)).size`), 1, 'one heading size');
+      assert.equal(await page.run(`[...document.querySelectorAll('[data-testid="action-bar"] > *')].map((n) => getComputedStyle(n).backgroundImage).join()`), 'none', 'the Play and Follow row is not a card');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('a[href^="/concert/"] > time')).borderTopLeftRadius`), '12px', 'show dates are small glass tiles');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.contentSpacing:not([data-testid="action-bar"]) > div:empty') || document.body.appendChild(document.createElement('i'))).backgroundImage`), 'none', 'an empty block gets no card');
+      // the bottom of the page: it used to be plain black
+      await page.run('document.querySelector(".main-view-container__scroll-node").scrollTop = 1e5');
+      await settle(page, 600);
+      const card = await page.run(`(() => { const r = document.querySelector('a[href^="/concert/"]').closest('.contentSpacing > *').getBoundingClientRect(); return { x: r.left + 4, y: Math.max(40, r.top + 60), w: 8, h: 60 }; })()`);
+      const [r, g, b] = await colourAt(page, card);
+      assert.ok(Math.max(r, g, b) > 30 && Math.max(r, g, b) - Math.min(r, g, b) > 8, `the lower page carries colour, not black (${r},${g},${b})`);
+      // between the cards the artist picture shows: no opaque page fill of Spotify's is left in front of it
+      const gap = await page.run(`(() => { const r = [...document.querySelectorAll('[data-tess-artist-body] > :not(:empty)')].at(-2).getBoundingClientRect(); return { x: r.left + 40, y: r.bottom + 4, w: r.width - 80, h: 8, seen: r.bottom > 40 && r.bottom < innerHeight - 140 }; })()`);
+      assert.ok(gap.seen, 'the sampled gap is on screen and above the player bar');
+      const through = await colourAt(page, gap);
+      await page.run('document.querySelector(".tess-hero-bg").style.visibility = "hidden"');
+      await settle(page, 200);
+      assert.notDeepEqual(await colourAt(page, gap), through, `the picture is behind the gap (${through})`);
+      await page.run('document.querySelector(".tess-hero-bg").style.visibility = ""');
+      // leaving the artist takes the colour with it
+      await page.run('__fake.setPath("/")');
+      assert.ok(await page.until('!document.documentElement.style.getPropertyValue("--tess-wash-a")', 2000));
+    }),
+    ...['artist-bare', 'artist-full-nophoto'].map((scenario) => it(`${scenario}: the artist page still looks finished`, scenario, async (page) => {
+      await openArtist(page);
+      assert.ok(await page.until('document.documentElement.style.getPropertyValue("--tess-wash-a")', 6000), 'there is a wash without a header photo too');
+      const blocks = await page.run(artistBlocks);
+      assert.ok(blocks.length >= 4 && blocks.every((b) => b.painted), 'every block that is there is a card');
+      assert.equal(new Set(blocks.slice(1).map((b, i) => b.top - blocks[i].bottom)).size, 1, 'no hole where shows or videos are missing');
+    })),
+    it('an artist\'s full discography keeps its own page, without the cards', 'artist-full', async (page) => {
+      await page.run('__fake.setPath("/artist/art1/discography")');
+      await settle(page, 300);
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.contentSpacing > div')).backgroundImage`), 'none');
+    }),
+    it('the artist video is found through Spotify\'s own loader when Spicetify has no Request (#259)', 'artist-video&gql=loader', async (page) => {
+      await openArtist(page);
+      assert.ok(await page.until('__fake.logs.includes("GraphQLLoader queryArtistOverview")', 4000), 'the loader is asked');
+      await page.run('__fake.answer()');
+      assert.ok(await page.until('document.querySelector("video.tess-hero-video.ready") && document.querySelector(".tess-hero-switch")', 6000), 'the video plays, with its Photo/Video switch');
+    }),
+    it('with no way to ask Spotify for videos the artist page still looks finished', 'artist-full&gql=none', async (page) => {
+      await openArtist(page);
+      assert.ok(await page.until('document.documentElement.style.getPropertyValue("--tess-wash-a")', 6000));
+      assert.ok((await page.run(artistBlocks)).every((b) => b.painted));
+      assert.equal(await page.run('!!document.querySelector(".tess-hero-switch")'), false, 'no switch for a video that cannot be had');
+    }),
+    it('the artist page\'s Photo/Video choice is a light pill with dark words', 'artist-video', async (page) => {
+      await openArtist(page);
+      await page.run('__fake.answer()');
+      assert.ok(await page.until('document.querySelector(".tess-hero-switch [aria-checked=true]")', 6000), 'the switch shows');
+      const s = await page.run(`(() => { const s = getComputedStyle(document.querySelector('.tess-hero-switch [aria-checked="true"]')); return [s.backgroundColor, s.color]; })()`);
+      assert.deepEqual(s, ['rgba(255, 255, 255, 0.9)', 'rgb(17, 17, 17)']);
+    }),
+    it('the About the artist card is coloured by its photo and the biography sits fully on it', 'about-card', async (page) => {
+      assert.ok(await page.until('document.querySelector("[data-tess-about]")?.style.getPropertyValue("--tess-wash-a")', 6000), 'the card takes its photo\'s colour');
+      const info = await page.run(`(() => {
+        const card = document.querySelector('[data-tess-about]'), bio = card.querySelector('[data-tess-about-bio]');
+        const c = card.getBoundingClientRect(), b = bio.getBoundingClientRect(), s = getComputedStyle(bio);
+        return { lines: b.height / parseFloat(s.lineHeight), inside: b.bottom <= c.bottom - 12 && b.left >= c.left && b.right <= c.right, clamp: s.webkitLineClamp, painted: getComputedStyle(card).backgroundImage !== 'none', body: getComputedStyle(card.querySelector('[data-tess-about-body]')).backgroundColor, credits: document.querySelector('.stock-credits').closest('[data-tess-about]') };
+      })()`);
+      assert.equal(info.lines, 6, 'six whole lines');
+      assert.equal(info.clamp, '6', 'ending in an ellipsis');
+      assert.ok(info.inside, 'all of them on the card');
+      assert.ok(info.painted && info.body === 'rgba(0, 0, 0, 0)', 'one surface, no grey box under the photo');
+      assert.equal(info.credits, null, 'the credits card is not taken for it');
+      assert.equal(await page.run(`(() => { const c = document.querySelector('[data-tess-about]'); return [c, c.firstElementChild].map((n) => getComputedStyle(n).maskImage).join(); })()`), 'none,none', 'the card keeps its side edges');
+      // an artist without a picture does not inherit the last one's colour
+      await page.run(`(() => { const h = document.querySelector('[data-tess-about-head]'); h.style.backgroundImage = ''; h.appendChild(document.createElement('i')); })()`);
+      assert.ok(await page.until('!document.querySelector("[data-tess-about]").style.getPropertyValue("--tess-wash-a")', 2000), 'no leftover colour');
+    }),
+    it('the artist details sheet shows the whole biography, with no grey bars beside the photo', 'normal', async (page) => {
+      await page.run('__fake.openArtistDetails()');
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-sheet]")?.style.getPropertyValue("--tess-wash-a")', 4000), 'the sheet is dressed in the photo\'s colour');
+      const info = await page.run(`(() => {
+        const d = document.querySelector('dialog'), story = d.querySelector('[data-tess-sheet-story] > [dir="auto"]'), scroll = d.querySelector('.stock-scroll');
+        const slide = d.querySelector('[data-tess-sheet-slide]').getBoundingClientRect();
+        story.scrollIntoView({ block: 'end' });
+        return { clipped: story.scrollHeight - story.clientHeight, wide: scroll.scrollWidth - scroll.clientWidth, endShown: story.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1,
+          figures: getComputedStyle(d.querySelector('[data-tess-sheet-figures] > *')).backgroundColor, card: getComputedStyle(d.querySelector('[data-tess-sheet-card]')).borderTopLeftRadius, slide: { x: slide.left, y: slide.top, w: slide.width, h: slide.height } };
+      })()`);
+      assert.ok(info.clipped <= 0 && info.wide <= 0 && info.endShown, `the biography is all there (${info.clipped}, ${info.wide})`);
+      assert.notEqual(info.figures, 'rgba(0, 0, 0, 0)', 'the figures are tiles');
+      assert.equal(info.card, '14px');
+      await page.run('document.querySelector("dialog .stock-scroll").scrollTop = 0');
+      await settle(page, 300);
+      const [r, g, b] = await colourAt(page, { x: info.slide.x + 10, y: info.slide.y + info.slide.h / 2, w: 20, h: 20 });
+      assert.ok(Math.max(r, g, b) - Math.min(r, g, b) > 30, `the photo's colours fill the sides (${r},${g},${b})`);
+    }),
+    ...[1, 0].map((images) => it(`the details sheet keeps its design for an artist with no biography${images ? '' : ' and no photos'}`, 'normal', async (page) => {
+      await page.run(`__fake.openArtistDetails({ images: ${images}, bio: false })`);
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-sheet] [data-tess-sheet-card]") && document.querySelector("dialog [data-tess-sheet-figures]")', 3000));
+    })),
+    it('the details sheet also works for an artist with no photos, and other dialogs are left alone', 'normal', async (page) => {
+      await page.run('__fake.openArtistDetails({ images: 0 })');
+      assert.ok(await page.until('document.querySelector("dialog [data-tess-sheet-story]")', 4000));
+      await page.run(`document.querySelector('dialog').remove();
+        document.body.insertAdjacentHTML('beforeend', '<dialog aria-label="Edit details" open><div><div><input></div><div><div dir="auto">Name</div></div></div></dialog>')`);
+      await settle(page, 300);
+      assert.equal(await page.run('document.querySelector("dialog").matches("[data-tess-sheet]") || !!document.querySelector("[data-tess-sheet-story]")'), false);
+    }),
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));

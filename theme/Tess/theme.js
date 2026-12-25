@@ -280,6 +280,12 @@
       ctx.restore();
     }
   }
+  // Spotify 1.3.14 has no Spicetify.GraphQL.Request (#259); Spotify's own loader answers the same way. One place,
+  // so it can move to TessLink.
+  const gql = (definition, variables) => (Spicetify.Platform?.GraphQLLoader
+    ? Spicetify.Platform.GraphQLLoader(definition, variables)
+    : Spicetify.GraphQL.Request(definition, variables));
+  const canAsk = (name) => !!safe(() => (Spicetify.Platform?.GraphQLLoader || Spicetify.GraphQL.Request) && Spicetify.GraphQL.Definitions[name]);
   const item = () => P.data?.item;
   const meta = () => item()?.metadata || {};
   const artUrl = () => imageUrl(meta().image_xlarge_url || meta().image_large_url || meta().image_url);
@@ -578,8 +584,10 @@
     // only the Now Playing view's title and artist get the end fade; never the Queue or Recently played rows,
     // whose narrower subtitles it cut off ("Music video • Seafre")
     peek.querySelectorAll('#queue-panel [data-tess-mask], #history-panel [data-tess-mask]').forEach((n) => n.removeAttribute('data-tess-mask'));
+    markAbout(peek);
     for (const a of peek.querySelectorAll('a[href^="/album/"], a[href^="/artist/"], a[href^="/episode/"], a[href^="/show/"]')) {
-      if (a.closest('#queue-panel, #history-panel')) continue;
+      // the About card wraps its words; the end fade below would take its side edges off
+      if (a.closest('#queue-panel, #history-panel, [data-tess-about]')) continue;
       mark(a.parentElement?.parentElement, 'data-tess-mask');
       if (a.matches('a[href^="/artist/"]')) {
         mark(a.parentElement?.parentElement?.parentElement, 'data-tess-mask');
@@ -587,6 +595,63 @@
       }
     }
     for (const c of peek.querySelectorAll('[data-testid="cover-art-image"]')) mark(c.parentElement?.parentElement, 'data-tess-cover-card');
+  };
+  // Two colours from a picture, for the glass washes: lifted so a dark photo still leaves a visible tint, capped so
+  // white text on the dark glass over it stays readable.
+  const washTone = (c) => { const max = Math.max(...c, 1); const k = Math.min(Math.max(max, 130), 190) / max; return c.map((v) => Math.round(v * k)).join(' '); };
+  const washFrom = (node, colors) => {
+    if (!colors) return;
+    const chroma = (c) => Math.max(...c) - Math.min(...c);
+    const [a, b] = [...colors].sort((x, y) => chroma(y) - chroma(x));
+    node.style.setProperty('--tess-wash-a', washTone(a));
+    node.style.setProperty('--tess-wash-b', washTone(b));
+  };
+  const clearWash = (node) => { node.style.removeProperty('--tess-wash-a'); node.style.removeProperty('--tess-wash-b'); };
+  const picture = (node) => (node?.style.backgroundImage.match(/url\("?([^")]+)"?\)/) || [])[1] || node?.querySelector('img')?.getAttribute('src') || '';
+  // the value of `attr` is the picture the wash came from, so one picture is read only once
+  const washOnce = (node, attr, url) => {
+    if (node.getAttribute(attr) === url) return;
+    node.setAttribute(attr, url);
+    if (!url) clearWash(node);
+    else loadArt(url).then((img) => { if (img && !stale() && node.getAttribute(attr) === url) washFrom(node, paletteOf(img)); });
+  };
+  // Spotify's About the artist card (side panel) is its one card with a clickable layer laid over it and its title as a
+  // button inside a heading. Its class names are hashed, so it is found by that shape.
+  const markAbout = (peek) => {
+    for (const a of peek.querySelectorAll('a[href^="/artist/"]')) {
+      let card = a.parentElement;
+      while (card && card !== peek && !card.querySelector(':scope > [aria-hidden="true"]:empty')) card = card.parentElement;
+      const body = a.parentElement;
+      const head = body?.previousElementSibling;
+      if (!card || card === peek || !card.querySelector('h2 button') || !head) continue;
+      mark(head, 'data-tess-about-head');
+      mark(body, 'data-tess-about-body');
+      if (body.lastElementChild !== a) mark(body.lastElementChild, 'data-tess-about-bio');
+      washOnce(card, 'data-tess-about', picture(head) || picture(card.firstElementChild));
+    }
+  };
+  // The artist-details sheet: a labelled dialog whose figures and biography sit side by side.
+  const markSheet = () => {
+    for (const d of document.querySelectorAll('dialog[aria-label], [role="dialog"][aria-label]')) {
+      const bio = d.querySelector('div[dir="auto"]');
+      // an artist with no biography still has the details card under where it would be
+      const column = (bio || d.querySelector('h2')?.parentElement)?.parentElement;
+      const columns = column?.parentElement;
+      if (!columns || columns.children.length !== 2 || columns.lastElementChild !== column || !/\d/.test(columns.firstElementChild.textContent)) continue;
+      mark(columns, 'data-tess-sheet-columns');
+      mark(columns.firstElementChild, 'data-tess-sheet-figures');
+      mark(column, 'data-tess-sheet-story');
+      for (const c of column.children) if (c !== bio && c.querySelector('h2')) mark(c, 'data-tess-sheet-card');
+      const slides = [...d.querySelectorAll('ul > li')].filter((li) => li.querySelector('img'));
+      // each photo keeps its whole frame, over a soft copy of itself where Spotify left grey bars
+      for (const li of slides) {
+        mark(li.parentElement, 'data-tess-sheet-strip');
+        mark(li, 'data-tess-sheet-slide');
+        const url = picture(li);
+        if (url) li.style.setProperty('--tess-slide', `url("${url}")`);
+      }
+      washOnce(d, 'data-tess-sheet', picture(slides[0]));
+    }
   };
   const markLibRows = () => {
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
@@ -616,6 +681,10 @@
     const artist = document.querySelector('[data-testid="artist-page"]');
     if (!artist) return;
     for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty, .T2XRKvkWneSSMSOCEo40')) mark(n.parentElement, 'data-tess-artist-clear');
+    // everything under the play row; the play row is a .contentSpacing too. Its parent is Spotify's opaque page fill.
+    const body = artist.querySelector('.contentSpacing:not([data-testid="action-bar"])');
+    mark(body, 'data-tess-artist-body');
+    mark(body?.parentElement, 'data-tess-artist-clear');
   };
   const markCardImg = (img) => {
     if (!img.closest('[data-testid="home-page"]')) return;
@@ -671,6 +740,7 @@
   };
   onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#Desktop_LeftSidebar_Id header', '#tess-timeline'] });
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
+  onDraw(markSheet, { roots: ['dialog', '[role="dialog"]'] });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
@@ -2657,7 +2727,7 @@
       syncTrack();
       retryArtist();
     } },
-    { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
+    { ready: () => canAsk('canvas'), again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
@@ -3624,9 +3694,9 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
+    if (!canAsk('canvas')) return '';
     if (!trackCanvasCache.has(trackUri)) {
-      const p = Promise.resolve().then(() => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri }))
+      const p = Promise.resolve().then(() => gql(Spicetify.GraphQL.Definitions.canvas, { trackUri }))
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
         .catch(() => '');
       trackCanvasCache.set(trackUri, p);
@@ -3644,7 +3714,7 @@
   }, true);
   async function artistCanvas(artistUri) {
     if (!artistUri) return '';
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.queryArtistOverview)) return '';
+    if (!canAsk('queryArtistOverview')) return '';
     const cached = canvasCache.get(artistUri);
     if (cached) {
       canvasCache.delete(artistUri);
@@ -3654,12 +3724,12 @@
     const p = (async () => {
       let fileId = '';
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, {
+        const r = await gql(Spicetify.GraphQL.Definitions.queryArtistOverview, {
           uri: artistUri, locale: '', includePrerelease: false,
         });
         const tracks = r?.data?.artistUnion?.discography?.topTracks?.items || [];
         // ask about all six at once; take the first in chart order that has a video
-        const found = await Promise.all(tracks.slice(0, 6).map((t) => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri: t.track.uri })
+        const found = await Promise.all(tracks.slice(0, 6).map((t) => gql(Spicetify.GraphQL.Definitions.canvas, { trackUri: t.track.uri })
           .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
           .catch(() => '')));
         fileId = found.find(Boolean) || '';
@@ -3668,7 +3738,7 @@
           // Spotify's "related music videos" row reads) lists a wider set of tracks with the video attached
           const feedUri = r?.data?.artistUnion?.watchFeedEntrypoint?.entrypointUri;
           if (feedUri) {
-            const feed = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.watchFeedEntity, { watchFeedUri: feedUri }).catch(() => null);
+            const feed = await gql(Spicetify.GraphQL.Definitions.watchFeedEntity, { watchFeedUri: feedUri }).catch(() => null);
             const item = feed?.data?.getWatchFeedForEntity?.items?.find((it) => it?.data?.canvas?.fileId && String(it.data.canvas.type).startsWith('VIDEO'));
             fileId = item?.data?.canvas?.fileId || '';
           }
@@ -3731,6 +3801,7 @@
   }
   onDispose(() => {
     html.style.removeProperty('--tess-hero-h');
+    clearWash(html);
     document.querySelectorAll('video.tess-hero-video').forEach((v) => releaseCanvas(v));
     document.querySelectorAll('.tess-hero-switch, .tess-hero-made, .tess-hero-video').forEach((n) => n.remove());
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
@@ -3783,6 +3854,7 @@
     html.classList.remove('tess-hero-light', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled');
     document.querySelectorAll('.tess-hero-made').forEach((n) => n.remove());
     html.style.setProperty('--tess-scroll-p', '0');
+    if (artistUri !== lastArtistUri) clearWash(html);
     clearInterval(heroTimer);
     if (!isArtist) {
       if (artistColors) { artistColors = null; auroraColors = songColors; paintAurora(); }
@@ -3877,7 +3949,7 @@
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      if (fresh()) { artistColors = paletteOf(img); if (artistColors) { auroraColors = artistColors; paintAurora(); } }
+      if (fresh()) { artistColors = paletteOf(img); if (artistColors) { auroraColors = artistColors; paintAurora(); washFrom(html, artistColors); } }
       const light = headerIsLight(img);
       if (light !== null && fresh()) html.classList.toggle('tess-hero-light', light);
     };
