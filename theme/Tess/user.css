@@ -1957,7 +1957,7 @@ html.tess #tess-timeline[hidden] {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.7);
 }
 .tt-group::before {
   content: "";
@@ -2064,7 +2064,7 @@ html.tess #tess-timeline[hidden] {
 }
 .tt-text small {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.7);
 }
 .tt-empty {
   padding: 30px 20px;

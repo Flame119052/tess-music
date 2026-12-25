@@ -325,7 +325,8 @@
       for (let i = 0; i < d.length; i += 4) {
         const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]);
         chroma = Math.max(chroma, (hi - lo) / 255);
-        light += (hi + lo) / 510;
+        // as the eye sees it: a yellow is far brighter than its mid lightness says
+        light += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
       }
       tone = { flat: chroma < 0.14, light: light / 36 };
     } catch {}
@@ -1562,9 +1563,16 @@
   }
   let sideWas;
   const columnWatch = new ResizeObserver(() => fitLayout());
+  // a capped library keeps its size when Spotify asks for another width, so the request itself is watched too
+  const askWatch = new MutationObserver(() => fitLayout());
+  // the bar's artist line scrolls only while it does not fit, and the bar's width settles after the window's
+  const subWatch = new ResizeObserver(() => fitMarquees());
+  subWatch.observe(q(bar, '.tb-sub'));
   const watched = new WeakSet();
   onDispose(() => {
     columnWatch.disconnect();
+    askWatch.disconnect();
+    subWatch.disconnect();
     delete html.dataset.tessLayout;
     delete html.dataset.tessSheet;
     for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
@@ -1573,13 +1581,14 @@
     const nav = document.querySelector('.Root__nav-bar');
     const main = document.querySelector('.Root__main-view');
     if (!nav || !main) return;
+    if (!watched.has(nav)) askWatch.observe(nav, { attributes: true, attributeFilter: ['style'] });
     for (const n of [nav, main, sidePanel()]) if (n && !watched.has(n)) { watched.add(n); columnWatch.observe(n); }
     const clamp = (lo, v, hi) => Math.round(Math.min(hi, Math.max(lo, v)));
     const caps = { lib: clamp(250, innerWidth * 0.21, 340), side: clamp(280, innerWidth * 0.22, 360) };
     // worked out from what Spotify asks for, not from what is on screen, so the two layouts cannot chase each other
     const asked = parseFloat(getComputedStyle(nav).getPropertyValue('--left-sidebar-width')) || nav.offsetWidth;
-    // the expanded library is Spotify's own full-width view: never capped
-    const expanded = asked > 640;
+    // Spotify's own panel stops at 420 when dragged; wider than that is its expanded view, which is never capped
+    const expanded = asked > 440;
     setVar('--tess-lib-cap', expanded ? 'none' : caps.lib + 'px');
     setVar('--tess-side-cap', caps.side + 'px');
     const lib = asked > 90 ? Math.min(asked, caps.lib) : asked;
