@@ -104,7 +104,8 @@ try {
   const me = execFileSync('id', ['-un'], { encoding: 'utf8' }).trim();
   writeFileSync(join(T, 'doctor.sh'), `#!/bin/zsh
 echo "doctor report: Tess is fine"
-echo "home $HOME account ${me} mac $(scutil --get ComputerName) mail ${me}@example.com"
+echo "home $HOME/Library"
+echo "account ${me} mac $(scutil --get ComputerName) mail ${me}@example.com"
 exit 0
 `);
   chmodSync(join(T, 'doctor.sh'), 0o755);
@@ -120,6 +121,17 @@ exit 0
   assert.ok(!sent.body.includes(me), 'the account name is removed');
   assert.ok(!sent.body.includes('someone.else'), 'an earlier order is not uploaded again');
   assert.ok(!sent.body.includes('an earlier order said'), 'the report starts where this order started');
+
+  // 12a. the report is shortened after the filter, so the cut cannot take "/Users/" and leave the name behind
+  writeFileSync(join(T, 'doctor.sh'), `#!/bin/zsh
+echo "/Users/${'Quill '.repeat(1500)}/Music"
+exit 0
+`);
+  publish(order(++s, 'check'));
+  execFileSync('/bin/zsh', [join(R, 'rescue.sh')], { env: { ...env, TESS_TEST_RUN: '1' }, encoding: 'utf8' });
+  const cut = JSON.parse(readFileSync(join(R, 'order-report.json'), 'utf8'));
+  assert.ok(!cut.body.includes('Quill'), 'no piece of a long home folder name is left at the cut');
+  assert.match(cut.body, /~\/Music/, 'the rest of that line is still reported');
 
   // 12b. the limit stops the action AND what the action started, in seconds rather than sixty: the runner is lifted out
   // of rescue.sh and driven on its own (the same way test-install lifts the doctor's settings writer). The action here
@@ -349,6 +361,38 @@ exit 0
   rmSync(join(orders, 'rescue.txt'));
   assert.throws(() => run('--adopt'), /Command failed/, 'offline adoption fails');
   assert.ok(existsSync(join(T, 'rescue-off')), 'adoption never removes opt-out');
+
+  // The real uninstaller, started by a rescue order: it must not wait for the order it runs in, a Mac it cannot clean
+  // keeps Tess and rescue, and rescue is the last thing to go on one it can (#226).
+  rmSync(join(T, 'rescue-off'));
+  const fake = join(box, 'fake'), calls = join(box, 'calls.log'), config = join(box, 'config'), app = join(box, 'Spotify.app'), apps = join(app, 'Contents/Resources/Apps');
+  for (const d of [fake, config, join(apps, 'xpui'), join(T, 'original-1.3.14')]) mkdirSync(d, { recursive: true });
+  const tool = (path, text) => { writeFileSync(path, `#!/bin/sh\n${text}\n`); chmodSync(path, 0o755); };
+  tool(join(fake, 'launchctl'), 'echo "launchctl $*" >> "$CALLS"; [ "$1" = print ] && exit 113; exit 0');
+  tool(join(fake, 'pgrep'), 'exit 1');
+  tool(join(fake, 'osascript'), 'exit 0');
+  tool(join(T, 'bin/patcher/tess-patcher'), 'echo "patcher $1" >> "$CALLS"; [ -n "$BLOCKED" ] && exit 3; rm -rf "$2" && cp -R "$3" "$2"');
+  writeFileSync(join(app, 'Contents/Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.3.14</string></dict></plist>');
+  writeFileSync(join(T, 'original-1.3.14/xpui.spa'), 'stock');
+  cpSync(join(root, 'installer/uninstall.sh'), join(T, 'uninstall.sh'));
+  const byOrder = (extra = {}) => {
+    publish(order(++s, 'uninstall'));
+    writeFileSync(calls, '');
+    execFileSync('/bin/zsh', [join(R, 'rescue.sh')], {
+      env: { ...env, TESS_TEST_RUN: '1', TESS_CONFIG: config, TESS_SPOTIFY: app, CALLS: calls, PATH: `${fake}:${process.env.PATH}`, ...extra },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return readFileSync(calls, 'utf8');
+  };
+  const refused = byOrder({ BLOCKED: '1' });
+  assert.match(JSON.parse(readFileSync(join(R, 'order-report.json'), 'utf8')).status, /uninstall exit 1$/, 'a blocked uninstall is reported as failed');
+  assert.ok(existsSync(join(T, 'original-1.3.14/xpui.spa')) && existsSync(join(apps, 'xpui')), 'a blocked uninstall keeps the safety copy');
+  assert.doesNotMatch(refused, /bootout \S*music\.tess\.rescue/, 'and keeps rescue');
+  const cleaned = byOrder();
+  assert.ok(existsSync(join(apps, 'xpui.spa')) && !existsSync(join(apps, 'xpui')), 'an uninstall order puts Spotify back');
+  assert.ok(!existsSync(T), 'and removes Tess');
+  assert.match(cleaned.trim().split('\n').pop(), /bootout \S*music\.tess\.rescue/, 'and unloads rescue last of all');
+
   console.log('rescue tests passed (5 actions; script, unknown, injected, bad signature, expired, replay, other Mac; the limit stops the action group; a running order records its group for `tess rescue off`)');
 } finally {
   // a failed run must not leave a long sleep of its own behind
