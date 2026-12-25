@@ -172,7 +172,7 @@
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
     ['circadian', 'Follow the time of day', 'Warm in the morning, neutral midday, golden in the evening, dim and low in blue at night.'],
   ];
-  const settingChanged = () => { saveSettings(); applySettings(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
+  const settingChanged = () => { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
 
     if (!route().startsWith('/preferences') || document.getElementById('tess-theme-settings')) return;
@@ -775,26 +775,26 @@
   }
   q(np, '.tn-close').onclick = closeNP;
   q(np, '.tn-mini').onclick = () => { closeNP(); openMini(); };
-  // Cover or Vinyl, remembered
   // Artwork / Video (the song's Canvas) / Vinyl, remembered
   const npLook = () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover');
   const applyNpStyle = () => {
-    np.classList.toggle('vinyl', npLook() === 'vinyl');
-    np.classList.toggle('look-canvas', npLook() === 'canvas');
-    document.querySelector('.tess-cover-wrap')?.classList.toggle('look-canvas', npLook() === 'canvas');
+    const look = npLook();
+    np.classList.toggle('vinyl', look === 'vinyl');
+    np.classList.toggle('look-canvas', look === 'canvas');
+    document.querySelector('.tess-cover-wrap')?.classList.toggle('look-canvas', look === 'canvas');
     armMeasured = false;
-    document.querySelector('.tess-cover-wrap')?.classList.toggle('vinyl', npLook() === 'vinyl');
-    np.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === npLook())));
+    document.querySelector('.tess-cover-wrap')?.classList.toggle('vinyl', look === 'vinyl');
+    document.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look)));
   };
-  np.querySelectorAll('.tn-look button').forEach((b) => {
-    b.onclick = () => {
-      settings.npStyle = b.dataset.look === 'vinyl' ? 'vinyl' : 'cover';
-      if (b.dataset.look !== 'vinyl') settings.coverVideo = b.dataset.look === 'canvas';
-      saveSettings();
-      applyNpStyle();
-      syncTrack();
-    };
-  });
+  const setNpLook = (look) => {
+    settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
+    if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    saveSettings();
+    applyNpStyle();
+    syncTrack();
+  };
+  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look); });
+  bindLookButtons(np);
   applyNpStyle();
 
   // Vinyl tonearm: its angle is the track position (outer groove at the start, inner groove at the end), it rests
@@ -1033,7 +1033,7 @@
     });
     sheet.querySelectorAll('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
     const finish = () => {
-      saveSettings(); applySettings(); syncTrack(); onRoute();
+      saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
       // a brand-new user has just seen everything; don't greet them with this release's note straight after
       try { localStorage.setItem('tess:onboarded', '1'); localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
       sheet.classList.add('bye');
@@ -1174,7 +1174,7 @@
     glassCache.set(key, id);
     return id;
   }
-  const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel';
+  const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
   const glassed = new WeakMap();
   const glassObserver = new ResizeObserver((entries) => {
     for (const { target } of entries) {
@@ -1643,20 +1643,31 @@
   }
 
   // Spotify swaps its cover for a tall Canvas it often can't play here; Tess always shows the square cover,
-  // with the Canvas looping inside it when the setting is on, like Apple Music's animated artwork.
-  const coverWrap = el(`<div class="tess-cover-wrap"><button class="tess-side-cover" aria-label="Open full screen player"><img alt=""><video class="tess-video" muted loop playsinline></video></button></div>`);
+  // with the Canvas looping inside it in Video mode when the setting is on, like Apple Music's animated artwork.
+  const coverWrap = el(`
+    <div class="tess-cover-wrap">
+      <button class="tess-side-cover" aria-label="Open full screen player"><img alt=""><video class="tess-video" muted loop playsinline></video></button>
+      <div class="tn-look tess-side-look" role="radiogroup" aria-label="Now Playing panel look"><button data-look="cover">Artwork</button><button data-look="canvas">Video</button><button data-look="vinyl">Vinyl</button></div>
+    </div>`);
   const sideCover = q(coverWrap, '.tess-side-cover');
+  bindLookButtons(coverWrap);
   onDispose(() => coverWrap.remove());
   onDispose(() => document.querySelectorAll('.tess-npv-root, .tess-npv-col').forEach((n) => n.classList.remove('tess-npv-root', 'tess-npv-col')));
+  let sideCoverSync = 0;
   function syncSideCover() {
+    const syncId = ++sideCoverSync;
     q(sideCover, 'img').src = artUrl();
     const uri = item()?.uri;
     const v = q(sideCover, 'video');
     sideCover.classList.remove('has-canvas');
     if (!sideCover.isConnected) return;
-    (settings.panelVideo ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (item()?.uri !== uri) return;
-      playCanvas(v, fileId).then((ok) => sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId));
+    const wantsCanvas = settings.panelVideo && npLook() === 'canvas';
+    (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
+      if (syncId !== sideCoverSync || item()?.uri !== uri) return;
+      playCanvas(v, fileId).then((ok) => {
+        if (syncId !== sideCoverSync) return;
+        sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId);
+      });
     });
   }
   // Music videos (copy-protected, so they play in Spotify's own video view): "Switch to video" goes straight to the
@@ -1722,7 +1733,7 @@
       const root = column.parentElement;
       column.classList.add('tess-npv-col');
       root.classList.add('tess-npv-root');
-      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); coverWrap.classList.toggle('vinyl', settings.npStyle === 'vinyl'); syncSideCover(); }
+      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); applyNpStyle(); applyGlass(); syncSideCover(); }
       // after "Switch to video" Spotify plays the music video here; let it show, framed like the cover
       const videoMode = [...column.querySelectorAll('button')].some((b) => /switch to audio/i.test(b.textContent || b.getAttribute('aria-label') || ''));
       root.classList.toggle('tess-mv-mode', videoMode);
@@ -1824,10 +1835,11 @@
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
     np.classList.remove('has-canvas');
-    (settings.coverVideo ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
-      if (item()?.uri !== uri) return;
+    const wantsCanvas = npLook() === 'canvas';
+    (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
+      if (item()?.uri !== uri || wantsCanvas !== (npLook() === 'canvas')) return;
       playCanvas(video, fileId).then((ok) => {
-        np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId);
+        np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl');
         if (!npOpen) video.pause();
       });
     });
@@ -2083,9 +2095,10 @@
   const ttSearch = q(timeline, 'input');
   let libItems = [];
   let libSig = '';
+  let libLoadGen = 0;
 
   const libImage = (it) => {
-    const u = it.images?.[0]?.url || '';
+    const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
     if (u.startsWith('spotify:mosaic:')) return 'https://mosaic.scdn.co/300/' + u.split(':').slice(2).join('');
     if (u.startsWith('spotify:image:')) return imageUrl(u);
     return u.startsWith('http') ? u : '';
@@ -2096,7 +2109,8 @@
   };
   const groupOf = (it) => {
     if (it.pinned) return 'Pinned';
-    if (!it.lastPlayedAt) return 'Not played yet';
+    // fallback items with no date anywhere are undated, not unplayed (#212): one neutral group, rootlist order
+    if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'Not played yet';
     const then = new Date(it.lastPlayedAt), now = new Date();
     const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const days = Math.round((day(now) - day(then)) / 864e5);
@@ -2114,6 +2128,7 @@
   };
 
   async function loadLibrary() {
+    const gen = ++libLoadGen;
     try {
       const L = Spicetify.Platform.LibraryAPI;
       let all = [], off = 0, total = 1;
@@ -2128,20 +2143,101 @@
         // the 60 s retry below replace these with the real items (with play dates and pins) once sync lands.
         try {
           const roots = await Spicetify.Platform.RootlistAPI.getContents();
+          // Real last-played dates (and covers) from Spotify's own recents, keyed by uri. getContexts
+          // items carry timestampMs (seconds or ms, as home.js already normalises) and images.
+          const recent = new Map();
+          try {
+            const ctxs = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
+            for (const c of ctxs || []) {
+              if (!c?.uri || recent.has(c.uri)) continue;
+              const ms = c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : 0;
+              recent.set(c.uri, { at: ms ? new Date(ms).toISOString() : null, img: c.images?.[0]?.url || c.images?.[0]?.uri || '' });
+            }
+          } catch {}
           const seen = new Set();
           for (const it of roots?.items || roots || []) {
             if (!it?.uri || !it?.name || seen.has(it.uri)) continue;
             seen.add(it.uri);
-            all.push({ ...it, pinned: !!it.pinned });
+            const rec = recent.get(it.uri);
+            const lastPlayedAt = rec?.at || it.lastPlayedAt || null;
+            all.push({
+              ...it,
+              pinned: !!it.pinned,
+              lastPlayedAt,
+              _tessUndated: !lastPlayedAt,
+              images: libImage(it) ? it.images : (rec?.img ? [{ url: rec.img }] : it.images),
+            });
           }
         } catch {}
       }
+      if (gen !== libLoadGen) return; // a newer reload started meanwhile; don't let this older read overwrite it
       const sig = all.map((i) => i.uri + i.lastPlayedAt + i.pinned + i.name).join('|');
       if (sig === libSig) return;
       libSig = sig;
       libItems = all;
       renderTimeline();
+      resolveMissingCovers();
     } catch {}
+  }
+
+  // Covers for items that arrive without one (rootlist items often carry images: [] — #212). Spotify's
+  // own entity lookup GraphQL returns the cover for an uri; batched, cached, and painted straight onto
+  // the row when it lands. Folders and local files legitimately have no cover and keep their icon.
+  const libCoverCache = new Map();
+  let libCoverBusy = false;
+  let libCoverDeferred = false;
+  listen(document, 'visibilitychange', () => { if (!document.hidden && libCoverDeferred) { libCoverDeferred = false; resolveMissingCovers(); } });
+  const COVER_DEF = { playlist: 'fetchExtractedColorAndImageForPlaylistEntity', album: 'fetchExtractedColorAndImageForAlbumEntity', artist: 'fetchExtractedColorAndImageForArtistEntity', show: 'fetchExtractedColorAndImageForPodcastEntity', podcast: 'fetchExtractedColorAndImageForPodcastEntity', episode: 'fetchExtractedColorAndImageForEpisodeEntity', track: 'fetchExtractedColorAndImageForTrackEntity' };
+  const coverUrlIn = (node, depth = 0) => {
+    if (!node || depth > 6 || typeof node !== 'object') return '';
+    if (Array.isArray(node.sources)) { const u = node.sources.find((s) => s?.url?.startsWith('http'))?.url; if (u) return u; }
+    for (const v of Object.values(node)) { const u = coverUrlIn(v, depth + 1); if (u) return u; }
+    return '';
+  };
+  async function resolveLibCover(it) {
+    if (libCoverCache.has(it.uri)) return libCoverCache.get(it.uri);
+    const def = COVER_DEF[it.uri?.split(':')[1]] && Spicetify.GraphQL?.Definitions?.[COVER_DEF[it.uri.split(':')[1]]];
+    let url = '';
+    if (def) {
+      try {
+        const r = await Spicetify.GraphQL.Request(def, { uri: it.uri });
+        const ent = r?.data && Object.values(r.data)[0];
+        url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
+      } catch {}
+    }
+    libCoverCache.set(it.uri, url);
+    return url;
+  }
+  async function resolveMissingCovers() {
+    if (libCoverBusy) return;
+    if (document.hidden) { libCoverDeferred = true; return; }
+    const startedItems = libItems;
+    const todo = libItems.filter((it) => it.uri && /:(playlist|album|artist|show|episode|track):/.test(it.uri) && !libImage(it) && !libCoverCache.get(it.uri));
+    if (!todo.length) return;
+    libCoverBusy = true;
+    try {
+      for (let i = 0; i < todo.length; i += 6) {
+        if (document.hidden) { libCoverDeferred = true; break; }
+        await Promise.all(todo.slice(i, i + 6).map(async (it) => {
+          const url = await resolveLibCover(it);
+          if (!url) return;
+          // paint the current item, not the one captured when the batch started: a LibraryAPI
+          // swap in between replaces libItems, and the stale objects would lose their covers
+          // on the next render
+          const cur = libItems.find((x) => x.uri === it.uri) || it;
+          cur.images = [{ url }];
+          const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"]`);
+          if (!row) return;
+          for (const n of row.querySelectorAll('.tt-art, .ts-cover, .ts-thumb, .ts-face')) n.style.backgroundImage = `url("${url}")`;
+          row.querySelector('.tt-art')?.classList.remove('tt-local');
+          row.classList.remove('ts-local');
+          if (row.classList.contains('ts-sleeve')) spineColor(url, (c) => row.style.setProperty('--spine', c.join(',')));
+        }));
+      }
+    } finally {
+      libCoverBusy = false;
+      if (libItems !== startedItems) resolveMissingCovers();
+    }
   }
 
   function renderChips() {
