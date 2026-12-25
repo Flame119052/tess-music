@@ -1568,6 +1568,33 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
   outline-offset: 2px;
 }
 
+/* Spotify's miniplayer, offered on the cover as Spotify does; top left, clear of the record's arm */
+.tess-cover-wrap .tess-side-mini {
+  all: unset;
+  position: absolute;
+  top: 72px;
+  left: 8px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: #fff;
+  cursor: pointer;
+  background: rgba(20, 20, 24, 0.6);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--tess-ease-out), transform 160ms var(--tess-ease-out);
+}
+.tess-cover-wrap:hover .tess-side-mini,
+.tess-cover-wrap .tess-side-mini:focus-visible { opacity: 1; pointer-events: auto; }
+.tess-cover-wrap .tess-side-mini:hover { transform: scale(1.06); }
+.tess-cover-wrap .tess-side-mini:active { transform: scale(0.94); }
+.tess-cover-wrap .tess-side-mini:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.tess-cover-wrap .tess-side-mini[hidden] { display: none; }
+
 /* Settings: the bar steps aside so it never covers a row */
 #tess-bar {
   transition: opacity 0.35s, transform 0.45s var(--tess-spring);

@@ -1682,7 +1682,7 @@
     let shown = '';
     const show = () => {
       // a video or an advert is Spotify's to show
-      const video = !!d.querySelector('[data-testid="video-player-document-pip"]') || item()?.type === 'ad';
+      const video = !!d.querySelector('[data-testid="video-player-document-pip"]') || item()?.type === 'ad' || String(item()?.uri).startsWith('spotify:ad:');
       const state = `${theirs}${video}`;
       if (state === shown) return;
       shown = state;
@@ -2102,8 +2102,14 @@
         ${ARM_SVG}
       </div>
       <div class="tn-look tess-side-look" role="radiogroup" aria-label="Now Playing panel look"><button data-look="cover">Artwork</button><button data-look="canvas">Video</button><button data-look="vinyl">Vinyl</button></div>
+      <button class="tess-side-mini" aria-label="Spotify's miniplayer" title="Spotify's miniplayer" hidden>${I.mini}</button>
     </div>`);
   const sideCover = q(coverWrap, '.tess-side-cover');
+  // Spotify offers its miniplayer on the cover this one replaces, and on the bar Tess hides (#174)
+  const sideMini = q(coverWrap, '.tess-side-mini');
+  const offerMini = () => { sideMini.hidden = !spotifyButton('[data-testid="pip-toggle-button"]'); };
+  sideMini.onclick = () => spotifyButton('[data-testid="pip-toggle-button"]')?.click();
+  coverWrap.addEventListener('pointerenter', offerMini);
   const sideArmBounds = () => {
     const panel = coverWrap.closest('.Root__right-sidebar-peek') || coverWrap.parentElement;
     if (!panel) return null;
@@ -2119,6 +2125,7 @@
   let sideCoverSync = 0;
   function syncSideCover() {
     const syncId = ++sideCoverSync;
+    offerMini();
     q(sideCover, 'img').src = artUrl();
     const uri = item()?.uri;
     const v = q(sideCover, 'video');

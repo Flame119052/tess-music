@@ -142,6 +142,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   const openSpotifyMini = async (page) => {
     await page.run('document.querySelector(\'[data-testid="pip-toggle-button"]\').click()');
     assert.ok(await page.until(`${mm('.m-text b')}?.textContent`, 4000), "Spotify's miniplayer opens with Tess's face");
+    assert.ok(await page.until(`!!${pipDoc}.querySelector('[data-testid="spotify-devices"]')`, 2000), "and Spotify's own view under it");
   };
   // a picture of the small window alone
   const shot = async (page, name) => {
@@ -1567,6 +1568,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${devices} === ''`, 2000), "and Tess's face comes back");
       await page.run(`${pipDoc}.body.insertAdjacentHTML('beforeend', '<div data-testid="video-player-document-pip"></div>')`);
       assert.ok(await page.until(`!${mm('.m-face')}.checkVisibility() && !${mm('.m-swap')}.checkVisibility()`, 2000), 'the video is not covered');
+      await page.run(`${pipDoc}.querySelector('[data-testid="video-player-document-pip"]').remove()`);
+      assert.ok(await page.until(`${mm('.m-face')}.checkVisibility()`, 2000));
+      await page.run(`__fake.setTrack({ ...Spicetify.Player.data.item, uri: 'spotify:ad:ad1', type: 'ad', name: 'Advertisement' })`);
+      assert.ok(await page.until(`!${mm('.m-face')}.checkVisibility() && !${mm('.m-swap')}.checkVisibility()`, 2000), 'nor is an advert');
+    }),
+    it("the panel's cover offers Spotify's miniplayer, which Tess's bar hides", 'pip', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-side-mini")?.getBoundingClientRect().width > 0', 4000), 'the cover has the button');
+      await settle(page, 500);
+      const at = await page.run(`(() => { const r = document.querySelector('.tess-side-mini').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await clickAt(page, at.x, at.y);
+      assert.ok(await page.until(`__fake.logs.includes("spotify-miniplayer") && !!${mm('.m-text b')}?.textContent`, 4000), 'a real press on it opens the dressed window');
+      if (process.env.SHOTS) { await page.run(`document.querySelector('.fake-pip').remove()`); await settle(page, 300); writeFileSync(join(process.env.SHOTS, '174-entry.png'), await page.screenshot()); }
     }),
     it('closing one small player leaves the other working', 'pip', async (page) => {
       await openSpotifyMini(page);
