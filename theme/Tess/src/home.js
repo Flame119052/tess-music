@@ -19,7 +19,7 @@
 
   const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
-  const isPlaying = () => !!safe(() => P.isPlaying(), false);
+  const isPlaying = () => !!safe(() => P.data?.item && P.isPlaying(), false); // nothing plays without a song
   const html = document.documentElement;
   const route = () => Spicetify.Platform.History.location?.pathname || '';
   const isHome = () => route() === '/' || route() === '/home';
