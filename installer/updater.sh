@@ -620,7 +620,7 @@ reapply() {
   # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
   local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
   if [ ! -f "$HOME/Library/Application Support/Spotify/prefs" ] && [ ! -f "$prefs" ]; then
-    log "Spotify $spv: waiting for Spotify to be opened once"
+    log "Spotify $spv: waiting for Spotify preferences; open Spotify or reconnect its storage"
     return 0
   fi
   local tried="$STATE/.reapply-tried-$spv"

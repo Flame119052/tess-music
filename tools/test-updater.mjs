@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -236,6 +236,20 @@ try {
     writeFileSync(s.prefs, '');
     s.run();
     assert.ok(existsSync(join(s.apps, 'xpui', 'index.html')), 'Tess applies once Spotify creates prefs');
+  }
+  {
+    const s = sandbox({ stock: true });
+    const support = dirname(s.prefs);
+    const drive = join(s.box, 'disconnected-drive');
+    rmSync(support, { recursive: true });
+    symlinkSync(drive, support);
+    s.run();
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'unplugged storage does not consume the retry');
+    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /reconnect its storage/);
+    mkdirSync(drive);
+    writeFileSync(join(drive, 'prefs'), '');
+    s.run();
+    assert.ok(existsSync(join(s.apps, 'xpui', 'index.html')), 'Tess applies after the drive returns');
   }
   const doctorCalls = (s) => {
     const file = join(s.box, 'doctor.log');
