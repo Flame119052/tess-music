@@ -5135,9 +5135,14 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
   height: 100vh;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 2.4s ease;
+  transition: opacity 1.2s ease;
+  /* Winter dusk behind the glass. White snow cannot show on a window the artwork has turned almost white, so the
+     window deepens a little while it snows: a lot where it is pale, hardly at all where it is already dark. */
+  background: rgba(14, 22, 48, 0.42);
 }
 #tess-snow.on { opacity: 1; }
+/* and the glass lets a little more of it through; the dusk behind keeps the words on it as easy to read */
+html[data-tess-snow] { --tess-panel: rgba(20, 20, 23, 0.48); }
 #tess-snow[hidden] { display: none; }
 /* in the full-screen player it sits with the backdrop, behind the artwork and lyrics */
 #tess-np .tn-bg > #tess-snow {

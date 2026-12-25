@@ -1,6 +1,6 @@
 // Tess Music — Christmas snow (#245).
 // From 1 December to 6 January a few soft flakes drift behind Tess's glass, more of them on a Christmas song, album or
-// playlist. One canvas, drawn about 24 times a second at most; nothing is scheduled while the window is hidden, while
+// playlist. One canvas, drawn about 20 times a second at most; nothing is scheduled while the window is hidden, while
 // the Mac asks for less motion, while "Festive snow" is off, or out of season.
 (async function tessSnow() {
   window.__tessSnow?.dispose?.();
@@ -56,24 +56,27 @@
   canvas.hidden = true;
   canvas.setAttribute('aria-hidden', 'true');
   document.body.appendChild(canvas);
-  onDispose(() => { canvas.remove(); delete html.dataset.tessXmas; });
+  onDispose(() => { canvas.remove(); delete html.dataset.tessXmas; delete html.dataset.tessSnow; });
   const ctx = canvas.getContext('2d');
-  // two soft dots, painted once and stamped: a blur per flake per frame would cost far more
+  // Two soft dots, painted once and stamped: a blur per flake per frame would cost far more. A white heart, and under
+  // it the faintest cool shadow to lift it from whatever is left pale behind the glass (see snow.css).
   const sprite = (core) => {
     const c = document.createElement('canvas');
-    c.width = c.height = 32;
+    c.width = c.height = 64;
     const x = c.getContext('2d');
-    const g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-    g.addColorStop(0, 'rgba(244,248,255,1)');
-    g.addColorStop(core, 'rgba(236,243,255,.8)');
-    g.addColorStop(1, 'rgba(226,236,255,0)');
-    x.fillStyle = g;
-    x.fillRect(0, 0, 32, 32);
+    const dot = (y, radius, stops) => {
+      const g = x.createRadialGradient(32, y, 0, 32, y, radius);
+      for (const [at, colour] of stops) g.addColorStop(at, colour);
+      x.fillStyle = g;
+      x.fillRect(0, 0, 64, 64);
+    };
+    dot(34, 30, [[0, 'rgba(22,36,74,.4)'], [0.6, 'rgba(22,36,74,.18)'], [1, 'rgba(22,36,74,0)']]);
+    dot(32, 24, [[0, 'rgba(255,255,255,1)'], [core, 'rgba(246,250,255,.95)'], [1, 'rgba(235,243,255,0)']]);
     return c;
   };
-  const CRISP = sprite(0.5), SOFT = sprite(0.15);
+  const CRISP = sprite(0.62), SOFT = sprite(0.3);
 
-  const FPS = 24;
+  const FPS = 20;
   const GUST = 3.6; // seconds
   let width = 0, height = 0;
   let flakes = [];
@@ -83,15 +86,15 @@
   let running = false;
 
   const rand = (a, b) => a + Math.random() * (b - a);
-  // z: how near. Mostly far and faint; a very few close ones, large and out of focus.
+  // z: how near. Mostly far and small; a few close ones, larger and softer.
   function flake(y) {
-    const near = Math.random() < 0.05;
-    const z = near ? 1 : Math.random() ** 1.7;
+    const near = Math.random() < 0.11;
+    const z = near ? 1 : Math.random() ** 1.3;
     return {
       x: rand(0, width), y, born: 0,
-      r: near ? rand(4.2, 6) : 0.9 + z * 2.1,
-      a: near ? rand(0.2, 0.3) : 0.34 + z * 0.56,
-      img: near || z < 0.35 ? SOFT : CRISP,
+      r: near ? rand(6, 8.5) : 2.1 + z * 2.3,
+      a: near ? rand(0.8, 0.95) : 0.78 + z * 0.22,
+      img: near ? SOFT : CRISP,
       vy: near ? rand(34, 42) : 11 + z * 23,
       sway: 5 + z * 13, rate: rand(0.25, 0.7), phase: rand(0, 6.3), depth: 0.4 + z * 0.8,
     };
@@ -104,7 +107,7 @@
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    base = Math.min(96, Math.max(24, Math.round((width * height) / 14000)));
+    base = Math.min(128, Math.max(30, Math.round((width * height) / 11500)));
   }
 
   function draw(now) {
@@ -125,10 +128,10 @@
       f.born = Math.min(1, f.born + dt / 1.6);
       f.y += (f.vy + wind * 0.12 * f.depth) * dt;
       f.x += (Math.sin(t * f.rate + f.phase) * f.sway + wind * f.depth) * dt;
-      if (f.x > width + 8) f.x -= width + 16; else if (f.x < -8) f.x += width + 16;
-      if (f.y > height + 8) {
+      if (f.x > width + 14) f.x -= width + 28; else if (f.x < -14) f.x += width + 28;
+      if (f.y > height + 14) {
         if (keep >= wanted) continue; // an extra one from a Christmas song: let it leave
-        f.y = rand(-40, -8);
+        f.y = rand(-50, -14);
         f.x = rand(0, width);
       }
       flakes[keep++] = f;
@@ -149,6 +152,7 @@
     if (running) return;
     running = true;
     canvas.hidden = false;
+    html.dataset.tessSnow = '';
     size();
     last = checked = performance.now();
     if (!flakes.length) for (let i = 0; i < wanted; i++) flakes.push(flake(rand(0, height)));
@@ -161,6 +165,7 @@
     timer = frame = 0;
     canvas.classList.remove('on');
     canvas.hidden = true;
+    delete html.dataset.tessSnow;
   }
   onDispose(stop);
 
@@ -185,7 +190,7 @@
     if (!on || reduced.matches) { stop(); flakes = []; return; }
     if (document.hidden) return stop();
     start();
-    wanted = Math.round(base * (heavy ? 2.3 : 1));
+    wanted = Math.round(base * (heavy ? 2 : 1));
     // new ones fade in where they are, so a song's extra snow is there within a breath
     while (flakes.length < wanted) flakes.push(flake(rand(-height * 0.15, height * 0.8)));
   }
@@ -215,6 +220,8 @@
     P.addEventListener(type, soon);
     onDispose(() => P.removeEventListener(type, soon));
   }
+  // for screenshots and tests: keep the picture, draw nothing more
+  self.debug.freeze = () => { clearTimeout(timer); cancelAnimationFrame(frame); timer = frame = 0; };
   self.debug.state = () => ({ running, scheduled: !!(timer || frame), flakes: flakes.length, wanted: running ? wanted : 0, frames, gusts });
   sync();
 })();
