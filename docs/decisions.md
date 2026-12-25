@@ -1281,5 +1281,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   card takes its colour from its own photo and shows six whole lines of the biography; the details sheet shows all of
   it, keeps each photo uncropped over a soft copy of itself, and sets the figures out as tiles. Spotify 1.3.14 gives the
   card and sheet no stable names, so they are found by their shape, read from the installed app; they still need a look
-  in the running app. The artist video asks Spotify's own loader when Spicetify has no `GraphQL.Request` (#259). Check:
+  in the running app. A dark header is dimmed less on scroll, so the lower page does not read as black. The chosen
+  Photo/Video pill keeps its white fill against the older rule that clears radio groups for Spotify's zoom setting.
+  The artist video asks Spotify's own loader when Spicetify has no `GraphQL.Request` (#259). Check:
   `node tools/test-page.mjs`.

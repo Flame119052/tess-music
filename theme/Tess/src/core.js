@@ -583,8 +583,10 @@
     // only the Now Playing view's title and artist get the end fade; never the Queue or Recently played rows,
     // whose narrower subtitles it cut off ("Music video • Seafre")
     peek.querySelectorAll('#queue-panel [data-tess-mask], #history-panel [data-tess-mask]').forEach((n) => n.removeAttribute('data-tess-mask'));
+    markAbout(peek);
     for (const a of peek.querySelectorAll('a[href^="/album/"], a[href^="/artist/"], a[href^="/episode/"], a[href^="/show/"]')) {
-      if (a.closest('#queue-panel, #history-panel')) continue;
+      // the About card wraps its words; the end fade below would take its side edges off
+      if (a.closest('#queue-panel, #history-panel, [data-tess-about]')) continue;
       mark(a.parentElement?.parentElement, 'data-tess-mask');
       if (a.matches('a[href^="/artist/"]')) {
         mark(a.parentElement?.parentElement?.parentElement, 'data-tess-mask');
@@ -592,7 +594,6 @@
       }
     }
     for (const c of peek.querySelectorAll('[data-testid="cover-art-image"]')) mark(c.parentElement?.parentElement, 'data-tess-cover-card');
-    markAbout(peek);
   };
   // Two colours from a picture, for the glass washes: lifted so a dark photo still leaves a visible tint, capped so
   // white text on the dark glass over it stays readable.
@@ -610,7 +611,8 @@
   const washOnce = (node, attr, url) => {
     if (node.getAttribute(attr) === url) return;
     node.setAttribute(attr, url);
-    if (url) loadArt(url).then((img) => { if (img && !stale() && node.getAttribute(attr) === url) washFrom(node, paletteOf(img)); });
+    if (!url) clearWash(node);
+    else loadArt(url).then((img) => { if (img && !stale() && node.getAttribute(attr) === url) washFrom(node, paletteOf(img)); });
   };
   // Spotify's About the artist card (side panel) is its one card with a clickable layer laid over it and its title as a
   // button inside a heading. Its class names are hashed, so it is found by that shape.
@@ -631,7 +633,8 @@
   const markSheet = () => {
     for (const d of document.querySelectorAll('dialog[aria-label], [role="dialog"][aria-label]')) {
       const bio = d.querySelector('div[dir="auto"]');
-      const column = bio?.parentElement;
+      // an artist with no biography still has the details card under where it would be
+      const column = (bio || d.querySelector('h2')?.parentElement)?.parentElement;
       const columns = column?.parentElement;
       if (!columns || columns.children.length !== 2 || columns.lastElementChild !== column || !/\d/.test(columns.firstElementChild.textContent)) continue;
       mark(columns, 'data-tess-sheet-columns');
@@ -677,6 +680,10 @@
     const artist = document.querySelector('[data-testid="artist-page"]');
     if (!artist) return;
     for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty, .T2XRKvkWneSSMSOCEo40')) mark(n.parentElement, 'data-tess-artist-clear');
+    // everything under the play row; the play row is a .contentSpacing too. Its parent is Spotify's opaque page fill.
+    const body = artist.querySelector('.contentSpacing:not([data-testid="action-bar"])');
+    mark(body, 'data-tess-artist-body');
+    mark(body?.parentElement, 'data-tess-artist-clear');
   };
   const markCardImg = (img) => {
     if (!img.closest('[data-testid="home-page"]')) return;
