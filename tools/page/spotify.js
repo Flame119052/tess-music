@@ -759,11 +759,12 @@
       <div class="stock-grid${wide ? ' wide' : ''}">${Array.from({ length: n }, (_, i) => `<div data-encore-id="card"><img src="${art(kind + i)}" alt=""><div data-encore-id="cardTitle">${esc(title)} ${i + 1}</div><div data-encore-id="cardSubtitle">${2024 - i} • Single</div></div>`).join('')}</div>
     </section>`;
   const concertsHTML = () => `<div><div class="stock-shelfhead"><h2>On Tour</h2><a href="#">View all upcoming concerts (53)</a></div>
-      <ul class="stock-concerts">${[['Nov', 25, 'Milan'], ['Nov', 27, 'Madrid'], ['Nov', 28, 'Lisbon'], ['Feb', 2, 'Birmingham']].map(([m, d, city]) => `<li><a href="/concert/${city}"><div class="stock-date"><span>${m}</span><b>${d}</b></div><div><b>${city}</b><span>The Testers</span><span>Fri 8:30 PM • Arena</span></div></a></li>`).join('')}</ul></div>`;
+      <ul class="stock-concerts">${[['Nov', 25, 'Milan'], ['Nov', 27, 'Madrid'], ['Nov', 28, 'Lisbon'], ['Feb', 2, 'Birmingham']].map(([m, d, city]) => `<li><a href="/concert/${city}"><time class="stock-date"><p>${m}</p><p>${d}</p></time><div><b>${city}</b><span>The Testers</span><span>Fri 8:30 PM • Arena</span></div></a></li>`).join('')}</ul></div>`;
   const aboutOnPageHTML = () => `<div><div><h2>About</h2><div class="stock-aboutgrid"><button type="button" aria-label="The Testers" class="stock-aboutbig" style="background-image:linear-gradient(rgba(0,0,0,.1),rgba(0,0,0,.6)),url('${art('photo-about')}')"><div class="stock-aboutbig-content"><div>304,974 monthly listeners</div><div>${BIO}</div></div></button></div></div></div>`;
   const artistFullHTML = (bare) => `<style>
       [data-testid="artist-page"] { background: #121212; }
-      .stock-overview { background: #121212; }
+      .stock-fill { background-color: #121212; isolation: isolate; }
+      .artist-bg { position: absolute; inset: 0; background-size: cover; }
       .contentSpacing { padding: 0 24px; }
       .stock-popular { display: grid; grid-template-columns: ${bare ? '1fr' : '2fr 1fr'}; gap: 24px; }
       .stock-popular h2, .stock-shelfhead h2, .stock-aboutwrap h2 { font-size: 24px; margin: 24px 0 12px; }
@@ -778,6 +779,7 @@
       .stock-grid [data-encore-id="card"] { padding: 10px; }
       .stock-concerts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
       .stock-concerts a { display: flex; gap: 12px; color: #fff; text-decoration: none; }
+      .stock-date p { margin: 0; }
       .stock-date { width: 56px; height: 56px; display: grid; place-items: center; background: #1f1f1f; border-radius: 4px; }
       .stock-concerts a > div:last-child { display: flex; flex-direction: column; font-size: 13px; color: #a7a7a7; }
       .stock-concerts a > div:last-child b { color: #fff; font-size: 15px; }
@@ -787,9 +789,9 @@
     </style>
     <section data-testid="artist-page" data-test-uri="spotify:artist:art1"><div class="stock-overview">
       <div class="before-scroll-node-placeholder"></div>
-      <div class="before-scroll-node">${scenario === 'artist-full-nophoto' ? '' : `<div class="artist-bg" style="background-image:url('${art('photo-hero')}')"></div>`}</div>
+      <div class="before-scroll-node">${scenario === 'artist-full-nophoto' ? '' : `<div><div class="artist-bg" style="background-image:url('${art('photo-hero')}')"></div></div>`}</div>
       <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('photo-hero')}"></div><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
-      <div data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button><button aria-label="Follow">Follow</button></div></div>
+      <div class="stock-fill"><div><div class="contentSpacing" data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button><button aria-label="Follow">Follow</button></div></div></div>
       <div class="contentSpacing">
         <div><div class="stock-popular"><div><h2>Popular</h2>${[1, 2, 3, 4, 5].map((i) => `<div class="stock-row" data-testid="tracklist-row"><span>${i}</span><img src="${art('pop' + i)}" alt=""><span>Song number ${i}</span></div>`).join('')}</div>${bare ? '' : `<div><h2>Artist pick</h2><img src="${art('pick')}" alt="" style="width:100%;border-radius:6px"></div>`}</div></div>
         ${shelfHTML('Discography', 6, 'disc')}
@@ -799,7 +801,7 @@
         <div class="stock-aboutwrap">${aboutOnPageHTML()}</div>
         ${shelfHTML('Fans also like', 6, 'fans')}
         <div></div>
-      </div>
+      </div></div>
     </div></section>`;
 
   const aboutCardHTML = () => `<style>
@@ -823,7 +825,7 @@
     </div></div></div>
     <section class="stock-credits"><h2>Credits</h2><a href="/artist/art1"><span>The Testers</span></a><button type="button">Follow</button></section>`;
 
-  const openArtistDetails = ({ images = 1 } = {}) => {
+  const openArtistDetails = ({ images = 1, bio = true } = {}) => {
     const d = html(`<dialog aria-label="The Testers" class="stock-sheet">
       <style>
         .stock-sheet { padding: 0; border: 0; color: #fff; background: #121212; border-radius: 8px; width: 768px; max-width: 90vw; max-height: 70vh; flex-direction: column; overflow: hidden; }
@@ -849,7 +851,7 @@
         <div class="stock-content"><div class="stock-cols">
           <div class="stock-stats"><div><b>189,292</b><span>Followers</span></div><div><b>304,974</b><span>Monthly Listeners</span></div>
             <div><b style="font-size:15px">Ho Chi Minh City, VN</b><span>19,332 listeners</span></div><div><b style="font-size:15px">Hanoi, VN</b><span>18,454 listeners</span></div></div>
-          <div class="stock-biocol"><div class="stock-bio" dir="auto">${[BIO, BIO, BIO].map((p) => `<p>${p}</p>`).join('')}</div>
+          <div class="stock-biocol">${bio ? `<div class="stock-bio" dir="auto">${[BIO, BIO, BIO].map((p) => `<p>${p}</p>`).join('')}</div>` : ''}
             <div class="stock-details"><h2>Artist details</h2><ul><li><span>Verified by Spotify</span></li><li><span>Released music in the last year</span></li></ul></div></div>
         </div></div>
       </div></div>

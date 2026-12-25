@@ -1059,19 +1059,19 @@ html:not(.tess-artist) .tess-hero-video {
 /* ---- below the header: one surface down to the bottom (#184) ----
    Every block Spotify draws there (popular, releases, videos, shows, about, related artists) is the same dark glass card,
    tinted by the artist's picture, so the page no longer runs out into black. */
-html.tess.tess-artist [data-testid="artist-page"] .contentSpacing {
+html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] {
   padding-top: 8px;
   padding-bottom: 8px;
   background: linear-gradient(180deg, transparent, rgb(var(--tess-wash-a, 90 90 104) / 0.2) 160px, rgb(var(--tess-wash-b, 60 60 72) / 0.12));
 }
-html.tess.tess-artist [data-testid="artist-page"] .contentSpacing > :not(:empty) {
+html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] > :not(:empty) {
   margin: 0 0 16px !important;
   padding: 6px 20px 18px !important;
   border-radius: 20px;
   background: linear-gradient(165deg, rgb(var(--tess-wash-a, 90 90 104) / 0.3), rgb(var(--tess-wash-b, 60 60 72) / 0.14) 70%), rgba(20, 20, 23, 0.62);
   box-shadow: inset 0 0 0 1px var(--tess-hairline);
 }
-html.tess.tess-artist [data-testid="artist-page"] .contentSpacing h2 {
+html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] h2 {
   font-size: 22px !important;
   font-weight: 700 !important;
   letter-spacing: -0.01em !important;
@@ -1079,7 +1079,7 @@ html.tess.tess-artist [data-testid="artist-page"] .contentSpacing h2 {
   margin-bottom: 12px !important;
 }
 /* show dates: a small glass tile, like the rest of the page */
-html.tess.tess-artist [data-testid="artist-page"] a[href^="/concert/"] > div:first-child {
+html.tess.tess-artist [data-testid="artist-page"] a[href^="/concert/"] > time:first-child {
   background: rgba(255, 255, 255, 0.09) !important;
   border-radius: 12px !important;
   box-shadow: inset 0 0 0 1px var(--tess-hairline);
@@ -1471,6 +1471,16 @@ html.tess.tess-artist .tess-hero-bg::before {
   background: rgb(16, 16, 19);
   opacity: calc(var(--tess-scroll-p, 0) * 0.5);
   pointer-events: none;
+}
+/* a dark picture needs less dimming: at full strength the lower page read as plain black (#184) */
+html.tess.tess-artist:not(.tess-hero-light) .tess-hero-bg {
+  filter:
+    blur(calc(var(--tess-scroll-p, 0) * 42px))
+    brightness(calc(1 - var(--tess-scroll-p, 0) * 0.38))
+    saturate(calc(1 + var(--tess-scroll-p, 0) * 0.25));
+}
+html.tess.tess-artist:not(.tess-hero-light) .tess-hero-bg::before {
+  opacity: calc(var(--tess-scroll-p, 0) * 0.28);
 }
 
 /* the strip and the page's name appear together (core.js bandTitle); artist pages have their own timing above */
@@ -2694,6 +2704,10 @@ html.tess #main-view .main-view-container {
 .tess-hero-switch button[aria-checked="true"] {
   background: rgba(255, 255, 255, 0.9);
   color: #111;
+}
+/* the rule for Spotify's zoom setting clears every fill inside a radio group on the page; the chosen pill keeps its own */
+html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="true"] {
+  background-color: rgba(255, 255, 255, 0.9) !important;
 }
 
 /* only the visible aurora layer moves; the faded-out one holds still */
