@@ -70,7 +70,9 @@ const fakeTool = (name, status) => {
   writeFileSync(join(fakeBin, name), `#!/bin/sh\necho "${name} $*" >> "$FAKE_LOG"\nexit ${status}\n`);
   chmodSync(join(fakeBin, name), 0o755);
 };
-fakeTool('launchctl', 0);
+// no Tess job is loaded here, so asking about one fails the way launchd's own answer does
+writeFileSync(join(fakeBin, 'launchctl'), '#!/bin/sh\necho "launchctl $*" >> "$FAKE_LOG"\n[ "$1" = print ] && exit 113\nexit 0\n');
+chmodSync(join(fakeBin, 'launchctl'), 0o755);
 fakeTool('pgrep', 1);
 // updater.sh lints the LaunchAgent with plutil before it asks launchd. A Mac has plutil.
 // Without a stand-in the script returns first, and the test never sees music.tess.guard.
