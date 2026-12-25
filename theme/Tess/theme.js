@@ -279,6 +279,49 @@
       ctx.drawImage(img, -d / 2, -d / 2, d, d);
       ctx.restore();
     }
+    const tone = glowTone(img);
+    ctx.save();
+    ctx.filter = 'none';
+    if (tone.flat) {
+      const wash = ctx.createLinearGradient(0, 0, w, h);
+      wash.addColorStop(0, 'rgb(78, 84, 168)');
+      wash.addColorStop(0.55, 'rgb(128, 82, 156)');
+      wash.addColorStop(1, 'rgb(46, 112, 138)');
+      ctx.globalCompositeOperation = 'color';
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (tone.light > 0.36) {
+      const v = Math.round(255 * 0.36 / tone.light);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.restore();
+  }
+  const glowTones = new WeakMap();
+  function glowTone(img) {
+    let tone = glowTones.get(img);
+    if (tone) return tone;
+    tone = { flat: false, light: 0 };
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = 6;
+      const x = c.getContext('2d');
+      x.drawImage(img, 0, 0, 6, 6);
+      const d = x.getImageData(0, 0, 6, 6).data;
+      let chroma = 0, light = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]);
+        chroma = Math.max(chroma, (hi - lo) / 255);
+        light += (hi + lo) / 510;
+      }
+      tone = { flat: chroma < 0.14, light: light / 36 };
+    } catch {}
+    glowTones.set(img, tone);
+    return tone;
   }
   const item = () => P.data?.item;
   const meta = () => item()?.metadata || {};
@@ -858,6 +901,32 @@
     const h = new Date().getHours();
     return [...DAYPARTS].reverse().find((d) => h >= d[0]) || DAYPARTS[3];
   };
+  // A grey, white or black cover would turn the whole window one flat grey. Every field gets a hue (the cover's own
+  // strongest, or a quiet blue-violet when it has none), its own step of lightness, and a ceiling on brightness that
+  // keeps white text readable over it.
+  const toHsl = ([r, g, b]) => {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: h * 60, s: d ? d / (1 - Math.abs(2 * l - 1)) : 0, l, chroma: d };
+  };
+  const fromHsl = (h, s, l) => {
+    const a = s * Math.min(l, 1 - l);
+    return [0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); });
+  };
+  const luminance = (c) => c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+  function lively(colors) {
+    const all = colors.map(toHsl);
+    const best = all.reduce((a, c) => (c.chroma > a.chroma ? c : a));
+    const hue = best.chroma < 0.12 ? 238 : best.h;
+    return all.map((c, i) => {
+      const flat = c.chroma < 0.12;
+      let out = fromHsl((flat ? hue + [0, 46, -34, 78][i % 4] + 360 : c.h) % 360, flat ? 0.42 : Math.min(0.8, Math.max(0.42, c.s)), [0.44, 0.3, 0.2, 0.37][i % 4]);
+      const lum = luminance(out);
+      if (lum > 0.13) out = out.map((v) => v * Math.pow(0.13 / lum, 1 / 2.2));
+      return out;
+    });
+  }
   function paintFields(canvas, colors, seed) {
     const x = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
@@ -876,13 +945,6 @@
       x.ellipse(w * (spots[i % 4][0] + 0.08 * Math.cos(a)), h * (spots[i % 4][1] + 0.08 * Math.sin(a)), w * 0.38, h * 0.5, a, 0, Math.PI * 2);
       x.fill();
     });
-    if (false) colors.forEach((c, i) => {
-      const a = seed + i * 1.7;
-      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.95)`;
-      x.beginPath();
-      x.ellipse(w * (0.5 + 0.4 * Math.cos(a)), h * (0.5 + 0.42 * Math.sin(a * 1.3)), w * 0.5, h * 0.62, a, 0, Math.PI * 2);
-      x.fill();
-    });
   }
   let auroraKey = '';
   function paintAurora() {
@@ -891,7 +953,7 @@
     const key = JSON.stringify(auroraColors) + from + settings.circadian;
     if (key === auroraKey) return;
     auroraKey = key;
-    const colors = auroraColors.map((c) => c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix) * bright * (j === 2 ? blue : 1))));
+    const colors = lively(auroraColors).map((c) => c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix * 0.5) * bright * (j === 2 ? blue : 1))));
     const sat = auroraColors.reduce((s, c) => s + (Math.max(...c) - Math.min(...c)), 0) / (auroraColors.length * 255);
     ambient.style.setProperty('--drift', Math.round(80 - sat * 40) + 's');
     const back = auroraCanvases[1 - auroraFront];
@@ -1475,88 +1537,152 @@
   }
 
   // ---------------- liquid glass ----------------
-  // Apple's Liquid Glass bends what's behind it near its edges (a lens), keeps the middle clear, and catches light on
-  // the rim. Each glass surface gets a displacement map drawn for its own size and corner radius: red/green encode how
-  // far to push each pixel, strongest in a band along the edge and zero in the centre. The filter is used as the
-  // element's backdrop-filter, so it refracts the real content underneath, then softly blurs and saturates it.
+  // Each floating control gets an SVG filter drawn for its own size and corner radius, used as its backdrop-filter:
+  // the page behind it is softened, bent where the rim is curved (refraction through a glass bezel), and a thin
+  // specular line catches light on that rim. The middle stays flat so text on it stays readable.
+  //
+  // The refraction profile, displacement map and specular map are adapted from archisvaze/liquid-glass
+  // (https://github.com/archisvaze/liquid-glass):
+  //
+  //   MIT License. Copyright (c) 2026 Archis Vaze
+  //
+  //   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  //   documentation files (the "Software"), to deal in the Software without restriction, including without
+  //   limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+  //   Software, and to permit persons to whom the Software is furnished to do so, subject to the following
+  //   conditions: The above copyright notice and this permission notice shall be included in all copies or
+  //   substantial portions of the Software.
+  //
+  //   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+  //   TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+  //   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+  //   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  //   DEALINGS IN THE SOFTWARE.
   const svgNS = 'http://www.w3.org/2000/svg';
   const glassDefs = document.createElementNS(svgNS, 'svg');
   glassDefs.setAttribute('width', '0');
   glassDefs.setAttribute('height', '0');
   glassDefs.style.position = 'absolute';
   mount(glassDefs);
-  function lensMap(w, h, r, edge) {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const x = c.getContext('2d');
-    const img = x.createImageData(w, h);
+  const IOR = 1.6;
+  // how far a ray entering a convex squircle bezel lands from where it went in, sampled from the rim inwards
+  function refractionProfile(thickness, bezel, samples = 96) {
+    const eta = 1 / IOR;
+    const height = (x) => Math.pow(1 - Math.pow(1 - x, 4), 0.25);
+    const out = new Float64Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const x = (i + 0.5) / samples;
+      const y = height(x);
+      const slope = (height(Math.min(1, x + 0.0001)) - y) / 0.0001;
+      const mag = Math.hypot(slope, 1);
+      const nx = -slope / mag, ny = -1 / mag;
+      const k = 1 - eta * eta * (1 - ny * ny);
+      if (k < 0) continue;
+      const bend = eta * ny + Math.sqrt(k);
+      const dy = eta - bend * ny;
+      out[i] = (-bend * nx) * ((y * bezel + thickness) / dy);
+    }
+    return out;
+  }
+  // red/green: how far each pixel of the rim samples inwards. specular: the light along the rim.
+  function lensMaps(w, h, r, bezel) {
+    const profile = refractionProfile(bezel * 1.5, bezel);
+    const max = Math.max(1, ...profile.map(Math.abs));
+    const canvas = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    const map = canvas(), spec = canvas();
+    const mapData = map.getContext('2d').createImageData(w, h), specData = spec.getContext('2d').createImageData(w, h);
+    const lx = Math.cos(Math.PI / 3), ly = Math.sin(Math.PI / 3);
     for (let py = 0; py < h; py++) {
       for (let px = 0; px < w; px++) {
-        // distance to the rounded-rect border, and the outward normal there
-        const qx = Math.max(Math.abs(px + 0.5 - w / 2) - (w / 2 - r), 0);
-        const qy = Math.max(Math.abs(py + 0.5 - h / 2) - (h / 2 - r), 0);
-        const inside = r - Math.hypot(qx, qy);
-        const d = Math.min(inside, Math.min(px, w - px, py, h - py) + (qx || qy ? 0 : 0));
-        const t = Math.max(0, 1 - Math.max(0, d) / edge); // 1 at the edge, 0 past the band
-        const k = t * t * (3 - 2 * t);                     // smooth falloff
-        let nx = Math.sign(px + 0.5 - w / 2) * (qx ? qx / (Math.hypot(qx, qy) || 1) : (Math.abs(px + 0.5 - w / 2) > w / 2 - edge ? 1 : 0));
-        let ny = Math.sign(py + 0.5 - h / 2) * (qy ? qy / (Math.hypot(qx, qy) || 1) : (Math.abs(py + 0.5 - h / 2) > h / 2 - edge ? 1 : 0));
         const i = (py * w + px) * 4;
-        // pull the edge inward: samples come from further inside, which magnifies/bends like a thick lens
-        img.data[i] = 128 - nx * k * 127;
-        img.data[i + 1] = 128 - ny * k * 127;
-        img.data[i + 2] = 128;
-        img.data[i + 3] = 255;
+        mapData.data[i] = mapData.data[i + 1] = 128;
+        mapData.data[i + 3] = 255;
+        const x = px + 0.5 < r ? px + 0.5 - r : px + 0.5 > w - r ? px + 0.5 - (w - r) : 0;
+        const y = py + 0.5 < r ? py + 0.5 - r : py + 0.5 > h - r ? py + 0.5 - (h - r) : 0;
+        let dist = Math.hypot(x, y), nx, ny, fromRim;
+        if (x && y) { nx = x / dist; ny = y / dist; fromRim = r - dist; }
+        else {
+          // along the straight sides the nearest rim is the closest edge
+          const l = px + 0.5, t = py + 0.5, right = w - l, bottom = h - t;
+          fromRim = Math.min(l, t, right, bottom);
+          nx = fromRim === l ? -1 : fromRim === right ? 1 : 0;
+          ny = nx ? 0 : fromRim === t ? -1 : 1;
+        }
+        if (fromRim < 0 || fromRim >= bezel) continue;
+        const d = profile[Math.min(profile.length - 1, (fromRim / bezel * profile.length) | 0)] / max;
+        mapData.data[i] = 128 - nx * d * 127;
+        mapData.data[i + 1] = 128 - ny * d * 127;
+        const facing = Math.abs(nx * lx - ny * ly);
+        const edge = Math.max(0, 1 - fromRim / 2.2);
+        const light = facing * Math.sqrt(edge);
+        specData.data[i] = specData.data[i + 1] = specData.data[i + 2] = 255;
+        specData.data[i + 3] = 215 * light * light;
       }
     }
-    x.putImageData(img, 0, 0);
-    return c.toDataURL();
+    map.getContext('2d').putImageData(mapData, 0, 0);
+    spec.getContext('2d').putImageData(specData, 0, 0);
+    return { map: map.toDataURL(), spec: spec.toDataURL(), max };
   }
   const glassCache = new Map();
+  let glassSerial = 0;
   function glassFilter(w, h, r) {
-    w = Math.max(8, Math.round(w)); h = Math.max(8, Math.round(h)); r = Math.min(Math.round(r), Math.floor(Math.min(w, h) / 2));
     const key = `${w}x${h}r${r}`;
-    if (glassCache.has(key)) return glassCache.get(key);
-    const id = 'tess-glass-' + glassCache.size;
+    const hit = glassCache.get(key);
+    if (hit) return hit.id;
+    const id = 'tess-glass-' + glassSerial++;
+    const short = Math.min(w, h);
+    const bezel = Math.max(6, Math.min(16, Math.round(short * 0.28)));
+    const { map, spec, max } = lensMaps(w, h, r, bezel);
     const f = document.createElementNS(svgNS, 'filter');
     f.setAttribute('id', id);
     f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
     f.setAttribute('color-interpolation-filters', 'sRGB');
     f.innerHTML = `
-      <feImage href="${lensMap(w, h, r, Math.min(22, Math.min(w, h) / 2.4))}" x="0" y="0" width="${w}" height="${h}" result="map"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(70, Math.min(w, h) * 1.2)}" xChannelSelector="R" yChannelSelector="G" result="r"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(62, Math.min(w, h) * 1.05)}" xChannelSelector="R" yChannelSelector="G" result="g"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(54, Math.min(w, h) * 0.9)}" xChannelSelector="R" yChannelSelector="G" result="b"/>
-      <feColorMatrix in="r" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rr"/>
-      <feColorMatrix in="g" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="gg"/>
-      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bb"/>
-      <feBlend in="rr" in2="gg" mode="screen" result="rg"/>
-      <feBlend in="rg" in2="bb" mode="screen" result="bent"/>
-      <feGaussianBlur in="bent" stdDeviation="0.9" result="soft"/>
-      <feColorMatrix in="soft" type="saturate" values="1.8"/>`;
+      <feGaussianBlur in="SourceGraphic" stdDeviation="${short > 48 ? 7 : 5}" edgeMode="duplicate" result="soft"/>
+      <feImage href="${map}" x="0" y="0" width="${w}" height="${h}" result="map"/>
+      <feDisplacementMap in="soft" in2="map" scale="${Math.min(max * 1.4, short * 0.9).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feColorMatrix in="bent" type="saturate" values="1.7" result="rich"/>
+      <feImage href="${spec}" x="0" y="0" width="${w}" height="${h}" result="spec"/>
+      <feBlend in="spec" in2="rich" mode="screen"/>`;
     glassDefs.appendChild(f);
-    glassCache.set(key, id);
+    glassCache.set(key, { id, node: f });
+    // a window drag passes through many sizes: drop the filters nothing uses any more
+    if (glassCache.size > 24) {
+      const used = new Set([...document.querySelectorAll('.tess-liquid')].map((n) => n.style.getPropertyValue('--tess-lens')));
+      for (const [k, v] of glassCache) if (k !== key && !used.has(`url(#${v.id})`)) { v.node.remove(); glassCache.delete(k); }
+    }
     return id;
   }
-  const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
-  const glassed = new WeakMap();
-  const glassObserver = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      const r = target.getBoundingClientRect();
-      if (r.width < 8 || r.height < 8) continue;
-      const radius = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
-      const id = glassFilter(r.width, r.height, Math.min(radius, r.height / 2));
-      target.style.setProperty('--tess-lens', `url(#${id})`);
+  const GLASS = '#tess-bar, #tess-more, #tess-menu, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button:not(form button), .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
+  const glassed = new WeakSet();
+  const glassDue = new Set();
+  let glassTimer = 0;
+  function drawGlass() {
+    glassTimer = 0;
+    for (const target of glassDue) {
+      // layout size, not the on-screen box: a control mid-way through a scale animation keeps its real size
+      const w = target.offsetWidth, h = target.offsetHeight;
+      if (!target.isConnected || w < 8 || h < 8) continue;
+      const radius = Math.round(Math.min(parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0, w / 2, h / 2));
+      target.style.setProperty('--tess-lens', `url(#${glassFilter(w, h, radius)})`);
     }
+    glassDue.clear();
+  }
+  const glassObserver = new ResizeObserver((entries) => {
+    for (const { target } of entries) glassDue.add(target);
+    // a first size is drawn at once; a size that keeps changing is drawn when it settles
+    const fresh = [...glassDue].some((n) => !n.style.getPropertyValue('--tess-lens'));
+    clearTimeout(glassTimer);
+    glassTimer = setTimeout(drawGlass, fresh ? 0 : 140);
   });
-  onDispose(() => glassObserver.disconnect());
+  onDispose(() => { glassObserver.disconnect(); clearTimeout(glassTimer); });
   const applyGlass = (change) => {
     const c = change || fullChange();
     const add = (n) => {
       if (!n || n.nodeType !== 1 || glassed.has(n)) return;
-      glassed.set(n, true);
+      glassed.add(n);
       n.classList.add('tess-liquid');
-      glassObserver.observe(n);
+      glassObserver.observe(n, { box: 'border-box' });
     };
     if (c.full) { for (const n of document.querySelectorAll(GLASS)) add(n); return; }
     for (const n of [...c.added, ...c.changed]) {
