@@ -781,6 +781,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.ok(await page.until(`${room} >= 0`, 3000), `the row cuts the shadow off at ${width}x${height}: ` + await page.run(room));
       }
     }),
+    it("the queue row covers none of the player's buttons, at every window size", "long-queue", async (page) => {
+      await openQueue(page);
+      for (const [width, height] of [[1440, 900], [1024, 680], [800, 600]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await settle(page, 900);
+        const hidden = await page.run(`[...document.querySelectorAll("#tess-np button")].filter((b) => !b.closest(".tn-flow") && b.checkVisibility({ visibilityProperty: true })).filter((b) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".tn-flow"); }).map((b) => b.getAttribute("aria-label") || b.className)`);
+        assert.deepEqual(hidden, [], `under the queue row at ${width}x${height}`);
+      }
+    }),
     it('clicking a song in the queue starts that song, without pressing Next over and over', 'long-queue', async (page) => {
       await openQueue(page);
       await settle(page, 750);
