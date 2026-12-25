@@ -1030,7 +1030,8 @@
     // Spotify's own miniplayer: the window its button opens, with a view of its own inside
     window.__fake.openSpotifyMini = async (width = 300, height = 300) => {
       const win = await pip.requestWindow({ width, height });
-      win.document.body.innerHTML = '<div style="color:#fff;font:14px sans-serif;padding:110px 20px">Spotify view <button data-testid="spotify-devices">Devices</button></div>';
+      await new Promise((done) => setTimeout(done, 80));
+      win.document.body.insertAdjacentHTML('beforeend', '<div style="color:#fff;font:14px sans-serif;padding:110px 20px">Spotify view <button data-testid="spotify-devices">Devices</button></div>');
     };
     document.addEventListener('click', (e) => { if (e.target.closest?.('[data-testid="pip-toggle-button"]')) window.__fake.openSpotifyMini(); });
     expose();
