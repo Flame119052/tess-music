@@ -2459,6 +2459,7 @@
     if (npOpen) renderQueue();
     syncState();
     requestAnimationFrame(fitMarquees);
+    watchSongDetails();
   }
 
   function syncState() {
@@ -2676,30 +2677,72 @@
     requestAnimationFrame(loop);
   }
 
-  let songDue = false;
+  let songDue = false, trackDirty = false, songAnnounced = false;
+  let songWatchTimer = 0, songWatchTries = 0;
   let playerDirty = false, playerQueued = false, queueDirty = false, queueQueued = false;
+  // A songchange can arrive alongside Spotify's own player update for the same change, in either order. Both go
+  // through one queued pass, and a songchange still redraws the song when its URI did not change (a retried
+  // artwork or Canvas lookup). While the pass is queued, the missed-song check stays quiet.
   const onSong = () => {
     songDue = true;
-    soon(() => {
-      songDue = false;
-      if (document.hidden) { playerDirty = true; return; }
-      syncTrack();
-    });
+    trackDirty = true;
+    songAnnounced = true;
+    if (!schedulePlayerSync()) soon(() => { songDue = false; songAnnounced = false; });
   };
+  // A loaded song can still be missing its title, artist or artwork for a moment (#220), and its details can
+  // arrive without an event. While it is playing and visible, look again every 250 ms until the screen matches;
+  // idle, paused and hidden windows do not poll. After ten seconds the slow backup takes over.
+  const songDetailsMissing = () => {
+    const it = item();
+    if (!it) return false;
+    const m = meta();
+    return !(m.title || it.name) || !m.artist_name || !artUrl();
+  };
+  const songBehind = () => !!item() && (songKey() !== shownSong || songDetailsMissing());
+  function stopSongWatch() {
+    songWatchTries = 0;
+    if (!songWatchTimer) return;
+    clearTimeout(songWatchTimer);
+    songWatchTimer = 0;
+  }
+  function watchSongDetails(startup = false) {
+    if (startup) songWatchTries = 0;
+    if (songWatchTimer || stale() || document.hidden || songWatchTries >= 40) return;
+    if (!startup && (!isPlaying() || !songBehind())) return;
+    songWatchTimer = setTimeout(() => {
+      songWatchTimer = 0;
+      if (stale() || document.hidden || !isPlaying()) return;
+      songWatchTries++;
+      catchMissedSong();
+      watchSongDetails();
+    }, 250);
+  }
+  onDispose(stopSongWatch);
   // The wrapper says nothing about a song that was already loaded when it connected, or whose details came later.
   function catchMissedSong() {
-    if (songDue || !item() || songKey() === shownSong) return;
-    syncTrack();
-    window.dispatchEvent(new Event('tess:song'));
+    if (songDue || !item()) return;
+    if (songKey() !== shownSong) {
+      trackDirty = false;
+      songWatchTries = 0;
+      syncTrack();
+      window.dispatchEvent(new Event('tess:song'));
+    }
+    watchSongDetails();
   }
   function syncPlayerNow() {
     if (stale()) return;
     if (document.hidden) { playerDirty = true; return; }
     const key = songKey();
-    if (item() && key !== shownSong) {
+    const force = trackDirty, announced = songAnnounced;
+    trackDirty = false;
+    songAnnounced = false;
+    if (force || (item() && key !== shownSong)) {
+      const changed = !!item() && key !== shownSong;
+      songWatchTries = 0;
       syncTrack();
-      window.dispatchEvent(new Event('tess:song'));
+      if (changed && !announced) window.dispatchEvent(new Event('tess:song'));
     } else syncState();
+    watchSongDetails();
     syncProgress();
     animateBarProgress();
     if (npOpen) {
@@ -2708,17 +2751,19 @@
     }
   }
   function schedulePlayerSync() {
-    if (stale()) return;
-    if (document.hidden) { playerDirty = true; return; }
-    if (playerQueued) return;
+    if (stale()) return false;
+    if (document.hidden) { playerDirty = true; return false; }
+    if (playerQueued) return true;
     playerQueued = true;
     Promise.resolve().then(() => {
       playerQueued = false;
+      songDue = false;
       if (stale()) return;
       if (document.hidden) { playerDirty = true; return; }
       playerDirty = false;
       syncPlayerNow();
     });
+    return true;
   }
   function scheduleQueueSync() {
     if (stale()) return;
@@ -2761,7 +2806,11 @@
   const onPlayPause = () => {
     if (stale()) return;
     if (document.hidden) { playerDirty = true; return; }
-    soon(syncState);
+    soon(() => {
+      if (isPlaying()) catchMissedSong(); else stopSongWatch();
+      watchSongDetails();
+      syncState();
+    });
   };
   P.addEventListener('onplaypause', onPlayPause);
   onDispose(() => P.removeEventListener('onplaypause', onPlayPause));
@@ -2773,6 +2822,8 @@
     checkBarDrift();
   });
   every(2000, catchMissedSong);
+  // one early look also catches a song that was already loaded before the wrapper connected; it does not repeat
+  watchSongDetails(true);
   every(30000, () => { syncState(); if (npOpen) scheduleQueueSync(); });
   // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
   const resyncPlayer = () => {
@@ -2780,9 +2831,10 @@
     playerDirty = false; queueDirty = false;
     catchMissedSong();
     syncPlayerNow();
+    watchSongDetails();
     if (npOpen && np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
   };
-  listen(document, 'visibilitychange', () => { if (!document.hidden) resyncPlayer(); });
+  listen(document, 'visibilitychange', () => { if (document.hidden) stopSongWatch(); else resyncPlayer(); });
   listen(window, 'online', resyncPlayer);
   followPlayerEvents();
   syncTrack();
@@ -2818,7 +2870,7 @@
       window.dispatchEvent(new Event('tess:library'));
     } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
-    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { followPlayerEvents(); syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
+    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { followPlayerEvents(); catchMissedSong(); syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
     { ready: () => safe(() => Spicetify.Queue), again: () => { followPlayerEvents(); if (npOpen) { renderQueue(); renderFlow(); } } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
