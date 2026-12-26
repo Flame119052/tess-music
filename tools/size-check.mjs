@@ -86,7 +86,8 @@ function measure(view, spec, region) {
       : e.matches('.tb-play, .tb-art') ? 36
         : e.matches('.tn-play') || (e.closest('[data-testid="action-bar-row"]') && /^(Play|Pause)\b/.test(e.getAttribute('aria-label') || '')) ? 40
           : 32;
-    const icon = !text && !e.matches('input, .tt-search, form, [data-testid="user-widget-link"]');
+    const worded = e.querySelector(':scope > span') && getComputedStyle(e.querySelector(':scope > span'), '::after').content !== 'none';
+    const icon = !text && !worded && !e.matches('input, .tt-search, form, [data-testid="user-widget-link"]');
     controls.push({ name: (e.getAttribute('aria-label') || text || e.className || e.tagName).toString().replace(/\s+/g, ' ').slice(0, 34), ...r, want, icon });
   }
   const row = [...document.querySelectorAll('[data-testid="action-bar-row"] button')].filter(shown).filter((e) => !e.closest('[data-testid="action-bar-row-trailing"]')).map(box).sort((a, b) => a.x - b.x);
