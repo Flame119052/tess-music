@@ -1297,6 +1297,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   bring it back, and only an explicit add clears that. A playlist moved into or out of a folder updates its folder
   membership; the flat timeline looks the same because it sorts by pinned and recent, so the move is tracked in the
   data. Tess does not listen to `LibraryAPI update_item` without a URI, because Spotify can then lose the account's
-  hearts. *Trade-off:* the event names are from Spotify's stand-in and have not been tried against the real app yet.
+  hearts. A loaded song whose title, artist or artwork is still empty is checked every 250 ms while it plays in a
+  visible window, for up to ten seconds; the 2 s backup takes over after that, and idle, paused and hidden windows do
+  not poll. *Trade-off:* the event names are from Spotify's stand-in and have not been tried against the real app yet.
   Check: `node tools/test-page.mjs` (every event is measured at normal and 4× slowed CPU on the stand-in page, which
-  proves the logic and timings there, not the real app).
+  proves the logic and timings there, not the real app) and `node tools/test-live-player.mjs` (late song details and
+  hidden or paused windows).
