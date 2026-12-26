@@ -81,6 +81,8 @@ esac
   const env = {
     ...process.env,
     TESS_HOME: tess,
+    TESS_CONFIG: config,
+    TESS_SPOTIFY: spotify,
     TESS_TEST: '1',
     TESS_LAUNCH_AGENTS: agents,
     TESS_TEST_BOX: box,
@@ -315,6 +317,8 @@ esac
   assert.ok(gone(reuseLeader.pid), 'the leader whose number the later readings reuse has exited');
   assert.ok(alive(reuseChild), 'its child kept running');
   assert.match(run('rescue', 'on'), /rescue line is on/i);
+  const savedLocale = env.LC_ALL;
+  env.LC_ALL = 'en_US.UTF-8';
   const fakePs = (stat, startTime, etime) => {
     writeFileSync(join(bin, 'ps'), `#!/bin/sh
 case " $* " in
@@ -324,7 +328,7 @@ case " $* " in
   *" -p ${reuseLeader.pid} "*)
     case " $* " in
       *"stat="*) if [ -n "${stat}" ]; then echo "${stat}"; fi ;;
-      *"lstart="*) echo "${startTime}" ;;
+      *"lstart="*) [ "$LC_ALL" = C ] || exit 1; echo "${startTime}" ;;
       *) exec /bin/ps "$@" ;;
     esac
     exit 0 ;;
@@ -355,6 +359,7 @@ exec /bin/ps "$@"
   writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
   assert.match(run('status'), /an order is running now/, 'a zombie leader with the recorded start is the order');
   rmSync(join(bin, 'ps'), { force: true });
+  if (savedLocale === undefined) delete env.LC_ALL; else env.LC_ALL = savedLocale;
   try { process.kill(reuseChild, 'SIGKILL'); } catch {}
 
   writeFileSync(join(tess, 'rescue-off'), '');

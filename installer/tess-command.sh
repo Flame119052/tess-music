@@ -94,7 +94,7 @@ order_group() {  # <rescue folder>
       # The leader is a zombie: it can exit while a child (the patcher, ditto, curl) is still working, and the group
       # outlives it. Its number cannot be reused while the zombie holds it, and its start time still reads true, so
       # the record must match it; then a member naming Tess's own folder is the order's (#116).
-      [ "$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$_started" ] || return 0
+      [ "$(LC_ALL=C ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$_started" ] || return 0
       ps -axo pgid=,stat=,command= 2>/dev/null | LC_ALL=C TESS_ORDER_PATH="$T" awk -v g="$_op" '
         $1 == g {
           c = $0
@@ -123,7 +123,7 @@ order_group() {  # <rescue folder>
       return 0 ;;
   esac
   [ "$(ps -o pgid= -p "$_op" 2>/dev/null | tr -d ' ')" = "$_op" ] || return 0
-  _now=$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  _now=$(LC_ALL=C ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   [ "$_now" = "$_started" ] || return 0
   case "$(ps -o command= -p "$_op" 2>/dev/null)" in
     *"$T"*) echo "$_op" ;;
