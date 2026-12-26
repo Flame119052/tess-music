@@ -1276,6 +1276,21 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-133 · 25 Dec 2026 · Agent** — The page column wins (#268). The side panels are capped; when docking the queue /
+  now-playing panel would leave the page under 640 points it floats over the page as a glass sheet, tucked away until
+  asked for. The bar sits inside the page column and moves lesser controls into a "More" menu by its own width. All of it
+  is CSS and `data-tess-*` marks: Spotify's elements are not moved and its saved panel sizes are not written. Real
+  refraction (adapted from archisvaze/liquid-glass, MIT) is for floating controls only. Look awaiting the owner.
+- **D-134 · 26 Dec 2026 · Owner** — Quiet, dark and neutral (#268). The owner rejected the first look. No invented colour:
+  the window takes the cover's own hue at 25% saturation or less, or none. Controls have fixed sizes and spacing. Glass
+  is for the bar, search, open menus and the floating queue only. Side panels are capped only when the page would drop
+  under 640 points. *Replaces* D-133's fixed caps and refraction on all floating controls, and the drifting aurora.
+  The time-of-day setting now only dims the window after 8 pm.
+- **D-135 · 26 Dec 2026 · Agent** — Cover colour belongs to artwork only (#268). A 25% tint still turned the whole window
+  brown, navy or olive, so the window, panels, cards and the Dial's card are neutral for every cover and the "Tint the
+  window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
+  are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
+  *Replaces* D-134's tint.
 - **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
@@ -1324,3 +1339,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Check: `node tools/test-page.mjs` (every event is measured at normal and 4× slowed CPU on the stand-in page, which
   proves the logic and timings there, not the real app) and `node tools/test-live-player.mjs` (late song details and
   hidden or paused windows).
+- **D-136 · 26 Dec 2026 · Agent** — Faults seen in the owner's app that the stand-in missed (#268). Spotify's controls
+  carry their own glyphs, 48px tab floors, subdued greys and a pulled-out tab strip; the stand-in now carries them too.
+  Tess hides every Spotify glyph in an icon-only button, not only the first. Dial records show their picture at full
+  strength, set apart by size, ring and marker instead of dimming. The queue's close button is 28, the tabs' height.
+- **D-171 · 26 Dec 2026 · Agent** — Nothing on the Dial is drawn across a cover (#268). The ring sits above the spinning
+  record, whose shadow had turned across the covers; the covers' own drop shadows reach only downwards, because twelve of
+  them sit a few points apart; the white pointer moved just above the selected cover, which had it on its picture. The
+  check reads every cover against its picture at two angles of the record, on a full ring of twelve. Tess also marks a
+  button whose glyph it replaced, so a fresh Spotify glyph (Home, on Home) stays hidden even while scripts are paused.

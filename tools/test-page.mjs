@@ -3,11 +3,12 @@
 // Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
+import { judge, measureSource } from './size-check.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Waits, then lets every running transition finish: how long one takes depends on the machine.
@@ -156,6 +157,23 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     await Promise.resolve(); await Promise.resolve();
     return __tess.debug.pending().queued;
   })()`;
+  const size = (page, width) => page.send('Emulation.setDeviceMetricsOverride', { width, height: { 1440: 900, 1100: 750, 800: 600 }[width], deviceScaleFactor: 1, mobile: false });
+  // the colour of the page at named points, read from a screenshot
+  const sample = async (page, points) => {
+    const shot = (await page.screenshot()).toString('base64');
+    return page.run(`(async () => {
+      const i = new Image(); i.src = 'data:image/png;base64,${shot}'; await i.decode();
+      const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+      const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+      return Object.fromEntries(Object.entries(${points}).map(([k, p]) => [k, [...x.getImageData(p[0], p[1], 1, 1).data].slice(0, 3)]));
+    })()`);
+  };
+  const playCover = (page, colour, n) => page.run(`(() => {
+    const c = document.createElement('canvas'); c.width = c.height = 300;
+    const x = c.getContext('2d'); x.fillStyle = '${colour}'; x.fillRect(0, 0, 300, 300);
+    const t = __fake.tracks.t1, url = c.toDataURL();
+    __fake.setTrack({ ...t, uri: 'spotify:track:c${n}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } });
+  })()`);
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -2525,7 +2543,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      const onPage = `[document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
+      const onPage = `[document.documentElement.className, document.documentElement.style.getPropertyValue('--tess-window'), document.documentElement.style.getPropertyValue('--tess-panel'), document.documentElement.getAttribute('data-tess-narrow') ?? '', ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
       await page.run('__fake.setPath("/preferences")');
       await wait(200);
       const left = await page.run(`(async () => {
@@ -2540,5 +2558,393 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     })),
+    // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
+    ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      // at this width Spotify itself folds the library into its 72px rail
+      await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${library}')`);
+      const failed = [];
+      const check = async (view, note = '') => {
+        await settle(page, 700);
+        await page.run('__tess.debug.place()');
+        await settle(page, 500);
+        const { lines, fails } = judge(JSON.parse(await page.run(`JSON.stringify(${measureSource(view)})`)));
+        if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== ${view}${note} at ${width}: ${lines.length} checks, ${fails.length} failed\n${lines.join('\n')}\n`);
+        if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `layout-${view}${note.replace(/\W+/g, '-')}-${width}.png`), await page.screenshot());
+        failed.push(...fails.map((f) => `${view}${note}: ${f}`));
+        assert.ok(lines.length > 10, `${view} has controls to measure`);
+      };
+      await check('home');
+      await page.run('__fake.setPath("/playlist/pl1")');
+      assert.ok(await page.until('document.getElementById("tess-dna")', 6000), 'the playlist card is there to be measured');
+      await check('playlist');
+      if (width < 1000) {
+        // too narrow to dock the queue: open its floating sheet and measure that as well
+        await page.run('__fake.setPath("/"); document.querySelector("#tess-bar .tb-queue").click()');
+        await wait(700);
+        assert.equal(await page.run('document.documentElement.dataset.tessSheet'), 'open');
+        await check('home', ' with the queue floating');
+        await page.run('document.querySelector("#tess-bar .tb-queue").click()');
+        await wait(600);
+      }
+      await page.run('__fake.setPath("/artist/art1")');
+      await check('artist');
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500));
+      await wait(900);
+      await check('full');
+      assert.deepEqual(failed, []);
+    })),
+    it('side panels keep any width that leaves the page 640, and only the dragged one gives way', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      const widths = `[Math.round(document.querySelector('.Root__nav-bar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__right-sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__main-view').getBoundingClientRect().width)]`;
+      const lib = (w) => `document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${w}')`;
+      const side = (w) => `document.querySelector('.main-nowPlayingView-container').style.width = '${w}px'`;
+      const at = async (change) => { await page.run(change); await settle(page, 500); return page.run(widths); };
+      await settle(page, 1200);
+      let [l, r] = await at(`${lib(420)}, ${side(340)}`);
+      assert.deepEqual([l, r], [420, 340], 'both wide and both fit: neither is capped');
+      const [l2, r2, m2] = await at(side(420));
+      assert.equal(l2, 420, 'the panel not being dragged stays put');
+      assert.ok(r2 < 420 && m2 >= 640, `the dragged one stops where the page reaches 640 (side ${r2}, page ${m2})`);
+      const [, , m3] = await at(lib(460));
+      assert.ok(m3 >= 640, `a library dragged past 440 is still not the expanded view (page ${m3})`);
+    }),
+    // A little show-through is wanted, so this is a ceiling and not a neutrality claim. Both readings are reported: the
+    // glass alone over a flat colour, and the glass over page content, which the panel's fade has already softened.
+    it('the glass bar stays nearly neutral over bright green and white content', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await settle(page, 1500);
+      for (const [colour, under] of [['#1ed760', 'glass alone'], ['#ffffff', 'glass alone'], ['#1ed760', 'page content'], ['#ffffff', 'page content']]) {
+        const spot = await page.run(`(() => {
+          let block = document.getElementById('under');
+          if (!block) { block = document.createElement('div'); block.id = 'under'; }
+          document.querySelector('${under === 'glass alone' ? 'body' : '.main-view-container__scroll-node-child'}').appendChild(block);
+          block.style.zIndex = '${under === 'glass alone' ? 40 : 'auto'}';
+          const bar = document.getElementById('tess-bar').getBoundingClientRect();
+          Object.assign(block.style, { position: 'fixed', left: bar.left - 40 + 'px', top: bar.top - 40 + 'px', width: bar.width + 80 + 'px', height: bar.height + 60 + 'px', background: '${colour}' });
+          return [Math.round(bar.left + 30), Math.round(bar.top + 6)];
+        })()`);
+        await settle(page, 600);
+        const shot = (await page.screenshot()).toString('base64');
+        if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `glass-over-${colour.slice(1)}.png`), Buffer.from(shot, 'base64'));
+        const [r, g, b] = await page.run(`(async () => {
+          const i = new Image(); i.src = 'data:image/png;base64,${shot}'; await i.decode();
+          const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+          const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+          return [...x.getImageData(${spot[0]}, ${spot[1]}, 1, 1).data].slice(0, 3);
+        })()`);
+        const lum = (rgb) => rgb.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+        // the bar's secondary text is white at 74% over whatever the glass turns out to be
+        const contrast = (lum([r, g, b].map((v) => 0.74 * 255 + 0.26 * v)) + 0.05) / (lum([r, g, b]) + 0.05);
+        if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `glass over ${colour} (${under}): rgb(${r},${g},${b}), channel spread ${Math.max(r, g, b) - Math.min(r, g, b)}, secondary text ${contrast.toFixed(1)}:1\n`);
+        assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 14, `glass over ${colour} stays nearly neutral, got rgb(${r},${g},${b})`);
+        assert.ok(contrast >= 4.5, `text on glass over ${colour} reads, ${contrast.toFixed(1)}:1`);
+      }
+    }),
+    // ---------- colour (#268): only the artwork and the full-screen player carry the cover's colour ----------
+    it('every cover gives the same neutral window, and full screen keeps the cover\'s own hue', 'layout', async (page) => {
+      await size(page, 1440);
+      // no page content under the bar: what shows through glass is measured separately
+      await page.run(`(() => { const s = document.createElement('style'); s.textContent = '*, *::before, *::after { transition: none !important; } .main-view-container__scroll-node, .before-scroll-node { visibility: hidden; }'; document.head.appendChild(s); })()`);
+      const covers = { grey: '#808080', white: '#ffffff', black: '#000000', red: '#d21f1f', blue: '#1f56d2', yellow: '#f2d41b' };
+      const hues = { red: 0, blue: 221, yellow: 52 };
+      const report = [], seen = {};
+      let n = 0;
+      const neutral = (name, where, rgb) => {
+        report.push(`${name} ${where}: rgb(${rgb})`);
+        assert.ok(Math.max(...rgb) - Math.min(...rgb) <= 4, `${name} cover: ${where} is neutral, got rgb(${rgb})`);
+        seen[where] ||= rgb;
+        assert.ok(rgb.every((v, i) => Math.abs(v - seen[where][i]) <= 1), `${where} is the same for every cover: rgb(${rgb}) under ${name}, rgb(${seen[where]}) before`);
+      };
+      for (const [name, colour] of Object.entries(covers)) {
+        await playCover(page, colour, ++n);
+        await wait(1500);
+        const inWindow = await sample(page, `(() => {
+          const r = (s) => document.querySelector(s).getBoundingClientRect();
+          const low = (s) => { const b = r(s); return [b.left + 6, b.bottom - 40]; };
+          return { window: [3, innerHeight / 2], library: low('.Root__nav-bar'), page: low('.Root__main-view'), side: low('.Root__right-sidebar'), bar: [r('#tess-bar').left + 40, r('#tess-bar').top + 4] };
+        })()`);
+        await page.run('document.querySelector("#tess-bar .tb-art").click()');
+        await wait(900);
+        const inPlayer = await sample(page, '({ fullTop: [innerWidth / 2, 90], fullCorner: [12, innerHeight - 12], fullMiddle: [innerWidth / 2, innerHeight / 2] })');
+        await page.run('document.querySelector("#tess-np .tn-close").click()');
+        await wait(600);
+        await page.run(`__fake.setPath('/artist/art1')`);
+        await wait(1200);
+        const onArtist = await sample(page, `({ artistWindow: [3, innerHeight / 2], artistSide: [document.querySelector('.Root__right-sidebar').getBoundingClientRect().left + 6, innerHeight - 60] })`);
+        await page.run(`__fake.setPath('/')`);
+        await wait(600);
+        for (const [where, rgb] of Object.entries({ ...inWindow, ...onArtist })) neutral(name, where, rgb);
+        for (const [where, rgb] of Object.entries(inPlayer)) {
+          const max = Math.max(...rgb), chroma = max - Math.min(...rgb), [r, g, b] = rgb;
+          const hue = !chroma ? 0 : (60 * (max === r ? (g - b) / chroma : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4) + 360) % 360;
+          report.push(`${name} ${where}: rgb(${rgb})`);
+          if (!(name in hues)) assert.ok(chroma <= 4, `${name} cover: ${where} is neutral, got rgb(${rgb})`);
+          else assert.ok(chroma >= 4 && Math.abs(((hue - hues[name] + 540) % 360) - 180) <= 12, `${name} cover: ${where} keeps hue ${hues[name]}, got rgb(${rgb})`);
+        }
+      }
+      // the Dial's card under several different selected records
+      const card = `(() => { const b = document.getElementById('tess-dial').getBoundingClientRect(); return { dial: [b.left + 12, b.top + b.height / 2] }; })()`;
+      for (let i = 0; i < 5; i++) {
+        await page.run(`document.getElementById('tess-dial').scrollIntoView({ block: 'center' })`);
+        await page.run(`document.getElementById('tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+        await wait(900);
+        neutral(`record ${i + 1}`, 'dial', (await sample(page, card)).dial);
+      }
+      // the floating queue
+      await size(page, 800);
+      await page.run('document.querySelector("#tess-bar .tb-queue").click()');
+      await wait(900);
+      for (const [name, colour] of [['red', '#d21f1f'], ['blue', '#1f56d2']]) {
+        await playCover(page, colour, ++n);
+        await wait(1500);
+        neutral(name, 'floating queue', (await sample(page, `(() => { const b = document.querySelector('.Root__right-sidebar').getBoundingClientRect(); return { q: [b.left + 6, b.bottom - 40] }; })()`)).q);
+      }
+      if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== colour\n${report.join('\n')}\n`);
+    }),
+    // ---------- the second round of review (#268) ----------
+    ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`panel, bar, greeting and Dial at ${width}`, 'layout', async (page) => {
+      await size(page, width);
+      await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${library}')`);
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-cover.on")', 8000));
+      await settle(page, 1800);
+      const failed = [];
+      const check = (ok, text) => { if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `${ok ? 'ok  ' : 'FAIL'} ${width}: ${text}\n`); if (!ok) failed.push(text); };
+      const m = await page.run(`(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const panel = r('#main-view'), bar = r('#tess-bar'), dial = r('#tess-dial'), on = r('#tess-dial .td-cover.on');
+        return { left: bar.left - panel.left, right: panel.right - bar.right, greet: r('#tess-home-masthead .thm-title').top - panel.top,
+          margin: document.documentElement.hasAttribute('data-tess-narrow') ? 16 : 24, above: on.top - dial.top,
+          radii: ['#Desktop_LeftSidebar_Id', '#main-view'].map((s) => getComputedStyle(document.querySelector(s)).borderTopLeftRadius) };
+      })()`);
+      check(Math.abs(m.left - m.right) <= 1, `bar inset in the page panel: ${m.left} left, ${m.right} right (want equal)`);
+      check(Math.abs(m.greet - m.margin) <= 1, `space above the greeting: ${m.greet} (want ${m.margin})`);
+      check(m.above >= 16, `space above the selected record: ${Math.round(m.above * 10) / 10} (want at least 16)`);
+      // the ring round the selected record, playing or not, and the record's pulse: no colour in any shadow
+      const shadows = await page.run(`(async () => {
+        const dial = document.getElementById('tess-dial'), on = dial.querySelector('.td-cover.on');
+        dial.classList.add('live', 'pulse');
+        const style = document.createElement('style'); style.textContent = '#tess-dial * { transition: none !important; }'; document.head.appendChild(style);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const out = [on, dial.querySelector('.td-record')].map((e) => getComputedStyle(e).boxShadow);
+        dial.classList.remove('live', 'pulse'); style.remove();
+        return out;
+      })()`);
+      const coloured = shadows.join(' ').match(/rgba?\([^)]*\)/g).filter((c) => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number); return Math.max(...v) - Math.min(...v) > 4; });
+      check(!coloured.length, `colour in the selected record's ring or the record's pulse: ${coloured.join(' ') || 'none'}`);
+      // one panel shape: rounded corners and an edge that content cannot paint over, on Home, a playlist and an artist
+      for (const path of ['/', '/playlist/pl1', '/artist/art1']) {
+        await page.run(`__fake.setPath('${path}')`);
+        await settle(page, 1200);
+        const block = (colour) => page.run(`(() => {
+          let b = document.getElementById('over');
+          if (!b) { b = document.createElement('div'); b.id = 'over'; document.querySelector('.main-view-container').appendChild(b); }
+          Object.assign(b.style, { position: 'absolute', inset: '0', zIndex: '1', background: '${colour}', pointerEvents: 'none' });
+        })()`);
+        // an artist's photo is left untouched at the top; the edge and fade arrive once it has scrolled past
+        if (path.startsWith('/artist/')) {
+          check(await page.run(`getComputedStyle(document.querySelector('#main-view'), '::after').content === 'none'`), `${path} nothing drawn over the artist photo at the top`);
+          await page.run(`document.documentElement.classList.add('tess-hero-past')`);
+        }
+        await block('#000');
+        await settle(page, 300);
+        const at = await sample(page, `(() => { const b = document.querySelector('#main-view').getBoundingClientRect();
+          return { edge: [b.left, b.top + b.height / 2], inside: [b.left + 4, b.top + b.height / 2], corner: [b.right - 2, b.bottom - 2], topCorner: [b.left + 1, b.top + 1], window: [3, innerHeight / 2] }; })()`);
+        check(at.edge[0] - at.inside[0] >= 8, `${path} panel edge over its content: rgb(${at.edge}) against rgb(${at.inside})`);
+        for (const k of ['corner', 'topCorner']) check(at[k].every((v, i) => Math.abs(v - at.window[i]) <= 3), `${path} panel ${k} is cut round: rgb(${at[k]}) (window rgb(${at.window}))`);
+        // the pinned Home header is flat panel colour: glass is only for the bar, search, menus and the floating queue
+        if (path === '/') check(await page.run(`(() => { const e = document.querySelector('.tess-home-sticky > div:empty'); return !!e && getComputedStyle(e).backdropFilter === 'none'; })()`), 'the pinned Home header is not glass');
+        // the pinned Home header is solid to the bottom of its filter pills: content scrolling under never shows beside them
+        if (path === '/') {
+          await block('transparent');
+          await page.run(`document.getElementById('over').remove(); (() => { const c = document.querySelector('[data-testid="home-page"] .main-home-content'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.prepend(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);
+          await settle(page, 800);
+          const beside = await sample(page, `(() => { const chips = [...document.querySelectorAll('.tess-home-sticky [data-encore-id="chip"]')].map((e) => e.getBoundingClientRect()), last = chips.at(-1);
+            return { low: [last.right + 40, last.bottom - 2], lower: [last.right + 40, last.bottom - 8] }; })()`);
+          for (const k of ['low', 'lower']) check(beside[k].every((v) => v <= 34), `the pinned header covers the filter pills, ${k} point: rgb(${beside[k]})`);
+          await page.run(`document.getElementById('rows').remove(); document.querySelector('.main-view-container__scroll-node').scrollTop = 0`);
+          await settle(page, 600);
+        }
+        // nothing under the bar: bright rows scrolled behind it end before the panel does
+        await block('transparent');
+        await page.run(`document.getElementById('over').remove(); (() => { const c = document.querySelector('.main-view-container__scroll-node-child'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.appendChild(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);
+        await settle(page, 600);
+        const under = await sample(page, `(() => { const p = document.querySelector('#main-view').getBoundingClientRect(), b = document.getElementById('tess-bar').getBoundingClientRect();
+          return { below1: [p.left + 40, p.bottom - 4], below2: [p.left + p.width / 2, p.bottom - 4], above: [p.left + 40, b.top - 48] }; })()`);
+        for (const k of ['below1', 'below2']) check(under[k].every((v) => v <= 34), `${path} strip under the bar is clear: rgb(${under[k]})`);
+        check(under.above[0] >= 240, `${path} the page is not faded well above the bar: rgb(${under.above})`);
+        const end = await page.run(`(async () => { const n = document.querySelector('.main-view-container__scroll-node'); n.scrollTop = n.scrollHeight; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const gap = document.getElementById('tess-bar').getBoundingClientRect().top - document.getElementById('rows').getBoundingClientRect().bottom; document.getElementById('rows').remove(); n.scrollTop = 0; return gap; })()`);
+        check(end >= 16, `${path} the last row ends ${Math.round(end)} above the bar (want at least 16)`);
+      }
+      assert.deepEqual(failed, []);
+    })),
+    it('a Dial cover that fails to load shows a placeholder, never a broken image', 'layout', async (page) => {
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-cover img")?.complete', 8000));
+      await settle(page, 1500);
+      await page.run(`document.querySelector('#tess-dial .td-cover img').src = '/nothing-here.png'`);
+      await wait(600);
+      assert.deepEqual(await page.run(`(() => { const c = document.querySelector('#tess-dial .td-cover'); return [getComputedStyle(c.querySelector('img')).visibility, c.classList.contains('noart'), getComputedStyle(c).backgroundImage.startsWith('url(')]; })()`), ['hidden', true, true]);
+    }),
+    it('a long artist line in full screen rests at its start and fades at both edges', 'layout', async (page) => {
+      await size(page, 800);
+      await settle(page, 1200);
+      await page.run(`(() => { const t = __fake.tracks.t1; __fake.setTrack({ ...t, uri: 'spotify:track:long', metadata: { ...t.metadata, artist_name: 'An Artist With A Very Long Name Indeed And Friends', album_title: 'An Album Title That Also Goes On' } }); })()`);
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-text p").classList.contains("scrolling")', 4000));
+      const m = await page.run(`(() => { const p = document.querySelector('#tess-np .tn-text p'), span = p.firstElementChild, a = span.getAnimations()[0];
+        a.pause(); a.currentTime = 2500;
+        return { offset: span.getBoundingClientRect().left - p.parentElement.getBoundingClientRect().left, mask: getComputedStyle(p).maskImage || getComputedStyle(p).webkitMaskImage, rest: a.effect.getTiming().duration }; })()`);
+      assert.ok(Math.abs(m.offset) <= 1, `after 2.5s it still rests on the column's edge (${m.offset})`);
+      assert.match(m.mask, /^linear-gradient\(90deg, (transparent|rgba\(0, 0, 0, 0\)).*(transparent|rgba\(0, 0, 0, 0\))[^,]*\)$/, 'both edges fade');
+    }),
+    // ---------- artwork is shown as it is: nothing drawn over the still cover (#268, the owner's word) ----------
+    it('the bar, playlist header and full-screen covers show the source picture pixel for pixel', 'layout', async (page) => {
+      await size(page, 1440);
+      await settle(page, 1500);
+      // flat quarters in mid tones, so any sheen, tint, edge line or filter moves a number
+      await page.run(`(() => {
+        const c = document.createElement('canvas'); c.width = c.height = 600; const x = c.getContext('2d');
+        ['#c02828', '#28a050', '#2848c0', '#808080'].forEach((f, i) => { x.fillStyle = f; x.fillRect((i % 2) * 300, Math.floor(i / 2) * 300, 300, 300); });
+        window.__art = c.toDataURL();
+        const t = __fake.tracks.t1;
+        __fake.setTrack({ ...t, uri: 'spotify:track:art', metadata: { ...t.metadata, image_xlarge_url: __art }, album: { ...t.album, images: [{ url: __art }] } });
+      })()`);
+      const failed = [];
+      // inside the straight edges, away from the rounded corners: by each edge, in each quarter, and where a sheen falls
+      // off the middle lines, where the picture's own quarters meet and half a pixel of rounding picks the other colour
+      const spots = [[0.45, 0.03], [0.03, 0.45], [0.97, 0.45], [0.45, 0.97], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8], [0.3, 0.1], [0.1, 0.3]];
+      const compare = async (name, selector) => {
+        await settle(page, 700);
+        const box = await page.run(`(() => { const b = document.querySelector('${selector}').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()`);
+        const points = Object.fromEntries(spots.map(([u, v], i) => [i, [Math.floor(box[0] + u * box[2]), Math.floor(box[1] + v * box[3])]]));
+        const seen = await sample(page, JSON.stringify(points));
+        const want = await page.run(`(async () => { const i = new Image(); i.src = __art; await i.decode(); const c = document.createElement('canvas'); c.width = c.height = 600; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+          return ${JSON.stringify(spots)}.map(([u, v]) => [...x.getImageData(Math.min(599, u * 600), Math.min(599, v * 600), 1, 1).data].slice(0, 3)); })()`);
+        const off = spots.map((spot, i) => [spot, seen[i], want[i]]).filter(([, a, b]) => a.some((v, k) => Math.abs(v - b[k]) > 3));
+        if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `${off.length ? 'FAIL' : 'ok  '} ${name} artwork: ${spots.length - off.length} of ${spots.length} points match the source\n`);
+        if (off.length) failed.push(`${name}: ${off.map(([s, a, b]) => `at ${s} rgb(${a}), source rgb(${b})`).join('; ')}`);
+      };
+      await compare('bar', '#tess-bar .tb-art img');
+      await page.run('__fake.setPath("/playlist/pl1")');
+      await settle(page, 1500);
+      await page.run(`document.querySelector('#main-view .main-entityHeader-imageContainer img').src = __art`);
+      await compare('playlist header', '#main-view .main-entityHeader-imageContainer img');
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      await wait(1500);
+      await page.run(`document.querySelector('#tess-np [data-look="cover"]')?.click()`);
+      await wait(900);
+      await compare('full screen', '#tess-np .tn-cover');
+      assert.deepEqual(failed, []);
+    }),
+    it('top bar, search fields and queue header, with a white cover', 'layout', async (page) => {
+      await size(page, 1440);
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-cover:not(.on) img")?.complete', 8000));
+      await playCover(page, '#ffffff', 'w');
+      await settle(page, 1800);
+      const failed = [];
+      const check = (ok, text) => { if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `${ok ? 'ok  ' : 'FAIL'} ${text}\n`); if (!ok) failed.push(text); };
+      const home = await page.run(`(() => { const b = document.querySelector('#global-nav-bar button[aria-label="Home"]'), r = b.getBoundingClientRect();
+        return [...b.querySelectorAll('svg')].filter((s) => s.checkVisibility()).map((s) => { const g = s.getBoundingClientRect(); return Math.hypot(g.left + g.width / 2 - r.left - r.width / 2, g.top + g.height / 2 - r.top - r.height / 2); }); })()`);
+      check(home.length === 1 && home[0] <= 1, `Home shows ${home.length} icon(s), ${home.map((d) => Math.round(d)).join(', ')}px off centre (want one, centred)`);
+      // Spotify swaps in a fresh house on Home. Read at once, before any of Tess's scripts can run, as in a hidden window;
+      // whether it lands before Tess's icon or after it, one house shows
+      const swapped = await page.run(`(() => { const b = document.querySelector('#global-nav-bar button[aria-label="Home"]');
+        const old = b.querySelector('svg:not([data-tess-ico])'), mine = b.querySelector('svg[data-tess-ico]'), box = mine.parentElement;
+        const shown = () => [...b.querySelectorAll('svg')].filter((s) => s.checkVisibility()).length;
+        const fresh = old.cloneNode(true); fresh.removeAttribute('data-tess-orig-ico'); old.remove();
+        box.appendChild(fresh); const after = shown();
+        box.insertBefore(fresh, mine); const before = shown();
+        return [after, before]; })()`);
+      check(swapped.join() === '1,1', `Home icons showing right after Spotify swaps in a new one (after, before Tess's): ${swapped.join(', ')}`);
+      // drawn pixels against what surrounds them: an icon or a placeholder has to stand out
+      const contrast = async (name, box) => {
+        const [x, y, w, h] = await page.run(box);
+        const points = {};
+        for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) points[`${i}_${j}`] = [Math.floor(x) + i, Math.floor(y) + j];
+        const light = Object.values(await sample(page, JSON.stringify(points))).map((c) => c.map((v) => (v /= 255, v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))).map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b).sort((p, q) => p - q);
+        const ratio = (light.at(-1) + 0.05) / (light[light.length >> 1] + 0.05);
+        check(ratio >= 4.5, `${name} contrast ${ratio.toFixed(1)}:1 (want 4.5)`);
+      };
+      for (const label of ['Search', 'Browse']) await contrast(`${label} button`, `(() => { const s = [...document.querySelectorAll('#global-nav-bar form button[aria-label="${label}"] svg')].find((e) => e.checkVisibility()).getBoundingClientRect(); return [s.left, s.top, s.width, s.height]; })()`);
+      await contrast('library search placeholder', `(() => { const r = document.querySelector('.tt-search input').getBoundingClientRect(); return [r.left, r.top, 44, r.height]; })()`);
+      const q = await page.run(`(() => {
+        const side = document.querySelector('.Root__right-sidebar').getBoundingClientRect();
+        const seen = (s) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility());
+        const heights = (s) => seen(s).map((e) => Math.round(e.getBoundingClientRect().height));
+        return { header: heights('.main-nowPlayingView-headerContainer button'), top: heights('.main-globalNav-contentRight button'),
+          tab: seen('.Root__right-sidebar [data-encore-id="tabItem"]')[0].getBoundingClientRect().left - side.left, row: document.querySelector('#queue-panel .q-row img').getBoundingClientRect().left - side.left };
+      })()`);
+      check(new Set(q.header).size === 1, `queue header button heights: ${q.header.join(', ')}`);
+      check(new Set(q.top).size === 1, `top right button heights: ${q.top.join(', ')}`);
+      check(Math.abs(q.tab - q.row) <= 1, `"Queue" starts ${q.tab}px into the panel, the rows ${q.row}px`);
+      assert.deepEqual(failed, []);
+    }),
+    ...[1440, 1100, 800].map((width) => it(`every Dial cover shows its own picture at ${width}, at two angles of the spinning record`, 'layout', async (page) => {
+      // tall enough that neither the pinned header nor the bar lies over the card
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height: 1100, deviceScaleFactor: 1, mobile: false });
+      assert.ok(await page.until('document.querySelectorAll("#tess-dial .td-cover img").length === 12 && [...document.querySelectorAll("#tess-dial .td-cover img")].every((i) => i.complete)', 8000));
+      await page.run(`document.getElementById('tess-dial').scrollIntoView({ block: 'center' })`);
+      await settle(page, 1800);
+      const failed = [];
+      // nothing left out: the selected cover and the ones beside it, right up to the straight edges and in from the corners
+      const covers = await page.run(`(() => [...document.querySelectorAll('#tess-dial .td-cover')].map((c, n) => {
+        const img = c.querySelector('img'), r = img.getBoundingClientRect();
+        if (!img.complete || !img.naturalWidth) return { name: c.getAttribute('aria-label'), broken: img.getAttribute('src'), spots: [] };
+        const round = c.classList.contains('round');
+        const k = document.createElement('canvas'); k.width = Math.round(r.width); k.height = Math.round(r.height);
+        const x = k.getContext('2d'); x.drawImage(img, 0, 0, k.width, k.height);
+        const steps = [0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94];
+        const spots = steps.flatMap((u) => steps.map((v) => [u, v])).filter(([u, v]) => (round ? Math.hypot(u - 0.5, v - 0.5) < 0.45 : !((u < 0.1 || u > 0.9) && (v < 0.1 || v > 0.9))));
+        const out = [];
+        for (const [u, v] of spots) {
+          const px = Math.floor(r.left + u * r.width), py = Math.floor(r.top + v * r.height);
+          const data = x.getImageData(Math.floor(px + 0.5 - r.left) - 1, Math.floor(py + 0.5 - r.top) - 1, 3, 3).data;
+          const near = [...Array(9)].map((_, i) => [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]]);
+          // a point on an edge inside the picture itself says nothing about what is drawn over it
+          if (near.every((p) => p.every((q, i) => Math.abs(q - near[4][i]) <= 2))) out.push({ at: [u, v], point: [px, py], want: near[4] });
+        }
+        return { name: c.getAttribute('aria-label'), on: c.classList.contains('on'), spots: out };
+      }))()`);
+      // Spotify's own DJ picture comes from the internet, which this browser cannot reach: it shows Tess's placeholder
+      assert.deepEqual(covers.filter((c) => c.broken !== undefined && !c.broken.startsWith('https://lexicon-assets.spotifycdn.com/')).map((c) => `${c.name}: ${c.broken}`), [], 'every stand-in cover loads');
+      for (let n = covers.length - 1; n >= 0; n--) if (covers[n].broken !== undefined) covers.splice(n, 1);
+      assert.ok(covers.every((c) => c.spots.length >= 10), `enough flat points on every cover: ${covers.map((c) => c.spots.length).join(', ')}`);
+      for (const turn of [0.25, 0.75]) {
+        await page.run(`(() => { const r = document.querySelector('#tess-dial .td-record'), a = r.getAnimations()[0]; a.pause(); a.currentTime = a.effect.getTiming().duration * ${turn}; })()`);
+        await settle(page, 400);
+        const seen = await sample(page, JSON.stringify(Object.fromEntries(covers.flatMap((c, n) => c.spots.map((s, i) => [`${n}_${i}`, s.point])))));
+        covers.forEach((c, n) => {
+          const off = c.spots.map((s, i) => [s, seen[`${n}_${i}`]]).filter(([s, got]) => s.want.some((v, k) => Math.abs(v - got[k]) > 3));
+          if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `${off.length ? 'FAIL' : 'ok  '} ${width}: Dial cover ${n}${c.on ? ' (selected)' : ''}, record at ${turn} turn: ${c.spots.length - off.length} of ${c.spots.length} points match\n`);
+          if (off.length) failed.push(`${turn} turn, cover ${n}${c.on ? ' (selected)' : ''}: ${off.length} of ${c.spots.length} off, first at ${off[0][0].at} rgb(${off[0][1]}), picture rgb(${off[0][0].want})`);
+        });
+      }
+      assert.deepEqual(failed, []);
+      // the pointer marks the selected record from outside it, and is not buried under it
+      const marker = await page.run(`(() => { const m = document.querySelector('#tess-dial .td-marker').getBoundingClientRect(), on = document.querySelector('#tess-dial .td-cover.on').getBoundingClientRect();
+        return { bottom: m.top + 8, coverTop: on.top, seenAt: [Math.floor(m.left + m.width / 2), Math.floor(m.top + 3)] }; })()`);
+      assert.ok(marker.bottom <= marker.coverTop - 2, `the pointer ends ${marker.coverTop - marker.bottom}px above the selected cover`);
+      const [ink] = Object.values(await sample(page, JSON.stringify({ m: marker.seenAt })));
+      assert.ok(ink.every((v) => v > 180), `the pointer is visible: rgb(${ink})`);
+    })),
+    it('blurred lyrics have room at the left, so their edge is not cut flat', 'layout', async (page) => {
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-line").length > 1', 6000));
+      for (const width of [1440, 800]) {
+        await size(page, width);
+        await settle(page, 900);
+        const room = await page.run(`document.querySelector('#tess-np .tn-line').getBoundingClientRect().left - document.querySelector('#tess-np .tn-lyrics').getBoundingClientRect().left`);
+        assert.ok(room >= 15.5, `${width}: ${room}px left of the lyric text inside its clipped box`);
+      }
+    }),
+    it('the Play triangle is black on playlist and artist pages', 'layout', async (page) => {
+      for (const path of ['/playlist/pl1', '/artist/art1']) {
+        await page.run(`__fake.setPath('${path}')`);
+        await settle(page, 1200);
+        assert.equal(await page.run(`getComputedStyle(document.querySelector('#main-view [data-testid="action-bar-row"] [data-encore-id="buttonPrimary"] svg')).color`), 'rgb(0, 0, 0)', path);
+      }
+    }),
   ]);
 });
