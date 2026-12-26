@@ -672,9 +672,25 @@ swap_apps() {
   esac
   return 1
 }
+# Resolve aliases before testing the location. A removable drive is fine, a mounted disk image is temporary.
+spotify_patchable() {
+  _physical=$(cd "$1" && pwd -P) || return 1
+  case "$_physical" in
+    */AppTranslocation/*) return 1 ;;
+    /Volumes/*)
+      _vol=${_physical#/Volumes/}
+      _disk=$(diskutil info -plist "/Volumes/${_vol%%/*}" 2>/dev/null) || return 1
+      _bus=$(printf '%s' "$_disk" | plutil -extract BusProtocol raw -o - - 2>/dev/null) || return 1
+      [ "$_bus" != "Disk Image" ] || return 1 ;;
+  esac
+  # A failed attribute read is not proof that the quarantine flag is absent.
+  _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
+  ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
+}
 reapply() {
   require_update_lock
   [ -f "$APPS/xpui.spa" ] || return 0
+  spotify_patchable "$SPOTIFY" || return 0
   local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
   # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
   local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
@@ -710,9 +726,14 @@ reapply() {
     log "Spotify $spv is stock; reapply deferred while music is playing"
     return 0
   fi
-  touch "$tried"
   [ -z "$1" ] && [ -z "$rechecked" ] && sleep 8   # let Spotify's own update finish writing
   require_update_lock
+  # Playback and the bundle can both change during the wait for Spotify's self-update.
+  [ -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || return 0
+  [ -n "$spv" ] && [ "$spv" = "$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)" ] || return 0
+  running=$(spotify_running && echo 1)
+  if [ -n "$running" ] && spotify_playing; then return 0; fi
+  touch "$tried" || return 0
   "$PATCHER" can-write "$APPS" >/dev/null 2>&1; cw=$?
   case $cw in
     0) ;;
@@ -724,7 +745,13 @@ reapply() {
   require_update_lock
   log "Spotify $spv is stock; applying Tess"
   local bak="$HOME_TESS/.apps-before-reapply"
-  rm -rf "$bak"; ditto "$APPS" "$bak" || return 0
+  if ! rm -rf "$bak" || ! ditto "$APPS" "$bak"; then
+    rm -f "$tried"
+    log "Spotify safety copy failed; will try again"
+    return 0
+  fi
+  require_update_lock
+  if spotify_running && spotify_playing; then rm -f "$tried"; return 0; fi
   if patcher_uncut backup apply --no-restart && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
     rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
     log "Tess applied to Spotify $spv"
@@ -831,6 +858,9 @@ while read -r name sha url _src; do
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
   [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ] || { problem "$name: checksum mismatch; ignored"; continue; }
   require_update_lock
+  if [ "$name" = theme ]; then
+    [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
+  fi
   backup_part "$name"
   case "$name" in
     wake)
@@ -855,7 +885,7 @@ while read -r name sha url _src; do
       cp "$f" "$HOME_TESS/updater.sh.new" && chmod +x "$HOME_TESS/updater.sh.new" && mv "$HOME_TESS/updater.sh.new" "$HOME_TESS/updater.sh" || continue ;;
     patcher)
       rm -rf "$HOME_TESS/bin/patcher.new"; mkdir -p "$HOME_TESS/bin/patcher.new"
-      tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && [ -x "$HOME_TESS/bin/patcher.new/tess-patcher" ] || { problem "patcher: bad archive"; continue; }
+      tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && [ -x "$HOME_TESS/bin/patcher.new/tess-patcher" ] && [ -x "$HOME_TESS/bin/patcher.new/tess-verify" ] || { problem "patcher: bad archive"; continue; }
       rm -rf "$HOME_TESS/bin/patcher.old"; mv "$HOME_TESS/bin/patcher" "$HOME_TESS/bin/patcher.old"
       mv "$HOME_TESS/bin/patcher.new" "$HOME_TESS/bin/patcher"; rm -rf "$HOME_TESS/bin/patcher.old"; new_patcher=1; install_rescue ;;
     mini)
@@ -873,7 +903,6 @@ while read -r name sha url _src; do
       cp "$f" "$HOME_TESS/bin/tess-invite.new" && chmod +x "$HOME_TESS/bin/tess-invite.new" && mv -f "$HOME_TESS/bin/tess-invite.new" "$HOME_TESS/bin/tess-invite" || continue ;;
     theme)
       # Stage a complete Apps folder and switch it in one checked rename, like every other Spotify change.
-      [ -d "$APPS/xpui" ] || continue
       mkdir -p "$TMP/theme" && tar -xzf "$f" -C "$TMP/theme" && [ -f "$TMP/theme/Tess/theme.js" ] || { problem "theme: bad archive"; continue; }
       mkdir -p "$TMP/theme-spotify"
       rm -rf "$TMP/theme-spotify/Apps"; ditto "$APPS" "$TMP/theme-spotify/Apps" || { problem "theme: couldn't stage Spotify's files"; continue; }

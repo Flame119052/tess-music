@@ -314,6 +314,7 @@ wait_for_idle() {
     [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && touch "$LOCK"
     sleep 15
   done
+  if spotify_playing; then fail "Spotify is still playing. Pause it and run this again."; fi
 }
 
 echo; bold "Tess Music"; echo
@@ -383,8 +384,23 @@ case "$SPOTIFY" in /*) ;; *) fail "Tess needs Spotify's full path, and found \"$
 # signature the next time it opens, and Tess's changed files fail it, so the app would stop opening for good. Stripping
 # the flag or re-signing would only hide that, so this stops before anything is read, opened or changed and sends the
 # person to Spotify's own installer (D-22, #51).
-if xattr -p com.apple.quarantine "$SPOTIFY" >/dev/null 2>&1; then
-  fail "Spotify at $SPOTIFY was dragged out of a DMG, and macOS still treats it as quarantined. Patching a quarantined Spotify stops it opening, so Tess left it alone. To fix it: quit Spotify, drag this Spotify.app to the Trash, open the Spotify installer you downloaded from https://www.spotify.com/download/mac/ (Install Spotify.app) and install Spotify again, open Spotify once and sign in, then run this again. Your account, library and downloads are kept."
+# Resolve aliases before testing the location. A removable drive is fine, a mounted disk image is temporary.
+spotify_patchable() {
+  _physical=$(cd "$1" && pwd -P) || return 1
+  case "$_physical" in
+    */AppTranslocation/*) return 1 ;;
+    /Volumes/*)
+      _vol=${_physical#/Volumes/}
+      _disk=$(diskutil info -plist "/Volumes/${_vol%%/*}" 2>/dev/null) || return 1
+      _bus=$(printf '%s' "$_disk" | plutil -extract BusProtocol raw -o - - 2>/dev/null) || return 1
+      [ "$_bus" != "Disk Image" ] || return 1 ;;
+  esac
+  # A failed attribute read is not proof that the quarantine flag is absent.
+  _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
+  ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
+}
+if ! spotify_patchable "$SPOTIFY"; then
+  fail "Tess can't safely patch this copy of Spotify. It may have been dragged out of a DMG or be running from a temporary location. Tess left it alone. Use Spotify's own installer (Install Spotify.app) from https://www.spotify.com/download/mac/, open Spotify once and sign in, then try again."
 fi
 SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null || echo 0)
 if ! ver_ge "$SPV" "$MIN_SPOTIFY"; then
@@ -482,13 +498,18 @@ fi
 fetch() { curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 "$(part "$1" 3)" -o "$2" && [ "$(shasum -a 256 "$2" | cut -d' ' -f1)" = "$(part "$1" 2)" ]; }
 fetch patcher "$TMP/patcher.tgz" || fail "Download failed. Check your connection and try again."
 mkdir -p "$TMP/p" && tar -xzf "$TMP/patcher.tgz" -C "$TMP/p"
+[ -x "$TMP/p/tess-patcher" ] && [ -x "$TMP/p/tess-verify" ] || fail "The patcher download is incomplete. Spotify was left alone."
+# The parent can be writable while Apps itself is protected. A missing Apps folder is repaired below.
 cw=0
-"$TMP/p/tess-patcher" can-write "$SPOTIFY/Contents/Resources" >/dev/null 2>&1 || cw=$?
+for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
+  [ -d "$probe" ] || continue
+  "$TMP/p/tess-patcher" can-write "$probe" >/dev/null 2>&1 || { cw=$?; break; }
+done
 case "$cw" in
   0) ;;
   3) fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on your terminal app and tess-patcher if it is listed, then run this again." ;;
   4)
-  owner=$(stat -f %u "$SPOTIFY/Contents/Resources" 2>/dev/null) || fail "Couldn't check who owns Spotify. Nothing was changed."
+  owner=$(stat -f %u "$probe" 2>/dev/null) || fail "Couldn't check who owns Spotify. Nothing was changed."
   [ "$owner" != "$(id -u)" ] || fail "Spotify's files are not writable. Check their permissions in Finder and run this again."
   # canonicalise first, so a link or a ".." chain cannot point the chown somewhere else
   SPOTIFY=$(cd "$SPOTIFY" && pwd -P) || fail "Spotify's folder can't be read, so nothing was changed."
@@ -500,6 +521,10 @@ case "$cw" in
     || fail "The Spotify at $SPOTIFY isn't Spotify's own signed app, so Tess left it alone. Install Spotify from https://www.spotify.com/download/mac/ and run this again."
   step "Spotify belongs to another user; asking for your password to let Tess update it"
   run_sudo chown -R "$(id -un)" "$SPOTIFY" || fail "Couldn't get permission to update Spotify."
+  for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
+    [ -d "$probe" ] || continue
+    "$TMP/p/tess-patcher" can-write "$probe" >/dev/null 2>&1 || fail "Spotify is still blocked. Check App Management and file permissions."
+  done
   ;;
   *) fail "Couldn't check whether Tess may change Spotify (code $cw). Nothing was changed." ;;
 esac
