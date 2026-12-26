@@ -1212,6 +1212,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   the library and page to the third row. Forcing that row to zero height hid both while the
   search and playback controls stayed visible. The fixed player already leaves the grid flow.
   Run `node tools/test-content-grid.mjs` after building with Spotify's DevTools port open.
+- **D-124 · 24 Dec 2026 · Agent** — Tess always reads whichever `Spicetify.Player` is there now and never keeps a copy
+  (#220). The wrapper swaps that object for a new one when Spotify's code has loaded, and only the new one is told about
+  songs. Since #200 Tess starts after 8 seconds at the latest, so on a slow start it kept the old one: progress and pause
+  worked, but title, artwork and lyrics stayed blank until Spotify was reopened. Tess also points the wrapper at Spotify's
+  player when it never finds it, and checks four times a second for a song the wrapper did not announce.
+  Lyrics, song video and missing covers asked for before Spotify can answer are asked for again once it can.
+  *Replaces* the one-time connection proposed in #221. Check: `node tools/test-live-player.mjs`.
 - **D-125 · 24 Dec 2026 · Agent** — Uninstall removes Tess only once Spotify is seen to be clean (#226). It used to ignore
   a failed restore, print "Spotify is back to normal" and delete the safety copy, which left a changed Spotify and nothing
   to repair it with, for example when macOS App Management blocked the change. Now it waits for Tess's own runs to end,
