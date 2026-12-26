@@ -111,7 +111,7 @@ spotify_running() { { [ -n "$TESS_TEST" ] && [ "$TESS_TEST_SPOTIFY_RUNNING" = 1 
 spotify_playing() {
   pids=" $(pgrep -f '/Spotify.app/Contents/' 2>/dev/null | tr '\n' ' ') "
   pmset -g assertions 2>/dev/null | LC_ALL=C awk -v pids="$pids" '
-    /Created for PID:/ { n = $0; gsub(/[^0-9]/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
+    /Created for PID:/ { n = $0; sub(/^.*Created for PID:[[:space:]]*/, "", n); sub(/[^0-9].*$/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
     /\(Spotify/ && /[Aa]udio|[Pp]laying/ { found = 1 }
     END { exit !found }'
 }

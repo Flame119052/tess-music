@@ -299,14 +299,16 @@ run_sudo() { if [ -n "$TESS_TEST" ]; then sudo "$@"; else sudo "$@" </dev/tty; f
 spotify_playing() {
   pids=" $(pgrep -f '/Spotify.app/Contents/' 2>/dev/null | tr '\n' ' ') "
   pmset -g assertions 2>/dev/null | LC_ALL=C awk -v pids="$pids" '
-    /Created for PID:/ { n = $0; gsub(/[^0-9]/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
+    /Created for PID:/ { n = $0; sub(/^.*Created for PID:[[:space:]]*/, "", n); sub(/[^0-9].*$/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
     /\(Spotify/ && /[Aa]udio|[Pp]laying/ { found = 1 }
     END { exit !found }'
 }
 wait_for_idle() {
-  # Someone running the install line in Terminal wants it now; background repairs wait, but at most 12 minutes, which
-  # stays under a default rescue order's 30-minute limit so a repair order is not stopped half-way.
-  [ -t 1 ] && return 0
+  # Ask in Terminal immediately. A background repair waits up to twelve minutes.
+  if [ -t 1 ]; then
+    if spotify_playing; then fail "Spotify is still playing. Pause it and run this again."; fi
+    return 0
+  fi
   waiting=""; i=0
   while spotify_playing && [ $i -lt ${TESS_IDLE_WAIT_TRIES:-48} ]; do
     i=$((i+1))
