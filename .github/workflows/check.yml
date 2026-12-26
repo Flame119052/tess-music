@@ -57,6 +57,7 @@ jobs:
           node tools/test-live-player.mjs
           node tools/build.mjs
           node tools/test-page.mjs
+          node tools/test-loader-crash.mjs
       - name: Dial picking tests
         run: node tools/test-dial-pick.mjs
       - name: Support bot triage and setup tests
