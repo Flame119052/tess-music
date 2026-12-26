@@ -474,7 +474,7 @@ try {
   const doctorRun = spawnSync('/bin/zsh', [join(db.tess, 'doctor.sh'), '--report'], { env: db.env, encoding: 'utf8', timeout: 180000 });
   const doctorOut = `${doctorRun.stdout || ''}${doctorRun.stderr || ''}`;
   assert.equal(doctorRun.status, 0, `the doctor report run finishes\n${doctorOut}`);
-  assert.match(doctorOut, /macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on your terminal app and tess-patcher if it is listed/, 'the doctor names the block for the person');
+  assert.match(doctorOut, /macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher/, 'the doctor names the block for the person');
   const reportPath = join(db.tess, 'last-report.json');
   assert.ok(existsSync(reportPath), 'the sandbox doctor writes its health report where the test can read it');
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));

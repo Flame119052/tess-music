@@ -103,9 +103,11 @@ const env = {
   TESS_FAKE_CONF: join(box, 'apps.conf'),
   VERIFY_LOG: verifierLog,
 };
+const installer = join(box, 'install.sh');
+copyFileSync(join(root, 'installer/tess-install.sh'), installer);
 const install = async (overrides = {}) => {
   try {
-    const { stdout } = await pexec('sh', [join(root, 'installer/tess-install.sh')], { encoding: 'utf8', env: { ...env, ...overrides } });
+    const { stdout } = await pexec('sh', [installer], { encoding: 'utf8', env: { ...env, ...overrides } });
     return { status: 0, stdout };
   } catch (e) {
     return { status: e.code ?? 1, stdout: e.stdout || '', stderr: e.stderr || '' };

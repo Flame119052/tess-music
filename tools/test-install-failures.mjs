@@ -1,0 +1,111 @@
+// Each failure runs independently so a regression in the first case cannot hide the others.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, test } from 'node:test';
+import { boxes, sandbox } from './updater-sandbox.mjs';
+
+afterEach(() => {
+  for (const box of boxes.splice(0)) rmSync(box, { recursive: true, force: true });
+});
+
+const text = path => readFileSync(path, 'utf8');
+const stub = (s, name, script) => writeFileSync(join(s.bin, name), '#!/bin/sh\n' + script + '\n', { mode: 0o755 });
+const stock = s => assert.equal(text(join(s.apps, 'xpui.spa')), 'stock Spotify interface\n');
+const tried = s => existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055'));
+const noApply = s => {
+  stock(s);
+  assert.ok(!existsSync(join(s.box, 'patcher.log')), 'no patch attempt');
+  assert.ok(!tried(s), 'no lost attempt');
+};
+
+test('a live installer in another time zone still owns the marker after sleep', () => {
+  const s = sandbox();
+  const lock = join(s.tess, '.installing');
+  const start = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], {
+    env: { ...s.env, TZ: 'UTC0', LC_ALL: 'C' }, encoding: 'utf8',
+  }).trim().replace(/[ :]/g, '');
+  const owner = 'installer:' + process.pid + ':' + start + ':abcd\n';
+  writeFileSync(lock, owner);
+  s.run({ TZ: 'HST10', LC_ALL: 'en_US.UTF-8' });
+  assert.equal(text(lock), owner);
+  assert.ok(!existsSync(join(s.box, 'curl.log')));
+});
+
+test('a translocated Spotify is refused before downloading or opening it', () => {
+  const s = sandbox({ stock: true });
+  const dir = join(s.box, 'AppTranslocation', 'random', 'd');
+  mkdirSync(dir, { recursive: true });
+  const app = join(dir, 'Spotify.app');
+  renameSync(s.spotify, app);
+  const r = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+    env: { ...s.env, TESS_SPOTIFY: app, TESS_DIST_BASE: 'test://dist' }, encoding: 'utf8', timeout: 30000,
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /Install Spotify\.app/);
+  assert.ok(!existsSync(join(s.box, 'curl.log')));
+  assert.ok(!existsSync(join(s.box, 'open.log')));
+  assert.equal(text(join(app, 'Contents/Resources/Apps/xpui.spa')), 'stock Spotify interface\n');
+});
+
+for (const isStock of [true, false]) {
+  test('quarantine leaves ' + (isStock ? 'stock' : 'working') + ' Spotify untouched and helpers current', () => {
+    const s = sandbox({ stock: isStock });
+    execFileSync('xattr', ['-w', 'com.apple.quarantine', '0081;5f8d1e2c;Safari;', s.spotify]);
+    s.run();
+    if (isStock) noApply(s);
+    else {
+      assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
+      assert.doesNotMatch(text(join(s.tess, 'guard.log')), /quarantine|DMG/);
+    }
+    assert.equal(text(join(s.tess, 'installer.sh')), s.asset);
+    assert.equal(execFileSync('xattr', ['-p', 'com.apple.quarantine', s.spotify], { encoding: 'utf8' }).trim(), '0081;5f8d1e2c;Safari;');
+  });
+}
+
+test('music starting while the updater waits for Spotify files defers apply', () => {
+  const s = sandbox({ stock: true });
+  stub(s, 'pmset', 'if [ -f "$TESS_HOME/audio" ]; then echo "pid 42(Spotify): playing audio"; fi');
+  stub(s, 'sleep', 'if [ "$1" = 8 ]; then touch "$TESS_HOME/audio"; else exec /bin/sleep "$@"; fi');
+  s.run({ TESS_TEST_SPOTIFY_RUNNING: '1' });
+  assert.ok(existsSync(join(s.tess, 'audio')));
+  noApply(s);
+});
+
+test('no room for the original copy leaves stock Spotify retryable', () => {
+  const s = sandbox({ stock: true });
+  stub(s, 'ditto', 'case "$2" in *.apps-before-reapply*) exit 28 ;; esac\nexec /usr/bin/ditto "$@"');
+  s.run();
+  noApply(s);
+});
+
+test('a short download cannot replace an installed helper', () => {
+  const s = sandbox();
+  writeFileSync(s.env.TESS_ASSET, s.asset.slice(0, -3));
+  s.run();
+  assert.equal(text(join(s.tess, 'installer.sh')), 'old installed installer\n');
+  assert.match(text(join(s.tess, 'guard.log')), /checksum mismatch/);
+});
+
+test('a patcher archive missing the verifier cannot strand future updates', () => {
+  const s = sandbox();
+  const dir = join(s.tess, 'bin/patcher');
+  const archive = join(s.fixtures, 'patcher.tgz');
+  execFileSync('tar', ['-czf', archive, '-C', dir, 'tess-patcher']);
+  const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
+  writeFileSync(s.env.TESS_COMPONENTS, 'patcher ' + digest + ' test://installer src\n');
+  const before = text(join(dir, 'tess-verify'));
+  s.run({ TESS_ASSET: archive });
+  assert.equal(text(join(dir, 'tess-verify')), before);
+  assert.ok(!existsSync(join(s.state, 'patcher')));
+});
+
+test('an empty stylesheet fails the same health check as a missing one', () => {
+  const s = sandbox({ realDoctor: true });
+  const validate = () => spawnSync('/bin/zsh', [join(s.tess, 'doctor.sh'), '--validate'], { env: s.env }).status;
+  assert.equal(validate(), 0);
+  writeFileSync(join(s.apps, 'xpui/user.css'), '');
+  assert.notEqual(validate(), 0);
+});
