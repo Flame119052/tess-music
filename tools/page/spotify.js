@@ -915,6 +915,7 @@
   const photo = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700'%3E%3Crect width='1200' height='700' fill='%232f6f68'/%3E%3Ccircle cx='600' cy='300' r='190' fill='%238fb8b0'/%3E%3Crect x='330' y='500' width='540' height='200' rx='100' fill='%231d4a45'/%3E%3C/svg%3E";
   const rowIcons = `<button data-testid="watch-feed-entity-button" aria-label="Explore">${icon}</button>${btn('Enable Shuffle')}`;
   function layoutPage(path) {
+    if (path.startsWith('/preferences')) return `<div class="contentSpacing"><h1>Settings</h1>${pageHTML(path)}</div>`;
     if (path.startsWith('/playlist/')) {
       return `<div data-testid="playlist-page"><div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper contentSpacing"><div></div><div class="main-entityHeader-imageContainer"><img src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><h1>Test Playlist</h1></div></div></div>
         ${layoutRow('Play Test Playlist', `${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song', 'Fourth Song', 'Fifth Song', 'Sixth Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
