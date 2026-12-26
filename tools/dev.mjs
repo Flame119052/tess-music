@@ -216,7 +216,6 @@ async function doWorker() {
     return;
   }
   run('node', ['--check', join(ROOT, 'inbox', 'worker.js')]);
-  run('node', [join(ROOT, 'tools', 'test-support-chat.mjs')]);
   run('node', [join(ROOT, 'tools', 'test-inbox.mjs')]);
   run('node', [join(ROOT, 'tools', 'test-inbox-support.mjs')]);
 }
@@ -229,7 +228,7 @@ async function doCheck() {
   run('node', ['--check', join(ROOT, 'theme', 'Tess', 'theme.js')], { env: cleanEnv });
   run('node', ['--check', join(ROOT, 'inbox', 'worker.js')], { env: cleanEnv });
   run('node', [join(ROOT, 'tools', 'test-pi-support.mjs')], { env: cleanEnv });
-  run('node', [join(ROOT, 'tools', 'test-support-chat.mjs')], { env: cleanEnv });
+  run('node', [join(ROOT, 'tools', 'test-inbox-support.mjs')], { env: cleanEnv });
   run('node', [join(ROOT, 'tools', 'test-inbox.mjs')], { env: cleanEnv });
   run('node', [join(ROOT, 'tools', 'test-updater.mjs')], { env: cleanEnv });
   run('/bin/bash', [join(ROOT, 'tools', 'check-safety.sh')], { env: cleanEnv });
