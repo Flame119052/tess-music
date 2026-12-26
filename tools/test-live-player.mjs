@@ -24,6 +24,8 @@ const theme = `
   let disposed = false;
   ${line('const safe = ')}
   ${optional('const later = ', '  const isPlaying = ')}
+  ${optional('const soon = ', '\n')}
+  ${optional('const emitterTarget = ', '  const imageUrl = ')}
   ${line('const imageUrl = ')}
   ${line('const item = ')}
   ${line('const meta = ')}
@@ -60,7 +62,7 @@ function spotify() {
   const later = (fn, ms) => setTimeout(() => { if (open) fn(); }, ms);
   const missed = [];
   const page = vm.createContext({
-    console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false,
+    console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false, document: { hidden: false },
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
     trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
@@ -119,6 +121,22 @@ scenario('Spotify finishes loading first: every song shows, once', async (s) => 
   await wait(400);
   assert.equal(s.shown.title, 'one');
   assert.equal(s.page.shown.length, 2, 'once empty at the start, once for the song');
+});
+
+// A song that changed behind a hidden window must not leave the missed-song check switched off (#279, #220).
+scenario('a missed song is still caught after another one changed while the window was hidden', async (s) => {
+  s.playerReady();
+  s.finishLoading();
+  s.startTess();
+  await wait(60);
+  s.page.document.hidden = true;
+  s.play(song('one'));
+  await wait(20);
+  s.page.document.hidden = false;
+  s.alreadyPlaying(song('two'));
+  s.page.Spicetify.Player.data = { item: song('two') };
+  await wait(400);
+  assert.equal(s.shown.title, 'two');
 });
 
 scenario('a song already loaded when the wrapper connects shows without waiting for the next one', async (s) => {

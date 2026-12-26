@@ -2680,9 +2680,8 @@
   const onSong = () => {
     songDue = true;
     soon(() => {
-      if (stale()) return;
-      if (document.hidden) { playerDirty = true; return; }
       songDue = false;
+      if (document.hidden) { playerDirty = true; return; }
       syncTrack();
     });
   };
