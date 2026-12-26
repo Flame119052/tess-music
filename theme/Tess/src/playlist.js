@@ -8,17 +8,51 @@
   const onDispose = (fn) => disposers.push(fn);
   const self = {};
   window.__tessPlaylist = self;
-  self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  let gone = false;
+  self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
+  // PlaylistAPI can arrive late; wait for it rather than give up and leave the page without its DNA.
   const playlistT0 = Date.now();
-  while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tessPlaylist !== self) return; // a newer copy started while this one waited
+  while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 38000) await new Promise((r) => setTimeout(r, 100));
+  if (gone || window.__tessPlaylist !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Platform?.PlaylistAPI || !Spicetify.Platform.History) return;
 
   const route = () => Spicetify.Platform.History.location?.pathname || '';
   const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
   const img = (u) => (u?.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   const cache = new Map();
+
+  // Mark the add-songs rows so Tess's row layout only touches that list, never the playlist's own track list.
+  function markAddSongs() {
+    if (gone) return;
+    const boxes = document.querySelectorAll('.playlist-playlist-playlistInlineCurationWrapper, .playlist-playlist-recommendedTrackList, .playlist-playlist-searchResultListContainer');
+    const keep = new Set();
+    for (const box of boxes) {
+      for (const row of box.querySelectorAll('.main-trackList-trackListRow, .playlist-playlist-listItem, [role="row"], [role="listitem"]')) {
+        if (row.querySelector('.main-trackList-rowAddToPlaylistButton, button[aria-label^="Add" i]')) keep.add(row);
+      }
+    }
+    for (const row of document.querySelectorAll('[data-tess-add-row]')) {
+      if (!keep.has(row)) row.removeAttribute('data-tess-add-row');
+    }
+    for (const row of keep) row.setAttribute('data-tess-add-row', '');
+  }
+  // Mark a playlist header only while it really shows the placeholder, so normal playlists keep their own header.
+  function markEmptyCover() {
+    if (gone) return;
+    const header = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-container');
+    if (!header) return;
+    const placeholder = header.querySelector('.main-entityHeader-imagePlaceholder');
+    const cover = header.querySelector('img.main-entityHeader-image, .main-entityHeader-image');
+    if (placeholder && !cover) header.setAttribute('data-tess-empty-cover', '');
+    else header.removeAttribute('data-tess-empty-cover');
+  }
+  const markSoon = () => {
+    setTimeout(() => { markAddSongs(); markEmptyCover(); }, 0);
+    setTimeout(() => { markAddSongs(); markEmptyCover(); }, 250);
+  };
+  document.addEventListener('click', markSoon, true);
+  onDispose(() => document.removeEventListener('click', markSoon, true));
 
   async function loadPlaylist(uri) {
     if (cache.has(uri)) return cache.get(uri);
@@ -136,6 +170,9 @@
 
   let current = '';
   async function render() {
+    if (gone) return;
+    markAddSongs();
+    markEmptyCover();
     const m = route().match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (!m) { current = ''; return; }
     const uri = 'spotify:playlist:' + m[1];
@@ -148,7 +185,9 @@
     let a;
     // wait until the browser is idle so building this never competes with Spotify drawing the page you clicked
     await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1200 }) : setTimeout(r, 300)));
+    if (gone) return;
     try { a = analyse(await loadPlaylist(uri)); } catch { return; }
+    if (gone) return;
     if (route() !== '/playlist/' + m[1] || a.tracks < 3) return;
     page.querySelector('#tess-dna')?.remove();
     header.querySelector('.tp-wall')?.remove();
@@ -160,9 +199,11 @@
     actionBar.after(buildDNA(a));
   }
   onDispose(() => document.querySelectorAll('#tess-dna, .tp-wall').forEach((n) => n.remove()));
+  onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
+  onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));
   const unlisten = Spicetify.Platform.History.listen(() => { current = ''; setTimeout(render, 300); setTimeout(render, 1200); });
   onDispose(() => typeof unlisten === 'function' && unlisten());
-  const beat = setInterval(() => { if (!document.hidden && route().startsWith('/playlist/')) render(); }, 2000);
+  const beat = setInterval(() => { if (!document.hidden && route().startsWith('/playlist/')) { markAddSongs(); markEmptyCover(); render(); } }, 2000);
   onDispose(() => clearInterval(beat));
   render();
 })();
