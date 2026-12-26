@@ -1,14 +1,15 @@
 # DESIGN.md — how Tess looks, moves and performs
 
-The brief: **the real Spotify app, with Apple Music's feel.** Calm dark surfaces, Liquid Glass controls, the artwork's
-colours carrying the mood, music as the hero. When a rule below conflicts with Krish's explicit direction, his
+The brief: **the real Spotify app, with Apple Music's feel.** Quiet, dark, neutral and precise; when unsure, remove.
+The artwork is the colour; the interface stays out of its way. When a rule below conflicts with Krish's explicit direction, his
 direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflicts with this brief, the brief wins.
 
 ## Principles
 
 1. **The music is the hero.** Artwork, Canvas video and lyrics get the space; chrome recedes.
-2. **One material.** Panels are dark tinted glass; controls are Liquid Glass. No flat slabs of page colour, no
-   gradients for decoration, no heavy black bands.
+2. **One material.** The window and panels are flat dark surfaces, told apart by lightness and a hairline. Liquid
+   Glass is only for the player bar, the search field, open menus and the floating queue; every other icon is plain,
+   with a quiet round background on hover and focus. No invented colour, coloured rim, glow or decorative gradient.
 3. **Familiar, then delightful.** Spotify's features stay where users expect them (Tess restyles, it doesn't hide):
    the DJ button, queue, devices, shuffle/repeat, Settings.
 4. **Quiet at rest.** Nothing moves for ever (see Motion). Motion answers the user or marks a moment.
@@ -23,8 +24,8 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 | `--tess-dim` | white 62% | secondary text (meets 4.5:1 on Tess glass) |
 | `--tess-faint` | white 38% | only for non-text marks (dividers, inactive dots); never body text |
 | `--tess-accent` | `#1ed760` (adapts to artwork where set) | playing state, toggles on, focus |
-| `--tess-glass` / `--tess-glass-line` | grey 62% / white 13% | glass fill / hairline rim |
-| `--tess-panel` / `--tess-panel-solid` | `rgba(20,20,23,.6)` / `#141417` | panels (glass) / when glass can't be used |
+| `--tess-glass-fill` | `rgba(30,30,32,.9)` | glass fill; dense, with no saturation boost, so what scrolls under it shows only faintly |
+| `--tess-window` / `--tess-panel` | `#121214` / `#1c1c1e` | window and panels; neutral whatever is playing (see Colour) |
 | `--tess-hairline` | white 7% | separators inside cards and lists |
 | `--tess-pill` | white 12% | pill buttons and chips |
 | `--tess-radius` | `14px` | cards and panels (artwork 10px, pills full) |
@@ -33,6 +34,27 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 
 Secondary text is never below white 60% on dark glass. Spacing follows the existing 4/8 rhythm: tight inside a group,
 generous between groups, more space above a heading than below it.
+
+## Colour
+
+The interface is neutral for every cover: window, side panels, page, cards, the Dial's card, search, bar and floating
+queue. Cover colour lives in the artwork itself (covers, playlist and artist heroes) and in the full-screen player, whose
+background is the cover blurred and darkened. **A still cover is shown as the original picture** (the owner's word):
+no gloss, sheen, tint, gradient, filter, inner border or recolouring over it; rounded corners and a shadow outside it
+are fine. A shadow outside one cover must not fall across another: on the Dial, whose twelve covers sit a
+few points apart, shadows reach downwards only and lie under every cover. Video and Vinyl keep their own looks. Green marks what is playing, as text or an icon, never as
+a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
+
+## Sizes and spacing (points, at every window size)
+
+- Controls are 32 high (icon buttons 32×32 with 16–18 glyphs, search field 32); tabs, chips and Show are 28 with 13px
+  text; the bar is 52 with a 36 play button; a page's play button is 40. No other heights.
+  A panel header's close button is 28, like the tabs in its row.
+- 8 inside a group, 16 or more between groups, measured between button edges.
+- One content margin per column: 16 in the side panels, 24 on the page (16 when narrow). Icons align by their glyph.
+- One panel shape: the same corner radius and a hairline edge that page content cannot paint over. The page fades out
+  behind and below the bar, so no half line shows under it; its last row scrolls clear of the bar.
+- `tools/size-check.mjs` measures all of this; `tools/test-page.mjs` runs it on a copy of Spotify's frame.
 
 ## Surfaces and components
 
