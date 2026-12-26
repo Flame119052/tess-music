@@ -3249,7 +3249,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 400);
       const read = `(() => {
         const h = document.querySelector('.main-trackList-trackListHeader'), s = getComputedStyle(h), b = getComputedStyle(h, '::before'), r = h.getBoundingClientRect();
-        return { fill: s.backgroundColor, glass: b.content === 'none' ? '' : b.backdropFilter, radius: parseFloat(b.borderBottomLeftRadius), inset: parseFloat(b.left),
+        return { ink: getComputedStyle(h.querySelector('[role="columnheader"]')).color, fill: s.backgroundColor, glass: b.content === 'none' ? '' : b.backdropFilter, radius: parseFloat(b.borderBottomLeftRadius), inset: parseFloat(b.left),
           columns: [...h.querySelectorAll('[role="columnheader"]')].map((c) => Math.round(c.getBoundingClientRect().left)), x: r.left, y: r.top, w: r.width, h: r.height };
       })()`;
       const rest = await page.run(read);
@@ -3262,6 +3262,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(stuck.fill, 'rgba(0, 0, 0, 0)', 'no bar from edge to edge');
       assert.match(stuck.glass, /blur/, 'glass, so the songs under it are only colour');
       assert.ok(stuck.inset >= 8 && stuck.radius >= 10, `it floats, with rounded corners (${stuck.inset}px in, ${stuck.radius}px round)`);
+      assert.equal(rest.ink, 'rgba(255, 255, 255, 0.82)');
+      assert.equal(stuck.ink, rest.ink);
       assert.deepEqual(stuck.columns, rest.columns, 'the columns stay where they were');
       const at = (x, y) => colourAt(page, { x, y, w: 3, h: 3 });
       const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
