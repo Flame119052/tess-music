@@ -3,6 +3,7 @@
 (() => {
   const params = new URLSearchParams(location.search);
   const scenario = params.get('scenario') || 'normal';
+  const isLayout = scenario.startsWith('layout');
   const q = (s, r = document) => r.querySelector(s);
   const log = (...a) => { (window.__fake.logs ||= []).push(a.map(String).join(' ')); };
   // an answer the test lets through when it chooses, with __fake.answer()
@@ -18,10 +19,10 @@
     if (scenario !== 'welcome' && scenario !== 'fresh') localStorage.setItem('tess:onboarded', '1');
     if (scenario !== 'welcome' && scenario !== 'fresh' && scenario !== 'whatsnew-auto') localStorage.setItem('tess:seen-release', '__RELEASE__');
     if (scenario === 'restore-settings') {
-      localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: false, npStyle: 'vinyl', coverVideo: false, panelVideo: false, artistVideo: false, tintWindow: false, sideLyrics: false, circadian: false }));
+      localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: false, npStyle: 'vinyl', coverVideo: false, panelVideo: false, artistVideo: false, sideLyrics: false, circadian: false }));
     }
     if (scenario === 'restore-settings2') {
-      localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: true, npStyle: 'cover', coverVideo: false, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true }));
+      localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: true, npStyle: 'cover', coverVideo: false, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true }));
     }
     if (scenario === 'artist-video') {
       localStorage.setItem('tess:settings', JSON.stringify({ coverVideo: false, panelVideo: false }));
@@ -327,6 +328,10 @@
     { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
     { uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], album: { images: [{ url: art('2') }] }, addedAt: new Date(new Date().getFullYear() - 1, new Date().getMonth(), Math.max(1, new Date().getDate() - 1)).toISOString(), duration: { milliseconds: 240000 } },
   ];
+  if (isLayout) ['Harbour Lights|Nora Vale', 'Paper Lantern|Ada Finch', 'Blue Hour|The Testers', 'Northbound|June Calder', 'Small Hours|Second Artist', 'Cinder Path|Third Artist', 'Open Water|Nora Vale', 'Tin Roof|Ada Finch', 'Evergreen|June Calder', 'Last Train|The Testers'].forEach((pair, i) => {
+    const [name, artist] = pair.split('|'), now = new Date();
+    likedTracks.push({ uri: `spotify:track:y${i}`, name, artists: [{ name: artist }], album: { images: [{ url: art(`y${i}`) }] }, addedAt: new Date(now.getFullYear() - 1 - (i % 3), now.getMonth(), now.getDate()).toISOString(), duration: { milliseconds: 200000 } });
+  });
   const playlistTracks = [
     { type: 'track', uri: 'spotify:track:t1', name: 'Midnight City Lights', duration: { milliseconds: 214000 }, artists: [{ name: 'The Testers', uri: 'spotify:artist:art1' }], album: { uri: 'spotify:album:alb1', images: [{ url: art('1') }] }, release: { isoString: '2020-01-01T00:00:00Z' } },
     { type: 'track', uri: 'spotify:track:t2', name: 'Paper Planes', duration: { milliseconds: 240000 }, artists: [{ name: 'Second Artist', uri: 'spotify:artist:art2' }], album: { uri: 'spotify:album:alb2', images: [{ url: art('2') }] }, release: { isoString: '2021-05-01T00:00:00Z' } },
@@ -522,7 +527,7 @@
         case 'fetchExtractedColorAndImageForPlaylistEntity':
           return Promise.resolve({ data: { playlistV2: { images: { items: [{ sources: [{ url: art('pl1') }] }] } } } });
         case 'fetchExtractedColorAndImageForAlbumEntity':
-          return Promise.resolve({ data: { albumUnion: { images: { items: [{ sources: [{ url: location.origin + art('alb1') }] }] } } } });
+          return Promise.resolve({ data: { albumUnion: { images: { items: [{ sources: [{ url: art('alb1') }] }] } } } });
         default:
           return Promise.resolve({ data: {} });
       }
@@ -824,10 +829,10 @@
   }
 
   // ---------- 'layout' scenarios: Spotify 1.3's real frame, with its own (uneven) sizes, for the size and colour checks ----------
-  const isLayout = scenario.startsWith('layout');
   const icon = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg></span>';
   const cross = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></span>';
   const btn = (label, attrs = '') => `<button aria-label="${label}" data-encore-id="buttonTertiary" ${attrs}>${label === 'Close' ? cross : icon}</button>`;
+  const QUEUE = [['Glass Harbour', 'Nora Vale'], ['Slow Orchard', 'The Testers'], ['Night Ferry', 'Second Artist'], ['Copper Wire', 'Ada Finch'], ['Low Tide', 'Third Artist']];
   const LAYOUT_CSS = `
     body { font: 14px -apple-system, sans-serif; }
     button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
@@ -854,8 +859,12 @@
     .main-yourLibraryX-headerContent button { width: 35px; height: 35px; border-radius: 50%; padding: 0; }
     .main-yourLibraryX-headerContent button:first-child { width: auto; height: 26px; margin-right: auto; }
     .Root__main-view { grid-area: main-view; min-width: 0; position: relative; }
-    .Root #main { position: static; height: 100%; }
+    .Root__main-view { overflow: hidden; }
     .main-view-container, .main-view-container__scroll-node { height: 100%; }
+    /* Spotify hides the native scrollbar and draws its own over the page, taking no width */
+    .main-view-container__scroll-node { scrollbar-width: none; }
+    .before-scroll-node { position: absolute; top: 0; left: 0; right: 0; }
+    .artist-bg { position: absolute; top: 0; left: 0; right: 0; height: 300px; background-size: cover; }
     #main-view .contentSpacing { padding-left: 40px; padding-right: 40px; }
     .Root { height: 100vh; overflow: hidden; }
     .filters .chips { padding-top: 12px; }
@@ -866,8 +875,6 @@
     [data-testid="action-bar-row"] [data-encore-id="buttonPrimary"] { border-radius: 50%; background: #1ed760; color: #000; }
     [data-testid="action-bar-row"] [data-encore-id="buttonPrimary"] span { display: grid; place-items: center; width: 100%; height: 100%; }
     [data-testid="playlist-page"] .main-entityHeader-container { min-height: 260px; display: flex; align-items: flex-end; }
-    #main-view { min-height: 100%; }
-    .filters { padding-top: 20px; }
     [data-testid="artist-page"] :is(.main-entityHeader-container, [data-testid="action-bar"]) { position: relative; z-index: 1; }
     .tracks { padding: 8px 24px; }
     .tracks div { display: flex; gap: 16px; height: 48px; align-items: center; color: #b3b3b3; }
@@ -885,6 +892,11 @@
     [data-encore-id="tabItem"] { height: 48px; padding: 0 14px; }
     [data-testid="PanelHeader_CloseButton"] button, .jam-close { width: 32px; height: 32px; padding: 8px; }
     .jam-close { margin: 0 8px 0 auto; display: block; }
+    #queue-panel h2 { font-size: 14px; margin: 20px 16px 8px; }
+    .q-row { display: flex; gap: 12px; align-items: center; padding: 6px 16px; }
+    .q-row img { width: 40px; height: 40px; border-radius: 4px; }
+    .q-row span { display: grid; min-width: 0; white-space: nowrap; }
+    .q-row small { color: #b3b3b3; }
     :where(#queue-panel) [data-encore-id="buttonPrimary"] { height: 30px; padding: 0 16px; border-radius: 15px; background: #fff; color: #000; margin-left: 16px; }
     [data-testid="action-bar"] { padding: 20px; }
     [data-testid="action-bar-row"] { display: flex; gap: 20px; align-items: center; }
@@ -898,7 +910,7 @@
     .main-entityHeader-imageContainer img, .main-entityHeader-imageContainer svg { width: 180px; height: 180px; }
   `;
   // Spotify names a playlist's button after the playlist, and an artist's plain "Play"
-  const layoutPlay = (label) => `<div class="main-actionBar-ActionBarPlayButtonContainer"><div class="main-playButton-PlayButton"><button aria-label="${label}" data-encore-id="buttonPrimary"><span><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5l9 5.5-9 5.5z"/></svg></span></button></div></div>`;
+  const layoutPlay = (label) => `<div class="main-actionBar-ActionBarPlayButtonContainer"><div class="main-playButton-PlayButton"><button aria-label="${label}" data-encore-id="buttonPrimary"><span class="e-button-primary__inner"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5l9 5.5-9 5.5z"/></svg></span></button></div></div>`;
   const layoutRow = (label, rest) => `<div data-testid="action-bar"><div data-testid="action-bar-row">${layoutPlay(label)}${rest}</div></div>`;
   const photo = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700'%3E%3Crect width='1200' height='700' fill='%232f6f68'/%3E%3Ccircle cx='600' cy='300' r='190' fill='%238fb8b0'/%3E%3Crect x='330' y='500' width='540' height='200' rx='100' fill='%231d4a45'/%3E%3C/svg%3E";
   const rowIcons = `<button data-testid="watch-feed-entity-button" aria-label="Explore">${icon}</button>${btn('Enable Shuffle')}`;
@@ -908,7 +920,7 @@
         ${layoutRow('Play Test Playlist', `${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song', 'Fourth Song', 'Fifth Song', 'Sixth Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
     }
     if (path.startsWith('/artist/')) {
-      return `<div data-testid="artist-page"><div class="before-scroll-node-placeholder"></div><div class="before-scroll-node"><div><div class="artist-bg" style="background-image:url(&quot;${photo}&quot;); position:absolute; inset:0; background-size:cover"></div></div></div><div class="main-entityHeader-container" style="height:240px"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
+      return `<div data-testid="artist-page"><div class="main-entityHeader-container" style="height:240px"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
         ${layoutRow('Play', `${rowIcons}<button data-encore-id="buttonSecondary">Following</button>${btn('More options for The Testers')}`)}</div>`;
     }
     const chips = ['All', 'Music', 'Podcasts'].map((c) => `<button data-encore-id="chip"><span>${c}</span></button>`).join('');
@@ -927,10 +939,10 @@
           <nav aria-label="Main"><div><header class="main-yourLibraryX-header"><div class="main-yourLibraryX-headerContent"><button aria-label="Collapse Your Library">Your Library</button>${btn('Create')}${btn('Expand Your Library')}</div></header></div>
           <div class="lib-list"><div data-encore-id="listRow"><span id="listrow-title-spotify:playlist:pl1">Test Playlist</span></div></div><div class="rail-covers">${['1', '2', '3', 'alb1', 'artist1'].map((a) => `<img src="${art(a)}">`).join('')}</div></nav>
         </div>
-        <div class="Root__main-view"><div id="main"><div class="main-view-container"><div class="main-view-container__scroll-node" style="overflow:auto"><div id="main-view"></div></div></div></div></div>
+        <div class="Root__main-view" id="main-view"><div class="main-view-container"><div class="before-scroll-node"></div><div class="main-view-container__scroll-node" style="overflow:auto"><div class="main-view-container__scroll-node-child"></div></div></div></div>
         <div class="Root__right-sidebar"><div class="Root__right-sidebar-peek"><aside><div class="main-nowPlayingView-container" style="width: 280px">
           <div class="main-nowPlayingView-headerContainer"><div class="main-nowPlayingView-headerWrapper"><div data-encore-id="tabs"><div data-encore-id="tabList" role="tablist"><button role="tab" data-encore-id="tabItem" aria-selected="true">Queue</button><button role="tab" data-encore-id="tabItem">Recently played</button></div></div><span><div data-testid="PanelHeader_CloseButton">${btn('Close')}</div></span></div></div>
-          <div id="queue-panel"><button class="jam-close" aria-label="Close">${cross}</button><button data-encore-id="buttonPrimary">Start a Jam</button></div>
+          <div id="queue-panel"><button class="jam-close" aria-label="Close">${cross}</button><button data-encore-id="buttonPrimary">Start a Jam</button><h2>Next from: Test Playlist</h2>${QUEUE.map(([t, a], i) => `<div class="q-row"><img src="${art('q' + i)}" alt=""><span><b>${t}</b><small>${a}</small></span></div>`).join('')}</div>
         </div></aside></div></div>
       </div></div>
       <aside data-testid="now-playing-bar">
@@ -998,7 +1010,10 @@
   function renderRoute(path) {
     const mv = document.getElementById('main-view');
     if (!mv) return;
-    mv.innerHTML = isLayout ? layoutPage(path) : pageHTML(path);
+    if (isLayout) {
+      mv.querySelector('.before-scroll-node').innerHTML = path.startsWith('/artist/') ? `<div><div class="artist-bg" style="background-image:url(&quot;${photo}&quot;)"></div></div>` : '';
+      mv.querySelector('.main-view-container__scroll-node-child').innerHTML = layoutPage(path);
+    } else mv.innerHTML = pageHTML(path);
     wirePlaylistPage();
     // settings nav needs scrollable; nothing extra
   }

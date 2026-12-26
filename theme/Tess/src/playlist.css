@@ -183,7 +183,7 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
   height: calc(var(--h) * 100%);
   min-height: 2px;
   border-radius: 2px 2px 0 0;
-  background: linear-gradient(180deg, var(--tess-accent), rgba(30, 215, 96, 0.35));
+  background: rgba(255, 255, 255, 0.5);
   opacity: calc(0.35 + var(--h) * 0.65);
   transition: opacity 0.2s;
 }

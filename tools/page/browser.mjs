@@ -29,6 +29,20 @@ html,body{margin:0;height:100%;background:#111;color:#fff}
 .npv-col [data-testid="lyrics-npv-section"]{margin-top:12px;padding:10px;border-radius:10px;background:rgba(255,255,255,.05)}
 </style></head><body><script src="/spotify.js"></script><script src="/theme.js"></script></body></html>`;
 
+// Made-up covers, one of eight by name, so pictures can tell one item from another.
+const COVERS = [['#1f6f78', '#f2d0a4'], ['#d9632b', '#2b2a33'], ['#5b4b8a', '#e6c2d9'], ['#2f7d4f', '#f0e68c'], ['#1d3461', '#8fb8de'], ['#8c2f39', '#f4a259'], ['#c9a227', '#3a3a3a'], ['#4a4e59', '#d8dbe2']];
+const SHAPES = [
+  '<circle cx="190" cy="120" r="85"/><rect x="36" y="232" width="150" height="24"/>',
+  '<path d="M0 300L120 90l90 150 40-60 50 120z"/>',
+  '<circle cx="150" cy="150" r="105" fill="none" stroke-width="26"/><circle cx="150" cy="150" r="30"/>',
+  '<rect x="40" y="40" width="100" height="220"/><rect x="170" y="120" width="90" height="140"/>',
+  '<path d="M0 90q75-60 150 0t150 0v50q-75 60-150 0t-150 0zM0 190q75-60 150 0t150 0v50q-75 60-150 0t-150 0z"/>',
+];
+const cover = (name) => {
+  const n = [...name].reduce((t, c) => t + c.charCodeAt(0), 0), [back, ink] = COVERS[n % COVERS.length];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${back}"/><g fill="${ink}" stroke="${ink}" stroke-width="0">${SHAPES[n % SHAPES.length]}</g></svg>`;
+};
+
 export async function openBrowser(chromePath) {
   const release = read('theme/Tess/src/core.js').match(/WHATS_NEW = \{\s*id: '([^']+)'/)[1];
   const files = {
@@ -41,7 +55,7 @@ export async function openBrowser(chromePath) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     const [type, body] = files[path] || (path.startsWith('/art/')
-      ? ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#d94f6a"/></svg>']
+      ? ['image/svg+xml', cover(path.slice(5))]
       : path.startsWith('/seg/')
         ? ['application/octet-stream', Buffer.alloc(Number(url.searchParams.get('bytes')) || 1024, path)]
         : []);

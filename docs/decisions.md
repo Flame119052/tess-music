@@ -1286,3 +1286,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   is for the bar, search, open menus and the floating queue only. Side panels are capped only when the page would drop
   under 640 points. *Replaces* D-133's fixed caps and refraction on all floating controls, and the drifting aurora.
   The time-of-day setting now only dims the window after 8 pm.
+- **D-135 · 26 Dec 2026 · Agent** — Cover colour belongs to artwork only (#268). A 25% tint still turned the whole window
+  brown, navy or olive, so the window, panels, cards and the Dial's card are neutral for every cover and the "Tint the
+  window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
+  are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
+  *Replaces* D-134's tint.
