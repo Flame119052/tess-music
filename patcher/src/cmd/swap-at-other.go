@@ -13,3 +13,9 @@ func checkSpotifyApps(string) (*appsSwap, error) {
 func swapAppsAt(*appsSwap, func(dirfd int) error) error {
 	return errors.New("swap-apps is only supported on macOS")
 }
+
+func swapApps(func(string) error) error {
+	return errors.New("safe Spotify folder replacement requires macOS or Linux")
+}
+
+func verifyCopyAt(int, string) error { return errors.New("unsupported platform") }
