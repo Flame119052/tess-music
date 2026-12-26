@@ -3621,6 +3621,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const offsets = await page.run(`['.tess-set-nav','.tess-set-card'].map(s => document.querySelector(s).getBoundingClientRect().top)`);
       assert.ok(Math.abs(offsets[0] - offsets[1]) <= 1, `Settings start together (${offsets})`);
     }),
+    it('the resting artist line stays between words after the opening zoom finishes', 'layout', async (page) => {
+      await size(page, 800);
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      assert.ok(await page.until(`getComputedStyle(document.querySelector('#tess-np.open')).transform === 'none'`));
+      const stops = await page.run(`(() => {
+        const p = document.querySelector('#tess-np .tn-text p'), span = p.firstElementChild;
+        const animation = span.getAnimations()[0];
+        animation.pause(); animation.currentTime = 2500;
+        const edge = p.getBoundingClientRect().left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge'));
+        const range = document.createRange(), text = span.firstChild;
+        return [...text.textContent.matchAll(/\\S+/g)].map(({ index, 0: word }) => {
+          range.setStart(text, index); range.setEnd(text, index + word.length);
+          const r = range.getBoundingClientRect();
+          return r.right <= edge ? 'whole' : r.left >= edge ? 'hidden' : 'cut';
+        });
+      })()`);
+      assert.ok(stops.includes('whole') && stops.includes('hidden') && !stops.includes('cut'), stops.join(', '));
+    }),
     it('a long artist line in full screen rests at its start and fades at both edges', 'layout', async (page) => {
       await size(page, 800);
       await settle(page, 1200);
@@ -3629,7 +3647,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector("#tess-np .tn-text p").classList.contains("scrolling")', 4000));
       const m = await page.run(`(() => { const p = document.querySelector('#tess-np .tn-text p'), span = p.firstElementChild, a = span.getAnimations()[0];
         a.pause(); a.currentTime = 2500;
-        const edge = p.getBoundingClientRect().left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge'));
+        // The text ranges and the mask must be compared at the same point in the opening animation.
+        const bounds = p.getBoundingClientRect();
+        const edge = bounds.left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge')) * bounds.width / p.offsetWidth;
         const range = document.createRange(), text = span.firstChild;
         const cut = [...text.textContent.matchAll(/\\S+/g)].some(({ index, 0: word }) => {
           range.setStart(text, index); range.setEnd(text, index + word.length);

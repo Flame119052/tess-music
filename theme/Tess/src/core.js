@@ -1615,14 +1615,17 @@
       // half word is never left on screen during that pause. Measure relative to the moving span.
       let edge = 0;
       if (overflow > 4 && span.firstChild?.nodeType === Node.TEXT_NODE) {
+        // Ranges include the player's opening zoom, but the mask uses unscaled CSS pixels.
+        const scale = np.getBoundingClientRect().width / np.offsetWidth || 1;
         const range = document.createRange(), start = span.getBoundingClientRect().left;
         range.setStart(span.firstChild, 0);
         const inset = parseFloat(getComputedStyle(box).paddingLeft) || 0;
         for (const gap of span.textContent.matchAll(/\s+/g)) {
           range.setEnd(span.firstChild, gap.index + gap[0].length);
-          const right = inset + range.getBoundingClientRect().right - start;
+          const right = inset + (range.getBoundingClientRect().right - start) / scale;
           if (right > box.clientWidth) break;
-          edge = right;
+          // Keep the separator with the album and leave the first pixel of the next word outside the mask.
+          if (span.textContent[gap.index - 1] !== '—') edge = right - 0.5;
         }
       }
       if (edge) {
