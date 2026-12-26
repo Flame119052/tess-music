@@ -35,28 +35,38 @@ const legacy = async (version, { ready = true } = {}) => {
 };
 const bundle = (version, js, sigJs = 'x') => ({ version, channel: 'stable', rev: 0, js, css: '', sigJs, sigCss: sigJs });
 
-async function runLoader({ served, store = {}, channel = 'stable' }) {
+async function runLoader({ served, cdnServed = served, store = {}, channel = 'stable', mirror, githubPart }) {
   const saved = new Map(Object.entries(store).map(([k, v]) => [k, JSON.stringify(v)]));
+  const requests = [];
+  const writes = [];
   const ctx = vm.createContext({
     console,
-    // the loader's 6 s fetch race would also resolve instantly if every timer did: give it real time (crypto is async),
+    // The loader's fetch races need real time (crypto is async),
     // while the 500 ms "wait for Spotify" loops are instant
-    setTimeout: (fn, ms) => setTimeout(fn, ms >= 1000 ? 100 : 0),
+    setTimeout: (fn, ms) => setTimeout(fn, ms >= 1000 ? 500 : ms === 750 ? 150 : 0),
     clearTimeout,
+    AbortController,
     atob, btoa,
     crypto: webcrypto,
     TextEncoder,
     Uint8Array,
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
     URL: { createObjectURL: (b) => b.text },
-    fetch: async (url) => {
+    fetch: async (url, { signal } = {}) => {
+      requests.push(url);
+      if (url.startsWith('https://updates.janus.ing/')) {
+        const text = await mirror?.(url, signal);
+        return text == null ? { ok: false } : { ok: true, text: async () => text };
+      }
       const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
-      const text = path === 'manifest.json' ? served.manifestText : served.files[path];
+      if (path !== 'manifest.json') await githubPart?.(signal, url);
+      const source = url.startsWith('https://cdn.jsdelivr.net/') ? cdnServed : served;
+      const text = path === 'manifest.json' ? source.manifestText : source.files[path];
       return text == null ? { ok: false } : { ok: true, text: async () => text };
     },
     localStorage: {
       getItem: (k) => (saved.has(k) ? saved.get(k) : null),
-      setItem: (k, v) => saved.set(k, String(v)),
+      setItem: (k, v) => { writes.push(k); saved.set(k, String(v)); },
       removeItem: (k) => saved.delete(k),
     },
     document: {
@@ -77,7 +87,7 @@ async function runLoader({ served, store = {}, channel = 'stable' }) {
   ctx.document.head = { appendChild: (el) => { if (el && el.src !== undefined) vm.runInContext(el.src, ctx); } };
   const code = source.replace('__TESS_PUBLIC_KEY__', pub);
   await vm.runInContext(code, ctx);
-  return { ran: Array.from(ctx.window.__ran || []), saved };
+  return { ran: Array.from(ctx.window.__ran || []), saved, requests, writes };
 }
 
 const serve = async (rel) => ({ manifestText: JSON.stringify(rel.manifest), files: rel.files });
@@ -168,3 +178,114 @@ r = await runLoader({
 assert.ok(!r.ran.some((x) => String(x).includes('evil')), 'a forged tess:good is not run');
 
 console.log('loader tests passed (fresh, floor, forged cache, envelope, part name, legacy, last-good, forged good)');
+
+// A mirror can win only a file download. GitHub still selects the signed release for the channel.
+const current = await release(6, 'v6');
+const served = await serve(current);
+const fileName = (url) => url.split('/').at(-1);
+const mirrorRequests = ({ requests }) => requests.filter((url) => url.startsWith('https://updates.janus.ing/'));
+const untilAborted = (signal) => new Promise((_, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+});
+
+r = await runLoader({
+  served,
+  mirror: (url) => current.files[fileName(url)],
+  githubPart: untilAborted,
+});
+assert.deepEqual(r.ran, ['v6'], 'a good mirror supplies the signed bytes when GitHub file downloads hang');
+assert.deepEqual(mirrorRequests(r).sort(), [
+  'https://updates.janus.ing/stable/parts/' + current.manifest.jsSha + '/theme.js',
+  'https://updates.janus.ing/stable/parts/' + current.manifest.cssSha + '/user.css',
+].sort(), 'only hash-addressed files are requested from the mirror');
+const cached = JSON.parse(r.saved.get('tess:bundle'));
+r = await runLoader({ served, store: { 'tess:bundle': cached, 'tess:rev:stable': 6 } });
+assert.deepEqual(r.ran, ['v6']);
+assert.equal(r.requests.length, 1, 'a verified up-to-date cache needs only the GitHub manifest');
+assert.ok(!r.writes.includes('tess:bundle'), 'the verified cache is not rewritten at a normal start');
+
+r = await runLoader({
+  served: { manifestText: null, files: {} },
+  store: { 'tess:bundle': cached, 'tess:rev:stable': 6 },
+  mirror: (url) => current.files[fileName(url)],
+});
+assert.deepEqual(r.ran, ['v6'], 'an unavailable GitHub list leaves the last verified theme running');
+assert.equal(mirrorRequests(r).length, 0, 'the mirror cannot choose a channel release');
+
+for (const [label, mirror] of [
+  ['HTTP error', () => null],
+  ['missing domain', () => { throw new TypeError('name not resolved'); }],
+  ['tampered file', () => 'window.__ran = ["tampered"];'],
+  ['previous signed release', (url) => older.files[fileName(url)]],
+]) {
+  r = await runLoader({ served, mirror });
+  assert.deepEqual(r.ran, ['v6'], label + ' falls back to GitHub');
+  assert.equal(mirrorRequests(r).length, 2, label + ' actually tries the mirror');
+  assert.equal(floor(r.saved), 6);
+}
+
+const mirrorTimeouts = [];
+let bothTimedOut;
+const waitForTimeout = new Promise((resolve) => { bothTimedOut = resolve; });
+r = await runLoader({
+  served,
+  mirror: (url, signal) => untilAborted(signal).catch((error) => {
+    mirrorTimeouts.push(fileName(url));
+    if (mirrorTimeouts.length === 2) bothTimedOut();
+    throw error;
+  }),
+  githubPart: () => waitForTimeout,
+});
+assert.deepEqual(r.ran, ['v6'], 'GitHub can still win after the mirror times out');
+assert.deepEqual(mirrorTimeouts.sort(), ['theme.js', 'user.css']);
+
+let githubStarted = 0;
+let mirrorStopped = 0;
+r = await runLoader({
+  served,
+  mirror: (_url, signal) => untilAborted(signal).catch((error) => {
+    assert.equal(githubStarted, 2, 'GitHub starts before the mirror request is aborted');
+    mirrorStopped++;
+    throw error;
+  }),
+  githubPart: () => { githubStarted++; },
+});
+assert.deepEqual(r.ran, ['v6']);
+assert.equal(mirrorStopped, 2, 'a working GitHub path cancels the pending mirror');
+
+let mirrorAborted = false;
+let cdnStartedBeforeAbort = false;
+r = await runLoader({
+  served,
+  mirror: (_url, signal) => untilAborted(signal).catch((error) => {
+    mirrorAborted = true;
+    throw error;
+  }),
+  githubPart: (_signal, url) => {
+    if (url.startsWith('https://api.github.com/')) throw new Error('GitHub API rate limit');
+    cdnStartedBeforeAbort = !mirrorAborted;
+  },
+});
+assert.deepEqual(r.ran, ['v6']);
+assert.equal(cdnStartedBeforeAbort, true, 'the existing CDN fallback starts while the mirror is still pending');
+assert.equal(mirrorAborted, true, 'the CDN result cancels the mirror');
+
+const staleCDN = await serve(older);
+for (const mirrorHasFile of [true, false]) {
+  r = await runLoader({
+    served,
+    cdnServed: staleCDN,
+    githubPart: (_signal, url) => {
+      if (url.startsWith('https://api.github.com/')) throw new Error('GitHub file unavailable');
+    },
+    mirror: async (url, signal) => {
+      // Give the CDN time to verify its older release while the mirror is still fetching the newer one.
+      await Promise.race([new Promise((resolve) => setTimeout(resolve, 30)), untilAborted(signal)]);
+      return mirrorHasFile ? current.files[fileName(url)] : null;
+    },
+  });
+  assert.deepEqual(r.ran, [mirrorHasFile ? 'v6' : 'old']);
+  assert.equal(floor(r.saved), mirrorHasFile ? 6 : 3);
+}
+
+console.log('loader mirror tests passed (12 cases)');
