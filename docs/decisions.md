@@ -1301,3 +1301,5 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
   and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
   `sh tools/check-safety.sh`.
+- **D-160 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
+- **D-161 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.

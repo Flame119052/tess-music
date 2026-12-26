@@ -7,6 +7,7 @@
 // resize to switch between the square tile and the slim strip.
 
 import AppKit
+import Combine
 import SwiftUI
 import Network
 
@@ -26,40 +27,129 @@ final class Spotify: ObservableObject {
   @Published var linesDuration: Double = 1
   @Published var running = false
   private var lastPoll = Date()
-  private var artFor = ""
+  private var artRequest: UUID?
+  private var artFailures = 0
+  private var artRetryAt: Date?
+  private var polling = false
+  private static let maxArtAttempts = 4
+
+  private let loadArtwork: (URL, @escaping (NSImage?) -> Void) -> Void
+  private let now: () -> Date
+  private let spotifyRunning: () -> Bool
+  private let openURL: (URL) -> Void
+  private let fallbackSpotify: () -> URL?
+  private let envPath: String
+  private let runScript: (String) -> NSAppleEventDescriptor?
+
+  init(
+    loadArtwork: @escaping (URL, @escaping (NSImage?) -> Void) -> Void = { url, done in
+      URLSession.shared.dataTask(with: url) { data, _, _ in
+        done(data.flatMap { NSImage(data: $0) })
+      }.resume()
+    },
+    now: @escaping () -> Date = Date.init,
+    spotifyRunning: @escaping () -> Bool = {
+      !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+    },
+    openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+    fallbackSpotify: @escaping () -> URL? = {
+      NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").first?.bundleURL
+        ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.spotify.client")
+    },
+    envPath: String = "\(FileManager.default.homeDirectoryForCurrentUser.path)/Library/Application Support/Tess/updater.env",
+    runScript: @escaping (String) -> NSAppleEventDescriptor? = { source in
+      var err: NSDictionary?
+      return NSAppleScript(source: source)?.executeAndReturnError(&err)
+    }
+  ) {
+    self.loadArtwork = loadArtwork
+    self.now = now
+    self.spotifyRunning = spotifyRunning
+    self.openURL = openURL
+    self.fallbackSpotify = fallbackSpotify
+    self.envPath = envPath
+    self.runScript = runScript
+  }
 
   private func run(_ source: String) -> NSAppleEventDescriptor? {
-    var err: NSDictionary?
-    return NSAppleScript(source: source)?.executeAndReturnError(&err)
+    runScript(source)
   }
 
   func poll() {
-    let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty == false
-    DispatchQueue.main.async { self.running = running }
-    guard running else { return }
+    guard !polling else { return }
+    polling = true
+    DispatchQueue.global(qos: .userInitiated).async {
+      let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty
+      let sample = running ? self.readTrack() : nil
+      DispatchQueue.main.async {
+        self.polling = false
+        self.acceptSample(running: running, track: sample)
+      }
+    }
+  }
+
+  private func readTrack() -> Track? {
     let s = """
-    tell application "Spotify"
+    tell application id "com.spotify.client"
       set t to current track
       return {id of t, name of t, artist of t, album of t, artwork url of t, (duration of t) / 1000, player position, (player state is playing)}
     end tell
     """
-    guard let r = run(s), r.numberOfItems >= 8 else { return }
+    guard let r = run(s), r.numberOfItems >= 8 else { return nil }
     func str(_ i: Int) -> String { r.atIndex(i)?.stringValue ?? "" }
     var t = Track()
     t.id = str(1); t.name = str(2); t.artist = str(3); t.album = str(4); t.artURL = str(5)
     t.duration = max(1, Double(str(6)) ?? 1)
     t.position = Double(str(7)) ?? 0
     t.playing = r.atIndex(8)?.booleanValue ?? false
-    lastPoll = Date()
-    DispatchQueue.main.async {
-      if t.id != self.track.id { self.lyric = ""; self.lines = [] }
-      self.track = t
+    return t
+  }
+
+  func acceptSample(running: Bool, track t: Track?) {
+    self.running = running
+    guard let t else {
+      if track.playing {
+        var paused = track
+        paused.position = livePosition
+        paused.playing = false
+        track = paused
+      }
+      artRequest = nil
+      artFailures = 0
+      artRetryAt = nil
+      return
     }
-    if t.artURL != artFor, let url = URL(string: t.artURL) {
-      artFor = t.artURL
-      URLSession.shared.dataTask(with: url) { data, _, _ in
-        if let data, let img = NSImage(data: data) { DispatchQueue.main.async { self.art = img } }
-      }.resume()
+    let changed = t.id != track.id || t.artURL != track.artURL
+    lastPoll = now()
+    if t.id != track.id { lyric = ""; lines = [] }
+    track = t
+    if changed {
+      art = nil
+      artRequest = nil
+      artFailures = 0
+      artRetryAt = nil
+    }
+    if art == nil, artRequest == nil, artFailures < Self.maxArtAttempts,
+       artRetryAt.map({ now() >= $0 }) ?? true,
+       let url = URL(string: t.artURL), !t.artURL.isEmpty {
+      let request = UUID()
+      artRequest = request
+      loadArtwork(url) { image in
+        DispatchQueue.main.async {
+          guard self.artRequest == request else { return }
+          self.artRequest = nil
+          if let image {
+            self.art = image
+            self.artFailures = 0
+            self.artRetryAt = nil
+          } else {
+            self.artFailures += 1
+            self.artRetryAt = self.artFailures < Self.maxArtAttempts
+              ? self.now().addingTimeInterval(min(30, pow(2, Double(self.artFailures))))
+              : nil
+          }
+        }
+      }
     }
   }
 
@@ -68,12 +158,34 @@ final class Spotify: ObservableObject {
     track.playing ? min(track.duration, track.position + Date().timeIntervalSince(lastPoll)) : track.position
   }
 
-  func playPause() { _ = run("tell application \"Spotify\" to playpause"); refreshSoon() }
-  func next() { _ = run("tell application \"Spotify\" to next track"); refreshSoon() }
-  func previous() { _ = run("tell application \"Spotify\" to previous track"); refreshSoon() }
-  func seek(_ seconds: Double) { _ = run("tell application \"Spotify\" to set player position to \(seconds)"); refreshSoon() }
-  func openSpotify() { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Spotify.app")) }
-  private func refreshSoon() { DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { self.poll() } }
+  func playPause() { guard spotifyRunning() else { return }; _ = run("tell application id \"com.spotify.client\" to playpause"); refreshSoon() }
+  func next() { guard spotifyRunning() else { return }; _ = run("tell application id \"com.spotify.client\" to next track"); refreshSoon() }
+  func previous() { guard spotifyRunning() else { return }; _ = run("tell application id \"com.spotify.client\" to previous track"); refreshSoon() }
+  func seek(_ seconds: Double) { guard spotifyRunning() else { return }; _ = run("tell application id \"com.spotify.client\" to set player position to \(seconds)"); refreshSoon() }
+  func openSpotify() {
+    if let configured = Self.configuredSpotifyPath(envPath: envPath),
+       FileManager.default.fileExists(atPath: configured),
+       Bundle(path: configured)?.bundleIdentifier == "com.spotify.client" {
+      openURL(URL(fileURLWithPath: configured))
+      return
+    }
+    if let url = fallbackSpotify() {
+      openURL(url)
+    }
+  }
+  private static func configuredSpotifyPath(envPath: String) -> String? {
+    guard let text = try? String(contentsOfFile: envPath, encoding: .utf8) else { return nil }
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) where line.hasPrefix("SPOTIFY=") {
+      var value = String(line.dropFirst("SPOTIFY=".count))
+      if value.hasPrefix("'"), value.hasSuffix("'"), value.count >= 2 {
+        value = String(value.dropFirst().dropLast())
+        value = value.replacingOccurrences(of: "'\\''", with: "'")
+      }
+      return value.isEmpty ? nil : value
+    }
+    return nil
+  }
+  private func refreshSoon() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.poll() } }
 }
 
 // MARK: - Liquid glass view
@@ -274,13 +386,13 @@ final class App: NSObject, NSApplicationDelegate {
 
     pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
       guard let self, self.panel.isVisible else { return }
-      DispatchQueue.global(qos: .userInitiated).async { self.sp.poll() }
+      self.sp.poll()
     }
     startServer()
     if CommandLine.arguments.contains("--show") { show() }
   }
 
-  func show() { DispatchQueue.global().async { self.sp.poll() }; panel.orderFrontRegardless() }
+  func show() { sp.poll(); panel.orderFrontRegardless() }
   func hide() { panel.orderOut(nil) }
   func toggle() { panel.isVisible ? hide() : show() }
 
@@ -349,6 +461,7 @@ final class App: NSObject, NSApplicationDelegate {
   }
 }
 
+#if !TESS_MINI_TEST
 @main
 enum Main {
   static let delegate = App()
@@ -359,3 +472,4 @@ enum Main {
     app.run()
   }
 }
+#endif
