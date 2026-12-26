@@ -427,7 +427,7 @@ These rules come from mistakes made while setting this up: agents started from t
 | --- | --- | --- |
 | Krish's Mac | Holds the signing and rescue keys. Runs the real Spotify on `dev`. Krish's own commands. The T3 threads. The review watcher, when it is installed, opens a `machine=mac` tag as a T3 thread. | Hosts a GitHub runner. Holds secrets in the repo or in an external drive's `.env`. Reviews a diff nobody here trusts: that is GitHub's job. |
 | GitHub's Linux machines | The shared hub runs enabled hosted reviews on GitHub. Tess's caller forwards eligible requests. | Gets a fork PR, a second provider's key, or any Tess key. |
-| GitHub's macOS machines | CI (`check.yml`, `blocked-mac.yml`) and every build and signature (`release.yml`). They are the only place the signing secrets are used. | Runs code from a fork PR without Krish's approval. |
+| GitHub's macOS machines | CI (`check.yml`, `blocked-mac.yml`) and every build and signature (`release.yml`). They are the only place the signing secrets are used. | Runs code from a fork PR without the owner's approval. |
 | `paperclip-vps` (reach with `ssh vps`), `omarchy` | Paperclip on the VPS; an agent scratch machine on omarchy. `omarchy` may run the review watcher (`machine=omarchy`). | Holds a Tess key. Hosts a reviewer runner. Runs the watcher on the VPS: `machine=vps` is refused. |
 | Instabox | Optional Linux scratch box for an agent. | Holds a Tess key. Builds Tess, which needs macOS. Hosts a reviewer runner. |
 

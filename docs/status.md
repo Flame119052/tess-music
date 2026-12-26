@@ -1,6 +1,20 @@
 # Status
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
+
+## Install and recovery, 26 Dec 2026
+
+[Draft #285](https://github.com/Flame119052/tess-music/pull/285) combines the first-launch, permission, sleep,
+health check and Mini fixes. It keeps a complete interface in place during patching and checks for a usable loader
+before switching. The draft has not shipped. The runner simulates a permission denial on a copy of Spotify.
+The actual App Management prompt, a different owner's files and Mini's behaviour during playback still need a test
+Mac (#28, #231). The optional blank-player field requires approval and a database migration. No Mac sends it here.
+
+Support chat is retired (#256). The older setup notes below record earlier work. Health reports, rescue, the
+wake check and the doctor remain in use.
+
+## Earlier updates
+
 Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
 
 ## Releases
@@ -12,7 +26,7 @@ Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork 
 | `stable` | everyone else | [Current stable](https://github.com/Flame119052/tess-music/blob/stable/dist/manifest.json) |
 
 Merging a release change after the [required checks and reviews](workflow.md) builds it on `dev`.
-Krish approves each public step in GitHub’s `release` environment. Use `declare` to copy the dev build
+The owner approves each public step in GitHub’s `release` environment. Use `declare` to copy the dev build
 to beta. After testing beta, use `promote` to copy that same build to stable.
 Installs on record (health inbox): the owner's Mac (dev) and one user's Mac (stable, repaired 13 Nov after the 0.1.0
 helper blanked its Spotify).

@@ -1315,3 +1315,19 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Channel lists stay on GitHub because their signatures cover release contents while GitHub controls promotion.
   *Why.* Direct file requests leave the inbox's Free Worker quota available for reports and rescue. Cloudflare
   can cache each immutable file for a year. A hostname-specific security rule makes the public address GET-only.
+- **D-171 · 26 Dec 2026 · Agent** — Build the entire player beside Spotify and flush its files before switching (#229).
+  Apply, restore and the signed swap command share the directory lock and exchange. Missing destinations use a
+  no-replace rename. Only explicit lack of support permits the older two-step swap, whose recovery still runs first.
+  This keeps the original available during an interrupted copy or a rejected overlay.
+- **D-172 · 26 Dec 2026 · Agent** — Compare lock start times in UTC with a fixed locale, check for playback again
+  after waiting, and keep the previous helpers until replacements are ready (#229). The updater can recover the
+  previous verifier even if a process died while moving the patcher. A failed safety copy leaves the retry available.
+- **D-173 · 26 Dec 2026 · Agent** — Leave temporary and quarantined Spotify bundles alone (#51). A working player
+  keeps its existing health result and continues receiving helper updates. The installer checks both Resources
+  and an existing Apps folder before deciding whether ownership is relevant (#244). The runner tests real write
+  denials without changing ownership or using elevated privileges (#28).
+- **D-174 · 26 Dec 2026 · Agent** — Filter encoded home paths and email addresses before storing health fields (#112).
+  Search a bounded decoded copy and retain the original safe text so versions, counters and hashes survive.
+  Support intake remains closed. The change only applies to incoming reports.
+- **D-175 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
+  scripts in a scratch home (#227). Theme selection and release policy stay with the release work.

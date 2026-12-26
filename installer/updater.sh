@@ -674,7 +674,7 @@ To allow it once: in System Settings › Privacy & Security › App Management, 
   [ "$b" = "Try Again" ] && reapply now
 }
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
-# checked, then two renames swap them, and if anything fails the original stays. Never delete-then-copy: a block
+# checked, then exchanged with the original where the filesystem supports it. Never delete-then-copy: a block
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
 # tess-patcher, not in this script: macOS's App Management protection denies /usr/bin/ditto when launchd starts a
 # script under /bin/zsh, so a shell copy in the background could never update Spotify. tools/check-safety.sh enforces it.

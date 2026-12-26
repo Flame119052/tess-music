@@ -48,9 +48,8 @@ A tiny script runs every 30 seconds under the same system entry as before
 
 The script lives on the internal disk at
 `~/Library/Application Support/Spotify Storage Guard/spotify_storage_guard.py`
-so it still works when the SSD is unplugged. The source is kept with that
-install on Krish's Mac; it is personal tooling, not a Tess feature, and is not
-kept in this repository (SEC-25).
+so it still works when the SSD is unplugged. This separate tool keeps its
+source and uninstaller with its local installation (SEC-25).
 
 What it writes: `status.json` (what it saw and did last run) and `guard.log`
 (history), both in that same folder.
@@ -61,7 +60,7 @@ The old helper's files were moved, not deleted:
 ## Turn it off
 
 ```sh
-# remove the guard with its uninstaller (kept with the scripts on Krish's Mac)
+# The guard's uninstaller is kept with the local scripts.
 launchctl bootout gui/$(id -u)/music.tess.spotify-cache   # or just stop it once
 ```
 

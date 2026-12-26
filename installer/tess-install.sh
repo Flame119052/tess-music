@@ -581,7 +581,7 @@ fi
 # --- keep the original interface files, so nothing can be lost ------------------------------------------------------
 APPS="$SPOTIFY/Contents/Resources/Apps"
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
-# checked, then two renames swap them, and if anything fails the original stays. Never delete-then-copy: a block
+# checked, then exchanged with the original where the filesystem supports it. Never delete-then-copy: a block
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
 # tess-patcher, not in this script: macOS's App Management protection judges the program that asks, so the signed
 # patcher (which the user has already allowed) does it, exactly as it does for the theme itself.
