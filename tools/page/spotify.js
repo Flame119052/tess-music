@@ -23,6 +23,9 @@
     if (scenario === 'restore-settings2') {
       localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: true, npStyle: 'cover', coverVideo: false, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true }));
     }
+    if (scenario === 'artist-video') {
+      localStorage.setItem('tess:settings', JSON.stringify({ coverVideo: false, panelVideo: false }));
+    }
   } catch {}
 
   const art = (name) => `/art/${name}.svg`;
@@ -95,6 +98,16 @@
     tracks: { t1, t2, t3 },
     blockedFetches: [],
     apiCalls: [],
+    segCount: 0,
+    failSegAt: 0,
+    holdFailure: false,
+    holdCanvasFor: null,
+    canvasFiles: {},
+    blobUrls: { created: 0, revoked: 0, open: new Set() },
+    mediaSources: [],
+    autoSourceOpen: true,
+    autoAppend: true,
+    autoVideoReady: true,
     waiting: () => held.length,
     answer: () => held.splice(0).forEach((reply) => reply()),
     setTrack(track, opts = {}) {
@@ -328,7 +341,18 @@
       }
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
       if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
-      if (url.includes('/manifests/')) return Promise.resolve({ contents: [{ profiles: [], end_time_millis: 0, segment_length: 1000 }], base_urls: ['http://127.0.0.1/seg/'] });
+      if (url.includes('/manifests/')) {
+        if (scenario === 'canvas' || scenario === 'artist-video') {
+          const bytes = window.__fake.segBytes ? `&bytes=${window.__fake.segBytes}` : '';
+          return Promise.resolve({
+            contents: [{ profiles: [{ id: 'vp9-720', file_type: 'webm', video_codec: 'vp9', video_height: 720 }], end_time_millis: 8000, segment_length: 2 }],
+            base_urls: [`${location.origin}/seg/`],
+            initialization_template: `init.webm?profile={{profile_id}}&delay=300${bytes}`,
+            segment_template: `seg-{{segment_timestamp}}.webm?profile={{profile_id}}&delay=300${bytes}`,
+          });
+        }
+        return Promise.resolve({ contents: [{ profiles: [], end_time_millis: 0, segment_length: 1000 }], base_urls: [`${location.origin}/seg/`] });
+      }
       return Promise.resolve({});
     },
   };
@@ -354,8 +378,11 @@
       if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
       switch (def?.name) {
         case 'canvas':
+          if (window.__fake.holdCanvasFor && vars?.trackUri === window.__fake.holdCanvasFor) {
+            return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          }
           if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
-          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
+          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
           return Promise.resolve({ data: { trackUnion: { canvas: null } } });
         case 'queryArtistOverview':
           if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
@@ -419,6 +446,16 @@
   const realFetch = window.fetch.bind(window);
   window.fetch = (url, opts) => {
     const u = String(url);
+    if (u.includes('/seg/')) {
+      log('fetch.seg', u);
+      window.__fake.segCount++;
+      if (window.__fake.failSegAt && window.__fake.segCount >= window.__fake.failSegAt) {
+        return new Promise((_, reject) => {
+          const fail = () => reject(new TypeError('Failed to fetch (canvas segment blocked in test)'));
+          if (window.__fake.holdFailure) held.push(fail); else setTimeout(fail, 300);
+        });
+      }
+    }
     if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
     if (scenario === 'support-invited' && u.startsWith('http://127.0.0.1:38411/')) {
       if (u.includes('/token')) return Promise.resolve(Response.json({ k: 'test' }));
@@ -430,6 +467,111 @@
     window.__fake.blockedFetches.push(u);
     return Promise.reject(new TypeError('Failed to fetch (blocked in test)'));
   };
+
+  // ---------- MediaSource (canvas/artist-video) ----------
+  // Headless Chrome has no cheap real VP9 WebM to stream, so these scenarios prove the MediaSource
+  // order of events (append init, append first segment, play, append the rest, end) with a stand-in.
+  if (scenario === 'canvas' || scenario === 'artist-video') {
+    let fakeUrls = 0;
+    const realCreate = URL.createObjectURL.bind(URL);
+    const realRevoke = URL.revokeObjectURL.bind(URL);
+    class FakeSourceBuffer extends EventTarget {
+      appendBuffer(buf) {
+        log('MediaSource.append', buf.byteLength);
+        if (window.__fake.autoAppend !== false) setTimeout(() => this.finish(), 0);
+      }
+      finish() {
+        this.dispatchEvent(new Event('updateend'));
+      }
+    }
+    class FakeMediaSource extends EventTarget {
+      constructor() {
+        super();
+        window.__fake.mediaSources.push(this);
+        this.readyState = 'closed';
+        this.buffers = [];
+        if (window.__fake.autoSourceOpen !== false) setTimeout(() => this.open(), 0);
+      }
+      open() {
+        if (this.readyState === 'open') return;
+        this.readyState = 'open';
+        this.dispatchEvent(new Event('sourceopen'));
+      }
+      addSourceBuffer(mime) {
+        log('MediaSource.addSourceBuffer', mime);
+        this.buffer = new FakeSourceBuffer();
+        this.buffers.push(this.buffer);
+        return this.buffer;
+      }
+      endOfStream() {
+        log('MediaSource.endOfStream');
+        this.readyState = 'ended';
+      }
+    }
+    window.MediaSource = FakeMediaSource;
+    URL.createObjectURL = (obj) => {
+      if (!(obj instanceof FakeMediaSource)) return realCreate(obj);
+      const url = `blob:tess-fake-${++fakeUrls}`;
+      window.__fake.blobUrls.created++;
+      window.__fake.blobUrls.open.add(url);
+      log('MediaSource.create', url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      if (!String(url).startsWith('blob:tess-fake-')) return realRevoke(url);
+      window.__fake.blobUrls.revoked++;
+      window.__fake.blobUrls.open.delete(String(url));
+      log('MediaSource.revoke', url);
+    };
+    const markVideoReady = (video, state = 2) => {
+      video._tessFakeReadyState = state;
+      if (state >= 2) video.dispatchEvent(new Event('loadeddata'));
+    };
+    window.__fake.markVideoReady = markVideoReady;
+    const getAttribute = Element.prototype.getAttribute;
+    const hasAttribute = Element.prototype.hasAttribute;
+    const removeAttribute = Element.prototype.removeAttribute;
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+      configurable: true,
+      get() { return this._tessFakeSrc || ''; },
+      set(value) { this._tessFakeSrc = String(value); this._tessFakeReadyState = 0; },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      configurable: true,
+      get() { return this._tessFakeReadyState || 0; },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', {
+      configurable: true,
+      get() { return this._tessFakePaused !== false; },
+    });
+    HTMLMediaElement.prototype.getAttribute = function (name) {
+      if (String(name).toLowerCase() === 'src') return this._tessFakeSrc || null;
+      return getAttribute.call(this, name);
+    };
+    HTMLMediaElement.prototype.hasAttribute = function (name) {
+      if (String(name).toLowerCase() === 'src') return !!this._tessFakeSrc;
+      return hasAttribute.call(this, name);
+    };
+    HTMLMediaElement.prototype.removeAttribute = function (name) {
+      if (String(name).toLowerCase() === 'src') { this._tessFakeSrc = ''; this._tessFakeReadyState = 0; return; }
+      return removeAttribute.call(this, name);
+    };
+    HTMLMediaElement.prototype.load = function () { this._tessFakeReadyState = 0; this._tessFakePaused = true; };
+    HTMLMediaElement.prototype.play = function () {
+      log('video.play', this.className || '', this.dataset?.fileId || '');
+      this._tessFakePaused = false;
+      if (window.__fake.autoVideoReady !== false && String(this._tessFakeSrc || '').startsWith('blob:tess-fake-')) {
+        setTimeout(() => {
+          if (String(this._tessFakeSrc || '').startsWith('blob:tess-fake-') && (this._tessFakeReadyState || 0) < 2) markVideoReady(this, 2);
+        }, 0);
+      }
+      return Promise.resolve();
+    };
+    HTMLMediaElement.prototype.pause = function () {
+      log('video.pause', this.className || '', this.dataset?.fileId || '');
+      this._tessFakePaused = true;
+    };
+  }
 
   // ---------- DOM ----------
   function pageHTML(path) {
