@@ -1288,3 +1288,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
   and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
   `sh tools/check-safety.sh`.
+- **D-169 · 26 Dec 2026 · Agent** — Every Tess part updates from Spotify's own events in the next drawn frame (#279).
+  The library sidebar, full-size shelves, playlist page, player, queue and Home follow the events Spotify already sends
+  (library, rootlist, playlist and player), change only the rows that changed and keep their nodes, scroll position,
+  hover, open shelf and running animations. While the window is hidden or offline nothing is read or drawn; showing the
+  window or coming back online catches up, and slow backups (60 s for library/rootlist, 60 s for a playlist page, 30 s
+  for the player) only catch an event Spotify did not send. A deleted playlist is remembered so an older answer cannot
+  bring it back, and only an explicit add clears that. A playlist moved into or out of a folder updates its folder
+  membership; the flat timeline looks the same because it sorts by pinned and recent, so the move is tracked in the
+  data. Tess does not listen to `LibraryAPI update_item` without a URI, because Spotify can then lose the account's
+  hearts. *Trade-off:* the event names are from Spotify's stand-in and have not been tried against the real app yet.
+  Check: `node tools/test-page.mjs` (every event is measured at normal and 4× slowed CPU on the stand-in page, which
+  proves the logic and timings there, not the real app).
