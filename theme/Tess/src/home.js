@@ -16,7 +16,7 @@
   if (window.__tessHome !== self) return; // a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
-  const P = Spicetify.Player;
+  const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   const isPlaying = () => !!safe(() => P.isPlaying(), false);
   const html = document.documentElement;
@@ -452,6 +452,9 @@
   onDispose(() => P.removeEventListener('songchange', onContext));
   P.addEventListener('songchange', onSong);
   P.addEventListener('onplaypause', onSong);
+  const onMissedSong = () => { onContext(); onSong(); };
+  window.addEventListener('tess:song', onMissedSong);
+  onDispose(() => window.removeEventListener('tess:song', onMissedSong));
   onDispose(() => { P.removeEventListener('songchange', onSong); P.removeEventListener('onplaypause', onSong); html.classList.remove('tess-home'); });
   const ro = new ResizeObserver(() => layoutRing());
   ro.observe(wheel);

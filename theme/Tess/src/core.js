@@ -25,7 +25,14 @@
   if (window.__tess !== self) return; // a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
 
-  const P = Spicetify.Player;
+  // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
+  // only the new one is told about songs. On a slow start Tess is already running by then, so a kept copy would
+  // stay without a title, artwork or lyrics for good (#220). Always ask for whichever one is there now.
+  const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] });
+  // Where the wrapper never finds Spotify's player at all, point it there; it then connects itself.
+  if (!Spicetify.Player.origin) {
+    Object.defineProperty(Spicetify.Player, 'origin', { configurable: true, enumerable: true, get: () => Spicetify.Platform?.PlayerAPI });
+  }
   // origin exists only once Spotify's player has mounted; on a fresh start with nothing loaded it (and
   // CosmosAsync) can be absent for a long time, and the wrapper's getters throw instead of answering (#200).
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
@@ -1343,7 +1350,7 @@
   async function loadLyrics(tries = 0) {
     const uri = item()?.uri;
     if (!uri || uri === lyrics.uri) return;
-    lyrics = { uri, sync: 'LOADING', lines: [] };
+    const mine = lyrics = { uri, sync: 'LOADING', lines: [] };
     np.classList.remove('no-lyrics');
     q(np, '.tn-nolyr').hidden = true;
     linesEl.innerHTML = '';
@@ -1375,6 +1382,7 @@
         const lrc = await lrcLibLines();
         if (lrc) { lines = lrc; source = 'lrclib'; }
       }
+      if (lyrics !== mine) return; // a newer load took over while this one waited
       if (item()?.uri === uri || !item()?.uri) {
         // his saved fixes apply on top of whatever source served the lines, so they always win
         const edits = lyricEdits[uri];
@@ -1809,7 +1817,10 @@
   }
 
   // ---------------- state sync ----------------
+  const songKey = () => [item()?.uri, item()?.name, meta().title, meta().artist_name, meta().album_title, artUrl()].join('|');
+  let shownSong = '';
   function syncTrack() {
+    shownSong = songKey();
     const m = meta();
     const art = artUrl();
     const title = m.title || item()?.name || '';
@@ -1872,7 +1883,7 @@
       setHTML(b, saved ? I.saved : I.unsaved);
       b.setAttribute('aria-label', saved ? 'Saved — change where it is saved' : 'Add to playlist');
     }
-    const vol = P.getVolume();
+    const vol = safe(() => P.getVolume(), 0);
     barVol.value = vol;
     npVol.value = vol;
     const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
@@ -2037,12 +2048,19 @@
     requestAnimationFrame(loop);
   }
 
-  const onSong = () => setTimeout(syncTrack, 50);
+  let songDue = false;
+  const onSong = () => { songDue = true; setTimeout(() => { songDue = false; syncTrack(); }, 50); };
+  // The wrapper says nothing about a song that was already loaded when it connected, or whose details came later.
+  function catchMissedSong() {
+    if (songDue || !item() || songKey() === shownSong) return;
+    syncTrack();
+    window.dispatchEvent(new Event('tess:song'));
+  }
   P.addEventListener('songchange', onSong);
   onDispose(() => P.removeEventListener('songchange', onSong));
   P.addEventListener('onplaypause', syncState);
   onDispose(() => P.removeEventListener('onplaypause', syncState));
-  every(250, () => { if (!npOpen) updateLyrics(safe(() => P.getProgress(), 0)); });
+  every(250, () => { catchMissedSong(); if (!npOpen) updateLyrics(safe(() => P.getProgress(), 0)); });
   every(500, () => { if (!npOpen) checkBarDrift(); });
   // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
   listen(document, 'visibilitychange', () => {
@@ -2050,6 +2068,30 @@
   });
   every(2000, syncState);
   syncTrack();
+  // Requests made before Spotify could answer them came back empty and are not repeated for the same song, so ask
+  // again once each service turns up. Only a slow start gets here (#220).
+  let absent = [
+    { ready: () => Spicetify.CosmosAsync, again: () => {
+      if (lyrics.lines.length) return;
+      lyrics = { uri: null, sync: 'NONE', lines: [] };
+      loadLyrics();
+    } },
+    { ready: () => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas, again: () => {
+      syncTrack();
+      for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
+      resolveMissingCovers();
+    } },
+  ].filter((service) => !safe(service.ready));
+  if (absent.length) {
+    const id = setInterval(() => {
+      if (stale()) return clearInterval(id);
+      const arrived = absent.filter((service) => safe(service.ready));
+      absent = absent.filter((service) => !arrived.includes(service));
+      if (!absent.length) clearInterval(id);
+      for (const service of arrived) service.again();
+    }, 500);
+    onDispose(() => clearInterval(id));
+  }
 
   // ---------------- library: a timeline of what you've played ----------------
   // Your library as a listening history: Pinned first, then Today / Yesterday / This week / This month / Earlier,
@@ -2827,6 +2869,7 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
+    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
     if (!trackCanvasCache.has(trackUri)) {
       trackCanvasCache.set(trackUri, Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri })
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })

@@ -58,6 +58,7 @@ function harness() {
   const lookup = new Promise((resolve) => { resolveLookup = resolve; });
   const sandbox = {
     bar, np, q, settings, performance, Promise,
+    songKey: () => '',
     // the look derivation syncTrack may use; mirrors npLook() in core.js
     npLook: () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover'),
     meta: () => ({ title: 'Song', artist_name: 'Artist', album_title: 'Album' }),
