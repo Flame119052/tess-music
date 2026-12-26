@@ -1,0 +1,67 @@
+# #28: macOS App Management blocking Tess from changing Spotify, simulated on GitHub's macOS runners.
+# A real TCC prompt cannot be raised on a runner, but the denial it causes can be: an immutable Apps folder makes
+# tess-patcher's can-write answer 3, the same branch App Management takes. tools/test-app-management.mjs then drives the
+# real updater and the real built patcher against Spotify's official app copy in a scratch folder (never /Applications).
+name: blocked-mac
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'patcher/**'
+      - 'tools/test-app-management.mjs'
+      - '.github/workflows/blocked-mac.yml'
+permissions: { contents: read }
+concurrency:
+  group: blocked-mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  blocked-mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: patcher/go.mod, cache: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Spotify's official app into a scratch folder (never /Applications)
+        run: |
+          set -euo pipefail
+          dmg="$RUNNER_TEMP/Spotify.dmg"
+          mount="$RUNNER_TEMP/spotify-dmg"
+          scratch="$RUNNER_TEMP/spotify-app"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 600 \
+            https://download.spotify.com/Spotify.dmg -o "$dmg"
+          mkdir -p "$mount" "$scratch"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
+          trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
+          /usr/bin/ditto "$(/bin/ls -d "$mount"/*.app | head -1)" "$scratch/Spotify.app"
+          hdiutil detach "$mount" >/dev/null
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$scratch/Spotify.app/Contents/Info.plist")
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$scratch/Spotify.app/Contents/Info.plist")
+          [ "$bundle" = com.spotify.client ] || { echo "::error::downloaded app is not Spotify ($bundle)"; exit 1; }
+          [ -f "$scratch/Spotify.app/Contents/Resources/Apps/xpui.spa" ] || { echo "::error::Spotify $version has no stock Apps folder"; exit 1; }
+          echo "Spotify $version copied to $scratch (the runner's /Applications is not involved)"
+          echo "TESS_TEST_SPOTIFY_SOURCE=$scratch/Spotify.app" >> "$GITHUB_ENV"
+      - name: Build the patcher
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/patcher"
+          (cd patcher && go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/patcher/tess-patcher" .)
+          echo "TESS_TEST_PATCHER=$RUNNER_TEMP/patcher/tess-patcher" >> "$GITHUB_ENV"
+      - name: 'Simulated App Management: ask once, never loop, apply when allowed, survive an update (#28)'
+        env:
+          TESS_TEST_SCRATCH: ${{ runner.temp }}
+        run: node tools/test-app-management.mjs
+      - name: Keep the sandbox logs when this fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blocked-mac-logs
+          path: |
+            ${{ runner.temp }}/blocked-mac-*/prompts.log
+            ${{ runner.temp }}/blocked-mac-*/permissions.log
+            ${{ runner.temp }}/blocked-mac-*/patcher.log
+            ${{ runner.temp }}/blocked-mac-*/tess/guard.log
+          if-no-files-found: ignore

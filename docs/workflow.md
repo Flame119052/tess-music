@@ -422,7 +422,7 @@ These rules come from mistakes made while setting this up: agents started from t
 | --- | --- | --- |
 | Krish's Mac | Holds the signing and rescue keys. Runs the real Spotify on `dev`. Krish's own commands. The T3 threads. The review watcher, when it is installed, opens a `machine=mac` tag as a T3 thread. | Hosts a GitHub runner. Holds secrets in the repo or in an external drive's `.env`. Reviews a diff nobody here trusts: that is GitHub's job. |
 | GitHub's Linux machines | Every review (`agent-review.yml`): a fresh `ubuntu-latest` VM per review, holding only that review's one provider key and a comment-scoped `GITHUB_TOKEN`. | Gets a fork PR, a second provider's key, or any Tess key. |
-| GitHub's macOS machines | CI (`check.yml`) and every build and signature (`release.yml`). They are the only place the signing secrets are used. | Runs code from a fork PR without Krish's approval. |
+| GitHub's macOS machines | CI (`check.yml`, `blocked-mac.yml`) and every build and signature (`release.yml`). They are the only place the signing secrets are used. | Runs code from a fork PR without Krish's approval. |
 | `paperclip-vps` (reach with `ssh vps`), `omarchy` | Paperclip on the VPS; an agent scratch machine on omarchy. `omarchy` may run the review watcher (`machine=omarchy`). | Holds a Tess key. Hosts a reviewer runner. Runs the watcher on the VPS: `machine=vps` is refused. |
 | Instabox | Optional Linux scratch box for an agent. | Holds a Tess key. Builds Tess, which needs macOS. Hosts a reviewer runner. |
 
@@ -442,4 +442,5 @@ These rules come from mistakes made while setting this up: agents started from t
 ## CI
 
 - `check.yml` runs on GitHub's macOS machines, which are free for public repos. It's the deterministic gate: the safety check, theme build, patcher build and tests.
+- `blocked-mac.yml` (#28) also runs on GitHub's macOS machines. It downloads Spotify's official app into a scratch folder (never `/Applications`), builds the patcher, and drives the real `installer/updater.sh`, `installer/tess-install.sh` and `installer/doctor.sh` against it with three ways a managed Mac refuses writes: an immutable `Apps` folder (EPERM, the same answer macOS App Management gives `can-write`), a root-owned folder (EACCES, another user's files), and an ACL deny. It proves the prompt happens once, no retry loop follows, the installer and doctor name the block, Spotify stays byte-identical with nothing half-written while blocked, the patch applies when the block lifts, and it survives a simulated Spotify update. The real TCC window itself cannot be raised on a runner.
 - `agent-review.yml` runs a review on a fresh GitHub-hosted Linux machine, also free for this public repo. One VM per review, deleted afterwards; it can't build Tess Mini or run the macOS checks, which is `check.yml`'s job.
