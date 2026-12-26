@@ -29,7 +29,7 @@ const makeSpotify = (dir) => {
   mkdirSync(join(dir, 'Contents/MacOS'), { recursive: true });
   mkdirSync(join(dir, 'Contents/Resources/Apps'), { recursive: true });
   writeFileSync(join(dir, 'Contents/MacOS/Spotify'), '');
-  writeFileSync(join(dir, 'Contents/Resources/Apps/xpui.spa'), '');
+  writeFileSync(join(dir, 'Contents/Resources/Apps/xpui.spa'), 'stock player');
   writeFileSync(join(dir, 'Contents/Info.plist'), infoPlist);
 };
 const spotify = join(box, 'Spotify.app');
@@ -117,6 +117,14 @@ const installed = () => installedAt(spotify);
 const installedAt = (dir) => existsSync(join(dir, 'Contents/Resources/Apps/xpui/index.html'));
 
 try {
+  const empty = join(box, 'empty.app');
+  makeSpotify(empty);
+  writeFileSync(join(empty, 'Contents/Resources/Apps/xpui.spa'), '');
+  const emptyRun = await install({ TESS_SPOTIFY: empty, TESS_HOME: join(box, 'empty-tess') });
+  assert.notEqual(emptyRun.status, 0, 'an empty stock player cannot become the safety copy');
+  assert.match(emptyRun.stdout, /Could not save Spotify's original files/);
+  assert.ok(!installedAt(empty));
+
   // 1. the verifier is called with the signed list, and the install completes
   const r = await install();
   assert.equal(r.status, 0, r.stdout + r.stderr);
