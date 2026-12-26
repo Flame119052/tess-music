@@ -2322,8 +2322,32 @@
     }
     if (overflow > 4) { if (own) box.classList.add('scrolling'); else box.setAttribute('data-tess-scrolling', ''); }
     else if (wasScrolling) { if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling'); }
-    box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + 24)}px`);
+    let tail = 24;
+    if (own && box.closest('.tn-text')) {
+      // The marquee rests for three seconds. Put its right edge in the last gap that fits, so a
+      // half word is never left on screen during that pause. Measure relative to the moving span.
+      let edge = 0;
+      if (overflow > 4 && span.firstChild?.nodeType === Node.TEXT_NODE) {
+        const range = document.createRange(), start = span.getBoundingClientRect().left;
+        range.setStart(span.firstChild, 0);
+        const inset = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+        for (const gap of span.textContent.matchAll(/\s+/g)) {
+          range.setEnd(span.firstChild, gap.index + gap[0].length);
+          const right = inset + range.getBoundingClientRect().right - start;
+          if (right > box.clientWidth) break;
+          edge = right;
+        }
+      }
+      if (edge) {
+        box.style.setProperty('--tess-word-edge', edge + 'px');
+        tail = box.clientWidth - edge + 5;
+      } else box.style.removeProperty('--tess-word-edge');
+    }
+    box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + tail)}px`);
   }
+  const textWidth = new ResizeObserver(() => fitMarqueeBox(q(np, '.tn-text p')));
+  textWidth.observe(q(np, '.tn-text p'));
+  onDispose(() => textWidth.disconnect());
   function fitMarquees() {
     for (const box of document.querySelectorAll('.tess-marquee, [data-tess-marquee]')) fitMarqueeBox(box);
   }
@@ -2566,9 +2590,10 @@
     const shown = sideShown();
     if (float && shown && sideWas === false) setSheet(true);
     sideWas = shown;
-    const r = main.getBoundingClientRect();
+    // When the library takes over, the right panel can still be docked. Centre on the visible shelf.
+    const r = (expanded ? nav : main).getBoundingClientRect();
     html.toggleAttribute('data-tess-narrow', r.width < 760);
-    if (html.classList.contains('tess-lib-wide') || r.width < 360) {
+    if (r.width < 360) {
       html.style.removeProperty('--tess-col-c');
       html.style.removeProperty('--tess-col-w');
     } else {

@@ -3554,6 +3554,32 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(600);
       assert.deepEqual(await page.run(`(() => { const c = document.querySelector('#tess-dial .td-cover'); return [getComputedStyle(c.querySelector('img')).visibility, c.classList.contains('noart'), getComputedStyle(c).backgroundImage.startsWith('url(')]; })()`), ['hidden', true, true]);
     }),
+    it('the expanded library and Settings align with their own content', 'layout', async (page) => {
+      await size(page, 1440);
+      await page.run(`(() => {
+        const nav = document.querySelector('.Root__nav-bar');
+        nav.querySelector('[aria-label="Expand Your Library"]').setAttribute('aria-label', 'Collapse Your Library');
+        nav.style.setProperty('--left-sidebar-width', '1040');
+      })()`);
+      assert.ok(await page.until('document.querySelector(".ts-sleeve.playing .ts-spine")', 6000));
+      await settle(page, 1500);
+      const shelf = await page.run(`(() => {
+        const lib = document.querySelector('.Root__nav-bar').getBoundingClientRect();
+        const bar = document.querySelector('#tess-bar').getBoundingClientRect();
+        const spine = document.querySelector('.ts-sleeve.playing .ts-spine');
+        return { delta: (lib.left + lib.right - bar.left - bar.right) / 2, shadow: getComputedStyle(spine).boxShadow,
+          paint: getComputedStyle(spine).backgroundColor, title: getComputedStyle(spine.querySelector('b')).color };
+      })()`);
+      assert.ok(Math.abs(shelf.delta) <= 1, `the player is centred on the shelf (off by ${shelf.delta})`);
+      assert.doesNotMatch(shelf.shadow, /30, 215, 96/);
+      assert.equal(shelf.paint, 'rgb(44, 44, 46)');
+      assert.notEqual(shelf.title, shelf.paint);
+      await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width','288'); __fake.setPath('/preferences')`);
+      assert.ok(await page.until('document.querySelector(".tess-set-nav") && document.querySelector(".tess-set-card")', 6000));
+      await settle(page, 500);
+      const offsets = await page.run(`['.tess-set-nav','.tess-set-card'].map(s => document.querySelector(s).getBoundingClientRect().top)`);
+      assert.ok(Math.abs(offsets[0] - offsets[1]) <= 1, `Settings start together (${offsets})`);
+    }),
     it('a long artist line in full screen rests at its start and fades at both edges', 'layout', async (page) => {
       await size(page, 800);
       await settle(page, 1200);
@@ -3562,7 +3588,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector("#tess-np .tn-text p").classList.contains("scrolling")', 4000));
       const m = await page.run(`(() => { const p = document.querySelector('#tess-np .tn-text p'), span = p.firstElementChild, a = span.getAnimations()[0];
         a.pause(); a.currentTime = 2500;
-        return { offset: span.getBoundingClientRect().left - p.parentElement.getBoundingClientRect().left, mask: getComputedStyle(p).maskImage || getComputedStyle(p).webkitMaskImage, rest: a.effect.getTiming().duration }; })()`);
+        const edge = p.getBoundingClientRect().left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge'));
+        const range = document.createRange(), text = span.firstChild;
+        const cut = [...text.textContent.matchAll(/\\S+/g)].some(({ index, 0: word }) => {
+          range.setStart(text, index); range.setEnd(text, index + word.length);
+          const r = range.getBoundingClientRect();
+          return r.left < edge && r.right > edge;
+        });
+        return { edge, cut, offset: span.getBoundingClientRect().left - p.parentElement.getBoundingClientRect().left, mask: getComputedStyle(p).maskImage || getComputedStyle(p).webkitMaskImage, rest: a.effect.getTiming().duration }; })()`);
+      assert.ok(m.edge > 0 && !m.cut, 'the resting fade ends between words');
       assert.ok(Math.abs(m.offset) <= 1, `after 2.5s it still rests on the column's edge (${m.offset})`);
       assert.match(m.mask, /^linear-gradient\(90deg, (transparent|rgba\(0, 0, 0, 0\)).*(transparent|rgba\(0, 0, 0, 0\))[^,]*\)$/, 'both edges fade');
     }),
