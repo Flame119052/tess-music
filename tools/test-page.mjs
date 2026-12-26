@@ -1720,6 +1720,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.equal(state.applies, before + 1, `${label}: one coalesced apply`);
         assert.equal(state.scroll, 80, `${label}: scroll position is kept`);
         assert.equal(state.keep, true, `${label}: an unaffected row keeps its node`);
+        // The 10 ms budget is Tess's own apply work. Event-to-screen time also includes the stand-in page's frame
+        // drawing (software-drawn with 1,000 rows, about 85 ms per idle frame on this machine), so the frame count
+        // is the strict check there and TIMINGS prints both numbers separately.
         if (process.env.TIMINGS) console.log(`#279 ${label} apply: ${state.ms.toFixed(2)} ms`);
         assert.ok(state.ms < 10, `${label}: update work stays under 10 ms (${state.ms.toFixed(2)} ms)`);
         return state;
