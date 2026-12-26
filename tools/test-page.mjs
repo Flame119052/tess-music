@@ -1539,6 +1539,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(oneFrame);
       assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), true);
     }),
+    it('glass: completing a filter does not schedule another layout pass', 'normal', async (page) => {
+      assert.ok(await page.until(`!!document.querySelector('filter[id^="tess-glass-"]')`));
+      const queued = await page.run(`(async () => {
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(r));
+        const first = document.querySelector('filter[id^="tess-glass-"]');
+        const next = first.cloneNode(true);
+        next.id = 'tess-glass-late';
+        first.parentNode.appendChild(next);
+        await Promise.resolve();
+        const added = __tess.debug.pending().queued;
+        next.remove();
+        await Promise.resolve();
+        return [added, __tess.debug.pending().queued];
+      })()`);
+      assert.deepEqual(queued, [false, false], 'adding and evicting lens maps are internal to the glass');
+    }),
     it('glass: a search form in the top nav that gains role="search" is dressed by the next frame', 'normal', async (page) => {
       await page.run(`(() => {
         const old = document.querySelector('#global-nav-bar form');
