@@ -153,14 +153,29 @@ async function report(request, env) {
   let r;
   try { r = JSON.parse(new TextDecoder().decode(bytes)); } catch { return reply(400); }
   if (!r || typeof r !== 'object' || !/^[0-9a-f]{32}$/.test(r.install || '') || !KINDS.has(r.kind)) return reply(400);
+  const hasBlankPlayer = Object.hasOwn(r, 'blankPlayer');
+  if (hasBlankPlayer && typeof r.blankPlayer !== 'boolean') return reply(400);
   // IPs are never stored: only a salted hash, used for the limit and then thrown away when the window ends
   const ip = await sha(`${env.SALT}|${request.headers.get('cf-connecting-ip') || ''}`);
   if (!(await hit(env, `ip:${ip}`, 30, 3600))) return reply(429);
   if (!(await hit(env, `id:${r.install}`, 60, 86400))) return reply(429);
   if (!(await hit(env, 'all', DAILY_CAP, 86400))) return reply(429);
-  await env.DB.prepare('INSERT INTO reports (at, install, kind, tess, spotify, macos, status, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(Date.now(), r.install, r.kind, shortHealth(r.tess, 40), shortHealth(r.spotify, 40), shortHealth(r.macos, 40), shortHealth(r.status, 2000), shortHealth(r.body, 24 * 1024))
-    .run();
+  const fields = [Date.now(), r.install, r.kind, shortHealth(r.tess, 40), shortHealth(r.spotify, 40),
+    shortHealth(r.macos, 40), shortHealth(r.status, 2000), shortHealth(r.body, 24 * 1024)];
+  if (hasBlankPlayer) {
+    // Refuse to claim the sample was stored if the nullable column has not been deployed yet.
+    try {
+      await env.DB.prepare('INSERT INTO reports (at, install, kind, tess, spotify, macos, status, body, blank_player) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(...fields, r.blankPlayer ? 1 : 0)
+        .run();
+    } catch {
+      return reply(503);
+    }
+  } else {
+    await env.DB.prepare('INSERT INTO reports (at, install, kind, tess, spotify, macos, status, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(...fields)
+      .run();
+  }
   return reply(204);
 }
 

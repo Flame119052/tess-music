@@ -1287,3 +1287,4 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
   and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
   `sh tools/check-safety.sh`.
+- **D-169 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
