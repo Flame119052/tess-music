@@ -542,16 +542,21 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   font-family: var(--tess-font);
   opacity: 0;
   visibility: hidden;
-  transform: scale(1.03);
-  transition: opacity 0.45s, transform 0.6s var(--tess-spring), visibility 0s 0.45s;
+  pointer-events: none;
+  transition: opacity 480ms, visibility 0s 520ms;
 }
 #tess-np.asleep { display: none !important; }
 #tess-np.open {
   opacity: 1;
   visibility: visible;
-  transform: none;
-  transition: opacity 0.45s, transform 0.6s var(--tess-spring), visibility 0s;
+  pointer-events: auto;
+  transition: opacity 480ms var(--tess-ease-out), visibility 0s;
 }
+@starting-style {
+  #tess-np.open { opacity: 0; }
+}
+#tess-np:not(.open) * { pointer-events: none !important; }
+.tn-controls { position: relative; z-index: 2; }
 .tn-bg {
   position: absolute;
   inset: 0;
@@ -619,8 +624,12 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 }
 #tess-np.mode-none .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-none .tn-player { width: min(680px, 64vh, 70vw, 100vh - 298px); }
-#tess-np.mode-none .tn-lyrics,
-#tess-np.mode-queue .tn-lyrics { display: none; }
+#tess-np:is(.mode-none, .mode-queue, .no-lyrics) .tn-lyrics {
+  display: none;
+  opacity: 0;
+  transform: translateX(28px);
+  pointer-events: none;
+}
 
 .tn-cover {
   position: relative;
@@ -628,10 +637,11 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   aspect-ratio: 1;
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.38), 0 4px 14px rgba(0, 0, 0, 0.25);
-  transition: transform 0.55s var(--tess-spring);
+  box-shadow: 0 1px #626265, 0 3px #363639, 0 4px #171719,
+    0 30px 65px -8px #0008, 0 7px 12px -3px #0007;
+  transition: transform 230ms var(--tess-ease-out), scale 520ms var(--tess-spring), opacity 460ms;
 }
-#tess-np.paused .tn-cover { transform: scale(0.86); }
+#tess-np.paused .tn-cover { scale: .9; }
 .tn-cover img,
 .tn-cover video {
   position: absolute;
@@ -640,7 +650,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   height: 100%;
   object-fit: cover;
 }
-.tn-cover video { opacity: 0; transition: opacity 0.8s; }
+.tn-cover video { opacity: 0; transition: opacity 480ms; }
 #tess-np.has-canvas .tn-cover video { opacity: 1; }
 
 .tn-meta {
@@ -728,15 +738,21 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-btns .tn-play svg { width: 22px; height: 22px; }
 
 /* lyrics */
+/* Its own column lets the words fade out while the cover travels to the centre. */
 .tn-lyrics {
-  position: relative;
-  /* the column ends above the corner buttons */
-  height: calc(100% - 64px);
-  align-self: start;
+  position: absolute;
+  inset: 68px var(--np-edge) 72px calc(50% + clamp(14px, 2.5vw, 44px));
+  transition: opacity 460ms, transform 520ms var(--tess-ease-out);
   overflow: hidden;
   /* the blur on unsung lines spills left of the text; the clipped box starts this far out so it is not cut flat */
   margin-left: -16px;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 56px), transparent);
+}
+#tess-np:not(.mode-queue) .tn-lyrics {
+  transition: opacity 460ms, transform 520ms var(--tess-ease-out), display 520ms allow-discrete;
+}
+@starting-style {
+  #tess-np.mode-lyrics .tn-lyrics { opacity: 0; transform: translateX(28px); }
 }
 .tn-lines {
   position: absolute;
@@ -827,8 +843,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 #tess-np.mode-lyrics.no-lyrics .tn-lyrics { display: none; }
 #tess-np.mode-lyrics.no-lyrics .tn-player { width: min(820px, 74vh, 70vw, 100vh - 298px); }
 /* a Canvas video plays full height, the way it's made (tall) */
-#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-player { width: min(46vh, 60vw, (100vh - 298px) * .5625); }
-#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { aspect-ratio: 9 / 16; border-radius: 18px; }
+#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-player { width: min(46vh, 60vw); }
+#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { width: min(100%, (100vh - 298px) * .5625); margin: auto; aspect-ratio: 9 / 16; border-radius: 18px; }
 @media (prefers-reduced-motion: reduce) {
   #tess-np.mode-lyrics.no-lyrics .tn-cover { animation: none !important; }
 }
@@ -2923,6 +2939,9 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 }
 .tn-track::-webkit-scrollbar { display: none; }
 #tess-np .tn-card {
+  /* Native scroll already interpolates. A button transition here chases each
+     frame with another 250 ms transform and leaves hit targets behind. */
+  transition: none;
   position: relative;
   flex: 0 0 var(--tn-card);
   height: var(--tn-card);
@@ -2991,19 +3010,41 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 }
 #tess-np .tn-flow-now[hidden] { display: none; }
 #tess-np .tn-flow-now:active { transform: translateX(-50%) scale(0.96); }
-#tess-np:not(.mode-queue) .tn-flow { display: none; }
+#tess-np .tn-flow { transition: opacity 460ms, display 520ms allow-discrete; }
+#tess-np:not(.mode-queue) .tn-flow { display: none; opacity: 0; pointer-events: none; }
+@starting-style {
+  #tess-np.mode-queue .tn-flow { opacity: 0; }
+}
 #tess-np.mode-queue .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-queue .tn-player { width: min(440px, 30vw, 46vh); }
 /* the row takes the record's place; its title and controls stay under it, above the row's edge */
-.tn-disc { transition: opacity 0.35s var(--tess-ease-out); }
-#tess-np.mode-queue .tn-disc { opacity: 0; visibility: hidden; transition: opacity 0.35s var(--tess-ease-out), visibility 0s 0.35s; }
-#tess-np.mode-queue :is(.tn-meta, .tn-scrub, .tn-times, .tn-btns) { position: relative; z-index: 2; }
+.tn-disc { transition: opacity 460ms var(--tess-ease-out); }
+#tess-np.mode-queue .tn-disc { opacity: 0; visibility: hidden; transition: opacity 460ms var(--tess-ease-out), visibility 0s 460ms; }
+#tess-np.mode-queue .tn-disc, #tess-np.mode-queue .tn-disc * { pointer-events: none; }
 /* Spotify's "the DJ doesn't have a queue", only while its songs are shown in the queue */
 html.tess [data-tess-dj-card] { display: none !important; }
 
 /* A single coordinate system for all three record sizes. Only the paper and
    the run-out move. The light, the spindle and the contact shadow stay put. */
 .tn-disc, .tess-disc { position: relative; }
+#tess-np .tn-platter {
+  position: absolute;
+  inset: 0;
+  transition: opacity 460ms, transform 520ms var(--tess-ease-out), visibility 0s;
+}
+#tess-np:not(.vinyl) .tn-platter {
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(.88);
+  pointer-events: none;
+  transition: opacity 460ms, transform 520ms var(--tess-ease-out), visibility 0s 520ms;
+}
+#tess-np:not(.vinyl) .tn-arm {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 450ms, visibility 0s 450ms;
+}
 .tn-wax, .tn-runout, .tn-rotor, .tn-pin, .tn-arm {
   position: absolute;
   display: none;
@@ -3027,7 +3068,7 @@ html.tess [data-tess-dj-card] { display: none !important; }
   background: conic-gradient(from -42deg, #fff4, transparent 12%, transparent 40%, #fff2 50%, transparent 60%, transparent 90%, #fff4),
     repeating-radial-gradient(circle, #161619 0 1px, #0d0d10 1.5px 3px);
 }
-:is(#tess-np.vinyl, .tess-cover-wrap.vinyl, .td-turntable) :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin) { display: block; }
+:is(#tess-np, .tess-cover-wrap.vinyl, .td-turntable) :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin) { display: block; }
 .tn-runout {
   inset: 32.7%;
   width: 34.6%;
@@ -3057,7 +3098,7 @@ html.tess [data-tess-dj-card] { display: none !important; }
   background: radial-gradient(circle at 34% 23%, #fafafa, #a4a4a5 35%, #49494b 65%, #151517);
   box-shadow: 0 1px 2px 1px #0009;
 }
-#tess-np.vinyl .tn-cover { opacity: 0; pointer-events: none; }
+#tess-np.vinyl .tn-cover { opacity: 0; scale: .84; pointer-events: none; }
 .tess-cover-wrap.vinyl .tess-side-cover {
   border-radius: 50%;
   background: transparent;
@@ -3068,7 +3109,7 @@ html.tess [data-tess-dj-card] { display: none !important; }
 .tess-cover-wrap.vinyl .tess-side-look { left: calc(50% - 5px); }
 /* The shadow is cast by the same outline. It travels farther from the
    cartridge and softens as the listener lifts the arm. */
-:is(#tess-np.vinyl, .tess-cover-wrap.vinyl, #tess-dial.live) .tn-arm {
+:is(#tess-np, .tess-cover-wrap.vinyl, #tess-dial.live) .tn-arm {
   display: block;
   left: 81%;
   top: 2.5%;
@@ -3081,6 +3122,7 @@ html.tess [data-tess-dj-card] { display: none !important; }
   cursor: grab;
   touch-action: none;
   outline-offset: 3px;
+  transition: opacity 450ms;
 }
 .tn-arm .tn-shade {
   filter: brightness(0) blur(2px);
@@ -3096,7 +3138,7 @@ html.tess [data-tess-dj-card] { display: none !important; }
 .tn-arm.held .tn-wand { transform: scale(1.035, .982); }
 .tn-arm.held .tn-shade { transform: translate(5px, 9px); opacity: .48; }
 .tn-arm:focus-visible { outline: 2px solid #fff; border-radius: 8px; }
-.tn-arm.parking:not(.held) { transition: transform 480ms var(--tess-ease-out); }
+.tn-arm.parking:not(.held) { transition: transform 480ms var(--tess-ease-out), opacity 450ms; }
 
 /* Spotify 1.3.9 paints the now-playing panel (via a ::before layer) and the top bar solid; Tess keeps them clear */
 html.tess #Desktop_PanelContainer_Id::before,
