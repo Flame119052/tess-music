@@ -856,7 +856,7 @@
     .Root__main-view { grid-area: main-view; min-width: 0; position: relative; }
     .Root #main { position: static; height: 100%; }
     .main-view-container, .main-view-container__scroll-node { height: 100%; }
-    #main-view .contentSpacing { padding: 0 40px; }
+    #main-view .contentSpacing { padding-left: 40px; padding-right: 40px; }
     .Root { height: 100vh; overflow: hidden; }
     .filters .chips { padding-top: 12px; }
     .tess-lib-rail .lib-list, .tess-lib-rail .main-yourLibraryX-headerContent button { display: none; }
