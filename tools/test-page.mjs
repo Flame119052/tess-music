@@ -223,7 +223,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     await Promise.resolve(); await Promise.resolve();
     return __tess.debug.pending().queued;
   })()`;
-  const size = (page, width) => page.send('Emulation.setDeviceMetricsOverride', { width, height: { 1440: 900, 1100: 750, 800: 600 }[width], deviceScaleFactor: 1, mobile: false });
+  const size = (page, width) => page.send('Emulation.setDeviceMetricsOverride', { width, height: { 1920: 1080, 1440: 900, 1100: 750, 800: 600 }[width], deviceScaleFactor: 1, mobile: false });
   // the colour of the page at named points, read from a screenshot
   const sample = async (page, points) => {
     const shot = (await page.screenshot()).toString('base64');
@@ -2649,14 +2649,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await readable(page, '.tess-hero-switch button[aria-checked="false"]');
       await readable(page, '[data-testid="artist-page"] .main-entityHeader-headerText h1', 3);
     }),
-    it('the artist name follows what is behind the name, not the bottom of the file', 'artist-band', async (page) => {
+    it('the artist name stays legible below a picture with a bright band', 'artist-band', async (page) => {
       await page.run('__fake.setPath("/artist/art1")');
       assert.ok(await page.until('document.querySelector(".tess-hero-bg")', 6000));
       await settle(page, 900);
       await readable(page, '[data-testid="artist-page"] .main-entityHeader-headerText h1', 3);
       await readable(page, '.page-follow');
     }),
-    it('a light photo with a dark foot: the play row stays readable under a dark name', 'artist-half', async (page) => {
+    it('a light photo with a dark foot: the play row stays readable below the photo', 'artist-half', async (page) => {
       await page.run('__fake.setPath("/artist/art1")');
       assert.ok(await page.until('document.querySelector(".tess-hero-bg")', 6000));
       await settle(page, 900);
@@ -2779,7 +2779,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const startHero = `(() => {
         window.__m = { t0: performance.now(), picture: null, play: null, segAtPlay: null };
         const tick = () => {
-          const bg = document.querySelector('.before-scroll-node .artist-bg, .before-scroll-node .tess-hero-bg');
+          const bg = document.querySelector('.tess-hero-made .tess-hero-bg');
           if (bg && parseFloat(getComputedStyle(bg).opacity) > 0.9 && bg.checkVisibility() && window.__m.picture == null) {
             window.__m.picture = performance.now() - window.__m.t0;
           }
@@ -3554,6 +3554,30 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(600);
       assert.deepEqual(await page.run(`(() => { const c = document.querySelector('#tess-dial .td-cover'); return [getComputedStyle(c.querySelector('img')).visibility, c.classList.contains('noart'), getComputedStyle(c).backgroundImage.startsWith('url(')]; })()`), ['hidden', true, true]);
     }),
+    ...[800, 1440, 1920].map((width) => it(`playlist and artist pictures stay clear of labels at ${width}`, 'layout', async (page) => {
+      await size(page, width);
+      await page.run('__fake.setPath("/playlist/pl1")');
+      assert.ok(await page.until('document.querySelector(".tp-wall") && document.querySelectorAll(".dna-picture").length === 2', 5000));
+      await settle(page, 1000);
+      const covers = await page.run(`(() => {
+        const wall = document.querySelector('.tp-wall');
+        const title = document.querySelector('.main-entityHeader-headerText h1');
+        const tiles = [...document.querySelectorAll('.dna-picture')];
+        return { separate: title.getBoundingClientRect().right <= wall.getBoundingClientRect().left,
+          clear: [wall, ...tiles.map(i => i.parentElement)].every(n => ['::before','::after'].every(p => getComputedStyle(n,p).content === 'none') && getComputedStyle(n).filter === 'none'),
+          labelled: tiles.every(i => i.getBoundingClientRect().bottom <= i.nextElementSibling.getBoundingClientRect().top && i.style.backgroundImage.startsWith('url(')) };
+      })()`);
+      assert.deepEqual(covers, { separate: true, clear: true, labelled: true });
+      await openArtist(page);
+      await settle(page, 1200);
+      const photo = await page.run(`(() => {
+        const frame = document.querySelector('.tess-hero-made'), img = frame.querySelector('.tess-hero-bg');
+        const text = document.querySelector('.main-entityHeader-headerText h1').getBoundingClientRect();
+        return { separate: frame.getBoundingClientRect().bottom <= text.top, visible: frame.clientHeight > 120 && getComputedStyle(img).backgroundImage.startsWith('url('),
+          clear: [frame, img].every(n => ['::before','::after'].every(p => getComputedStyle(n,p).content === 'none') && getComputedStyle(n).filter === 'none') };
+      })()`);
+      assert.deepEqual(photo, { separate: true, visible: true, clear: true });
+    })),
     it('the expanded library and Settings align with their own content', 'layout', async (page) => {
       await size(page, 1440);
       await page.run(`(() => {
@@ -3573,6 +3597,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(Math.abs(shelf.delta) <= 1, `the player is centred on the shelf (off by ${shelf.delta})`);
       assert.doesNotMatch(shelf.shadow, /30, 215, 96/);
       assert.equal(shelf.paint, 'rgb(44, 44, 46)');
+      assert.equal(await page.run('document.querySelector(".tt-river-sub").textContent'), '7 items · 1 artist · 2 playlists · 1 album · 1 blend');
       assert.notEqual(shelf.title, shelf.paint);
       await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width','288'); __fake.setPath('/preferences')`);
       assert.ok(await page.until('document.querySelector(".tess-set-nav") && document.querySelector(".tess-set-card")', 6000));

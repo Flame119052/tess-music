@@ -121,7 +121,7 @@
   }
 
   // ---------- header cover wall ----------
-  const WALL_CELLS = 8 * 7;
+  const WALL_CELLS = 4 * 14;
   function buildWall(covers) {
     const wall = el('<div class="tp-wall" aria-hidden="true"><div class="tp-wall-plane"></div></div>');
     const plane = wall.firstElementChild;
@@ -132,7 +132,7 @@
   function updateWallCells(wall, covers) {
     const cells = wall.querySelector('.tp-wall-plane')?.children || [];
     for (let i = 0; i < cells.length; i++) {
-      const bg = covers.length ? `url("${covers[(i * 7 + Math.floor(i / 8)) % covers.length]}")` : '';
+      const bg = covers.length ? `url("${covers[(i * 7 + Math.floor(i / 4)) % covers.length]}")` : '';
       if (cells[i].dataset.bg !== bg) {
         cells[i].dataset.bg = bg;
         cells[i].style.backgroundImage = bg;
@@ -143,8 +143,6 @@
     let wall = header.querySelector('.tp-wall');
     if (!wall) {
       wall = buildWall(a.covers);
-      const tint = header.querySelector('[class*="mixingBackground"]')?.style.getPropertyValue('--background-base-min-contrast');
-      if (tint) wall.style.setProperty('--tp-tint', tint.trim());
       header.prepend(wall);
     } else updateWallCells(wall, a.covers);
     header.classList.add('tp-header');
@@ -186,15 +184,16 @@
     for (const art of top) {
       let seg = ribbon.querySelector(`.dna-seg[data-tess-uri="${CSS.escape(art.uri)}"]`);
       if (!seg) {
-        seg = el('<a class="dna-seg" role="listitem" draggable="false"><span class="dna-name"></span><span class="dna-pct"></span></a>');
+        seg = el('<a class="dna-seg" role="listitem" draggable="false"><i class="dna-picture" aria-hidden="true"></i><span class="dna-name"></span><span class="dna-pct"></span></a>');
         seg.dataset.tessUri = art.uri;
+        seg.href = '/artist/' + art.uri.split(':')[2];
         seg.onclick = (e) => { e.preventDefault(); Spicetify.Platform.History.push('/artist/' + art.uri.split(':')[2]); };
       }
       keepSegs.add(seg);
       const w = String(art.n);
       if (seg.style.getPropertyValue('--w') !== w) seg.style.setProperty('--w', w);
       const bg = art.cover ? `url("${art.cover}")` : '';
-      if ((seg.dataset.bg || '') !== bg) { seg.dataset.bg = bg; if (bg) seg.style.backgroundImage = bg; else seg.style.removeProperty('background-image'); }
+      if ((seg.dataset.bg || '') !== bg) { seg.dataset.bg = bg; seg.querySelector('.dna-picture').style.backgroundImage = bg; }
       const nameEl = seg.querySelector('.dna-name'), pctEl = seg.querySelector('.dna-pct');
       if (nameEl.textContent !== art.name) nameEl.textContent = art.name;
       const pctText = `${pct(art.n)}% · ${Math.round(art.n)} song${Math.round(art.n) === 1 ? '' : 's'}`;
@@ -378,6 +377,7 @@
     }
     updatePlaylist(uri, tracks);
   }
+  onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header')));
   onDispose(() => document.querySelectorAll('#tess-dna, .tp-wall').forEach((n) => n.remove()));
   onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
   onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));

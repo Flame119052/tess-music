@@ -1,50 +1,50 @@
 /* ================= playlist pages ================= */
-/* header: a tilted wall of the playlist's own covers drifting slowly behind the title (one moving layer) */
+/* Keep the moving collage in its own column. The title and primary cover always have a solid surface. */
 html.tess [data-testid="playlist-page"] .main-entityHeader-container.tp-header {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border-radius: 0 0 var(--tess-radius) var(--tess-radius);
+  --wall-width: 34%;
+  background: var(--tess-panel, #1c1c1e) !important;
+}
+html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-contentWrapper {
+  box-sizing: border-box;
+  width: calc(100% - var(--wall-width));
+  max-width: calc(100% - var(--wall-width));
+  gap: 16px;
+}
+.tp-header .main-entityHeader-headerText {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tp-wall {
   position: absolute;
-  inset: 0;
-  z-index: -1;
+  inset: 16px var(--tess-margin, 24px) 16px auto;
+  width: calc(var(--wall-width) - var(--tess-margin, 24px));
+  border-radius: 12px;
   overflow: hidden;
   perspective: 1100px;
   pointer-events: none;
 }
-.tp-wall::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background:
-    linear-gradient(90deg, rgba(10, 10, 14, 0.92) 0%, rgba(10, 10, 14, 0.7) 38%, rgba(10, 10, 14, 0.35) 100%),
-    linear-gradient(180deg, rgba(10, 10, 14, 0.2) 0%, rgba(10, 10, 14, 0.85) 100%);
-}
 .tp-wall-plane {
   position: absolute;
-  left: 30%;
-  top: -40%;
-  width: 95%;
+  left: -38%;
+  top: -12%;
+  width: 150%;
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 10px;
-  transform: rotateX(28deg) rotateZ(-14deg);
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
   transform-origin: 50% 0;
   animation: tp-drift 90s linear infinite;
-  will-change: transform;
 }
 .tp-wall-plane i {
   aspect-ratio: 1;
-  border-radius: 10px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.05) center / cover;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
 }
 @keyframes tp-drift {
-  from { transform: rotateX(28deg) rotateZ(-14deg) translateY(0); }
-  to { transform: rotateX(28deg) rotateZ(-14deg) translateY(-45%); }
+  from { transform: rotateX(18deg) rotateZ(-11deg) translateY(0); }
+  to { transform: rotateX(18deg) rotateZ(-11deg) translateY(-45%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .tp-wall-plane { animation: none; }
@@ -55,16 +55,6 @@ html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-overlay,
 html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"] {
   background: transparent !important;
 }
-/* the playlist's own colour still tints the wall a little, so every playlist keeps its identity */
-.tp-wall::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: var(--tp-tint, transparent);
-  opacity: 0.18;
-}
-
 /* DNA */
 #tess-dna {
   margin: 4px var(--tess-margin, 24px) 28px;
@@ -102,39 +92,30 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
 }
 .dna-ribbon {
   display: flex;
-  gap: 4px;
-  height: 92px;
-  border-radius: 14px;
-  overflow: hidden;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
 }
 .dna-seg {
-  position: relative;
-  flex: var(--w) 1 0;
-  min-width: 14px;
+  flex: var(--w) 0 116px;
+  min-width: 0;
+  max-width: 168px;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  padding: 10px 12px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.08) center / cover;
+  gap: 4px;
+  scroll-snap-align: start;
   color: #fff !important;
   text-decoration: none !important;
   cursor: pointer;
-  transition: flex-grow 0.55s var(--tess-spring), filter 0.3s;
 }
-.dna-seg::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.75));
+.dna-picture {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  margin-bottom: 4px;
+  background: rgba(255, 255, 255, 0.08) center / cover;
 }
-.dna-ribbon:hover .dna-seg {
-  filter: saturate(0.7) brightness(0.75);
-}
-.dna-ribbon .dna-seg:hover {
-  flex-grow: calc(var(--w) * 1.6 + 8);
-  filter: none;
-}
+.dna-seg:hover .dna-name { text-decoration: underline; }
 .dna-name,
 .dna-pct {
   position: relative;
@@ -149,10 +130,6 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
 .dna-pct {
   font-size: 11.5px;
   color: rgba(255, 255, 255, 0.75);
-}
-.dna-others {
-  cursor: default;
-  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0 8px, rgba(255, 255, 255, 0.03) 8px 16px);
 }
 .dna-years {
   margin-top: 18px;
