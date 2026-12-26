@@ -1346,3 +1346,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-180 · 26 Dec 2026 · Agent** — Apply the same file checks to installed verification tools as to the
   downloaded replacements (#228). A zero-length file can still have its executable bit, so the doctor should
   diagnose it and every update or repair should stop before trusting a release list.
+- **D-181 · 26 Dec 2026 · Agent** — Recover an interrupted fallback swap even when the drive also lacks
+  exclusive rename (#229). Only a reported lack of support permits a plain rename after an absence check
+  under the same directory lock. A denied write or an occupied destination still stops the operation.
+- **D-182 · 26 Dec 2026 · Agent** — A manual doctor can clear a dead or empty install marker after acquiring
+  the updater's kernel guard (#229). A live writer keeps its marker. Linked Mini or theme directories are
+  logged and skipped so the updater can still repair and update unrelated parts. In Terminal, give the listener
+  three minutes to pause Spotify and continue as soon as playback stops.
+- **D-183 · 26 Dec 2026 · Agent** — Read order start times in the C locale in the command, as launchd does
+  for rescue (#116). Keep the installed rescue line unchanged. Preserve standalone numeric percentages in
+  incoming health reports without relaxing the handling of malformed encoded paths (#112).
