@@ -30,6 +30,8 @@ const theme = `
   ${optional('const emitterTarget = ', '  const imageUrl = ')}
   ${line('const imageUrl = ')}
   ${line('const item = ')}
+  ${line('const progress = ')}
+  ${line('const duration = ')}
   ${line('const meta = ')}
   ${line('const artUrl = ')}
   ${optional('const songKey = ', '  function syncTrack() {')}
@@ -44,7 +46,7 @@ const theme = `
     songVideo(item()?.uri).then((id) => shownVideo.push(id));
     loadLyrics();
   }
-  ${between(core.includes('let songDue') ? 'let songDue' : 'const onSong = ', '  // Requests made before')}
+  ${between(core.includes('let emptyTimer') ? 'let emptyTimer' : 'const onSong = ', '  // Requests made before')}
   syncTrack();
   ${optional('// Requests made before', '  // ---------------- library: a timeline')}
 `;
@@ -70,7 +72,7 @@ function spotify() {
   };
   const doc = listenable({ hidden: false });
   const page = vm.createContext({
-    console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false, document: doc,
+    console, performance, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false, document: doc,
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
     trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(() => { if (!doc.hidden) fn(); }, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },

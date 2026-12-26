@@ -64,6 +64,7 @@ function harness() {
     npLook: () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover'),
     meta: () => ({ title: 'Song', artist_name: 'Artist', album_title: 'Album' }),
     item: () => ({ uri: 'spotify:track:test' }),
+    setArt: (img, url) => { img.src = url; },
     artUrl: () => 'https://example.test/art.jpg',
     loadArt: () => Promise.resolve(null),
     paintGlow: () => {},
