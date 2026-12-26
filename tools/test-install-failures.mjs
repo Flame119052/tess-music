@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
@@ -394,13 +394,17 @@ for (const pause of [true, false]) {
     const dist = installDist(s);
     stub(s, 'pmset', 'if [ ! -f "$TESS_HOME/paused" ]; then echo "pid 42(Spotify): playing audio"; fi');
     stub(s, 'sleep', 'echo "$1" >> "$TESS_HOME/waits"\n' + (pause ? 'touch "$TESS_HOME/paused"' : 'exit 0'));
-    // A real pseudo-terminal exercises the same stdout check as the public install line.
+    // A real pseudo-terminal exercises the same stdout check as the public install line. macOS's script gives up when
+    // its input is the socket Node passes by default, so it reads an empty file.
+    writeFileSync(join(s.box, 'input'), '');
+    const input = openSync(join(s.box, 'input'), 'r');
     const r = spawnSync('/usr/bin/script', ['-q', '/dev/null', '/bin/sh', join(s.box, 'install.sh')], {
       env: installerEnv(s, dist, { TESS_TEST_SPOTIFY_RUNNING: '1' }),
-      encoding: 'utf8', timeout: 30000, cwd: s.box,
+      encoding: 'utf8', timeout: 30000, cwd: s.box, stdio: [input, 'pipe', 'pipe'],
     });
+    closeSync(input);
     assert.ok(!r.error, r.error?.message);
-    assert.match(r.stdout, /pause Spotify/i);
+    assert.match(r.stdout, /pause Spotify/i, r.stderr);
     assert.equal(r.stdout.match(/pause Spotify/gi).length, 1, 'ask just once');
     const seconds = text(join(s.tess, 'waits')).trim().split('\n').map(Number).reduce((a, b) => a + b, 0);
     if (pause) {
