@@ -1309,3 +1309,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-135 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
   CI and the existing review gates still apply. A review by a different provider arranged by the
   coordinating agent counts during the pause. The repository owner decides merges. The shared hub owns hosted jobs and machine watcher routing (D-120).
+- **D-170 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts`
+  Static Assets project on `updates.janus.ing` (#248). Release jobs upload one complete snapshot after publishing to
+  GitHub, with uploads off until enabled. The upload contains only allowlisted files named by content hash.
+  Channel lists stay on GitHub because their signatures cover release contents while GitHub controls promotion.
+  *Why.* Direct file requests leave the inbox's Free Worker quota available for reports and rescue. Cloudflare
+  can cache each immutable file for a year. A hostname-specific security rule makes the public address GET-only.
