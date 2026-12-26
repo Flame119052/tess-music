@@ -433,8 +433,58 @@ if [ "${TESS_SUPPORT_ACTION:-}" = "install" ]; then
 fi
 
 [ -n "$SPOTIFY" ] && [ -d "$SPOTIFY" ] || exit 0
-[ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && exit 0   # another run or the installer is working
-touch "$LOCK"; trap 'rm -f "$LOCK"' EXIT
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
+# install can never take over or delete a running update's lock, and an update never starts beside an install. The
+# start time tells a reused process number apart from the owner. An older Tess wrote an empty marker, which still
+# counts as held until it is half an hour old, or a line of three fields (<kind>:<pid>:<nonce>), which is held while
+# that process is alive.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  local rest=${1#*:} pid start
+  pid=${rest%%:*}; rest=${rest#*:}; start=${rest%%:*}
+  kill -0 "$pid" 2>/dev/null || return 1
+  [ "$(ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' :')" = "$start" ]
+}
+# A kernel lock survives sleep and is released when its owner exits. Keep its inode even when nobody owns it.
+zmodload zsh/system || exit 0
+: >> "$LOCK.guard" || exit 0
+zsystem flock -t 0 -f update_lock_fd "$LOCK.guard" 2>/dev/null || exit 0
+lock_line=$(cat "$LOCK" 2>/dev/null)
+case $lock_line in
+  # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
+  *:*:*:*) if lock_owner_alive "$lock_line"; then exit 0; fi ;;
+  # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+  *:*:*) old_pid=${lock_line#*:}; old_pid=${old_pid%%:*}
+    if kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
+  # an even older one wrote an empty marker, which names nobody
+  *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
+esac
+lock_owner="updater:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+# Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
+# folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
+[ -d "$LOCK" ] && rm -rf "$LOCK"
+printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" || exit 0
+owns_update_lock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ]; }
+require_update_lock() { owns_update_lock || exit 0; }
+release_update_lock() {
+  [ -n "$update_lock_fd" ] || return 0
+  owns_update_lock && rm -f "$LOCK"
+  zsystem flock -u "$update_lock_fd" 2>/dev/null || true
+  update_lock_fd=""
+}
+trap 'release_update_lock' EXIT
+# A stop order (launchd booting the job out, or a person pressing Ctrl-C) must not leave the marker behind, and must
+# never cut off a folder swap: the patcher that is switching Spotify's interface is waited for, then the lock is let
+# go and this run leaves. Only this run's own line is ever removed.
+on_signal() {
+  trap '' INT TERM HUP
+  release_update_lock
+  exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 mkdir -p "$STATE"
 if [ -f "$STATE/.restart-pending" ]; then restart_spotify_when_idle || true; fi
 # Tidy-ups for older installs. This script updates itself, so a change to how Tess is set up on a Mac goes here.
@@ -602,9 +652,12 @@ To allow it once: in System Settings › Privacy & Security › App Management, 
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
 # tess-patcher, not in this script: macOS's App Management protection denies /usr/bin/ditto when launchd starts a
 # script under /bin/zsh, so a shell copy in the background could never update Spotify. tools/check-safety.sh enforces it.
+# The patcher writes Spotify's folder, so it must never be cut off half way, even when launchd tells the whole process
+# group to stop: it ignores INT, TERM and HUP, and this shell waits for it before it lets go of the lock.
+patcher_uncut() { ( trap '' INT TERM HUP; exec "$PATCHER" "$@" ) >> "$LOG" 2>&1; }
 swap_apps() {
   [ -x "$PATCHER" ] || { log "Spotify swap: tess-patcher is missing; Spotify left as it was"; return 1; }
-  "$PATCHER" swap-apps "$APPS" "$1" >> "$LOG" 2>&1
+  patcher_uncut swap-apps "$APPS" "$1"
   local rc=$?
   case $rc in
     0) return 0 ;;
@@ -615,6 +668,7 @@ swap_apps() {
   return 1
 }
 reapply() {
+  require_update_lock
   [ -f "$APPS/xpui.spa" ] || return 0
   local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
   # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
@@ -653,6 +707,7 @@ reapply() {
   fi
   touch "$tried"
   [ -z "$1" ] && [ -z "$rechecked" ] && sleep 8   # let Spotify's own update finish writing
+  require_update_lock
   "$PATCHER" can-write "$APPS" >/dev/null 2>&1; cw=$?
   case $cw in
     0) ;;
@@ -661,10 +716,11 @@ reapply() {
        notify "Spotify updated, and its files belong to another account on this Mac. Run: tess repair"; return 0 ;;
     *) problem "Spotify $spv: couldn't check whether Tess may change Spotify (code $cw); Spotify left stock"; return 0 ;;
   esac
+  require_update_lock
   log "Spotify $spv is stock; applying Tess"
   local bak="$HOME_TESS/.apps-before-reapply"
   rm -rf "$bak"; ditto "$APPS" "$bak" || return 0
-  if "$PATCHER" backup apply --no-restart >> "$LOG" 2>&1 && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
+  if patcher_uncut backup apply --no-restart && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
     rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
     log "Tess applied to Spotify $spv"
     [ -n "$running" ] && restart_spotify_when_idle || true
@@ -676,6 +732,7 @@ reapply() {
   fi
 }
 reapply
+require_update_lock
 # Spotify's interface missing altogether: the doctor puts it back from Tess's safety copy when it can
 [ ! -f "$APPS/xpui.spa" ] && [ ! -d "$APPS/xpui" ] && problem "Spotify's interface files are missing"
 [ -n "$trouble" ] && doctor --auto && trouble=""
@@ -690,8 +747,9 @@ STAMP="$STATE/.checked"
 [ -z "$TESS_FORCE" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
 touch "$STAMP"
 [ -x "$VERIFY" ] || exit 0
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"; rm -f "$LOCK"' EXIT
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"; release_update_lock' EXIT
 fetch_components || exit 0
+require_update_lock
 part_file() {
   case "$1" in
     command) echo "$HOME_TESS/tess" ;;
@@ -753,6 +811,7 @@ baseline=0
 doctor --validate || baseline=$?
 changed=0
 while read -r name sha url _src; do
+  require_update_lock
   touch "$LOCK"
   [ -n "$name" ] && [ -n "$sha" ] && [ -n "$url" ] || continue
   # Only download parts this updater installs (other signed release parts, such as the support recorder, are fetched by
@@ -766,6 +825,7 @@ while read -r name sha url _src; do
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
   [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ] || { problem "$name: checksum mismatch; ignored"; continue; }
+  require_update_lock
   backup_part "$name"
   case "$name" in
     wake)
@@ -834,14 +894,17 @@ while read -r name sha url _src; do
     doctor --report
     continue
   fi
+  require_update_lock
   echo "$sha" > "$STATE/$name"
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"
+require_update_lock
 [ -n "$rev" ] && echo "$rev" > "$STATE/rev-$CHANNEL"
 [ "$changed" -gt 0 ] && log "parts current ($changed updated)"
 # a newer patcher may support a Spotify version the old one could not
 [ -n "$new_patcher" ] && reapply now
+require_update_lock
 
 # Every Spotify repair happens here, while the main lock is still held. The invite check below drops that lock, so
 # nothing after this point may ask the doctor to repair Spotify.
@@ -850,7 +913,7 @@ done < "$TMP/components.txt"
 # --- 3. A private Tess Support invite (issue #137) ----------------------------------------------------------------
 # Helpers and check_support_invite() are defined near the top so TESS_SUPPORT_ACTION=install can run before $LOCK.
 # From here on this run no longer owns .installing, so leaving must never delete a lock someone else took meanwhile.
-rm -f "$LOCK"; trap 'rm -rf "$TMP"' EXIT
+release_update_lock; trap 'rm -rf "$TMP"' EXIT
 check_support_invite
 
 exit 0

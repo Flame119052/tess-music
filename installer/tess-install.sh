@@ -91,17 +91,113 @@ INBOX="https://tess-music-player.janus.ing"
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 step() { printf '  \033[32m●\033[0m %s\n' "$1"; }
-PAUSED=""; WAS_RUNNING=""
+PAUSED=""; WAS_RUNNING=""; lock_owner=""; STOPPED_JOBS=""; TMP=""
+LOCK="$HOME_TESS/.installing"
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
+# install can never take over or delete a running update's lock, and an update never starts beside an install. The
+# start time tells a reused process number apart from the owner. An older Tess wrote an empty marker, or a line of
+# three fields (<kind>:<pid>:<nonce>): both are still respected while the run that wrote them could be alive.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  _lo=${1#*:}; _lp=${_lo%%:*}; _lo=${_lo#*:}; _ls=${_lo%%:*}
+  kill -0 "$_lp" 2>/dev/null || return 1
+  [ "$(ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
+}
+marker_held() {  # <marker line>: 0 while the run that wrote it could still be going
+  case $1 in
+    *:*:*:*) lock_owner_alive "$1" && return 0 ;;
+    # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+    *:*:*) _mh=${1#*:}; _mh=${_mh%%:*}
+      kill -0 "$_mh" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && return 0 ;;
+    # an even older one wrote an empty marker, which names nobody: whether a run is still there is what the process
+    # check and the updater's kernel lock below are for, so an empty marker never blocks this run on its own
+  esac
+  return 1
+}
+# An updater keeps a kernel lock on .installing.guard for its whole run, so one that has only just started, or was
+# started by hand, is noticed even before it writes the marker. Only probed here: this script takes that lock for the
+# moment it takes the marker, never for the whole run.
+update_lock_held() {
+  [ -e "$LOCK.guard" ] || return 1
+  _uh=0
+  /bin/zsh -c 'zmodload zsh/system 2>/dev/null || exit 2; zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 0; exit 1' _ "$LOCK.guard" || _uh=$?
+  [ "$_uh" -eq 0 ]
+}
+# Anything of Tess's that can write to Spotify's folder, including a patcher that outlived the updater that started
+# it. Never this run and never whoever started it: the rescue line and `tess repair` run this script from a shell
+# whose own command line names it, and waiting on that would wait for ever.
+other_run_alive() {
+  ps -axww -o pid=,ppid=,command= 2>/dev/null | TESS_DIR="$HOME_TESS" TESS_SELF="$$ $PPID" LC_ALL=C awk '
+    BEGIN { n = split("/updater.sh /installer.sh /doctor.sh /uninstall.sh /bin/patcher/tess-patcher", name, " "); m = split(ENVIRON["TESS_SELF"], self, " ") }
+    { pid = $1; ppid = $2; skip = 0
+      for (i = 1; i <= m; i++) if (pid == self[i] || ppid == self[i]) skip = 1
+      if (skip) next
+      for (i = 1; i <= n; i++) if (index($0, ENVIRON["TESS_DIR"] name[i])) found = 1 }
+    END { exit !found }'
+}
+busy() {  # 0 while another run of Tess's could still be writing to Spotify
+  marker_held "$(cat "$LOCK" 2>/dev/null)" && return 0
+  update_lock_held && return 0
+  other_run_alive
+}
+# Take the marker in one step, under the updater's kernel lock, so two runs can never both decide they own it:
+# whoever holds the lock looks at the marker again and writes its own line. The lock is held for this moment only.
+#   $1 the marker line that was judged free. 0 taken; 1 it changed while we looked; 2 another run holds the updater's
+#   lock; 3 could not write
+claim_lock() {
+  : >> "$LOCK.guard" 2>/dev/null || return 3
+  _cl_rc=0
+  /bin/zsh -c '
+    zmodload zsh/system 2>/dev/null || exit 3
+    zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 2
+    [ -d "$2" ] && rm -rf "$2"
+    [ "$(cat "$2" 2>/dev/null)" = "$4" ] || exit 1
+    printf "%s\n" "$3" > "$2.new" && mv -f "$2.new" "$2" || exit 3
+  ' _ "$LOCK.guard" "$LOCK" "$lock_owner" "$1" || _cl_rc=$?
+  return "$_cl_rc"
+}
+# Stop the helpers so nothing new starts while this runs, and wait until they are gone: bootout can return before the
+# job is, and one that stays could update Tess in the middle of this.
+stop_helpers() {
+  real_launchctl && return 0
+  for _a in music.tess.guard music.tess.wake; do
+    launchctl print "gui/$(id -u)/$_a" >/dev/null 2>&1 || continue
+    STOPPED_JOBS="$STOPPED_JOBS $_a"
+    launchctl bootout "gui/$(id -u)/$_a" >/dev/null 2>&1 || true
+    _sh=0
+    while launchctl print "gui/$(id -u)/$_a" >/dev/null 2>&1; do
+      [ "$_sh" -ge "$LOCK_WAIT" ] && fail "One of Tess's background helpers would not stop. Restart your Mac, then run this again."
+      sleep 1; _sh=$((_sh + 1))
+    done
+  done
+  return 0
+}
+start_helpers() {  # the ones this run stopped, running again
+  real_launchctl && return 0
+  for _a in $STOPPED_JOBS; do
+    [ -f "$HOME/Library/LaunchAgents/$_a.plist" ] && launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$_a.plist" >/dev/null 2>&1
+  done
+  return 0
+}
+release_lock() {
+  [ -n "$lock_owner" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && rm -f "$LOCK"
+  return 0
+}
+cleanup() {
+  [ -n "$TMP" ] && rm -rf "$TMP"
+  release_lock
+  return 0
+}
+trap cleanup EXIT
 fail() {
   printf '\n  \033[31m✕\033[0m %s\n\n' "$1"
   report_failure "$1"
   if [ -n "$PAUSED" ]; then
-    # leave the Mac as it was found: helper running again, no lock, Spotify open if it was
-    rm -f "$HOME_TESS/.installing"
-    if [ -z "$TESS_TEST" ]; then
-      [ -f "$HOME/Library/LaunchAgents/music.tess.guard.plist" ] && launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.guard.plist" >/dev/null 2>&1
-      [ -n "$WAS_RUNNING" ] && open -a "$SPOTIFY" >/dev/null 2>&1
-    fi
+    # leave the Mac as it was found: the helpers this run stopped run again, no lock of ours, Spotify open if it was
+    release_lock
+    start_helpers
+    [ -z "$TESS_TEST" ] && [ -n "$WAS_RUNNING" ] && open -a "$SPOTIFY" >/dev/null 2>&1
   fi
   exit 1
 }
@@ -214,12 +310,48 @@ wait_for_idle() {
   while spotify_playing && [ $i -lt ${TESS_IDLE_WAIT_TRIES:-48} ]; do
     i=$((i+1))
     [ -n "$waiting" ] || { step "Waiting for the current song to stop before restarting Spotify…"; waiting=1; }
-    [ -e "$HOME_TESS/.installing" ] && touch "$HOME_TESS/.installing"
+    [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && touch "$LOCK"
     sleep 15
   done
 }
 
 echo; bold "Tess Music"; echo
+
+# --- nothing else may write to Spotify while this runs --------------------------------------------------------------
+# The lock is taken before Spotify is opened, parts are downloaded or ownership is changed: an update that starts
+# meanwhile finds it held and leaves, and an install never takes over a running update.
+# Five minutes: long enough for a routine background check to finish, short enough to wait for.
+LOCK_WAIT=300
+if [ -n "$TESS_TEST" ]; then LOCK_WAIT="${TESS_WAIT:-2}"; fi
+mkdir -p "$HOME_TESS" 2>/dev/null || fail "Tess's own folder can't be created. Check that your disk is not full and that you own \"$(dirname "$HOME_TESS")\", then run this again."
+# A person who pastes the install line should not be turned away because a routine background check happens to
+# be running: it gets a fair time to finish. Then the helpers are stopped, so nothing new starts, and the marker is
+# taken. If something of Tess's is still running after that, this run stops here and nothing has been changed.
+_i=0
+while busy; do
+  [ "$_i" -ge "$LOCK_WAIT" ] && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+  [ "$_i" -eq 0 ] && step "Waiting for Tess's current update to finish…"
+  sleep 1; _i=$((_i + 1))
+done
+PAUSED=1; stop_helpers
+_i=0
+while busy; do
+  [ "$_i" -ge "$LOCK_WAIT" ] && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+  sleep 1; _i=$((_i + 1))
+done
+lock_owner="installer:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+_i=0
+while :; do
+  # the line that is judged free is the very line the claim compares against, so a run that claims in between is seen
+  _seen=$(cat "$LOCK" 2>/dev/null) || true
+  marker_held "$_seen" && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+  _rc=0; claim_lock "$_seen" || _rc=$?
+  [ "$_rc" -eq 0 ] && break
+  [ "$_rc" -eq 3 ] && fail "Tess's own folder can't be written to. Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
+  # the marker changed while we looked, or another run holds the updater's lock: look again; a live owner stops this
+  # run here, and nothing has been changed
+  _i=$((_i + 1)); [ "$_i" -lt 5 ] || fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+done
 
 # --- the Mac ---------------------------------------------------------------------------------------------------
 [ "$(uname -s)" = "Darwin" ] || fail "Tess Music runs on macOS."
@@ -313,7 +445,7 @@ REPAIR=$(repair_source || true)
 
 # --- download --------------------------------------------------------------------------------------------------
 # The signed parts list says which file of each part is current; every download is checked against it.
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d)
 step "Downloading Tess"
 CH="${TESS_CHANNEL:-${TESS_PARTS_CHANNEL:-stable}}"   # dev = internal builds (only the owner's Mac)
 # The channel is stored in the settings file and read back by sed, so only these three words are allowed.
@@ -375,10 +507,6 @@ rm -rf "$HOME_TESS/bin/patcher"; ditto "$TMP/p" "$HOME_TESS/bin/patcher"
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
 chmod +x "$PATCHER" "$HOME_TESS/bin/patcher/tess-verify"
 
-# --- pause the update helper while we work (it must never run at the same time) --------------------------------------
-real_launchctl || launchctl bootout "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 || true
-mkdir -p "$HOME_TESS"; touch "$HOME_TESS/.installing"; PAUSED=1
-
 # --- quit Spotify, undo any earlier patching ---------------------------------------------------------------------
 if [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; then
   WAS_RUNNING=1; wait_for_idle; step "Closing Spotify"
@@ -419,8 +547,7 @@ ditto "$APPS" "$ORIG.new" || { rm -rf "$ORIG.new"; fail "Couldn't make a safety 
 for o in "$HOME_TESS"/original-*; do [ "$o" = "$ORIG.new" ] || rm -rf "$o"; done
 mv "$ORIG.new" "$ORIG"
 put_back() {
-  swap_apps "$ORIG" || { rm -f "$HOME_TESS/.installing"; return 1; }
-  rm -f "$HOME_TESS/.installing"
+  swap_apps "$ORIG"
 }
 
 # --- install the theme --------------------------------------------------------------------------------------------
@@ -586,18 +713,66 @@ busy() {
   ps -axww -o command= 2>/dev/null | TESS_DIR="$HOME_TESS" LC_ALL=C awk '
     BEGIN { n = split("/updater.sh /installer.sh /doctor.sh /bin/patcher/tess-patcher", name, " ") }
     { for (i = 1; i <= n; i++) if (index($0, ENVIRON["TESS_DIR"] name[i])) found = 1 }
-    END { exit !found }'
+    END { exit !found }' && return 0
+  # An updater keeps a kernel lock on .installing.guard for its whole run, so one started by hand, or one that has only
+  # just started, is noticed even before it writes the marker. Probed, never held: this script takes that lock only
+  # for the moment it takes the marker.
+  [ -e "$HOME_TESS/.installing.guard" ] || return 1
+  _bl=0
+  /bin/zsh -c 'zmodload zsh/system 2>/dev/null || exit 2; zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 0; exit 1' _ "$HOME_TESS/.installing.guard" || _bl=$?
+  [ "$_bl" -eq 0 ]
 }
 wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; sleep 1; _n=$((_n + 1)); done; }
 
 # Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
 stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
 
-LOADED=""; LOCKED=""; STAGED=""
+LOADED=""; lock_owner=""; STAGED=""
+LOCK="$HOME_TESS/.installing"
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so a
+# removal can never take over or delete a running update's lock. The start time tells a reused process number apart
+# from the owner. An older Tess wrote an empty marker, or a line of three fields (<kind>:<pid>:<nonce>); an empty one
+# names nobody and is left alone, because the process check above already proved nothing runs.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  _lo=${1#*:}; _lp=${_lo%%:*}; _lo=${_lo#*:}; _ls=${_lo%%:*}
+  kill -0 "$_lp" 2>/dev/null || return 1
+  [ "$(ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
+}
+marker_held() {  # <marker line>: 0 while the run that wrote it could still be going
+  case $1 in
+    *:*:*:*) lock_owner_alive "$1" && return 0 ;;
+    # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+    *:*:*) _mh=${1#*:}; _mh=${_mh%%:*}
+      kill -0 "$_mh" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && return 0 ;;
+  esac
+  return 1
+}
+# Take the marker in one step, under the updater's kernel lock, so two runs can never both decide they own it:
+# whoever holds the lock looks at the marker again and writes its own line. The lock is held for this moment only.
+#   $1 the marker line that was judged free. 0 taken; 1 it changed while we looked; 2 another run holds the lock;
+#   3 could not write
+claim_lock() {
+  : >> "$LOCK.guard" 2>/dev/null || return 3
+  _cl_rc=0
+  /bin/zsh -c '
+    zmodload zsh/system 2>/dev/null || exit 3
+    zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 2
+    [ -d "$2" ] && rm -rf "$2"
+    [ "$(cat "$2" 2>/dev/null)" = "$4" ] || exit 1
+    printf "%s\n" "$3" > "$2.new" && mv -f "$2.new" "$2" || exit 3
+  ' _ "$LOCK.guard" "$LOCK" "$lock_owner" "$1" || _cl_rc=$?
+  return "$_cl_rc"
+}
+release_lock() {
+  [ -n "$lock_owner" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && rm -f "$LOCK"
+  return 0
+}
 stop() {  # what went wrong, then what to do about it
   trap '' HUP INT TERM
   [ -n "$STAGED" ] && rm -rf "$STAGED"
-  [ -n "$LOCKED" ] && rm -f "$HOME_TESS/.installing"
+  release_lock
   _off=""
   for a in $LOADED; do
     # launchd can still be letting go of the old one for a moment
@@ -647,11 +822,17 @@ for a in music.tess.guard music.tess.wake music.tess.mini; do
   done
 done
 wait_until_idle || stop "Tess is still updating or repairing itself." "Wait a few minutes, then run this again."
-# With nothing running, a lock is only what a run that died left behind.
+# With nothing running, a lock is only what a run that died left behind — unless its owner is still alive.
 if [ -d "$HOME_TESS" ]; then
-  # in its own shell: a failed redirection on `:` ends the shell it runs in
-  ( : > "$HOME_TESS/.installing" ) 2>/dev/null || stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
-  LOCKED=1
+  lock_line=$(cat "$LOCK" 2>/dev/null)
+  if marker_held "$lock_line"; then stop "Tess is still installing, updating or removing itself." "Wait a few minutes, then run this again."; fi
+  lock_owner="uninstaller:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+  _cl=0; claim_lock "$lock_line" || _cl=$?
+  case $_cl in
+    0) ;;
+    1|2) stop "Tess is still installing, updating or removing itself." "Wait a few minutes, then run this again." ;;
+    *) stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again." ;;
+  esac
 fi
 
 # --- put Spotify back ---
@@ -712,7 +893,6 @@ if [ -x "$RESCUE_SRC/tess-rescue-verify" ] && [ -f "$RESCUE_SRC/rescue.sh" ]; th
   [ -n "$RESCUE_FRESH" ] && TESS_HOME="$HOME_TESS" /bin/zsh "$HOME_TESS/rescue/rescue.sh" --adopt >/dev/null 2>&1 || true
 fi
 rm -f "$HOME_TESS/reapply.sh"
-rm -f "$HOME_TESS/.installing"
 
 # --- the tess command ----------------------------------------------------------------------------------------------
 if [ -s "$TMP/command.sh" ]; then
