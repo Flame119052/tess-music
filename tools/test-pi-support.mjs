@@ -80,6 +80,7 @@ const { consumeSupportEvents, sendSupportMessage } = runInNewContext(
     finishToolPill: () => {}, setChatBusy: () => {},
     appendChatBubble: (role, text) => bubbles.push([role, text]),
     supportAPI: async () => ({}), setInterval: () => 1, clearInterval: () => {},
+    stale: () => false,
   },
 );
 function receiveSupportEvents(...events) {
@@ -184,6 +185,7 @@ const { openSupportChat, sendSupportMessage: send, synced, cursor } = runInNewCo
     finishToolPill: () => {}, setChatBusy: () => {},
     appendChatBubble: (role, text) => bubbles.push([role, text]),
     setTimeout: (fn, ms) => { if (ms === 350) fn(); },
+    stale: () => false,
     setInterval: (fn) => { poll = fn; return fn; },
     clearInterval: () => {},
     fetch: async (raw) => {
