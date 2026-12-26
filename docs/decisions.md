@@ -1348,3 +1348,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   them sit a few points apart; the white pointer moved just above the selected cover, which had it on its picture. The
   check reads every cover against its picture at two angles of the record, on a full ring of twelve. Tess also marks a
   button whose glyph it replaced, so a fresh Spotify glyph (Home, on Home) stays hidden even while scripts are paused.
+- **D-172 · 25 Dec 2026 · Agent** — The full-screen queue is one row of covers holding every song Spotify hands over,
+  played to the left of the one playing and coming to the right; it scrolls, and a click plays that song (#173).
+  *Replaces* the fan of seven covers, where a click pressed Next or Previous once per step, and a written list that was
+  never visible. Spotify 1.3.14 has no `Spicetify.Queue`, so upcoming songs come from the player's `getQueue()` and
+  played ones from its state, both read in `queueNow()`. A song ahead is reached with `skipTo`; the player has no way
+  to skip backwards to a given song, so a played one starts the same list again from there, and one that was never part
+  of the list (added by hand, Autoplay, the DJ) plays on its own. With the DJ on, the row shows whatever it has lined
+  up and Spotify's "The DJ doesn't have a queue" card is hidden; with nothing lined up the card stays and the row says
+  so. Check: `node tools/test-page.mjs`. Clicking and the DJ have not been tried in the real app.
