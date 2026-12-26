@@ -63,7 +63,7 @@
   // ---------- the dial ----------
   const dial = el(`
     <section id="tess-dial" class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
-      <canvas class="td-bg" width="96" height="54"></canvas><canvas class="td-bg" width="96" height="54"></canvas>
+      
       <div class="td-label">
         <b class="td-title"></b>
         <span class="td-sub"></span>
@@ -229,6 +229,8 @@
     ring.replaceChildren();
     items.forEach((it, i) => {
       const c = el('<button class="td-cover" tabindex="-1"><img alt="" draggable="false"></button>');
+      // a cover that will not load leaves Tess's note, never the browser's broken-image mark
+      c.querySelector('img').onerror = () => c.classList.add('noart');
       c.querySelector('img').src = it.img;
       c.title = it.title;
       c.dataset.uri = it.uri;
@@ -275,7 +277,6 @@
     dial.querySelector('.td-play span').textContent = playingIt ? 'Pause' : 'Play';
     // the icon matches the word: two bars while it plays, a triangle otherwise
     dial.querySelector('.td-play path').setAttribute('d', playingIt ? 'M1.5 1.5h3v11h-3zM7.5 1.5h3v11h-3z' : 'M1 1.5l9.5 5.5L1 12.5z');
-    loadPalette(it.img);
   }
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
@@ -329,46 +330,6 @@
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(items[index]); }
   });
-
-  // ---------- aurora behind the dial, from the selected record's colours ----------
-  // The dial's own aurora: painted once per selection, cross-faded, drifting on the graphics chip (see core.js).
-  const bgs = [...dial.querySelectorAll('.td-bg')];
-  let bgFront = 0;
-  const palettes = new Map();
-  function paintDialBg(p) {
-    const back = bgs[1 - bgFront];
-    const x = back.getContext('2d');
-    x.filter = 'none'; x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
-    x.filter = 'blur(9px) saturate(150%)';
-    p.forEach((c, i) => {
-      const a = i * 1.7 + 0.6;
-      x.fillStyle = `rgba(${c.join(',')},0.85)`;
-      x.beginPath();
-      x.ellipse(96 * (0.5 + 0.38 * Math.cos(a)), 54 * (0.5 + 0.4 * Math.sin(a * 1.3)), 40, 30, a, 0, Math.PI * 2);
-      x.fill();
-    });
-    back.classList.add('on');
-    bgs[bgFront].classList.remove('on');
-    bgFront = 1 - bgFront;
-  }
-  let bgWant = '';
-  function loadPalette(src) {
-    bgWant = src;
-    if (palettes.has(src)) { paintDialBg(palettes.get(src)); return; }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 4;
-        const x = c.getContext('2d'); x.drawImage(img, 0, 0, 4, 4);
-        const d = x.getImageData(0, 0, 4, 4).data;
-        const p = [0, 12, 40, 52].map((k) => [d[k], d[k + 1], d[k + 2]]);
-        palettes.set(src, p);
-        if (bgWant === src) paintDialBg(p);
-      } catch {}
-    };
-    img.src = src;
-  }
 
   // ---------- on this day ----------
   // Songs you saved to Liked Songs on today's date in earlier years (or, failing that, within a few days of it).
