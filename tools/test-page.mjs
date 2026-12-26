@@ -967,6 +967,20 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.arrive()');
       assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 5000), 'the greeting shows the name');
     }),
+    it('word highlights keep the original lyric, follow syllables and seek in both directions', 'lyrics-words', async (page) => {
+      await openPlayer(page);
+      const at = (ms) => page.run(`(() => {
+        Spicetify.Player.pause(); Spicetify.Player.seek(${ms}); __tess.debug.npTick();
+        const line = document.querySelector('#tess-np .tn-line.on');
+        return [line.textContent, [...line.querySelectorAll('.tn-word.sung')].map(w => w.textContent).join('').trim()];
+      })()`);
+      assert.ok(await page.until(`${lyricLines} === 3`, 3000));
+      assert.deepEqual(await at(1600), ['One two, three', 'One two,']);
+      assert.deepEqual(await at(4500), ['One two, three', 'One two, three']);
+      assert.deepEqual(await at(700), ['One two, three', 'One']);
+      assert.deepEqual(await at(8200), ['Four five six', 'Four five']);
+      assert.deepEqual(await at(13000), ['• • •', '']);
+    }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np .tn-q").click(); __fake.arrive()');
