@@ -769,6 +769,153 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(logs.includes('play'), 'and starts playback');
     }),
 
+    it('listening record: loading, first listen, episodes, account switch and erase confirmation', 'layout', async page => {
+      assert.ok(await page.until('window.releaseRead && document.querySelector(".tw-line span")?.textContent.includes("Loading")'));
+      await page.run('releaseRead()');
+      assert.ok(await page.until('document.querySelector(".tw-line span").textContent.includes("Play a song")'));
+      assert.equal(await page.run('document.querySelector(".tw-line b").textContent'), '');
+      assert.equal(await page.run('document.querySelectorAll(".tt-list .tt-disc:not([hidden])").length'), 0);
+      await page.run(`(() => {
+        const { store } = window.__tessListening;
+        window.firstStore = store;
+        store.note({uri:'spotify:episode:test', context:'spotify:show:sh1', at:store.week().start + 100, ms:600000, name:'Studio session'});
+      })()`);
+      assert.ok(await page.until('document.querySelector(".tw-line span").textContent.includes("Podcasts")'));
+      assert.equal(await page.run('__tessListening.store.week().totalMs'), 0);
+      assert.ok(await page.run(`document.querySelector('.tt-item[data-uri="spotify:show:sh1"] small').textContent.includes('10')`));
+      await page.run(`Spicetify.Platform.UserAPI.getUser = async () => ({username: 'second'});
+        window.dispatchEvent(new Event('focus'))`);
+      assert.ok(await page.until(`__tessListening?.account === 'second' && document.querySelector('.tw-line span').textContent.includes('Play a song')`));
+      assert.ok(await page.run('firstStore !== __tessListening.store && __tessListening.store.week().podcasts.totalMs === 0'));
+      await page.run(`(() => {
+        const { store } = __tessListening;
+        store.note({uri:'spotify:track:saved', at:store.week().start + 500, ms:7200000});
+        __fake.setPath('/preferences');
+      })()`);
+      assert.ok(await page.until('document.querySelector(".tw-confirm") && document.querySelector(".tw-line b").textContent.includes("2")'));
+      await page.run(`document.querySelector('.tw-erase').click()`);
+      assert.ok(await page.run('document.querySelector(".tw-confirm").open'));
+      await page.press('Escape');
+      assert.ok(await page.until('!document.querySelector(".tw-confirm").open'));
+      assert.equal(await page.run('__tessListening.store.week().totalMs'), 7200000);
+      await page.run(`document.querySelector('.tw-erase').click();
+        document.querySelector('.tw-confirm button[value="erase"]').click()`);
+      assert.ok(await page.until(`document.querySelector('.tw-status').textContent.includes('erased') && !document.querySelector('.tw-line b').textContent`));
+      assert.equal(await page.run('__tessListening.store.week().totalMs'), 0);
+      await page.run('__tess.dispose()');
+      assert.equal(await page.run('!!window.__tessListening'), false);
+    }, { first: `const openDB = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, ...args) => {
+        if (!name.startsWith('tess:listening:') || window.releaseRead) return openDB(name, ...args);
+        const pending = {};
+        window.releaseRead = () => {
+          const request = openDB(name,...args);
+          for (const key of ['onupgradeneeded','onsuccess','onerror']) request[key] = () => {
+            pending.result = request.result;
+            pending[key]?.();
+          };
+        };
+        return pending;
+      };` }),
+
+    it('listening record: groove, keyboard, day pin, reduced motion and a browser without WebGL', 'layout', async page => {
+      assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
+      await page.run(`(() => {
+        const { store } = __tessListening;
+        const days = store.week().days;
+        for (let i=0; i<2; i++) store.note({uri:'spotify:track:day'+i, name:'Song '+i, context:'spotify:playlist:pl'+(i+1),
+          cover:location.origin + '/art/demo'+i+'.svg', at:days[i].start + 3600000, ms:(2-i)*3600000});
+      })()`);
+      assert.ok(await page.until(`document.querySelector('.tw-line b').textContent.includes('3')`));
+      const button = 'document.querySelector(".tw-turn")';
+      const text = 'document.querySelector(".tw-tracks b")?.textContent';
+      assert.ok(await page.until(`(() => { const c = ${button}.querySelector('canvas'); return c.width > 30 && c.getContext('2d').getImageData(c.width/2,c.height/3,1,1).data[3] > 0; })()`));
+      const sample = () => page.run(`${button}.querySelector('canvas').toDataURL()`);
+      await settle(page, 600);
+      const resting = await sample();
+      const [x,y] = await page.run(`(() => { const r = ${button}.getBoundingClientRect();return [r.left + r.width*.91, r.top + r.height*.5]; })()`);
+      await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x,y });
+      assert.ok(await page.until(`${text} === 'Song 0'`), 'the outer groove selects the first day');
+      assert.ok(await page.until(`document.querySelector('.tw-tracks small').textContent.includes(' · ')`));
+      await settle(page, 300);
+      assert.notEqual(await sample() === resting, true, 'the other grooves dim');
+      await clickAt(page,x,y);
+      await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:680,y:400 });
+      assert.equal(await page.run(`${button}.getAttribute('aria-pressed')`), 'true');
+      await page.press('ArrowRight');
+      assert.ok(await page.until(`${text} === 'Song 1'`));
+      assert.ok(await page.run(`${button}.getAttribute('aria-label').includes(new Intl.DateTimeFormat(undefined,{weekday:'long'}).format(__tessListening.store.week().days[1].start))`));
+      await page.press('Escape');
+      assert.ok(await page.until('!document.querySelector(".tw-day") && document.querySelector(".tt-list").checkVisibility()'));
+      await settle(page, 400);
+      const still = await sample();
+      await wait(300);
+      assert.equal(still === await sample(), true, 'reduced motion has no spin');
+      const slides = await page.run(`[...document.querySelectorAll('.tt-list .tt-disc:not([hidden])')].map(n => parseFloat(n.style.transform.slice(11)))`);
+      assert.ok(slides.length === 2 && slides[0] > slides[1] && slides[1] > 0);
+    }, { reduced: true, first: `window.Worker=undefined;
+      const context=HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext=function(kind,...args) {return kind.startsWith('webgl') ? null : context.call(this,kind,...args)};` }),
+
+    it('listening record: independent shelf sorts, past weeks, rail and short windows', 'layout', async page => {
+      assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
+      await page.run(`(() => {
+        const { store } = __tessListening;
+        store.note({uri:'spotify:track:old', context:'spotify:album:alb1', at:store.week(-1).start+1000, ms:3600000});
+        store.note({uri:'spotify:track:now', context:'spotify:playlist:pl2', at:store.week().start+1000, ms:7200000});
+        window.nav = document.querySelector('.Root__nav-bar');
+        nav.querySelector('[aria-label="Expand Your Library"]').setAttribute('aria-label', 'Minimize Your Library');
+        nav.style.setProperty('--left-sidebar-width','900');
+      })()`);
+      assert.ok(await page.until('document.querySelector(".tw-weeks button") && document.querySelector(".ts-sleeve")'));
+      const top = 'document.querySelector(".tw-tracks b")?.textContent';
+      assert.equal(await page.run(top), 'Saved Mix');
+      await page.run('document.querySelector(".tw-weeks button").click()');
+      assert.equal(await page.run(top), 'Test Album One');
+      await page.press('Escape');
+      assert.ok(await page.until(`${top} === 'Saved Mix'`));
+      const sort = (s,v) => page.run(`(() => {const e=document.querySelector('[aria-label="Sort ${s}"]'); e.value='${v}';e.dispatchEvent(new Event('change'));})()`);
+      await sort('Playlists','name');
+      await sort('Albums','played');
+      const first = 'document.querySelector(".ts-shelfrow b").textContent';
+      assert.equal(await page.run(first), 'Local Files');
+      await sort('Playlists','played');
+      assert.equal(await page.run(first), 'Saved Mix');
+      await sort('Playlists','recent');
+      assert.equal(await page.run(first), 'Test Playlist');
+      assert.equal(await page.run(`document.querySelector('[aria-label="Sort Albums"]').value`), 'played');
+      assert.equal(await page.run(`document.querySelector('[aria-label="Sort Blends"]').value`), 'recent');
+      await page.run('nav.style.setProperty("--left-sidebar-width","72")');
+      assert.ok(await page.until('!document.querySelector(".tw-turn").checkVisibility() && document.querySelector(".rail-covers").checkVisibility()'));
+      await page.run('nav.style.setProperty("--left-sidebar-width","288")');
+      const change = height => page.send('Emulation.setDeviceMetricsOverride',{width:1440,height,deviceScaleFactor:1,mobile:false});
+      await change(640);
+      assert.ok(await page.until('document.querySelector(".tw-turn").offsetWidth > 100 && document.querySelector(".tw-turn").offsetWidth < 200'));
+      await change(480);
+      assert.ok(await page.until('document.querySelector(".tw-turn").offsetWidth === 48 && document.querySelector(".tt-list").offsetHeight > 120'));
+    }),
+
+    it('listening record: For you now stays still under the pointer and hiding a pick keeps the library item', 'normal', async page => {
+      assert.ok(await page.until('document.querySelector(".tt-pick")'));
+      const pick = 'document.querySelector(".tt-pick .tt-item")';
+      const [x,y] = await page.run(`(() => { const r = ${pick}.getBoundingClientRect();return [r.left + 16, r.top + 16]; })()`);
+      await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', x,y});
+      const before = await page.run(`${pick}.dataset.uri`);
+      await page.run('window.reverse = true; __fake.renamePlaylist("pl1","New title",{event:"root"})');
+      assert.ok(await page.until('document.querySelector(".tt-item b").textContent === "New title"'));
+      assert.equal(await page.run(`${pick}.dataset.uri`),before);
+      await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:600,y:200});
+      assert.ok(await page.until(`${pick}.dataset.uri !== "${before}"`));
+      await page.run('document.querySelector(".tt-hide").click()');
+      assert.ok(await page.run(`!!hiddenPick && [...document.querySelectorAll('.tt-list .tt-item')].some(n=>n.dataset.uri===hiddenPick && !n.closest('.tt-pick'))`));
+    }, {first:`window.TessTaste = {
+      order(items,{surface,limit}) {
+        if (surface!=='sidebar' || !limit) throw Error();
+        return items.filter(i => i.uri === (window.reverse?'spotify:album:alb1':'spotify:playlist:pl2') && i.uri!==window.hiddenPick).map(item=>({item,reason:'Fixture'}));
+      },
+      hide(uri) { window.hiddenPick=uri; }
+    }`}),
+
     it('shelf names are readable before hover and Local Files stays in its own space', 'normal', async page => {
       await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
       assert.ok(await page.until('document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3'));

@@ -1451,3 +1451,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-180 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
   record stays inside its own item. Keep just the visible rows and a short buffer mounted, with a spacer for
   the rest of the scroll range. Search and sorting always operate on the full library.
+- **D-181 · 26 Dec 2026 · Agent** — The weekly record is the exception to the neutral chart rule (#181).
+  Only the grooves take colour from the songs’ covers. Missing colours fall back to grey. The current cover
+  is the label. Each turn represents an hour of music heard on this Mac. Podcasts keep their own time.
+  The list and the selected week use the same period so a sleeve always explains a part of that record.
+  The native collapsed rail remains available. The optional For you now group uses the account’s shared
+  TessTaste ranking. Background changes wait for the pointer to leave before changing the order.
