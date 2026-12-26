@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Records · Tess Music</title>
+<style>
+  :root { color-scheme: dark; font: 14px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: #121214; color: white }
+  body { margin: 0 auto; max-width: 1120px; padding: 32px }
+  header, nav, label { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+  header { justify-content: space-between }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -.75px }
+  p, label { margin: 6px 0; color: #bcbcbc }
+  button { font: inherit; border: 0; background: #ffffff19; border-radius: 20px; padding: 8px 16px; cursor: pointer }
+  button:hover, button[aria-pressed=true] { background: white; color: #121214 }
+  button:active { transform: scale(.96) }
+  main { display: flex; align-items: center; justify-content: space-around; flex-wrap: wrap; margin: 32px auto }
+  figure { margin: 0; text-align: center }
+  canvas { display: block; max-width: 100%; aspect-ratio: auto; height: auto !important }
+  aside { display: flex; align-items: center; gap: 22px; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid #ffffff20; padding-top: 24px }
+  input { accent-color: white }
+</style>
+<header>
+  <div><h1>Your week on vinyl</h1><p id="readout">Move over the groove to find a play.</p></div>
+  <nav>
+    <button id="play">Spin</button>
+    <button id="day" aria-pressed="false">One day</button>
+    <button id="long" aria-pressed="false">120 hours</button>
+    <button id="empty" aria-pressed="false">Blank</button>
+  </nav>
+</header>
+<main>
+  <figure id="hero"></figure>
+  <figure id="black"></figure>
+</main>
+<aside>
+  <div id="jacket"></div>
+  <label>Played <input id="amount" type="range" min="0" max="100" value="86"></label>
+  <div id="medium"></div><div id="small"></div><div id="tiny"></div>
+</aside>
+<script src="../theme/Tess/src/record3d.js"></script>
+<script>
+  'use strict';
+  // All art, colours and play times are generated here. Open this file directly.
+  const hour = 3600000;
+  function random(seed) {
+    return () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
+  }
+
+  function cover(seed = 2) {
+    const rand = random(seed), image = document.createElement('canvas');
+    image.width = image.height = 720;
+    const c = image.getContext('2d', { willReadFrequently: true });
+    const forest = seed % 2;
+    const sky = c.createLinearGradient(0,0,0,550);
+    sky.addColorStop(0, forest ? '#214948' : '#f1b482');
+    sky.addColorStop(1, forest ? '#f5e1bd' : '#ffe5ae');
+    c.fillStyle = sky;
+    c.fillRect(0,0,720,720);
+    c.fillStyle = forest ? '#fbeacc' : '#ec4c24';
+    c.beginPath();
+    c.arc(450,263,151,0,Math.PI*2);
+    c.fill();
+    const ridges = forest ? ['#849686','#486e66','#173e3b','#102a2b'] : ['#d57741','#813a25','#322a28','#151b1c'];
+    ridges.forEach((tint,i) => {
+      c.fillStyle = tint;
+      c.beginPath();
+      c.moveTo(0,720);
+      let drift = 0;
+      for (let x = 0; x <= 720; x++) {
+        drift = .986*drift + (rand()-.49)*6;
+        c.lineTo(x,320+62*i+drift+64*Math.sin(x/135+i*3.1)+13*Math.cos(x/31+i));
+      }
+      c.lineTo(720,720);
+      c.fill();
+    });
+    c.fillStyle = '#fff2d6';
+    c.font = '600 30px Georgia, serif';
+    c.textAlign = 'center';
+    c.fillText(forest ? 'North of here' : 'Sundown',360,554);
+    const img = c.getImageData(0,0,720,720);
+    for (let i=0; i<img.data.length; i+=4) {
+      const grit = 22*(rand()-.5);
+      for (let j=0; j<3; j++) img.data[i+j] += grit;
+    }
+    c.putImageData(img,0,0);
+    return image;
+  }
+
+  function week(hours = 11.36, seed = 12) {
+    const rand = random(seed);
+    const inks = [
+      ['d73b18','f98747','f4aa6b','912d17','f6b979','862721'],
+      ['4b837b','84c8b3','214b47','a1c9a7','133534','ecc89a'],
+      ['e4932f','b04526','fbcb83','f6b24e','e3652d','742b16'],
+      ['644635','ecc798','e59e71','af4c35','9f724d','efd6ae'],
+      ['284445','548585','f9e4b7','172e30','28645e','e0b56c']
+    ].map(row => row.map(hex => hex.match(/../g).map(v => parseInt(v,16))));
+    const segments = [], totalMs = Math.round(hours*hour);
+    let at = 0, group = 0;
+    while (at < totalMs) {
+      if (rand() < .23) group = Math.floor(rand()*inks.length);
+      const pick = () => inks[group][Math.floor(rand()*6)];
+      const ms = Math.min(totalMs-at,Math.round((1.7+rand()*3.5)*60000));
+      segments.push({start:at,ms,colors:[pick(),pick(),pick()],id:segments.length});
+      at += ms;
+    }
+    return {segments,totalMs,now:totalMs};
+  }
+
+  function mount(parent, kind, size, data, dpr = devicePixelRatio) {
+    const canvas = document.createElement('canvas');
+    parent.append(canvas);
+    const record = TessRecord3D.create(canvas, { kind, size, dpr });
+    record.set(data);
+    canvas.onpointermove = e => {
+      const x = e.offsetX / canvas.clientWidth, y = e.offsetY / canvas.clientHeight;
+      record.tilt(2*x-1,2*y-1);
+      const hit = record.hit(x*size,y*size);
+      if (hit) document.querySelector('#readout').textContent =
+        'Play ' + (hit.index+1) + ' · ' + Math.floor(hit.ms/hour) + ' h ' + Math.floor(hit.ms/60000%60) + ' min';
+    };
+    canvas.onpointerleave = () => record.tilt(0,0);
+    return { canvas, record };
+  }
+
+  function demo() {
+    const byId = id => document.getElementById(id);
+    const label = cover(), data = {...week(),label};
+    const hero = mount(byId('hero'),'week',530,data).record;
+    const lp = mount(byId('black'),'vinyl',480,{label:cover(1)}).record;
+    const sleeve = mount(byId('jacket'),'sleeve',188,{label}).record;
+    mount(byId('medium'),'week',220,{ ...week(17,30), label:cover(3), now:null });
+    mount(byId('small'),'week',64,data);
+    mount(byId('tiny'),'vinyl',40,{label});
+    const slide = () => sleeve.out(byId('amount').value/100);
+    byId('amount').oninput = slide;
+    slide();
+    byId('play').onclick = () => { hero.spin(true); lp.spin(true); };
+    const active = id => byId(id).getAttribute('aria-pressed') === 'true';
+    for (const id of ['day','long','empty']) byId(id).onclick = () => {
+      byId(id).setAttribute('aria-pressed',!active(id));
+      if (id !== 'day') hero.set(week(active('empty') ? 0 : active('long') ? 120 : 11.36));
+      hero.highlight(active('day') ? (active('long') ? [30*hour,52*hour] : [3*hour,5.25*hour]) : null);
+    };
+  }
+  demo();
+</script>
+</html>
