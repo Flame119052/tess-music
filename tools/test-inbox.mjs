@@ -16,7 +16,7 @@ const box = mkdtempSync(join(tmpdir(), 'tess-inbox-test-'));
 const worker = (await import(pathToFileURL(join(root, 'inbox', 'worker.js')).href)).default;
 
 // The statements the Worker runs, and nothing else: an unexpected query fails the test instead of passing silently.
-function database() {
+function database({ blankPlayerColumn = true } = {}) {
   const db = {
     limits: new Map(),
     reports: [],
@@ -42,8 +42,13 @@ function database() {
             return { success: true };
           }
           if (q.startsWith('INSERT INTO reports')) {
-            const [at, install, kind, tess, spotify, macos, status, body] = stmt.args;
-            db.reports.push({ id: db.reports.length + 1, at, install, kind, tess, spotify, macos, status, body });
+            const [at, install, kind, tess, spotify, macos, status, body, blankPlayer] = stmt.args;
+            const writeBlankPlayer = q.includes('blank_player');
+            if (writeBlankPlayer && !blankPlayerColumn) throw new Error('no such column: blank_player');
+            db.reports.push({
+              id: db.reports.length + 1, at, install, kind, tess, spotify, macos, status, body,
+              blankPlayer: writeBlankPlayer ? blankPlayer : null,
+            });
             return { success: true };
           }
           if (q.startsWith('DELETE FROM reports')) {
@@ -107,6 +112,32 @@ try {
     assert.equal(db.reports[0].status, status, 'a health status keeps its numbers');
     assert.equal(db.reports[0].body, status, 'a health body keeps its numbers');
     assert.ok(db.limits.get('all'), 'the daily total is counted');
+  }
+
+  // #220: absence is distinct from false, and an old database still takes reports without the field.
+  {
+    const db = database({ blankPlayerColumn: false });
+    const res = await post(report(), { env: makeEnv(db) });
+    assert.equal(res.status, 204, 'a report without the field works before migration');
+    assert.equal(db.reports[0].blankPlayer, null);
+    const sample = await post({ ...report(), blankPlayer: true }, { env: makeEnv(db) });
+    assert.equal(sample.status, 503, 'a sampled report cannot be stored until the schema is migrated');
+    assert.equal(db.reports.length, 1, 'the rejected sample does not insert a report');
+  }
+  {
+    const db = database();
+    for (const blankPlayer of [true, false]) {
+      const res = await post({ ...report(), blankPlayer }, { env: makeEnv(db) });
+      assert.equal(res.status, 204, 'a report with the extra boolean is accepted');
+    }
+    assert.deepEqual(db.reports.map((row) => row.blankPlayer), [1, 0], 'the inbox stores yes and no separately');
+  }
+  for (const blankPlayer of [null, 0, 1, 'true', 'false', [], {}]) {
+    const db = database();
+    const res = await post({ ...report(), blankPlayer }, { env: makeEnv(db) });
+    assert.equal(res.status, 400, 'the inbox refuses non-boolean samples');
+    assert.equal(db.reports.length, 0);
+    assert.equal(db.limits.size, 0);
   }
 
   // 2. no salt, or a salt too short to be one: refuse and store nothing
