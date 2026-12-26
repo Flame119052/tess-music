@@ -1402,3 +1402,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   both side panels open Home is narrow while the window is wide, so a window rule never fired and the ring covered Play.
   Words and ring sit side by side while both fit; otherwise the ring goes underneath and the Dial grows taller. Check:
   the four "points wide" cases in `node tools/test-page.mjs`.
+- **D-166 · 25 Dec 2026 · Agent** — All Spotify access moves behind one module, `theme/Tess/src/link.js` (`window.TessLink`),
+  bundled first into `theme/Tess/theme.js` (#247). Every function returns a defined fallback when Spotify is not ready or
+  throws (`false` for actions/booleans, `0` for numbers, `''` for paths, `[]` for queue lists, `null` for async reads so
+  callers tell "unavailable, retry later" apart from a genuine empty answer) and never throws into Tess. Player state is
+  honest: with no song loaded, `isPlaying()` is `false` and `getProgress()` is `0` instead of Spicetify's `true` and
+  current clock time. Check: `node tools/test-link.mjs`.
