@@ -12,8 +12,11 @@
   /* floating glass: one fill and one rim */
   --tess-glass-fill: rgba(30, 30, 32, 0.6);
   /* one height for controls that sit in a row, one for the bar */
-  --tess-ctl: 40px;
-  --tess-bar-h: 64px;
+  --tess-ctl: 32px;
+  --tess-bar-h: 52px;
+  /* a column's content margin: the page's (core.js narrows it), and the side panels' */
+  --tess-margin: 24px;
+  --tess-side-margin: 16px;
   --tess-faint: rgba(255, 255, 255, 0.38);
   --tess-spring: cubic-bezier(0.2, 0.9, 0.25, 1.04);
   --tess-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
@@ -122,10 +125,11 @@ html.tess .main-view-container__scroll-node-child {
   box-sizing: border-box;
   width: var(--tess-col-w, min(820px, calc(100vw - 48px)));
   height: var(--tess-bar-h);
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  column-gap: 16px;
+  padding: 0 8px;
   border-radius: 999px;
   color: var(--tess-text);
   font-family: var(--tess-font);
@@ -150,7 +154,7 @@ html.tess .main-view-container__scroll-node-child {
 .tb-ctl {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
   flex: none;
 }
 #tess-bar .tb-shuffle,
@@ -173,21 +177,24 @@ html.tess .main-view-container__scroll-node-child {
 }
 .tb-now {
   position: relative;
-  flex: 1;
+  justify-self: center;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 440px;
   min-width: 0;
-  height: 48px;
+  height: 40px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px 0 3px;
+  gap: 8px;
+  padding: 0 4px 0 2px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   overflow: hidden;
 }
 .tb-art img {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   object-fit: cover;
   display: block;
@@ -326,29 +333,50 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   color: var(--tess-accent);
   text-transform: uppercase;
 }
+.tb-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .tb-vol {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 8px 0 6px;
 }
 /* one hit area for every bar control, with room to show hover and focus */
 #tess-bar .tb-ctl > button,
-#tess-bar .tb-tools > button:not(.tb-dj) {
-  width: 36px;
-  height: 36px;
+#tess-bar .tb-tools > button,
+#tess-bar .tb-heart {
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   flex: none;
 }
+#tess-bar .tb-ctl > .tb-play {
+  width: 36px;
+  height: 36px;
+}
+#tess-bar .tb-art {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+#tess-bar button > svg {
+  width: 16px;
+  height: 16px;
+}
+#tess-bar .tb-play > svg {
+  width: 18px;
+  height: 18px;
+}
 #tess-bar .tb-ctl > button:hover,
-#tess-bar .tb-tools > button:not(.tb-dj):hover,
+#tess-bar .tb-tools > button:hover,
+#tess-bar .tb-heart:hover,
 #tess-bar .tb-tools > button[aria-expanded="true"],
 #tess-bar .tb-tools > button[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.13);
 }
-.tb-quality { margin: 0 6px 0 2px; }
 .tb-quality:empty { display: none; }
-#tess-bar .tb-tools > .tb-dj { margin: 0 5px; }
 /* the bar gives up its lesser controls by its own width (core.js fitBar); each moves into "More" */
 #tess-bar .tb-more,
 #tess-bar:not([data-fit]) .tb-more,
@@ -493,34 +521,37 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   box-sizing: border-box;
-  height: 44px;
-  padding: 0 14px;
-  border-radius: 20px;
-  background: var(--tess-pill);
-  backdrop-filter: blur(24px) saturate(1.2);
-  -webkit-backdrop-filter: blur(24px) saturate(1.2);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  height: 32px;
+}
+#tess-np .tn-pill > button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--tess-dim);
+}
+#tess-np .tn-pill > button:hover,
+#tess-np .tn-pill > button:focus-visible,
+#tess-np .tn-round:hover,
+#tess-np .tn-btns button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+#tess-np .tn-pill > button > svg {
+  width: 16px;
+  height: 16px;
 }
 #tess-np { --np-edge: clamp(24px, 5vw, 88px); }
 /* the left pill clears the window's traffic lights, then follows the player's edge (core.js fitNP) */
-.tn-pill.tl { top: 16px; left: var(--np-left, 92px); }
+.tn-pill.tl { top: 16px; left: calc(var(--np-left, 92px) - 8px); }
 .tn-pill.tr { top: 16px; right: var(--np-edge); }
-.tn-pill.br { bottom: 24px; right: var(--np-edge); padding: 0 5px; gap: 4px; }
-#tess-np .tn-pill.br button {
-  width: 36px;
-  height: 30px;
-  border-radius: 15px;
-  color: var(--tess-dim);
-}
+.tn-pill.br { bottom: 24px; right: var(--np-edge); }
 #tess-np .tn-pill.br button.on {
-  background: rgba(255, 255, 255, 0.92);
-  color: #2c2c2e;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
 }
 .tn-vol { width: clamp(84px, 11vw, 170px); }
-#tess-np .tn-gear { color: var(--tess-dim); }
-#tess-np .tn-gear:hover { color: #fff; }
 
 .tn-stage {
   position: absolute;
@@ -589,12 +620,18 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
 }
 #tess-np .tn-round {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
+  flex: none;
   border-radius: 50%;
   color: #fff;
-  background: rgba(255, 255, 255, 0.18);
 }
+#tess-np .tn-round > svg {
+  width: 16px;
+  height: 16px;
+}
+/* the last glyph ends on the same edge as the cover and the progress line */
+#tess-np .tn-round:last-child { margin-right: -8px; }
 .tn-scrub {
   position: relative;
   margin-top: 22px;
@@ -624,20 +661,31 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 18px;
+  /* the outer glyphs, not their round boxes, sit on the player's two edges */
+  margin: 16px -8px 0;
 }
-.tn-btns svg { width: auto; height: clamp(26px, 2vw, 36px); }
+#tess-np .tn-btns button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+#tess-np .tn-btns .tn-play {
+  width: 40px;
+  height: 40px;
+}
+.tn-btns svg { width: 18px; height: 18px; }
 #tess-np .tn-btns .tn-sm { color: var(--tess-dim); }
-.tn-btns .tn-sm svg { height: clamp(20px, 1.4vw, 26px); }
-.tn-btns .tn-play svg { height: clamp(32px, 2.4vw, 44px); }
+.tn-btns .tn-sm svg { width: 16px; height: 16px; }
+.tn-btns .tn-play svg { width: 22px; height: 22px; }
 
 /* lyrics */
 .tn-lyrics {
   position: relative;
-  height: 100%;
+  /* the column ends above the corner buttons */
+  height: calc(100% - 64px);
+  align-self: start;
   overflow: hidden;
-  /* lines fade out above the corner pills */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 116px), transparent calc(100% - 48px));
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 56px), transparent);
 }
 .tn-lines {
   position: absolute;
@@ -1888,81 +1936,37 @@ html.tess #tess-timeline[hidden] {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 10px 20px;
+  padding: 0 8px 20px;
   scrollbar-width: thin;
 }
 .tt-group {
-  /* a quiet label sitting on the thread, not a bar */
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 8px 6px 4px;
+  padding: 16px 8px 6px;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.7);
 }
-.tt-group::before {
-  content: "";
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-left: -1px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-.tt-group::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.1), transparent);
-}
-/* each row hangs off a thread on the left; its node lights up when it's playing */
 .tt-item {
   position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 5px 8px 5px 30px;
+  padding: 5px 8px;
   border-radius: 11px;
   cursor: pointer;
   transition: background 0.18s;
-}
-.tt-item::before {
-  content: "";
-  position: absolute;
-  left: 12px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: rgba(255, 255, 255, 0.08);
-}
-.tt-item::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  width: 10px;
-  height: 10px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: #2c2c2e;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.04);
-  transition: background 0.3s, box-shadow 0.3s;
 }
 .tt-item:hover {
   background: rgba(255, 255, 255, 0.06);
 }
 .tt-item.here {
   background: rgba(255, 255, 255, 0.09);
-}
-.tt-item.playing::after {
-  background: var(--tess-accent);
-  box-shadow: 0 0 0 3px rgba(30, 215, 96, 0.22), 0 0 12px var(--tess-accent);
 }
 .tt-item.playing b {
   color: var(--tess-accent);
@@ -2832,17 +2836,6 @@ html.tess #Desktop_PanelContainer_Id::after {
 }
 html.tess #global-nav-bar {
   background: transparent !important;
-}
-/* top bar: every round control sits in the same glass circle as Home, so they read on any background */
-html.tess #global-nav-bar button:not(form button):not([aria-label="Home"]) {
-  width: var(--tess-ctl) !important;
-  height: var(--tess-ctl) !important;
-  border-radius: 50% !important;
-  background: rgba(20, 20, 24, 0.32) !important;
-  color: #fff !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
 }
 html.tess #global-nav-bar form[role="search"]::before {
   background: rgba(20, 20, 24, 0.32) !important;
@@ -4365,6 +4358,214 @@ html.tess :is(.tn-cur, .tn-rem, .tb-time, [data-testid="playback-position"], [da
 #tess-sup-chat.busy .tsup-send .ic-send { display: none; }
 #tess-sup-chat.busy .tsup-send .ic-stop { display: block; }
 #tess-sup-chat.busy .tsup-send { background: rgba(255, 255, 255, 0.18); color: #fff; }
+
+html.tess[data-tess-narrow] {
+  --tess-margin: 16px;
+}
+
+/* ================= sizes and space =================
+   Controls are 32 (28 for tabs and chips, 36 and 40 for the two play buttons); 8 inside a group, 16 between groups.
+   Top strip icons are plain: only the search field is glass. */
+html.tess #global-nav-bar button:not(form[role="search"] button) {
+  box-sizing: border-box;
+  width: 32px !important;
+  height: 32px !important;
+  min-height: 32px;
+  padding: 0 !important;
+  margin: 0 !important;
+  display: grid !important;
+  place-items: center;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transform: none;
+}
+html.tess #global-nav-bar button:not(form[role="search"] button):is(:hover, :focus-visible) {
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+html.tess #global-nav-bar button:not(form[role="search"] button) > :is(span, svg) {
+  margin: 0;
+}
+html.tess #global-nav-bar button > :is(svg, span > svg) {
+  width: 16px;
+  height: 16px;
+}
+html.tess #global-nav-bar [data-testid="user-widget-link"] figure {
+  width: 28px !important;
+  height: 28px !important;
+  margin: 0 !important;
+}
+html.tess #global-nav-bar [data-testid="user-widget-link"] figure * {
+  max-width: 28px;
+  max-height: 28px;
+}
+html.tess #global-nav-bar .main-globalNav-historyButtons {
+  gap: 8px !important;
+  padding: 0 !important;
+}
+html.tess #global-nav-bar .main-globalNav-searchInputSection {
+  padding-inline: 8px;
+}
+html.tess #global-nav-bar .main-globalNav-link-icon {
+  margin: 0 !important;
+}
+/* support, What's new, friends and you: one evenly spaced group, on the side panel's margin */
+html.tess #global-nav-bar .main-globalNav-contentRight,
+html.tess #global-nav-bar .main-topBar-topbarContentRight,
+html.tess #global-nav-bar .main-actionButtons {
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+}
+html.tess #global-nav-bar .main-globalNav-contentRight {
+  padding-right: calc(var(--tess-side-margin) - 2px);
+}
+html.tess #global-nav-bar form[role="search"] button {
+  width: 32px;
+  height: 32px;
+}
+
+/* library header and search */
+html.tess .main-yourLibraryX-headerContent {
+  gap: 8px;
+  min-height: 32px;
+}
+html.tess .main-yourLibraryX-headerContent button {
+  min-height: 32px;
+}
+html.tess .main-yourLibraryX-headerContent button[aria-label="Create"],
+html.tess .main-yourLibraryX-headerContent button[aria-label$="Your Library"]:not([aria-label^="Collapse"]) {
+  box-sizing: border-box;
+  width: 32px !important;
+  min-width: 32px;
+  height: 32px !important;
+  padding: 0 !important;
+  justify-content: center;
+}
+html.tess .main-yourLibraryX-headerContent button:not(:hover, :focus-visible),
+html.tess .main-yourLibraryX-headerContent button:not(:hover, :focus-visible) > span {
+  background: transparent !important;
+}
+#tess-timeline .tt-bar { padding-inline: var(--tess-side-margin); }
+#tess-timeline .tt-filter {
+  height: 28px;
+  align-self: center;
+  font-size: 13px;
+}
+
+/* the chips on Home */
+html.tess #main-view :is([data-encore-id="chip"], [data-testid="chip"]),
+html.tess #main-view :is([data-encore-id="chip"], [data-testid="chip"]) > span {
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  font-size: 13px;
+}
+html.tess #main-view :is([data-encore-id="chip"], [data-testid="chip"]) {
+  padding-block: 0;
+}
+
+/* the side panel: tabs, close, Jam */
+html.tess .Root__right-sidebar [data-encore-id="tabs"],
+html.tess .Root__right-sidebar [data-encore-id="tabList"] {
+  height: 28px;
+  margin-block: 0;
+  gap: 8px;
+}
+html.tess .Root__right-sidebar [data-encore-id="tabItem"] {
+  height: 28px;
+  min-height: 28px;
+  padding-block: 0;
+  font-size: 13px;
+}
+/* the close glyph ends on the panel's margin */
+html.tess .Root__right-sidebar [data-testid="PanelHeader_CloseButton"] { margin-right: -8px; }
+html.tess .Root__right-sidebar [data-testid="PanelHeader_CloseButton"] button,
+html.tess .Root__right-sidebar button[aria-label="Close"] {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+html.tess .Root__right-sidebar-peek [data-encore-id="buttonPrimary"],
+html.tess .Root__right-sidebar-peek [data-encore-id="buttonPrimary"] > span:first-child {
+  min-height: 28px;
+  height: 28px;
+  padding-block: 0;
+  font-size: 13px;
+}
+
+/* a page's action row: play 40, the rest 32 */
+html.tess #main-view [data-testid="action-bar"] {
+  padding-inline: var(--tess-margin);
+}
+html.tess #main-view [data-testid="action-bar-row"] {
+  gap: 8px;
+}
+html.tess #main-view [data-testid="action-bar-row"] > :first-child {
+  margin-right: 8px;
+}
+html.tess #main-view [data-testid="action-bar-row"] :is(.main-actionBar-ActionBarPlayButtonContainer, .main-actionBar-ActionBarPlayButtonContainer > div, .main-topBar-playButtonWrapper, .main-playButton-PlayButton),
+html.tess #main-view [data-testid="action-bar-row"] :is(.main-playButton-PlayButton, .main-actionBar-ActionBarPlayButtonContainer) button,
+html.tess #main-view [data-testid="action-bar-row"] button:is([aria-label="Play"], [aria-label="Pause"], [aria-label^="Play "], [aria-label^="Pause "]),
+html.tess #main-view [data-testid="action-bar-row"] button:is([aria-label="Play"], [aria-label="Pause"], [aria-label^="Play "], [aria-label^="Pause "]) > span {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+html.tess #main-view [data-testid="action-bar-row"] button:is([aria-label="Play"], [aria-label^="Play "], [aria-label="Pause"], [aria-label^="Pause "]) svg {
+  width: 18px;
+  height: 18px;
+}
+html.tess #main-view [data-testid="action-bar-row"] [data-encore-id="buttonTertiary"],
+html.tess #main-view [data-testid="action-bar-row"] [data-testid="watch-feed-entity-button"],
+html.tess #main-view [data-testid="action-bar-row"] [data-testid="watch-feed-entity-button"] > div {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+html.tess #main-view [data-testid="action-bar-row"] [data-encore-id="buttonTertiary"] > span {
+  display: grid;
+  place-items: center;
+}
+html.tess #main-view [data-testid="action-bar-row"] [data-encore-id="buttonTertiary"] svg {
+  width: 18px;
+  height: 18px;
+}
+html.tess #main-view [data-testid="action-bar-row"] [data-encore-id="buttonSecondary"] {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  padding-block: 0;
+}
+
+/* one left margin down the page */
+html.tess #main-view .contentSpacing,
+#tess-home-masthead,
+html.tess #main-view [data-testid="playlist-page"] .main-entityHeader-contentWrapper,
+html.tess #main-view [data-testid="album-page"] .main-entityHeader-contentWrapper {
+  padding-inline: var(--tess-margin) !important;
+}
+
+/* Photo/Video and the panel's look switch */
+html.tess #main-view .tess-hero-switch[role="radiogroup"] button,
+.tess-side-look button,
+.tn-look button,
+#tess-np .tn-look button {
+  box-sizing: border-box;
+  height: 28px;
+  font-size: 13px;
+}
 
 /* ================= top strip: one height, one centre line ================= */
 html.tess #global-nav-bar form[role="search"] input {
