@@ -1859,6 +1859,10 @@ html.tess #tess-timeline[hidden] {
   font-size: 13px;
   color: #fff;
 }
+.tt-search input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+  opacity: 1;
+}
 .tt-filter {
   all: unset;
   cursor: pointer;
@@ -4421,6 +4425,10 @@ html.tess #global-nav-bar button:not(form[role="search"] button):is(:hover, :foc
 html.tess #global-nav-bar button:not(form[role="search"] button) > :is(span, svg) {
   margin: 0;
 }
+html.tess #global-nav-bar button:not(form[role="search"] button) > span {
+  display: grid;
+  place-items: center;
+}
 html.tess #global-nav-bar button > :is(svg, span > svg) {
   width: 16px;
   height: 16px;
@@ -4444,7 +4452,7 @@ html.tess #global-nav-bar .main-globalNav-searchInputSection {
 html.tess #global-nav-bar .main-globalNav-link-icon {
   margin: 0 !important;
 }
-/* support, What's new, friends and you: one evenly spaced group, on the side panel's margin */
+/* What's new, friends and you: one evenly spaced group, on the side panel's margin */
 html.tess #global-nav-bar .main-globalNav-contentRight,
 html.tess #global-nav-bar .main-topBar-topbarContentRight,
 html.tess #global-nav-bar .main-actionButtons {
@@ -4458,6 +4466,9 @@ html.tess #global-nav-bar .main-globalNav-contentRight {
 html.tess #global-nav-bar form[role="search"] button {
   width: 32px;
   height: 32px;
+  /* Spotify's subdued grey disappears on the glass */
+  color: rgba(255, 255, 255, 0.78) !important;
+  opacity: 1;
 }
 
 /* library header and search */
@@ -4514,7 +4525,7 @@ html.tess .Root__right-sidebar [data-encore-id="tabItem"] {
   font-size: 13px;
 }
 /* the close glyph ends on the panel's margin */
-html.tess .Root__right-sidebar [data-testid="PanelHeader_CloseButton"] { margin-right: -8px; }
+html.tess .Root__right-sidebar [data-testid="PanelHeader_CloseButton"] { margin-right: -6px; }
 html.tess .Root__right-sidebar [data-testid="PanelHeader_CloseButton"] button,
 html.tess .Root__right-sidebar button[aria-label="Close"] {
   box-sizing: border-box;
@@ -4522,6 +4533,12 @@ html.tess .Root__right-sidebar button[aria-label="Close"] {
   height: 32px;
   padding: 0;
   justify-content: center;
+}
+/* in the header row the close button is as tall as the tabs beside it */
+html.tess .Root__right-sidebar [data-testid="PanelHeader_CloseButton"] button[aria-label] {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
 }
 html.tess .Root__right-sidebar-peek [data-encore-id="buttonPrimary"],
 html.tess .Root__right-sidebar-peek [data-encore-id="buttonPrimary"] > span:first-child {
@@ -4682,7 +4699,8 @@ html.tess[data-tess-layout="float"] .Root__right-sidebar [class*="LayoutResizer"
   display: none;
 }
 
-/* the queue's tabs start on the same margin as the rows under them */
+/* the queue's tabs start on the same margin as the rows under them: Spotify pulls the strip out past it */
+html.tess .Root__right-sidebar .main-nowPlayingView-headerContainer [data-encore-id="tabs"],
 html.tess .Root__right-sidebar .main-nowPlayingView-headerWrapper > div {
   margin-inline: 0 !important;
 }
@@ -4858,9 +4876,8 @@ html.tess [data-testid="home-ads-container"] {
   overflow: hidden;
   /* each cover stays upright while the ring turns */
   transform: translate(var(--x), var(--y)) rotate(calc(-1 * var(--turn))) scale(0.86);
-  opacity: 0.62;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
-  transition: transform 0.6s var(--tess-spring), opacity 0.35s, box-shadow 0.35s;
+  transition: transform 0.6s var(--tess-spring), box-shadow 0.35s;
 }
 .td-ring .td-cover {
   --turn: inherit;
@@ -4881,11 +4898,7 @@ html.tess [data-testid="home-ads-container"] {
 .td-cover.round {
   border-radius: 50%;
 }
-.td-cover:hover {
-  opacity: 0.95;
-}
 .td-cover.on {
-  opacity: 1;
   transform: translate(var(--x), var(--y)) rotate(calc(-1 * var(--turn))) scale(1.22);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.85);
   z-index: 2;

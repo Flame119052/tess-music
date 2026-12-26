@@ -2273,6 +2273,53 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await compare('full screen', '#tess-np .tn-cover');
       assert.deepEqual(failed, []);
     }),
+    it('top bar, search fields, Dial records and queue header, with a white cover', 'layout', async (page) => {
+      await size(page, 1440);
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-cover:not(.on) img")?.complete', 8000));
+      await playCover(page, '#ffffff', 'w');
+      await settle(page, 1800);
+      const failed = [];
+      const check = (ok, text) => { if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `${ok ? 'ok  ' : 'FAIL'} ${text}\n`); if (!ok) failed.push(text); };
+      const home = await page.run(`(() => { const b = document.querySelector('#global-nav-bar button[aria-label="Home"]'), r = b.getBoundingClientRect();
+        return [...b.querySelectorAll('svg')].filter((s) => s.checkVisibility()).map((s) => { const g = s.getBoundingClientRect(); return Math.hypot(g.left + g.width / 2 - r.left - r.width / 2, g.top + g.height / 2 - r.top - r.height / 2); }); })()`);
+      check(home.length === 1 && home[0] <= 1, `Home shows ${home.length} icon(s), ${home.map((d) => Math.round(d)).join(', ')}px off centre (want one, centred)`);
+      // drawn pixels against what surrounds them: an icon or a placeholder has to stand out
+      const contrast = async (name, box) => {
+        const [x, y, w, h] = await page.run(box);
+        const points = {};
+        for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) points[`${i}_${j}`] = [Math.floor(x) + i, Math.floor(y) + j];
+        const light = Object.values(await sample(page, JSON.stringify(points))).map((c) => c.map((v) => (v /= 255, v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))).map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b).sort((p, q) => p - q);
+        const ratio = (light.at(-1) + 0.05) / (light[light.length >> 1] + 0.05);
+        check(ratio >= 4.5, `${name} contrast ${ratio.toFixed(1)}:1 (want 4.5)`);
+      };
+      for (const label of ['Search', 'Browse']) await contrast(`${label} button`, `(() => { const s = [...document.querySelectorAll('#global-nav-bar form button[aria-label="${label}"] svg')].find((e) => e.checkVisibility()).getBoundingClientRect(); return [s.left, s.top, s.width, s.height]; })()`);
+      await contrast('library search placeholder', `(() => { const r = document.querySelector('.tt-search input').getBoundingClientRect(); return [r.left, r.top, 44, r.height]; })()`);
+      // a record that is not selected shows its own picture
+      const rec = await page.run(`(async () => {
+        // the one furthest from the selected record, whose drop shadow falls on its neighbours
+        const at = (e) => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+        const on = at(document.querySelector('#tess-dial .td-cover.on')), far = (i) => Math.hypot(at(i)[0] - on[0], at(i)[1] - on[1]);
+        const img = [...document.querySelectorAll('#tess-dial .td-cover:not(.on):not(.noart):not(.round) img')].filter((i) => i.complete && i.naturalWidth).sort((a, b) => far(b) - far(a))[0];
+        const r = img.getBoundingClientRect(), c = document.createElement('canvas'); c.width = Math.round(r.width); c.height = Math.round(r.height);
+        const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+        const spots = [[0.5, 0.08], [0.08, 0.5], [0.92, 0.5], [0.5, 0.92], [0.5, 0.5]];
+        return { points: Object.fromEntries(spots.map(([u, v], i) => [i, [Math.floor(r.left + u * r.width), Math.floor(r.top + v * r.height)]])), want: spots.map(([u, v]) => [...x.getImageData(Math.floor(u * c.width), Math.floor(v * c.height), 1, 1).data].slice(0, 3)) };
+      })()`);
+      const seen = await sample(page, JSON.stringify(rec.points));
+      const off = rec.want.map((w, i) => [i, seen[i], w]).filter(([, a, w]) => w.some((v, k) => Math.abs(v - a[k]) > 6));
+      check(!off.length, `Dial record beside the selected one: ${rec.want.length - off.length} of ${rec.want.length} points match its picture ${off.map(([i, a, w]) => `(point ${i}: rgb(${a}), picture rgb(${w}))`).join(' ')}`);
+      const q = await page.run(`(() => {
+        const side = document.querySelector('.Root__right-sidebar').getBoundingClientRect();
+        const seen = (s) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility());
+        const heights = (s) => seen(s).map((e) => Math.round(e.getBoundingClientRect().height));
+        return { header: heights('.main-nowPlayingView-headerContainer button'), top: heights('.main-globalNav-contentRight button'),
+          tab: seen('.Root__right-sidebar [data-encore-id="tabItem"]')[0].getBoundingClientRect().left - side.left, row: document.querySelector('#queue-panel .q-row img').getBoundingClientRect().left - side.left };
+      })()`);
+      check(new Set(q.header).size === 1, `queue header button heights: ${q.header.join(', ')}`);
+      check(new Set(q.top).size === 1, `top right button heights: ${q.top.join(', ')}`);
+      check(Math.abs(q.tab - q.row) <= 1, `"Queue" starts ${q.tab}px into the panel, the rows ${q.row}px`);
+      assert.deepEqual(failed, []);
+    }),
     it('blurred lyrics have room at the left, so their edge is not cut flat', 'layout', async (page) => {
       await page.run('document.querySelector("#tess-bar .tb-art").click()');
       assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-line").length > 1', 6000));

@@ -2722,10 +2722,13 @@
   const stockSel = [...STOCK_ICONS.keys()].map((l) => `button[aria-label="${l}"]`).join(',')
     + ', button[aria-label^="Play"], button[aria-label^="Pause"], button[aria-label*="lyrics" i]';
   const stockIcons = new Map();
+  const showStockGlyphs = (b, orig) => {
+    for (const svg of [orig, ...b.querySelectorAll('svg[data-tess-orig-ico]')]) svg.removeAttribute('data-tess-orig-ico');
+  };
   const dropStockButton = (b) => {
     const previous = stockIcons.get(b);
     if (!previous) return;
-    previous.orig.removeAttribute('data-tess-orig-ico');
+    showStockGlyphs(b, previous.orig);
     previous.icon.remove();
     stockIcons.delete(b);
   };
@@ -2756,7 +2759,10 @@
       icon.dataset.tessIco = key;
       icon.setAttribute('aria-hidden', 'true');
     }
-    if (orig.getAttribute('data-tess-orig-ico') !== '1') orig.setAttribute('data-tess-orig-ico', '1');
+    // an icon-only control can hold more than one Spotify glyph (Home did): every one gives way, or two show
+    for (const svg of STOCK_ICONS.has(label) ? b.querySelectorAll('svg:not([data-tess-ico])') : [orig]) {
+      if (svg.getAttribute('data-tess-orig-ico') !== '1') svg.setAttribute('data-tess-orig-ico', '1');
+    }
     if (orig.nextElementSibling !== icon) orig.after(icon);
     if (!previous || previous.orig !== orig || previous.icon !== icon) stockIcons.set(b, { orig, icon });
     return true;
@@ -2789,8 +2795,8 @@
   }
   onDraw(restyleStockIcons, { roots: ['button'], attrs: ['aria-label'] });
   onDispose(() => {
-    for (const { orig, icon } of stockIcons.values()) {
-      orig.removeAttribute('data-tess-orig-ico');
+    for (const [b, { orig, icon }] of stockIcons) {
+      showStockGlyphs(b, orig);
       icon.remove();
     }
     stockIcons.clear();

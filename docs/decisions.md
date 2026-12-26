@@ -1302,3 +1302,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
   and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
   `sh tools/check-safety.sh`.
+- **D-136 · 26 Dec 2026 · Agent** — Faults seen in the owner's app that the stand-in missed (#268). Spotify's controls
+  carry their own glyphs, 48px tab floors, subdued greys and a pulled-out tab strip; the stand-in now carries them too.
+  Tess hides every Spotify glyph in an icon-only button, not only the first. Dial records show their picture at full
+  strength, set apart by size, ring and marker instead of dimming. The queue's close button is 28, the tabs' height.

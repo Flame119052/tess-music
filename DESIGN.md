@@ -48,6 +48,7 @@ a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
 
 - Controls are 32 high (icon buttons 32×32 with 16–18 glyphs, search field 32); tabs, chips and Show are 28 with 13px
   text; the bar is 52 with a 36 play button; a page's play button is 40. No other heights.
+  A panel header's close button is 28, like the tabs in its row.
 - 8 inside a group, 16 or more between groups, measured between button edges.
 - One content margin per column: 16 in the side panels, 24 on the page (16 when narrow). Icons align by their glyph.
 - One panel shape: the same corner radius and a hairline edge that page content cannot paint over. The page fades out

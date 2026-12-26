@@ -83,7 +83,7 @@ function measure(view, spec, region) {
     const r = box(e);
     if (r.b < 0 || r.y > innerHeight) continue;
     const text = (e.innerText || '').trim();
-    const small = '[data-encore-id="chip"], [data-testid="chip"], [role="tab"], .tt-filter, .tn-look button, .tess-side-look button, .tn-sync button, .tess-hero-switch button, .Root__right-sidebar-peek [data-encore-id="buttonPrimary"]';
+    const small = '[data-testid="PanelHeader_CloseButton"] button, [data-encore-id="chip"], [data-testid="chip"], [role="tab"], .tt-filter, .tn-look button, .tess-side-look button, .tn-sync button, .tess-hero-switch button, .Root__right-sidebar-peek [data-encore-id="buttonPrimary"]';
     const want = e.matches(small) ? 28
       : e.matches('.tb-play, .tb-art') ? 36
         : e.matches('.tn-play') || (e.closest('[data-testid="action-bar-row"]') && /^(Play|Pause)\b/.test(e.getAttribute('aria-label') || '')) ? 40
