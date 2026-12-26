@@ -755,6 +755,7 @@ esac
     const s = sandbox({ stock: true });
     s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '1' });
     assert.ok(!existsSync(join(s.box, 'patcher.log')), 'playing defers Spotify apply');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'playing does not consume the legacy retry');
     assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'playing does not consume the retry');
     assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'downloads continue while playing');
     s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '0' });
