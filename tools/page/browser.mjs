@@ -279,9 +279,9 @@ async function connect(url) {
   };
   return {
     send, run, errors, // errors holds uncaught ones and promises nobody handled
-    startTrace: async () => {
+    startTrace: async (categories = 'devtools.timeline,blink.user_timing,v8,v8.compile,disabled-by-default-v8.compile') => {
       events = [];
-      await send('Tracing.start', { categories: 'devtools.timeline,blink.user_timing,v8,v8.compile,disabled-by-default-v8.compile' });
+      await send('Tracing.start', { categories });
     },
     stopTrace: async () => {
       const result = new Promise((resolve) => { finishTrace = resolve; });

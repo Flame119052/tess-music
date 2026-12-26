@@ -1620,16 +1620,16 @@ html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
 html.tess:not(.tess-artist) .main-topBar-background {
   transition: opacity 0.25s;
 }
-html.tess:not(:is(.tess-artist, .tess-discography)):not(.tess-titled) .main-topBar-background,
-html.tess:not(:is(.tess-artist, .tess-discography)):not(.tess-titled) .main-topBar-topbarContentContainer {
+html.tess:not(:is(.tess-artist, .tess-discography)) .main-topBar-container:not([data-tess-titled]) .main-topBar-background,
+html.tess:not(:is(.tess-artist, .tess-discography)) .main-topBar-container:not([data-tess-titled]) .main-topBar-topbarContentContainer {
   opacity: 0 !important;
   pointer-events: none;
 }
 html.tess:not(.tess-artist) .main-topBar-topbarContentContainer {
   transition: opacity 0.25s;
 }
-html.tess.tess-titled:not(:is(.tess-artist, .tess-discography)) .main-topBar-topbarContent,
-html.tess.tess-titled:not(:is(.tess-artist, .tess-discography)) .main-topBar-topbarContent * {
+html.tess:not(:is(.tess-artist, .tess-discography)) .main-topBar-container[data-tess-titled] .main-topBar-topbarContent,
+html.tess:not(:is(.tess-artist, .tess-discography)) .main-topBar-container[data-tess-titled] .main-topBar-topbarContent * {
   opacity: 1 !important;
   visibility: visible !important;
 }
