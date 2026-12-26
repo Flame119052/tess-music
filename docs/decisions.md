@@ -1257,6 +1257,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   cancels the download and frees the video. The last few clips are kept in memory (at most 6 and 8 MB) so going back is
   instant. If the video stalls, the still comes back until it plays again. Check: `node tools/test-page.mjs`.
   Real streaming from Spotify has not been tried yet.
+- **D-130 · 24 Dec 2026 · Agent** — A playlist you just made shows in Tess's sidebar as soon as its page opens (#185), read
+  from the account's own playlist list, because Spotify's library can hear about it much later. Only the playlist being
+  opened joins that way, and only when its owner's account id is yours. Spotify's library decides what is saved: when the
+  account's list stops listing something, Tess drops it only if it came from that list, and otherwise asks the library
+  again. An empty, failed or overtaken answer never clears the sidebar. An empty playlist gets a finished header, and Suggested songs use Tess's row layout
+  so long names stay readable (#186). Check: `node tools/test-page.mjs`. The markup was built from Spotify's known class
+  names and still needs a look in the real app.
 - **D-132 · 24 Dec 2026 · Agent** — One check per push (#241). `check.yml` runs for pull requests and for pushes to
   `main`, and a newer push cancels the older run of the same pull request; runs on `main` always finish. Reopening a
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
