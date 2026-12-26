@@ -70,6 +70,7 @@ async function buildLoaderAssets(themeJs, userCss) {
         localStorage.removeItem('tess:rev:stable');
       }
       localStorage.removeItem('tess:bad');
+      localStorage.removeItem('tess:starting');
     } catch {}
   })();`;
   const seedSrc = `(() => {

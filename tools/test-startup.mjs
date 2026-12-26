@@ -86,7 +86,7 @@ const WATCH = `(() => {
   } catch {}
 })();`;
 
-function analyzeProfile(profile, barAtMs) {
+function analyzeProfile(profile, barAtMs, stopNowMs) {
   const nodes = new Map(profile.nodes.map((n) => [n.id, n]));
   const parent = new Map();
   for (const n of profile.nodes) for (const c of (n.children || [])) parent.set(c, n.id);
@@ -95,13 +95,9 @@ function analyzeProfile(profile, barAtMs) {
   const isTessUrl = (url) => !!url && (url.startsWith('blob:') || url.includes('/loader.js'));
 
   let t = 0;
-  let totalTessBeforeBarUs = 0;
   let totalTessUs = 0;
   const bursts = [];
   let cur = null;
-  // First sample timestamp is relative to profile start; approximate bar cutoff from total profile time
-  // by finding the first sample in tess() / bar mount or using elapsed profile time vs barAtMs.
-  const barUs = (barAtMs + 20) * 1000;
   for (let i = 0; i < samples.length; i++) {
     const dt = deltas[i] || 0;
     t += dt;
@@ -119,7 +115,6 @@ function analyzeProfile(profile, barAtMs) {
     }
     if (hasTess) {
       totalTessUs += dt;
-      if (t <= barUs) totalTessBeforeBarUs += dt;
       // Continuous Tess task burst: samples within 2.5 ms gap belong to the same synchronous JS turn.
       if (!cur || (t - cur.end) > 2500) {
         if (cur) bursts.push(cur);
@@ -131,8 +126,11 @@ function analyzeProfile(profile, barAtMs) {
     }
   }
   if (cur) bursts.push(cur);
+  // Align barAtMs (performance.now()) to the V8 profile timeline using stopNowMs captured right before Profiler.stop():
+  // Profiler.start() runs before Page.navigate, so totalDelta vs stopNowMs removes navigation clock offset cleanly.
+  const barUs = stopNowMs > 0 ? Math.max(0, t - (stopNowMs - barAtMs) * 1000) + 2000 : (barAtMs + 20) * 1000;
   const maxBurst = bursts.reduce((a, b) => (b.cpu > a.cpu ? b : a), { cpu: 0, fn: '' });
-  // Blocking burst right around bar mount (all bursts starting before barAtMs + 16ms)
+  // Blocking Tess bursts that started up to bar mount (+2 ms sample tolerance).
   const prePaintBursts = bursts.filter((b) => b.start <= barUs);
   const blockingBeforePaintMs = prePaintBursts.reduce((s, b) => s + b.cpu, 0) / 1000;
   return {
@@ -177,6 +175,7 @@ async function runSeries(browser, slow) {
       await page.until('(() => { try { return JSON.parse(localStorage.getItem("tess:bundle") || "null")?.rev === 6; } catch { return false; } })()', 3000);
       await new Promise((r) => setTimeout(r, 120));
 
+      const stopNow = await page.run('performance.now()');
       const { profile } = await page.send('Profiler.stop');
       const m = await page.run(`(() => {
         const M = window.__startM;
@@ -222,7 +221,7 @@ async function runSeries(browser, slow) {
         };
       })()`);
       assert.deepEqual(page.errors, [], `no page errors on run ${i + 1}`);
-      const prof = analyzeProfile(profile, m.tessBarAt);
+      const prof = analyzeProfile(profile, m.tessBarAt, stopNow);
       rows.push({
         barLagMs: round1(m.barLagMs),
         barSameFrame: m.barSameFrame,
