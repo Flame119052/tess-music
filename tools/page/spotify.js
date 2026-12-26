@@ -862,9 +862,9 @@
     .Root__main-view { overflow: hidden; }
     .main-view-container, .main-view-container__scroll-node { height: 100%; }
     /* Spotify hides the native scrollbar and draws its own over the page, taking no width */
-    .main-view-container__scroll-node { scrollbar-width: none; }
-    .before-scroll-node { position: absolute; top: 0; left: 0; right: 0; }
-    .artist-bg { position: absolute; top: 0; left: 0; right: 0; height: 300px; background-size: cover; }
+    .main-view-container__scroll-node { position: relative; scrollbar-width: none; }
+    .before-scroll-node { position: absolute; inset: 0; }
+    .before-scroll-node > div, .artist-bg { position: absolute; inset: 0; background-size: cover; }
     #main-view .contentSpacing { padding-left: 40px; padding-right: 40px; }
     .Root { height: 100vh; overflow: hidden; }
     .filters .chips { padding-top: 12px; }
@@ -925,7 +925,7 @@
         ${layoutRow('Play', `${rowIcons}<button data-encore-id="buttonSecondary">Following</button>${btn('More options for The Testers')}`)}</div>`;
     }
     const chips = ['All', 'Music', 'Podcasts'].map((c) => `<button data-encore-id="chip"><span>${c}</span></button>`).join('');
-    return `<div data-testid="home-page"><div class="filters"><div class="contentSpacing"><div class="chips">${chips}</div></div></div><div class="contentSpacing main-home-content"><section data-testid="component-shelf" class="shelf"><h2>Jump back in</h2></section></div></div>`;
+    return `<div data-testid="home-page"><div class="filters"><div class="contentSpacing"><div class="chips">${chips}</div></div><div></div></div><div class="contentSpacing main-home-content"><section data-testid="component-shelf" class="shelf"><h2>Jump back in</h2></section></div></div>`;
   }
   function buildLayout() {
     document.head.prepend(html(`<style>${LAYOUT_CSS}</style>`));

@@ -456,12 +456,10 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
 
-/* calm pinned header: no dark band, just a light glass that fades in as you scroll, text there from the start */
+/* the pinned header is the panel's own colour, not glass: it fades in as you scroll, the text is there from the start */
 .tess-home-sticky > :is(.tess-sticky-glass, div:empty) {
-  background: rgba(22, 22, 26, 0.22) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.2) !important;
-  backdrop-filter: blur(22px) saturate(1.2) !important;
-  box-shadow: inset 0 -0.5px 0 rgba(255, 255, 255, 0.12) !important;
+  background: linear-gradient(180deg, var(--tess-panel, #1c1c1e) 82%, transparent) !important;
+  box-shadow: none !important;
   border: 0 !important;
   transition: opacity 0.2s ease-out !important;
 }
@@ -469,16 +467,6 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 #tess-home-masthead .thm-title {
   transition: font-size 0.18s ease-out, opacity 0.15s, max-height 0.18s, margin 0.18s !important;
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25);
-}
-
-/* pinned header: content scrolling under it melts into a soft frosted blur, so the title always reads, without a
-   heavy dark band */
-.tess-home-sticky > :is(.tess-sticky-glass, div:empty) {
-  background: linear-gradient(180deg, rgba(28, 28, 30, 0.4), rgba(28, 28, 30, 0.26)) !important;
-  -webkit-backdrop-filter: blur(34px) saturate(1.2) !important;
-  backdrop-filter: blur(34px) saturate(1.2) !important;
-  -webkit-mask-image: linear-gradient(180deg, #000 82%, transparent);
-  mask-image: linear-gradient(180deg, #000 82%, transparent);
 }
 
 /* the record rests while the Dial is scrolled out of view (home.js) */

@@ -2195,6 +2195,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           return { edge: [b.left, b.top + b.height / 2], inside: [b.left + 4, b.top + b.height / 2], corner: [b.right - 2, b.bottom - 2], topCorner: [b.left + 1, b.top + 1], window: [3, innerHeight / 2] }; })()`);
         check(at.edge[0] - at.inside[0] >= 8, `${path} panel edge over its content: rgb(${at.edge}) against rgb(${at.inside})`);
         for (const k of ['corner', 'topCorner']) check(at[k].every((v, i) => Math.abs(v - at.window[i]) <= 3), `${path} panel ${k} is cut round: rgb(${at[k]}) (window rgb(${at.window}))`);
+        // the pinned Home header is flat panel colour: glass is only for the bar, search, menus and the floating queue
+        if (path === '/') check(await page.run(`(() => { const e = document.querySelector('.tess-home-sticky > div:empty'); return !!e && getComputedStyle(e).backdropFilter === 'none'; })()`), 'the pinned Home header is not glass');
         // nothing under the bar: bright rows scrolled behind it end before the panel does
         await block('transparent');
         await page.run(`document.getElementById('over').remove(); (() => { const c = document.querySelector('.main-view-container__scroll-node-child'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.appendChild(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);
