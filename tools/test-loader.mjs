@@ -39,6 +39,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   const initStore = channel !== 'stable' ? { 'tess:settings': { channel }, ...store } : store;
   const saved = new Map(Object.entries(initStore).map(([k, v]) => [k, JSON.stringify(v)]));
   const events = [], requests = [], writes = [];
+  const checks = { verify: 0, digest: 0 };
   const headChildren = [];
   const stockLinks = [{ href: 'https://xpui.app.spotify.com/user.css', disabled: false }];
   const CRASH = Symbol('page-died');
@@ -50,7 +51,11 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     clearTimeout,
     AbortController,
     atob, btoa,
-    crypto: webcrypto,
+    crypto: { subtle: {
+      importKey: (...args) => webcrypto.subtle.importKey(...args),
+      verify: (...args) => { checks.verify++; return webcrypto.subtle.verify(...args); },
+      digest: (...args) => { checks.digest++; return webcrypto.subtle.digest(...args); },
+    } },
     TextEncoder,
     Uint8Array,
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
@@ -120,7 +125,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   } catch (err) {
     if (err !== CRASH) throw err;
   }
-  return { ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks };
+  return { ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks, checks };
 }
 const toStore = (saved) => Object.fromEntries([...saved.entries()].map(([k, v]) => [k, JSON.parse(v)]));
 
@@ -429,6 +434,14 @@ r = await runLoader({ served, store: { 'tess:bundle': cached, 'tess:rev:stable':
 assert.deepEqual(r.ran, ['v6']);
 assert.equal(r.requests.length, 1, 'a verified up-to-date cache needs only the GitHub manifest');
 assert.ok(!r.writes.includes('tess:bundle'), 'the verified cache is not rewritten at a normal start');
+assert.deepEqual(r.checks, { verify: 4, digest: 2 }, 'verify both files and envelope, hash both files, then verify the matching manifest once');
+// A partial write from another window between startup and the update must still be repaired.
+r = await runLoader({
+  served, store: { 'tess:bundle': cached, 'tess:rev:stable': 6 },
+  onFetch: (url, saved) => { if (url.includes('manifest.json')) saved.set('tess:bundle', '{"js":'); },
+});
+assert.deepEqual(JSON.parse(r.saved.get('tess:bundle')), cached, 'a truncated cache is downloaded and verified again');
+assert.deepEqual(r.checks, { verify: 6, digest: 4 }, 'replacement bytes always pass both file signatures and hashes');
 
 r = await runLoader({
   served: { manifestText: null, files: {} },
