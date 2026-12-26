@@ -8,7 +8,6 @@ const TOP = {
   home: '#global-nav-bar button[aria-label="Home"]', search: '#global-nav-bar form[role="search"]',
   news: '#global-nav-bar button[aria-label="What\'s New"]', friends: '#global-nav-bar button[aria-label*="ctivity"]',
   me: '#global-nav-bar [data-testid="user-widget-link"]',
-  support: '?#global-nav-bar #tess-sup-btn',
   create: '~.Root__nav-bar button[aria-label="Create"]', expand: '~.Root__nav-bar button[aria-label="Expand Your Library"]',
   libSearch: '~#tess-timeline .tt-search', show: '~#tess-timeline .tt-filter',
   tabQueue: '^.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(1)', tabRecent: '^.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(2)',
@@ -26,7 +25,7 @@ const PAGE_PLAY = `${ROW} button:is([aria-label="Play"], [aria-label="Pause"], [
 const VIEWS = {
   home: {
     need: { ...TOP, ...BAR, chip1: '#main-view :is([data-encore-id="chip"], [data-testid="chip"])', greet: '#tess-home-masthead .thm-title' },
-    groups: [['back', 'forward'], ['home', 'search'], ['support', 'news', 'friends', 'me'], ['create', 'expand'], ['libSearch', 'show'], ['tabQueue', 'tabRecent'],
+    groups: [['back', 'forward'], ['home', 'search'], ['news', 'friends', 'me'], ['create', 'expand'], ['libSearch', 'show'], ['tabQueue', 'tabRecent'],
       ['shuffle', 'prev', 'play', 'next', 'repeat'], ['lyrics', 'queue', 'devices', 'mini', 'vol', 'more']],
     margins: [['greet', 'left', 'page'], ['chip1', 'left', 'page']],
   },
@@ -142,7 +141,7 @@ export function judge(m) {
   }
   if (m.view === 'home') {
     check(N.home.x - N.forward.r >= 15, `space between the history pair and Home: ${n(N.home.x - N.forward.r)} (want at least 16)`);
-    check((N.support || N.news).x - N.search.r >= 15, `space between search and the right group: ${n((N.support || N.news).x - N.search.r)} (want at least 16)`);
+    check(N.news.x - N.search.r >= 15, `space between search and the right group: ${n(N.news.x - N.search.r)} (want at least 16)`);
     if (N.libSearch) check(near(N.libSearch.x - m.lib.x, 16), `library search left margin: ${n(N.libSearch.x - m.lib.x)} (want 16)`);
     if (N.show) check(near(m.lib.r - N.show.r, 16), `library Show right margin: ${n(m.lib.r - N.show.r)} (want 16)`);
     if (N.tabQueue && !m.floating) check(near(N.tabQueue.x - m.side.x, 16), `queue tabs left margin: ${n(N.tabQueue.x - m.side.x)} (want 16)`);
