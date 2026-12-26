@@ -1,0 +1,16 @@
+.tw-confirm {
+  background: var(--tess-panel);
+  border: 1px solid var(--tess-hairline);
+  border-radius: var(--tess-radius);
+  padding: 24px;
+  max-width: 360px;
+  color: var(--tess-text);
+  font: 14px/1.5 var(--tess-font);
+}
+.tw-confirm::backdrop { background: rgb(0 0 0 / 55%); }
+.tw-confirm h3 { margin: 0; font-size: 18px; }
+.tw-confirm p { color: var(--tess-dim); margin: 8px 0 24px; }
+.tw-confirm form { display: flex; gap: 8px; justify-content: flex-end; }
+.tw-confirm button { border: 0; border-radius: 20px; background: var(--tess-pill); color: inherit; padding: 0 16px; height: 32px; cursor: pointer; }
+.tw-confirm button:hover { background: rgb(255 255 255 / 20%); }
+.tw-confirm button:active { transform: scale(.96); }

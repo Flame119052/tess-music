@@ -482,6 +482,7 @@
     const news = el('<button class="tess-set-link">What\u2019s new</button>');
     news.onclick = () => hooks.whatsNew(true);
     meta.append(ch, again, news);
+    window.TessSidebar.settings(meta, el);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
       fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); window.TessLink?.ui.notify('Copied. Paste it in Terminal and press Return.'); };
@@ -3582,6 +3583,7 @@
       resolveMissingCovers();
       retryArtist();
     } },
+    { ready: () => Spicetify.Platform.UserAPI, again: () => checkAccount() },
     { ready: () => Spicetify.Platform.LibraryAPI, again: () => {
       safe(followLibrary);
       loadLibrary();
@@ -4700,7 +4702,20 @@
   });
   listen(window, 'online', () => { libWasHidden = false; resyncLibrary(); });
   // A slow backup only for a missed event; all real changes arrive through Spotify's own events.
-  every(60000, () => { syncRootlist(); loadLibrary(); });
+  const checkAccount = window.TessSidebar.connect({
+    listen, onEmitter, onDispose, stale, safe, within,
+    switched() {
+      libMe = null;
+      libLoadGen++;
+      rootReadGen++;
+      rootListSeen.clear();
+      libTombstones.clear();
+      libCoverCache.clear();
+      setLibraryItems([]);
+      queueLibReload();
+    },
+  });
+  every(60000, () => { checkAccount(); syncRootlist(); loadLibrary(); });
   loadLibrary();
   // what's playing lights up now; a few seconds later the library confirms so it moves to Today
   const onLibSong = () => { markTimeline(); later(3000, queueLibReload); };
