@@ -2,7 +2,7 @@
 //
 // TessRecord3D.supported() reports GL availability. Calling it before the
 // first draw requests a synchronous probe and selects the local GL path.
-// create(canvas, {kind: 'week' | 'vinyl' | 'sleeve', size, dpr, reducedMotion})
+// create(canvas, {kind: 'week' | 'vinyl' | 'sleeve', size, dpr, reducedMotion, onDraw})
 // needs no probe. It waits for visibility and idle time, prefers one worker
 // for all GL work, uses local GL if workers are blocked and falls back to 2D.
 // size is the CSS height. A sleeve reserves 1.65 × size including the slide.
@@ -16,6 +16,7 @@
 //   pointer coordinates in [-1,1], +y down. out(0..1) slides the LP from its sleeve.
 //   highlight([start,end] | null) isolates a stretch. hit(x,y) takes local CSS px,
 //   returns {ms,index} or null. snapshot() copies the last frame to a new canvas.
+//   Optional onDraw() runs after a frame reaches the target (GL or flat).
 //   Dispose with dispose() when removing a canvas. Recreate on size or DPR change.
 (function () {
   'use strict';
@@ -633,6 +634,7 @@
     s.matrix = matrix;
     s.displayAngle = angle;
     s.flat = false;
+    s.onDraw?.();
   }
 
   function labelFor(s) {
@@ -653,7 +655,9 @@
       s.flat = s.drawn = true;
       s.matrix = matrix;
       s.displayAngle = s.angle;
-      return drawFlat(s);
+      drawFlat(s);
+      s.onDraw?.();
+      return;
     }
     const { id, width, height, sleeve, size, angle, pitch, rows, day } = s;
     const d = { id, width, height, sleeve, size, matrix, angle, pitch, rows, day,
@@ -951,7 +955,7 @@
     wake();
   }
 
-  function create(target, {kind = 'week', size = 220, dpr = devicePixelRatio,
+  function create(target, {kind = 'week', size = 220, dpr = devicePixelRatio, onDraw,
                            reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches} = {}) {
     if (records.has(target)) throw new Error('Dispose the previous record first');
     const sleeve = kind === 'sleeve';
@@ -960,7 +964,7 @@
     target.height = height;
     target.style.width = (sleeve ? 1.65 : 1)*size+'px';
     target.style.height = size+'px';
-    const s = { id: ++id, target, ctx: target.getContext('2d'), sleeve, size, width, height,
+    const s = { id: ++id, target, onDraw, ctx: target.getContext('2d'), sleeve, size, width, height,
       x: spring(), y: spring(), slide: spring(), angle: 0, total: 0, list: [],
       rows: 0, dirty: 0, capacity: 0, pending: 0, pitch: 1, now: null };
     if (!observer) {
@@ -1025,7 +1029,7 @@
         observer.unobserve(s.target);
         release(s);
         shrink();
-        s.ctx = s.target = s.ink = s.label = s.list = null;
+        s.onDraw = s.ctx = s.target = s.ink = s.label = s.list = null;
         if (!pending.size) pause();
         else wake();
         if (!records.size) {

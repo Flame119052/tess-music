@@ -197,44 +197,23 @@ html.tess [data-testid="home-ads-container"] {
   box-shadow: 0 10px 10px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.85);
   z-index: 2;
 }
-/* the record in the middle: grooves, the chosen cover as its label, a moving sheen; spins only while music plays */
-.td-record {
+/* The shared turntable sits clear of the ring. The centre catches
+   hover above the ring while drags still bubble to the wheel. */
+.td-turntable {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 46%;
-  aspect-ratio: 1;
-  margin: -23%;
-  border-radius: 50%;
-  background: repeating-radial-gradient(circle, #121214 0 1.5px, #1c1c20 1.5px 3.5px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  /* 30 steps a second: looks the same on a turning record, half the redraws of 60 */
-  animation: td-spin 5.5s steps(165) infinite;
-  animation-play-state: paused;
+  inset: 27%;
 }
-/* While music plays the record spins. A fully hidden window draws no frames, so a covered or hidden Spotify
-   costs nothing anyway. */
-html.tess-playing .td-record {
-  animation-play-state: running;
-}
-.td-record i {
-  z-index: 1;
-  position: absolute;
-  inset: 29%;
-  border-radius: 50%;
-  background: #333 center / cover;
-  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.6);
-  transition: background-image 0.3s;
-}
-.td-record::after {
+.td-turntable::after {
   content: "";
+  position: absolute;
+  inset: 5%;
+  border-radius: 50%;
+  z-index: 2;
+}
+.td-record {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: conic-gradient(from 30deg, transparent, rgba(255, 255, 255, 0.13), transparent 25%, transparent 50%, rgba(255, 255, 255, 0.09), transparent 75%);
-}
-@keyframes td-spin {
-  to { transform: rotate(360deg); }
 }
 .td-marker {
   position: absolute;
@@ -249,7 +228,7 @@ html.tess-playing .td-record {
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 #tess-dial.pulse .td-record {
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.22), 0 24px 60px rgba(0, 0, 0, 0.65);
+  scale: 1.025;
 }
 @media (prefers-reduced-motion: reduce) {
   .td-ring, .td-cover { transition: none; }
@@ -480,6 +459,3 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   transition: font-size 0.18s ease-out, opacity 0.15s, max-height 0.18s, margin 0.18s !important;
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25);
 }
-
-/* the record rests while the Dial is scrolled out of view (home.js) */
-#tess-dial.offscreen .td-record,
