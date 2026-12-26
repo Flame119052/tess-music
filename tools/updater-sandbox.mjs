@@ -264,3 +264,34 @@ exit "\${TESS_INSTALL_EXIT:-0}"
   const run = (extra = {}) => execFileSync('/bin/zsh', [join(tess, 'updater.sh')], { env: { ...env, ...extra }, encoding: 'utf8' });
   return { box, bin, tess, state, spotify, apps, config, fixtures, env, asset, assetSha, prefs, run, loaded, agents };
 }
+
+// A dist the real installer can install from, so a test can run the installer itself beside a running update.
+export const installDist = (s) => {
+  const dist = join(s.box, 'install-dist');
+  const theme = join(s.box, 'install-theme', 'Tess');
+  mkdirSync(dist, { recursive: true });
+  mkdirSync(theme, { recursive: true });
+  writeFileSync(join(theme, 'theme.js'), '// theme\n');
+  execFileSync('tar', ['-czf', join(dist, 'patcher.tgz'), '-C', join(s.tess, 'bin', 'patcher'), '.']);
+  execFileSync('tar', ['-czf', join(dist, 'theme.tgz'), '-C', join(s.box, 'install-theme'), 'Tess']);
+  writeFileSync(join(dist, 'updater.sh'), readFileSync(join(root, 'installer', 'updater.sh')));
+  writeFileSync(join(dist, 'doctor.sh'), readFileSync(join(root, 'installer', 'doctor.sh')));
+  const h = (f) => sha(readFileSync(join(dist, f)));
+  writeFileSync(join(dist, 'components.txt'), [
+    `patcher ${h('patcher.tgz')} test://patcher.tgz src`,
+    `theme ${h('theme.tgz')} test://theme.tgz src`,
+    `updater ${h('updater.sh')} test://updater.sh src`,
+    `doctor ${h('doctor.sh')} test://doctor.sh src`,
+    'version 9.9.9',
+  ].join('\n') + '\n');
+  return dist;
+};
+export const installerEnv = (s, dist, extra = {}) => ({
+  ...s.env,
+  TESS_DIST_BASE: 'test://dist',
+  TESS_CHANNEL: 'stable',
+  TESS_VERIFY: join(s.tess, 'bin', 'patcher', 'tess-verify'),
+  TESS_COMPONENTS: join(dist, 'components.txt'),
+  TESS_INSTALL_DIST: dist,
+  ...extra,
+});
