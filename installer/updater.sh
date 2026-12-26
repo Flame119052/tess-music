@@ -424,7 +424,8 @@ if [ "${TESS_SUPPORT_ACTION:-}" = "install" ]; then
     support_in_app failed 0 "Setup cannot verify files" "Tess verifier is missing. Run tess doctor and try again."
     exit 0
   fi
-  TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+  TMP=$(mktemp -d) || exit 1
+  trap 'rm -rf "$TMP"' EXIT
   if fetch_components; then
     check_support_invite
   fi
@@ -486,6 +487,26 @@ on_signal() {
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
+# Tess-owned folders only. A kill between the two renames leaves the original
+# under .old. Recover it under the install lock, before even looking for the verifier.
+recover_folder() {
+  [ ! -L "$1" ] && [ ! -L "$1.old" ] || return 1
+  if [ ! -e "$1" ] && [ -d "$1.old" ]; then mv "$1.old" "$1" || return 1; fi
+  [ ! -e "$1" ] || [ -d "$1" ]
+}
+switch_folder() {
+  [ -d "$1.new" ] && [ ! -L "$1.new" ] && recover_folder "$1" || return 1
+  rm -rf "$1.old" || return 1
+  if [ -d "$1" ]; then mv "$1" "$1.old" || return 1; fi
+  if ! mv "$1.new" "$1"; then recover_folder "$1"; return 1; fi
+  rm -rf "$1.old" || true
+}
+copy_folder() {
+  rm -rf "$2.new" && ditto "$1" "$2.new" && switch_folder "$2"
+}
+recover_folder "$HOME_TESS/bin/patcher" || exit 1
+recover_folder "$CONF/Themes/Tess" || exit 1
+if [ -z "$TESS_TEST" ]; then recover_folder "$HOME/Applications/Tess Mini.app" || exit 1; fi
 mkdir -p "$STATE"
 if [ -f "$STATE/.restart-pending" ]; then restart_spotify_when_idle || true; fi
 # Tidy-ups for older installs. This script updates itself, so a change to how Tess is set up on a Mac goes here.
@@ -779,7 +800,8 @@ STAMP="$STATE/.checked"
 [ -z "$TESS_FORCE" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
 touch "$STAMP"
 [ -x "$VERIFY" ] || exit 0
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"; release_update_lock' EXIT
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"; release_update_lock' EXIT
 fetch_components || exit 0
 require_update_lock
 part_file() {
@@ -791,17 +813,28 @@ part_file() {
 }
 backup_part() {
   local name=$1 good="$HOME_TESS/$1.last-good" file
-  rm -rf "$good"
   case "$name" in
     doctor|updater|installer|uninstall|wake|command|invite)
-      file=$(part_file "$name"); [ -f "$file" ] && cp "$file" "$good" ;;
-    patcher) [ -d "$HOME_TESS/bin/patcher" ] && ditto "$HOME_TESS/bin/patcher" "$good" ;;
-    mini) [ -z "$TESS_TEST" ] && [ -d "$HOME/Applications/Tess Mini.app" ] && ditto "$HOME/Applications/Tess Mini.app" "$good" ;;
+      file=$(part_file "$name")
+      if [ ! -f "$file" ]; then rm -f "$good"; return $?; fi
+      cp "$file" "$good.new" && mv -f "$good.new" "$good" ;;
+    patcher) copy_folder "$HOME_TESS/bin/patcher" "$good" ;;
+    mini)
+      if [ -z "$TESS_TEST" ] && [ -d "$HOME/Applications/Tess Mini.app" ]; then
+        copy_folder "$HOME/Applications/Tess Mini.app" "$good"
+      fi ;;
     theme)
-      mkdir -p "$good"
-      [ -d "$CONF/Themes/Tess" ] && ditto "$CONF/Themes/Tess" "$good/Tess"
-      [ -d "$APPS" ] && ditto "$APPS" "$good/Apps" ;;
+      rm -rf "$good.new" && mkdir -p "$good.new" || return 1
+      if [ -d "$CONF/Themes/Tess" ]; then ditto "$CONF/Themes/Tess" "$good.new/Tess" || return 1; fi
+      ditto "$APPS" "$good.new/Apps" && switch_folder "$good" ;;
   esac
+}
+restore_settings() {
+  if [ -d "$HOME_TESS/theme.last-good/Tess" ]; then
+    copy_folder "$HOME_TESS/theme.last-good/Tess" "$CONF/Themes/Tess"
+  else
+    rm -rf "$CONF/Themes/Tess"
+  fi
 }
 restore_part() {
   local name=$1 good="$HOME_TESS/$1.last-good" file
@@ -809,7 +842,7 @@ restore_part() {
     doctor|updater|installer|uninstall|wake|command)
       file=$(part_file "$name"); [ -f "$good" ] || return 1
       # Write beside it and rename: zsh reads a running script as it goes, so overwriting it in place could run a mix.
-      cp "$good" "$file.restore" && chmod +x "$file.restore" && mv -f "$file.restore" "$file"
+      cp "$good" "$file.restore" && chmod +x "$file.restore" && mv -f "$file.restore" "$file" || return 1
       if [ "$name" = wake ]; then install_wake; fi ;;
     invite)
       # A first install that was rejected has no last good copy. The card is only a nicer face for the invite, so no
@@ -823,18 +856,16 @@ restore_part() {
       fi ;;
     patcher)
       [ -d "$good" ] || return 1
-      rm -rf "$HOME_TESS/bin/patcher"; ditto "$good" "$HOME_TESS/bin/patcher"
+      copy_folder "$good" "$HOME_TESS/bin/patcher" || return 1
       install_rescue ;;
     mini)
       [ -n "$TESS_TEST" ] && return 0
       [ -d "$good" ] || return 1
-      rm -rf "$HOME/Applications/Tess Mini.app"; ditto "$good" "$HOME/Applications/Tess Mini.app"
+      copy_folder "$good" "$HOME/Applications/Tess Mini.app" || return 1
       launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 ;;
     theme)
       [ -d "$good/Apps" ] || return 1
-      rm -rf "$CONF/Themes/Tess"
-      [ -d "$good/Tess" ] && ditto "$good/Tess" "$CONF/Themes/Tess"
-      swap_apps "$good/Apps" ;;
+      restore_settings && swap_apps "$good/Apps" ;;
     *) return 1 ;;
   esac
 }
@@ -861,7 +892,8 @@ while read -r name sha url _src; do
   if [ "$name" = theme ]; then
     [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
   fi
-  backup_part "$name"
+  backup_part "$name" || { problem "$name: could not save the previous version"; continue; }
+  require_update_lock
   case "$name" in
     wake)
       zsh -n "$f" || { problem "wake: bad file"; continue; }
@@ -884,16 +916,20 @@ while read -r name sha url _src; do
       zsh -n "$f" || { problem "updater: bad file"; continue; }
       cp "$f" "$HOME_TESS/updater.sh.new" && chmod +x "$HOME_TESS/updater.sh.new" && mv "$HOME_TESS/updater.sh.new" "$HOME_TESS/updater.sh" || continue ;;
     patcher)
-      rm -rf "$HOME_TESS/bin/patcher.new"; mkdir -p "$HOME_TESS/bin/patcher.new"
+      rm -rf "$HOME_TESS/bin/patcher.new" && mkdir -p "$HOME_TESS/bin/patcher.new" || continue
       tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && [ -x "$HOME_TESS/bin/patcher.new/tess-patcher" ] && [ -x "$HOME_TESS/bin/patcher.new/tess-verify" ] || { problem "patcher: bad archive"; continue; }
-      rm -rf "$HOME_TESS/bin/patcher.old"; mv "$HOME_TESS/bin/patcher" "$HOME_TESS/bin/patcher.old"
-      mv "$HOME_TESS/bin/patcher.new" "$HOME_TESS/bin/patcher"; rm -rf "$HOME_TESS/bin/patcher.old"; new_patcher=1; install_rescue ;;
+      require_update_lock
+      switch_folder "$HOME_TESS/bin/patcher" || { problem "patcher: could not replace the patcher"; continue; }
+      new_patcher=1; install_rescue ;;
     mini)
       [ -n "$TESS_TEST" ] && { echo "$sha" > "$STATE/$name"; log "mini: updated (test: not installed)"; continue; }
       mkdir -p "$TMP/mini" && ditto -x -k "$f" "$TMP/mini" && [ -d "$TMP/mini/Tess Mini.app" ] || { problem "mini: bad archive"; continue; }
+      [ -x "$TMP/mini/Tess Mini.app/Contents/MacOS/TessMini" ] || { problem "mini: incomplete app"; continue; }
+      copy_folder "$TMP/mini/Tess Mini.app" "$HOME/Applications/Tess Mini.app" || { problem "mini: could not install"; continue; }
       launchctl bootout "gui/$(id -u)/music.tess.mini" >/dev/null 2>&1
-      rm -rf "$HOME/Applications/Tess Mini.app"; ditto "$TMP/mini/Tess Mini.app" "$HOME/Applications/Tess Mini.app"
-      launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 ;;
+      launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 || {
+        restore_part mini; problem "mini: could not restart"; continue
+      } ;;
     invite)
       # The Liquid Glass card for the Tess Support invite (mini/TessInvite.swift). It runs once, so it is checked once
       # before it is put in place: it must start and say what it is, with no window and no arguments but --check.
@@ -914,8 +950,13 @@ while read -r name sha url _src; do
         && SPICETIFY_CONFIG="$TMP/theme-config" "$PATCHER" refresh --no-restart >/dev/null 2>&1 \
         || { problem "theme: staged refresh failed"; continue; }
       grep -q "TESS_BASELINE" "$TMP/theme-spotify/Apps/xpui/extensions/theme.js" || { problem "theme: loader is incomplete"; continue; }
-      mkdir -p "$CONF/Themes"; rm -rf "$CONF/Themes/Tess"; ditto "$TMP/theme/Tess" "$CONF/Themes/Tess"
-      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_part theme; continue; } ;;
+      require_update_lock
+      [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
+      if spotify_running && spotify_playing; then continue; fi
+      mkdir -p "$CONF/Themes" && copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || { problem "theme: could not save settings"; continue; }
+      require_update_lock
+      # A rejected switch kept the original Apps. Never attempt a second switch over it.
+      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_settings; continue; } ;;
     *) continue ;;
   esac
   if [ "$name" = doctor ]; then
@@ -929,12 +970,14 @@ while read -r name sha url _src; do
     continue
   fi
   require_update_lock
-  echo "$sha" > "$STATE/$name"
+  echo "$sha" > "$STATE/$name.new" && mv -f "$STATE/$name.new" "$STATE/$name" || continue
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"
 require_update_lock
-[ -n "$rev" ] && echo "$rev" > "$STATE/rev-$CHANNEL"
+if [ -n "$rev" ]; then
+  echo "$rev" > "$STATE/rev-$CHANNEL.new" && mv -f "$STATE/rev-$CHANNEL.new" "$STATE/rev-$CHANNEL" || exit 1
+fi
 [ "$changed" -gt 0 ] && log "parts current ($changed updated)"
 # a newer patcher may support a Spotify version the old one could not
 [ -n "$new_patcher" ] && reapply now
