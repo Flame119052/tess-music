@@ -248,6 +248,25 @@ SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Co
 APPS="$SPOTIFY/Contents/Resources/Apps"
 
 # --- Tess's own programs ------------------------------------------------------------------------------------------
+# The kernel guard excludes other writers while we check an abandoned marker.
+# Legacy owners wrote only a PID and nonce. A live but unreadable start time
+# is not evidence that the process is gone.
+marker_held() {
+  local rest owner_pid started actual
+  case $1 in
+    *:*:*) rest=${1#*:}; owner_pid=${rest%%:*}; rest=${rest#*:} ;;
+    '') return 1 ;;
+    *) return 0 ;;
+  esac
+  case $owner_pid in ''|0*|*[!0-9]*) return 0 ;; esac
+  actual=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$owner_pid" 2>/dev/null | tr -d ' :')
+  if [ -z "$actual" ]; then kill -0 "$owner_pid" 2>/dev/null; return; fi
+  case $rest in
+    *:*) started=${rest%%:*}
+      case $started in *[0-9][0-9][0-9][0-9]) [ "$actual" = "$started" ] ;; *) return 0 ;; esac ;;
+    *) [ -z "$(find "$T/.installing" -mmin +30 2>/dev/null)" ] ;;
+  esac
+}
 # A manual check can run during an update. Never try to repair the verifier
 # under another owner or change a part while the updater is judging it.
 repair_helpers() {
@@ -259,7 +278,12 @@ repair_helpers() {
   zmodload zsh/system || return 1
   : >> "$T/.installing.guard" || return 1
   zsystem flock -t 0 -f repair_fd "$T/.installing.guard" 2>/dev/null || return 1
-  [ ! -e "$T/.installing" ]
+  local marker
+  [ ! -L "$T/.installing" ] || return 1
+  [ -e "$T/.installing" ] || return 0
+  [ -f "$T/.installing" ] && marker=$(cat "$T/.installing") || return 1
+  marker_held "$marker" && return 1
+  rm -f "$T/.installing"
 }
 # A truncated file can retain its executable bit. Check the installed tools
 # as well as downloaded replacements before trusting their exit status.
