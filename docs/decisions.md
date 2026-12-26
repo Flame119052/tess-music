@@ -1340,3 +1340,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-178 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
   byte-identical stylesheets (#229). This makes it possible to spot a partial player by comparing every file
   with the original and the complete replacement during interruption tests.
+- **D-179 · 26 Dec 2026 · Agent** — Check Spotify again after a long copy and before rollback (#229).
+  Its updater can replace the app or the player at the same path. Compare the version and folder identities
+  and check quarantine again. If Spotify changed, leave the new player in place and keep the retry available.
