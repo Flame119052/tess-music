@@ -505,11 +505,15 @@ try {
       env: { ...s.env, ...extra }, encoding: 'utf8',
     });
     const marker = join(s.state, '.reapply-tried-1.3.9.2055');
+    const currentMarker = join(s.state, '.reapply-tried-prefs-1.3.9.2055');
+    writeFileSync(currentMarker, '');
     writeFileSync(marker, '');
     doctor('--heartbeat');
+    assert.ok(existsSync(currentMarker), 'automatic checks keep the current marker');
     assert.ok(existsSync(marker), 'the doctor run the updater makes does not give a mixed Spotify a new attempt');
     doctor('check');
     assert.ok(!existsSync(marker), 'tess doctor lets a mixed Spotify try again');
+    assert.ok(!existsSync(currentMarker), 'doctor also clears the marker the updater reads now');
     assert.match(doctor('check', { TESS_CAN_WRITE: '3' }), /macOS is blocking tess-patcher/, 'App Management is named for a mixed Spotify');
   }
   {

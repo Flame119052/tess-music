@@ -279,7 +279,7 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       // An install from the public line is not one of the paths the process check knows, so only the lock says it runs.
       const owner = spawn('/bin/sleep', ['15'], { stdio: 'ignore' });
       try {
-        const start = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(owner.pid)], { encoding: 'utf8' }).trim().replace(/[ :]/g, '');
+        const start = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(owner.pid)], { env: { ...process.env, TZ: 'UTC0', LC_ALL: 'C' }, encoding: 'utf8' }).trim().replace(/[ :]/g, '');
         const line = `installer:${owner.pid}:${start}:abc123\n`;
         writeFileSync(join(s.tess, '.installing'), line);
         s.busy = true;
