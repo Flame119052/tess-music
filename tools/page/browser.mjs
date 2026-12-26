@@ -100,6 +100,7 @@ async function buildLoaderAssets(themeJs, userCss) {
     window.__loaderNet = { requests: [], finishedAt: 0 };
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? input : input?.url || '';
+      if (url.startsWith('https://updates.janus.ing/')) return Promise.resolve({ ok: false, status: 404 });
       if (url.startsWith('https://api.github.com/') || url.startsWith('https://cdn.jsdelivr.net/')) {
         window.__loaderNet.requests.push({ url, at: performance.now() });
         const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
