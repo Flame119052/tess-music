@@ -5,6 +5,7 @@ package cmd
 import (
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -220,7 +221,8 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 	if !completeAt(nfd) {
 		return errors.New("the new interface files are incomplete; Spotify was left as it was")
 	}
-	if err := syncTreeAt(nfd); err != nil {
+	files := make(map[string]entryState)
+	if err := inspectTreeAt(nfd, "", files, true); err != nil {
 		return err
 	}
 	if err := unix.Fsync(s.fd); err != nil {
@@ -232,8 +234,29 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 	if !s.names(nfd, newName) {
 		return errFolderMoved
 	}
+	// Keep the old folder until every file is still present under its final name.
+	checkInstalled := func() error {
+		if !s.names(nfd, appsName) || !completeAt(nfd) {
+			return errFolderMoved
+		}
+		current := make(map[string]entryState, len(files))
+		if err := inspectTreeAt(nfd, "", current, false); err != nil {
+			return err
+		}
+		if !maps.Equal(files, current) {
+			return errors.New("Spotify files changed during the switch")
+		}
+		if err := s.sameFolder(); err != nil {
+			return err
+		}
+		return unix.Fsync(s.fd)
+	}
 	if missing {
-		return moveExclusive(s.fd, newName, appsName)
+		if err := moveExclusive(s.fd, newName, appsName); err != nil {
+			return err
+		}
+		cleanup = false
+		return checkInstalled()
 	}
 	now, err := s.lstat(appsName)
 	if err != nil || now.Dev != live.Dev || now.Ino != live.Ino {
@@ -259,8 +282,18 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 			return errors.Join(err, unix.Renameat(s.fd, oldName, s.fd, appsName))
 		}
 		cleanup = false
-		if err := unix.Fsync(s.fd); err != nil {
-			return err
+		if err := checkInstalled(); err != nil {
+			if !s.names(nfd, appsName) {
+				return err
+			}
+			if undo := unix.Renameat(s.fd, appsName, s.fd, newName); undo != nil {
+				return errors.Join(err, undo)
+			}
+			if undo := unix.Renameat(s.fd, oldName, s.fd, appsName); undo != nil {
+				return errors.Join(err, undo)
+			}
+			cleanup = true
+			return errors.Join(err, unix.Fsync(s.fd))
 		}
 		removeAllAt(s.fd, oldName)
 		return nil
@@ -269,17 +302,15 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 		return err
 	}
 	cleanup = false
-	if !s.names(nfd, appsName) || !completeAt(nfd) {
-		err = errFolderMoved
-	} else {
-		err = unix.Fsync(s.fd)
-	}
-	if err != nil {
-		if undo := exchange(s.fd, newName, appsName); undo != nil {
+	if err := checkInstalled(); err != nil {
+		if !s.names(nfd, appsName) {
+			return err
+		}
+		if undo := exchangeAt(s.fd, newName, appsName); undo != nil {
 			return errors.Join(err, undo)
 		}
 		cleanup = true
-		return err
+		return errors.Join(err, unix.Fsync(s.fd))
 	}
 	cleanup = true
 	return nil
@@ -494,7 +525,13 @@ func verifyCopyAt(fd int, src string) error {
 	return nil
 }
 
-func syncTreeAt(fd int) error {
+type entryState struct {
+	inode uint64
+	size  int64
+	kind  uint32
+}
+
+func inspectTreeAt(fd int, parent string, entries map[string]entryState, flush bool) error {
 	names, err := readDirNames(fd)
 	if err != nil {
 		return err
@@ -504,18 +541,23 @@ func syncTreeAt(fd int) error {
 		if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			return err
 		}
+		key := filepath.Join(parent, name)
+		entries[key] = entryState{uint64(st.Ino), st.Size, uint32(st.Mode & unix.S_IFMT)}
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFDIR:
 			child, err := openDirAt(fd, name)
 			if err != nil {
 				return err
 			}
-			err = syncTreeAt(child)
+			err = inspectTreeAt(child, key, entries, flush)
 			unix.Close(child)
 			if err != nil {
 				return err
 			}
 		case unix.S_IFREG:
+			if !flush {
+				continue
+			}
 			file, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 			if err != nil {
 				return err
@@ -527,5 +569,8 @@ func syncTreeAt(fd int) error {
 			return errors.New("unexpected file type in the new interface")
 		}
 	}
-	return unix.Fsync(fd)
+	if flush {
+		return unix.Fsync(fd)
+	}
+	return nil
 }
