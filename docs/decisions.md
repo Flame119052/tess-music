@@ -1291,6 +1291,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
   are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
   *Replaces* D-134's tint.
+- **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
   `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using

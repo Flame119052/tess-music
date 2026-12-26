@@ -1136,13 +1136,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(oneFrame);
       assert.equal(await page.run('document.querySelector("#global-nav-bar form").classList.contains("tess-liquid")'), true);
     }),
-    it('support: a support button Spotify removes from the account row comes back by the next frame', 'support-invited', async (page) => {
-      assert.ok(await page.until('__fake.waiting() > 0', 4000), 'Tess asks');
-      await page.run('__fake.answer()');
-      assert.ok(await page.until('!!document.getElementById("tess-sup-btn")', 4000), 'the support button shows');
-      await page.run('document.getElementById("tess-sup-btn").remove()');
-      await page.run(oneFrame);
-      assert.ok(await page.run('!!document.getElementById("tess-sup-btn")'), 'the support button is put back');
+    it('an old Mini with a Support invite still works as a player without exposing Support', 'support-invited', async (page) => {
+      assert.ok(await page.until('window.__tessReady === true'));
+      await page.run('document.querySelector("#tess-bar .tb-mini").click()');
+      assert.ok(await page.until('__fake.logs.some((entry) => entry.includes("/toggle?k=test"))'), 'Mini still receives the player toggle');
+      assert.equal(await page.run('__fake.logs.some((entry) => entry.includes("38411/support"))'), false, 'the theme never asks the old Mini for Support');
+      assert.equal(await page.run('!!document.querySelector("#tess-sup-btn, #tess-sup-invite, #tess-sup-chat")'), false);
     }),
 
     ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {
@@ -1588,10 +1587,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(1200);
       assert.equal(await page.run('asked'), 0);
     }),
-    // The two answers Tess can be left waiting for the longest: an artist's video, and Tess Support.
+    // Artist video may answer after Tess has been unloaded.
     ...[
       ['artist-video', '/artist/art1', '.tess-hero-switch', '.tess-hero-switch, .tess-hero-video, .tess-hero-made, .tess-hero-bg'],
-      ['support-invited', '/', '#tess-sup-invite', '#tess-sup-btn, #tess-sup-invite, #tess-sup-chat'],
     ].flatMap(([scenario, path, piece, pieces]) => {
       const there = `document.querySelectorAll('${pieces}').length`;
       const unload = '__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()';
@@ -2017,11 +2015,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         failed.push(...fails.map((f) => `${view}${note}: ${f}`));
         assert.ok(lines.length > 10, `${view} has controls to measure`);
       };
-      assert.ok(await page.until('document.querySelector("#tess-sup-btn")?.checkVisibility()', 6000), 'the support button is there to be measured');
       await check('home');
-      // the support button is leaving (#256): the right group has to space the same with and without it
-      await page.run(`document.getElementById('tess-sup-btn')?.style.setProperty('display', 'none', 'important')`);
-      await check('home', ' without support');
       await page.run('__fake.setPath("/playlist/pl1")');
       assert.ok(await page.until('document.getElementById("tess-dna")', 6000), 'the playlist card is there to be measured');
       await check('playlist');
