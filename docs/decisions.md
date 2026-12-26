@@ -1421,3 +1421,23 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   GraphQL through `Platform.GraphQLLoader`, and posts toasts through `Spicetify.Snackbar.enqueueSnackbar`. The stand-in
   page (`tools/page/spotify.js`) defaults to this real 1.3.14 shape so regressions cannot hide behind Spicetify's old
   wrapper globals. Check: `node tools/test-link.mjs` and `CHROME=/usr/bin/chromium node tools/test-page.mjs`.
+
+- **D-175 · 26 Dec 2026 · Agent** — One startup and one player subscription for the integrated theme (#200, #279).
+  D-170's verified copy supplies the first bar, so there is no separate snapshot of the previous song (#218).
+  Keep the live wrapper lookup from #220 and use Spotify's update events to refresh the existing controls.
+  A second writer to the wrapper's song state (#221) could race the wrapper when it finishes loading.
+  The shared module from #247 replaces D-173's temporary query helper. Its queue snapshot keeps Spotify's
+  original items, including repeated track IDs, so a click can skip to the chosen occurrence. The player already
+  listens for queue changes. Adding another listener would read the queue twice.
+- **D-176 · 26 Dec 2026 · Agent** — The picture and the text each have their own space (#268). This supersedes
+  D-143's coloured cards and the part of D-138 that put names over the artist image. The artist photo or video
+  scrolls with the header. The playlist collage has its own column and the artist tiles have captions below.
+  On the expanded shelf the playing title stays green against a neutral spine. In full screen the resting
+  marquee ends between words. The moving Dial uses its own width with enough room above for the pointer.
+  The optional snow from #262 stays out because it schedules frames even when playback is paused.
+- **D-177 · 26 Dec 2026 · Agent** — Word highlights preserve the original line (#2). Use Spotify's syllable
+  times when they match the text and run in order. With only line timing, estimate word starts over the line.
+  Unsynced lyrics remain plain. The visible side panel can wake at the next word while a song plays.
+- **D-178 · 26 Dec 2026 · Agent** — The Chrome checks close finished tabs so earlier pages cannot keep drawing
+  during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
+  The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).

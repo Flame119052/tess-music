@@ -2,13 +2,17 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
-Live updates, 26 Dec 2026. Every Tess part (sidebar, full-size shelves, playlist page, player, queue, Home) now updates from Spotify's own events in the next drawn frame, changing only what changed and keeping scroll, hover and open shelves, with no work while hidden or offline and a catch-up when shown or back online (#279, D-169). The stand-in page tests pass at normal and 4× slowed CPU with 1,000 playlists; it has not run in the real Spotify app yet.
-Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
+## Theme integration, 26 Dec 2026
 
-Artist pages, 25 Dec 2026. The lower page, the About the artist card and the details sheet have one design (#184).
-Passes on the stand-in page; not yet seen in the real Spotify app.
-Song lists, 25 Dec 2026. The stuck column header is floating glass, not a dark bar (#182). Passes on the stand-in page;
-not yet seen in the real Spotify app.
+[Draft #287](https://github.com/Flame119052/tess-music/pull/287) combines the verified cached start, live Spotify
+events and the neutral layout on `next/theme`. Full-screen queue browsing, word highlights, Video, artist pages,
+the miniplayer, sticky columns and the responsive Dial are in that draft. Playlist and artist pictures have their
+own space above or beside their labels. The expanded library centres its player on the shelf.
+
+Chrome checks use a stand-in Spotify page. Real macOS layout, event delivery and startup speed still need checking.
+The Linux startup and Dial performance budgets remain open. Nothing in this draft has been released.
+
+Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
 
 ## Releases
 
