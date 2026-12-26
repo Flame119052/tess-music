@@ -48,6 +48,7 @@ window.Spicetify = { Player: { data: {} } };
 const origFetch = window.fetch.bind(window);
 window.fetch = (input, init) => {
   const url = typeof input === 'string' ? input : input?.url || '';
+  if (url.startsWith('https://updates.janus.ing/')) return Promise.resolve({ ok: false, status: 404 });
   if (url.startsWith('https://api.github.com/') || url.startsWith('https://cdn.jsdelivr.net/')) {
     const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
     return origFetch(location.origin + '/dist/' + path);
