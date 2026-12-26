@@ -64,6 +64,7 @@ function spotify() {
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
     trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
+    route: () => '/', onRoute() {}, syncState() {}, npOpen: false, renderFlow() {}, renderQueue() {}, libItems: [], loadLibrary() {}, addMenuItem() {}, followLibrary() {},
     fnStr: String, createReactComponents: () => ({}), findReactQuery: () => undefined,
     dispatchEvent: (e) => missed.push(e.type),
   });
