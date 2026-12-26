@@ -74,7 +74,7 @@ function spotify() {
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
     trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(() => { if (!doc.hidden) fn(); }, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
-    route: () => '/', onRoute() {}, syncState() {}, npOpen: false, renderFlow() {}, renderQueue() {}, libItems: [], loadLibrary() {}, addMenuItem() {}, followLibrary() {},
+    route: () => '/', onRoute() {}, syncState() {}, npOpen: false, renderFlow() {}, markDjCard() {}, libItems: [], loadLibrary() {}, addMenuItem() {}, followLibrary() {},
     updateLyrics() {}, placeSideArm() {}, checkBarDrift() {}, syncProgress() {}, animateBarProgress() {},
     fnStr: String, createReactComponents: () => ({}), findReactQuery: () => undefined,
   });

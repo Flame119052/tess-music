@@ -588,12 +588,54 @@
     },
     getEvents() { return playlistEventsEmitter; },
   };
+  // ---------- the running order (#173) ----------
+  const DJ_URI = 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq';
+  const swatch = (i) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="hsl(${(i * 47) % 360} 55% 45%)"/><circle cx="150" cy="120" r="62" fill="hsl(${(i * 47 + 40) % 360} 70% 72%)"/></svg>`)}`;
+  const queued = (i, extra = {}) => ({ type: 'track', uri: `spotify:track:q${i}`, uid: `u${i}`, name: `Running order song ${i}`, artists: [{ name: `Artist ${i}` }], album: { images: [{ url: swatch(i) }] }, images: [{ url: swatch(i) }], provider: 'context', metadata: {}, ...extra });
+  const running = (() => {
+    if (!['long-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
+    const list = Array.from({ length: scenario === 'dj-empty' ? 12 : 90 }, (_, i) => queued(i));
+    let now = scenario === 'dj-empty' ? 11 : 30;
+    list[now] = { ...list[now], uri: t1.uri, name: t1.name, artists: t1.artists };
+    if (scenario === 'long-queue') {
+      list[31] = queued(31, { uri: 'spotify:local:Me:Demo:Tape:100', name: 'Tape on my disk', provider: 'queue' });
+      list[32] = queued(32, { provider: 'queue' });
+      list[33] = queued(33, { uri: list[5].uri, name: list[5].name }); // the same song twice, told apart by uid
+      list[38] = queued(38, { uri: 'spotify:delimiter', name: '' });
+      list[39] = queued(39, { uri: 'spotify:track:voice', name: 'Narration', metadata: { is_narration: 'true' } });
+    }
+    return { list, get now() { return now; }, set now(i) { now = i; } };
+  })();
+  if (running && scenario.startsWith('dj-')) state.context = Player.data.context = { uri: DJ_URI, metadata: {} };
+  window.__fake.queueSongs = (count) => {
+    for (let i = 0; i < count; i++) running.list.push(queued(running.list.length));
+    window.__fake.emitPlayerEvent('queue_update', {});
+  };
   const PlayerAPI = {
     _events: playerEventsEmitter,
     _queue: { _events: playerEventsEmitter },
     getEvents() { return playerEventsEmitter; },
+    async skipTo(t) {
+      log('skipTo', t.uri, t.uid);
+      const i = running?.list.findIndex((x) => x.uid === t.uid) ?? -1;
+      if (i < 0) return;
+      running.now = i;
+      window.__fake.setTrack({ ...running.list[i], duration: { milliseconds: 200000 } });
+    },
+    // what Spotify 1.3.14 answers with: songs added by hand, then the rest of the list
+    getQueue() {
+      if (!running && !['late-playerapi', 'late-queue'].includes(scenario)) {
+        const nextUp = Queue.nextTracks.map(({ contextTrack: t }) => ({ ...t, name: t.metadata.title, artists: [{ name: t.metadata.artist_name }] }));
+        return { current: state.item, queued: [], nextUp };
+      }
+      const rest = running ? running.list.slice(running.now + 1) : [{ uri: 'spotify:track:t2', uid: 'n1', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], images: [{ url: art('2') }] }];
+      return { current: running ? running.list[running.now] : state.item, queued: rest.filter((t) => t.provider === 'queue'), nextUp: rest.filter((t) => t.provider !== 'queue') };
+    },
     getState() {
+      // the running scenarios leave nextItems empty, so only getQueue can fill the row
+      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(0, running.now), nextItems: [] };
       return {
+        context: state.context,
         previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
         nextItems: [{ uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], images: [{ url: art('2') }] }],
       };
@@ -736,6 +778,9 @@
       return { toURLPath() { return `/${parts[1]}/${parts[2]}`; } };
     },
   };
+  const Locale = scenario === 'dj-queue'
+    ? { get: (key) => (key === 'web-player.your-dj.npv.queue.title' ? 'Der DJ hat keine Warteschlange' : key) }
+    : undefined;
   const Queue = {
     nextTracks: [
       { contextTrack: { uri: 'spotify:track:q1', uid: 'q1', metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: art('2') } } },
@@ -754,6 +799,7 @@
     GraphQL,
     URI,
     Queue,
+    Locale,
     Menu: { Item: MenuItem },
     showNotification: (m) => log('notification', m),
     addToQueue: (u) => log('addToQueue', JSON.stringify(u)),
@@ -1196,6 +1242,10 @@
       Player.setHeart(on);
     });
     document.querySelector('[data-testid="pip-toggle-button"]').addEventListener('click', () => log('spotify-miniplayer'));
+    if (scenario.startsWith('dj-')) {
+      const title = scenario === 'dj-queue' ? 'Der DJ hat keine Warteschlange' : 'The DJ doesn’t have a queue'.replace('’', "'");
+      document.querySelector('.npv-col')?.appendChild(html(`<div class="npv-dj"><div><h2>${title}</h2></div><div>Songs are picked in the moment.</div></div>`));
+    }
     document.querySelector('[data-testid="control-button-queue"]').addEventListener('click', () => log('queue-button-click'));
     document.querySelector('[aria-label="Connect to a device"]').addEventListener('click', () => log('devices-button-click'));
     document.querySelector('.dj-stock')?.addEventListener('click', () => log('dj-stock-click'));
@@ -1357,6 +1407,14 @@
     expose();
   } else if (scenario === 'no-playbackapi') {
     delete Spicetify.Platform.PlaybackAPI;
+    expose();
+  } else if (running) {
+    // Spotify 1.3.14 has neither of these
+    delete Spicetify.Queue;
+    delete Spicetify.showNotification;
+    expose();
+  } else if (scenario === 'old-queue') {
+    delete Platform.PlayerAPI.getQueue;
     expose();
   } else if (scenario === 'no-queue') {
     delete Spicetify.Queue;
