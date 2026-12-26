@@ -713,11 +713,21 @@ spotify_patchable() {
   _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
   ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
 }
+# Spotify can replace its bundle at the same path while a download, backup or sleep
+# is in progress. A rollback belongs only to the build that supplied its files.
+spotify_build() {
+  spotify_patchable "$SPOTIFY" || return 1
+  _resources=$(stat -L -f '%d:%i' "$SPOTIFY/Contents/Resources" 2>/dev/null) || return 1
+  _version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || return 1
+  [ -n "$_resources" ] && [ -n "$_version" ] && printf '%s:%s\n' "$_resources" "$_version"
+}
+player_id() { stat -L -f '%d:%i' "$APPS" 2>/dev/null; }
 reapply() {
   require_update_lock
   [ -f "$APPS/xpui.spa" ] || return 0
-  spotify_patchable "$SPOTIFY" || return 0
-  local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
+  local build original_player spv
+  build=$(spotify_build) || return 0
+  spv=${build##*:}
   # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
   local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
   if [ ! -f "$HOME/Library/Application Support/Spotify/prefs" ] && [ ! -f "$prefs" ]; then
@@ -755,8 +765,8 @@ reapply() {
   [ -z "$1" ] && [ -z "$rechecked" ] && sleep 8   # let Spotify's own update finish writing
   require_update_lock
   # Playback and the bundle can both change during the wait for Spotify's self-update.
-  [ -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || return 0
-  [ -n "$spv" ] && [ "$spv" = "$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)" ] || return 0
+  [ -f "$APPS/xpui.spa" ] && [ "$build" = "$(spotify_build)" ] || return 0
+  original_player=$(player_id) || return 0
   running=$(spotify_running && echo 1)
   if [ -n "$running" ] && spotify_playing; then return 0; fi
   touch "$tried" || return 0
@@ -777,13 +787,23 @@ reapply() {
     return 0
   fi
   require_update_lock
-  if spotify_running && spotify_playing; then rm -f "$tried"; return 0; fi
+  if [ "$build" != "$(spotify_build)" ] || [ "$original_player" != "$(player_id)" ] ||
+     ! cmp -s "$APPS/xpui.spa" "$bak/xpui.spa" || { spotify_running && spotify_playing; }; then
+    rm -f "$tried"
+    return 0
+  fi
   if patcher_uncut backup apply --no-restart && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
     rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
     log "Tess applied to Spotify $spv"
     [ -n "$running" ] && restart_spotify_when_idle || true
   else
-    swap_apps "$bak" && rm -rf "$bak"
+    if [ "$build" != "$(spotify_build)" ] || { [ -f "$APPS/xpui.spa" ] && [ "$original_player" != "$(player_id)" ]; }; then
+      rm -f "$tried"
+      return 0
+    fi
+    # Current patchers leave a failed apply untouched. Only an older patcher
+    # that lost the stock player needs the backup switched back in.
+    if [ ! -s "$APPS/xpui.spa" ]; then swap_apps "$bak" && rm -rf "$bak"; fi
     notify "Spotify updated to a version Tess doesn't support yet. Spotify works normally; Tess comes back by itself once it's supported."
     trouble=1
     log "Spotify $spv: Tess couldn't apply yet; Spotify left stock (tried again when a newer patcher arrives)"
@@ -870,7 +890,8 @@ restore_part() {
       launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 ;;
     theme)
       [ -d "$good/Apps" ] || return 1
-      restore_settings && swap_apps "$good/Apps" ;;
+      restore_settings && [ "$theme_build" = "$(spotify_build)" ] && [ "$installed_player" = "$(player_id)" ] &&
+        [ ! -f "$APPS/xpui.spa" ] && swap_apps "$good/Apps" ;;
     *) return 1 ;;
   esac
 }
@@ -896,7 +917,8 @@ while read -r name sha url _src; do
   [ -s "$f" ] || { problem "$name: empty download"; continue; }
   require_update_lock
   if [ "$name" = theme ]; then
-    [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
+    [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] || continue
+    theme_build=$(spotify_build) && theme_player=$(player_id) || continue
   fi
   backup_part "$name" || { problem "$name: could not save the previous version"; continue; }
   require_update_lock
@@ -962,12 +984,18 @@ while read -r name sha url _src; do
         cmp -s "$TMP/theme/Tess/theme.js" "$player/extensions/theme.js" &&
         cmp -s "$TMP/theme/Tess/user.css" "$player/user.css" || { problem "theme: staged files are incomplete"; continue; }
       require_update_lock
-      [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
+      [ ! -f "$APPS/xpui.spa" ] && [ "$theme_build" = "$(spotify_build)" ] && [ "$theme_player" = "$(player_id)" ] || continue
       if spotify_running && spotify_playing; then continue; fi
       mkdir -p "$CONF/Themes" && copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || { problem "theme: could not save settings"; continue; }
       require_update_lock
+      if [ "$theme_build" != "$(spotify_build)" ] || [ "$theme_player" != "$(player_id)" ] ||
+         [ -f "$APPS/xpui.spa" ] || { spotify_running && spotify_playing; }; then
+        restore_settings
+        continue
+      fi
       # A rejected switch kept the original Apps. Never attempt a second switch over it.
-      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_settings; continue; } ;;
+      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_settings; continue; }
+      installed_player=$(player_id) || continue ;;
     *) continue ;;
   esac
   if [ "$name" = doctor ]; then

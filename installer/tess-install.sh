@@ -424,10 +424,23 @@ spotify_patchable() {
   _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
   ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
 }
-if ! spotify_patchable "$SPOTIFY"; then
+# Spotify can replace its bundle at the same path while a download, backup or sleep
+# is in progress. A rollback belongs only to the build that supplied its files.
+spotify_build() {
+  spotify_patchable "$SPOTIFY" || return 1
+  _resources=$(stat -L -f '%d:%i' "$SPOTIFY/Contents/Resources" 2>/dev/null) || return 1
+  _version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || return 1
+  [ -n "$_resources" ] && [ -n "$_version" ] && printf '%s:%s\n' "$_resources" "$_version"
+}
+player_id() { stat -L -f '%d:%i' "$APPS" 2>/dev/null; }
+if ! SPOTIFY_BUILD=$(spotify_build); then
   fail "Tess can't safely patch this copy of Spotify. It may have been dragged out of a DMG or be running from a temporary location. Tess left it alone. Use Spotify's own installer (Install Spotify.app) from https://www.spotify.com/download/mac/, open Spotify once and sign in, then try again."
 fi
-SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null || echo 0)
+SPV=${SPOTIFY_BUILD##*:}
+same_spotify() {
+  [ "$SPOTIFY_BUILD" = "$(spotify_build)" ] && { [ -z "$1" ] || [ "$1" = "$(player_id)" ]; } ||
+    fail "Spotify changed during installation. Wait for its update to finish and run this again."
+}
 if ! ver_ge "$SPV" "$MIN_SPOTIFY"; then
   open -a "$SPOTIFY" 2>/dev/null || true
   fail "Spotify $SPV is too old for Tess (needs $MIN_SPOTIFY or newer). In Spotify open the Spotify menu → About Spotify (or Check for Updates), update, then run this again."
@@ -525,6 +538,7 @@ fetch() { curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 "$(part "$1" 
 fetch patcher "$TMP/patcher.tgz" || fail "Download failed. Check your connection and try again."
 mkdir -p "$TMP/p" && tar -xzf "$TMP/patcher.tgz" -C "$TMP/p"
 usable_patcher "$TMP/p" || fail "The patcher download is incomplete. Spotify was left alone."
+same_spotify
 # The parent can be writable while Apps itself is protected. A missing Apps folder is repaired below.
 cw=0
 for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
@@ -569,6 +583,7 @@ PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
 chmod +x "$PATCHER" "$HOME_TESS/bin/patcher/tess-verify"
 
 # --- quit Spotify, undo any earlier patching ---------------------------------------------------------------------
+same_spotify
 if [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; then
   WAS_RUNNING=1; wait_for_idle; step "Closing Spotify"
   pkill -TERM -x Spotify 2>/dev/null || true
@@ -576,6 +591,7 @@ if [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; then
   pkill -KILL -x Spotify 2>/dev/null || true
 fi
 if [ -d "$SPOTIFY/Contents/Resources/Apps/xpui" ]; then
+  same_spotify
   # Spotify was already modified (an earlier Tess, or Spicetify): put it back to stock first
   if [ -f "$CONF/config-xpui.ini" ]; then "$PATCHER" config spotify_path "$SPOTIFY/Contents/Resources" >/dev/null 2>&1; "$PATCHER" restore --no-restart >/dev/null 2>&1 || true
   elif [ -z "$TESS_TEST" ] && command -v spicetify >/dev/null 2>&1 && spicetify -c 2>/dev/null | xargs grep -q "spotify_path *= *$SPOTIFY" 2>/dev/null; then step "Spicetify found: restoring stock Spotify first"; spicetify restore >/dev/null 2>&1 || true
@@ -598,17 +614,27 @@ swap_apps() {
 if [ ! -f "$APPS/xpui.spa" ] && [ -n "$REPAIR" ]; then
   # put back this exact Spotify version's own interface files from the copy found above
   step "Putting back Spotify's own files"
+  same_spotify
   swap_apps "$REPAIR" || fail "Couldn't put Spotify's files back; Spotify was left as it was."
 fi
 [ -f "$APPS/xpui.spa" ] || fail "Spotify's files look incomplete. Reinstall Spotify from https://www.spotify.com/download/mac/ and run this again."
+same_spotify
+ORIGINAL_PLAYER=$(player_id) || fail "Could not check Spotify's player."
 ORIG="$HOME_TESS/original-$SPV"
 # the new safety copy is complete before any older one is removed
 rm -rf "$ORIG.new"
 ditto "$APPS" "$ORIG.new" || { rm -rf "$ORIG.new"; fail "Couldn't make a safety copy of Spotify's files; nothing was changed."; }
-[ -s "$ORIG.new/xpui.spa" ] && switch_folder "$ORIG" || fail "Could not save Spotify's original files."
+same_spotify "$ORIGINAL_PLAYER"
+[ -s "$ORIG.new/xpui.spa" ] && cmp -s "$APPS/xpui.spa" "$ORIG.new/xpui.spa" && switch_folder "$ORIG" || fail "Could not save Spotify's original files."
 for o in "$HOME_TESS"/original-*; do [ "$o" = "$ORIG" ] || rm -rf "$o"; done
 put_back() {
-  swap_apps "$ORIG"
+  same_spotify
+  if [ -s "$APPS/xpui.spa" ]; then
+    same_spotify "$ORIGINAL_PLAYER"
+    cmp -s "$APPS/xpui.spa" "$ORIG/xpui.spa"
+  else
+    swap_apps "$ORIG"
+  fi
 }
 
 # --- install the theme --------------------------------------------------------------------------------------------
@@ -622,6 +648,7 @@ copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || fail "Could not save the th
 "$PATCHER" config check_spicetify_update 0 >/dev/null
 "$PATCHER" config home_config 0 >/dev/null
 rm -rf "$CONF/Backup" 2>/dev/null || true
+same_spotify "$ORIGINAL_PLAYER"
 if ! "$PATCHER" backup apply --no-restart >"$TMP/apply.log" 2>&1; then
   put_back || fail "Tess couldn't put Spotify's files back, so Spotify may not open. Run the install line again, or reinstall Spotify (https://www.spotify.com/download/mac/); your account, library and downloads are kept."
   if grep -q "operation not permitted" "$TMP/apply.log"; then
