@@ -1,13 +1,16 @@
 // Tess Music · a listening week, a black LP and a sleeve. Plain script, no network.
 //
-// TessRecord3D.supported() probes the shared WebGL2 surface if explicitly called.
+// TessRecord3D.supported() reports GL availability. Calling it before the
+// first draw requests a synchronous probe and selects the local GL path.
 // create(canvas, {kind: 'week' | 'vinyl' | 'sleeve', size, dpr, reducedMotion})
-// needs no probe. It waits for visibility and idle time and falls back to 2D.
+// needs no probe. It waits for visibility and idle time, prefers one worker
+// for all GL work, uses local GL if workers are blocked and falls back to 2D.
 // size is the CSS height. A sleeve reserves 1.65 × size including the slide.
 //   set({segments: [{start, ms, colors: [[r,g,b], ...], id}], totalMs, label, now})
 //   Times are listening milliseconds from zero, sorted, without wall-clock gaps.
-//   RGB bytes, decoded square CanvasImageSource or null. Treat entries and art as
-//   immutable. Pass a full list on append. Omit unchanged fields, e.g. set({now}).
+//   One to four RGB triplets per song, dominant first, and a decoded square
+//   CanvasImageSource or null. Treat entries and art as immutable. Pass a full
+//   list on append. Omit unchanged fields, e.g. set({now}).
 //   now: null hides the needle. palette(image) samples a cover or returns greys.
 //   spin(true) starts a 12 s turn sequence. spin(false) brakes. tilt(x,y) takes
 //   pointer coordinates in [-1,1], +y down. out(0..1) slides the LP from its sleeve.
@@ -19,7 +22,7 @@
 
   const HOUR = 3600000, TAU = Math.PI * 2;
   const OUTER = .956, INNER = .399, LABEL = .334, SCALE = .455, CAMERA = 6;
-  const SAMPLES = 1024, PAD = 16, WIDTH = SAMPLES + 2 * PAD;
+  const SAMPLES = 508, PAD = 2, STRIDE = SAMPLES + 2 * PAD, WIDTH = 4 * STRIDE;
   const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
   const canvas = (w, h = w) => {
     const c = document.createElement('canvas');
@@ -56,30 +59,35 @@
     return neutral();
   }
 
-  // A row of ink is one hour. The gutters continue into adjacent hours, so
-  // filtering across twelve o'clock never picks up the wrong end of a song.
-  // Changing the pitch as a week grows only changes a uniform.
+  // Four strips across each hour store the cover colours separately. Only
+  // crossfade for a few seconds at a song boundary. Overlapping the ends
+  // of adjacent rows lets linear filtering pass midnight without a seam.
+  function lanes(song) {
+    const [a, b = a, c, d] = song.colors?.length ? song.colors : gray;
+    return c ? [a, b, c, d || a] : [a, a, b, b];
+  }
+
   function press(s, first, last) {
     const list = s.list, data = s.ink;
     for (let y = first; y < last; y++) {
       let i = lookup(list, Math.max(0, (y - 1 - PAD / SAMPLES) * HOUR));
-      for (let x = 0, p = y * WIDTH * 4; x < WIDTH; x++, p += 4) {
+      let from = lanes(list[i]), to = lanes(list[i+1] || list[i]);
+      for (let x = 0; x < STRIDE; x++) {
         const ms = ((y - 1) + (x - PAD + .5) / SAMPLES) * HOUR;
-        while (i + 1 < list.length && list[i + 1].start <= ms) i++;
-        const song = list[i];
-        const f = clamp((ms - song.start) / Math.max(1, song.ms));
-        const colors = song.colors?.length ? song.colors : gray;
-        const next = list[i + 1]?.colors?.length ? list[i + 1].colors : colors;
-        const a = colors[0], b = colors[1] || a, c = colors[2] || b;
-        const from = f < .5 ? a : f < .77 ? b : c;
-        const to = f < .5 ? b : f < .77 ? c : next[0];
-        let k = f < .5 ? f * 2 : f < .77 ? (f - .5) / .27 : (f - .77) / .23;
-        k = k * k * (3 - 2 * k);
-        for (let j = 0; j < 3; j++) {
-          const streak = from[j] + (to[j] - from[j]) * k;
-          data[p + j] = .74 * streak + .26 * (a[j] + (next[0][j] - a[j]) * f);
+        while (i + 1 < list.length && list[i + 1].start <= ms) {
+          i++;
+          from = to;
+          to = lanes(list[i+1] || list[i]);
         }
-        data[p + 3] = 255;
+        const song = list[i];
+        const fade = Math.max(1, Math.min(29000, song.ms * .17));
+        const f = clamp((ms - song.start - song.ms + fade) / fade);
+        const k = f*f*(3-2*f);
+        for (let n = 0, p = (y*WIDTH+x)*4; n < 4; n++, p += STRIDE*4) {
+          const a = from[n], b = to[n];
+          for (let j = 0; j < 3; j++) data[p+j] = a[j] + (b[j]-a[j])*k;
+          data[p+3] = 255;
+        }
       }
     }
   }
@@ -109,7 +117,9 @@
       s.pending = Math.min(s.pending, Math.max(0, Math.floor(ms / HOUR - PAD / SAMPLES) + 1));
       s.list = list.slice();
       s.total = total;
-      s.pitch = (OUTER - INNER) / (Math.max(4, total / HOUR) + 1);
+      // Leave space on the black pressing at the start of the week.
+      // After twelve hours, narrow the groove as new plays arrive.
+      s.pitch = (OUTER - INNER) / (Math.max(12, total / HOUR) + 1);
       s.rows = list.length && total > 0 ? Math.ceil(total / HOUR) + 2 : 0;
       if (s.rows && (!s.ink || s.rows * WIDTH * 4 > s.ink.length)) {
         const data = new Uint8Array(WIDTH * 4 * (s.rows + 8));
@@ -138,7 +148,7 @@
     const t = CAMERA * m[8] / (CAMERA * m[8] - u * m[2] - v * m[5]);
     const px = s.flat ? (u - m[1] * v / m[4]) / m[0] : t * u * m[0] + (1 - t) * CAMERA * m[6];
     const py = s.flat ? v / m[4] : t * (u * m[1] + v * m[4]) + (1 - t) * CAMERA * m[7];
-    const angle = (Math.atan2(px, -py) - s.angle) / TAU;
+    const angle = (Math.atan2(px, -py) - s.displayAngle) / TAU;
     const depth = (OUTER - Math.hypot(px, py)) / s.pitch - .5;
     const turns = angle + Math.round(depth - angle);
     if (turns < -1e-8 || turns * HOUR > s.total + .01) return null;
@@ -184,48 +194,89 @@
       return textureLod(labelArt,uv,max(0.,lod)).rgb;
     }
 
-    // Hour is continuous along the groove. Across it, melt the two edges
-    // together, leaving a hairline valley. Pigment moves with the wax.
     float pressed(float t, float aa) {
       float k = smoothstep(-aa,aa,t)*(1.-smoothstep(hours-aa,hours+aa,t));
       if (day.x>=0.) k *= .095+.905*smoothstep(day.x-aa,day.x+aa,t)*(1.-smoothstep(day.y-aa,day.y+aa,t));
       return k;
     }
-    vec3 wax(vec2 p, float r, float px, vec3 base) {
+    // When a strand is too narrow to resolve, keep the slow change of
+    // colour along it. A constant average would turn smoky vinyl flat grey.
+    vec3 distantInk(vec2 uv, float flow) {
+      vec3 mainInk = texture(ink,uv).rgb;
+      vec3 accent = mix(texture(ink,uv+vec2(.25,0.)).rgb,texture(ink,uv+vec2(.5,0.)).rgb,.45);
+      return mix(mainInk,accent,.354+.235*flow);
+    }
+    vec2 sampleAt(float t, float offset) {
+      return vec2((fract(t)*${SAMPLES}. + ${PAD}.)/${WIDTH}.,(floor(t)+1.5+offset)/rows);
+    }
+    vec4 wax(vec2 p, float r, float px) {
       float a = atan(p.x,-p.y)/tau;
       float depth = (outerR-r)/pitch - .5;
-      float nearest = floor(depth-a+.5);
-      float t = nearest+a, u = depth-t;
+      if (depth>hours+1.) return vec4(0.);
+      float t = floor(depth-a+.5)+a, u = depth-t;
       float blur = px/pitch;
-      float detail = 1.-smoothstep(.085,.45,blur);
-      float flow = sin(17.*p.y+4.*sin(8.*p.x)) + .65*sin(35.*p.x+19.*p.y);
-      float wave = sin(44.*p.x+flow*3.+r*23.);
-      float fold = sin(2.*tau*u+flow*2.+wave*1.6)*(1.-smoothstep(.085,.20,blur));
-      float curl = sin(3.*fold+2.*wave+2.*flow)*(1.-smoothstep(.04,.11,blur));
-      float ridge = cos(tau*u);
-      float shift = detail*(.003*flow + .003*wave + .005*u + .0025*fold + .001*curl)*(.5+.5*ridge);
-      float dy = mix(u,sign(u)*.5*smoothstep(.28,.5,abs(u)),detail);
-      dy += detail*(.055*flow+.052*fold+.041*wave)*(.5+.5*ridge);
-      vec2 uv = vec2((fract(t)*${SAMPLES}. + ${PAD}.)/${WIDTH}.,(floor(t)+1.5+dy)/rows);
-      uv.x += shift;
-      vec3 dye = texture(ink,uv).rgb;
-      // When several hours land in a pixel, integrate across the turns.
-      // Only thumbnails and very dense weeks take these extra samples.
-      if (blur>1.) {
-        int n = min(8,int(ceil(blur*.67)));
-        vec3 sum = dye;
-        for (int i=1; i<=n; ++i) {
-          vec2 d = vec2((i%2==1 ? .17 : -.17)*px, float(i)*blur*.68/(float(n)*rows));
-          sum += texture(ink,uv+d).rgb + texture(ink,uv-d).rgb;
+      float detail = 1.-smoothstep(.10,.31,blur);
+      // The strands stretch along listening time. Vary their widths
+      // gradually and shear the join so the inks fold into one another.
+      float tide = sin(t*21.8+1.4*sin(11.9*t)+1.2*sin(7.*p.x));
+      float eddy = sin(48.*t+.9*tide);
+      float bend = .027*u*tide+.007*eddy*(1.-4.*u*u);
+      // Both sides of a turn share one sample at the boundary, even
+      // when the pixel straddles the last and first strands.
+      float core = detail*(1.-smoothstep(.32,.5,abs(u)));
+      float time = t + mix(.008*sin(12.*p.x+5.*p.y),bend,core);
+      float dy = .5*sign(u)*smoothstep(max(.0,.5-1.4*blur),.5,abs(u));
+      dy = mix(dy,u,smoothstep(.27,.57,blur));
+      vec2 uv = sampleAt(time,dy);
+      vec3 dye = vec3(0.);
+      if (core<1.) {
+        float flow = .59*sin(37.*r+4.*p.y+1.6*sin(5.*p.x))
+                   + .41*sin(73.*r+3.*p.x+1.3*sin(7.*p.y));
+        dye = distantInk(uv,flow);
+        // Average along the arc too when one pixel spans a short song.
+        float dt = .07*px/r;
+        if (blur>.3) {
+          vec3 sides = distantInk(sampleAt(time-dt,dy),flow)+distantInk(sampleAt(time+dt,dy),flow);
+          dye = mix(dye,(dye+sides)/3.,smoothstep(.3,.55,blur));
         }
-        dye = mix(dye,sum/float(n*2+1),smoothstep(1.,1.7,blur));
+        if (blur>1.) {
+          int n = min(8,int(ceil(blur*.72)));
+          vec3 sum = dye;
+          for (int i=1; i<=n; ++i) {
+            float x = i%2==1 ? dt : -dt;
+            float y = float(i)*blur*.68/float(n);
+            sum += distantInk(sampleAt(time+x,dy+y),flow) + distantInk(sampleAt(time-x,dy-y),flow);
+          }
+          dye = mix(dye,sum/float(n*2+1),smoothstep(1.,1.7,blur));
+        }
       }
-      float edge = (.5-.5*ridge)*detail;
-      float valley = edge*edge*edge;
-      float density = .855 - .16*edge - .24*valley + detail*(.05*wave + .052*fold + .033*flow + .023*curl);
-      float aa = max(.009,px*.22);
+      if (core>0.) {
+        float fold = sin(37.8*t+1.6*eddy);
+        float v = .5+u + (.058*fold+.033*sin(t*73.+u*5.))*(1.-4.*u*u);
+        float w = .057+.68*blur;
+        float lo = .36+.22*tide+.115*eddy;
+        float mid = .62+.175*sin(t*24.6+.7*tide)+.115*eddy;
+        float hi = .80+.145*sin(t*29.1-1.6*eddy);
+        float drift = .009*sin(25.*t+5.*u);
+        vec3 first = texture(ink,uv).rgb;
+        vec3 second = texture(ink,sampleAt(time+drift,dy)+vec2(.25,0.)).rgb;
+        vec3 third = texture(ink,sampleAt(time-.7*drift,dy)+vec2(.5,0.)).rgb;
+        vec3 last = texture(ink,uv+vec2(.75,0.)).rgb;
+        vec3 strand = mix(first,second,smoothstep(lo-w,lo+w,v));
+        strand = mix(strand,third,smoothstep(mid-w,mid+w,v));
+        strand = mix(strand,last,smoothstep(hi-w,hi+w,v));
+        float vein = .64+.23*sin(19.4*t+2.3*tide);
+        strand = mix(strand,second,.66*band(v,vein,.032,1.4*w));
+        strand = mix(strand,first,.73*band(v,lo+.19+.07*fold,.023,1.2*w));
+        dye = mix(dye,strand,core);
+      }
+      float aa = max(.005,px*.22);
       float coverage = mix(pressed(t,aa),pressed(t+sign(dy),aa),abs(dy));
-      return mix(base,dye*density,coverage);
+      float edge = smoothstep(.30,.5,abs(u));
+      float gap = mask(abs(u)-.463,max(.053,blur));
+      float relief = gap*(.935-.22*edge-.064*cos(tau*(u*2.+tide*.13))*(1.-smoothstep(.13,.25,blur)));
+      float line = .09*cos(tau*u)*(1.-smoothstep(.26,.49,blur));
+      return vec4(dye,coverage*mix(.91+line,relief,detail));
     }
 
     vec3 vinyl(vec2 p, vec2 rotated, float r, float px) {
@@ -249,9 +300,16 @@
       float sheen = (strip*key*.63 + bounce) * (.9 + .32*slope + .14*track + .2*grain);
       float coat = .017 + .079*lobe((crossLight+.1)*2.5)*key + .018*along;
       vec3 base = vec3(.024,.024,.027);
-      if (hours > 0. && r > innerR - px && r < outerR + px) base = wax(rotated,r,px,base);
       vec3 c = base*(1.+groove*(.11*slope + .059*grain)) +
                (1.-base*.71)*(coat + groove*(.026 + sheen + slope*.038 + .028*grain));
+      if (hours>0. && r>innerR && r<outerR) {
+        vec4 dye = wax(rotated,r,px);
+        float relief = .88 + .31*slope + .21*grain + .097*track;
+        float glint = (.42*lobe((normal+.042)*17.) + .22*lobe((normal-.09)*8.)) * key;
+        vec3 pressedColor = dye.rgb*relief*(1.-.25*cuts);
+        pressedColor += (1.-pressedColor)*(.012+glint*groove*(.98+.26*slope));
+        c = mix(c,pressedColor,dye.a);
+      }
       float lead = band(r,.966,.001,px)+band(r,.973,.001,px)+band(r,.383,.001,px);
       float run = band(r,.363+atan(rotated.y,rotated.x)*.004,.00095,px);
       c += (lead+run)*(.08+.18*strip);
@@ -305,122 +363,261 @@
       }
     }`;
 
-  let surface, gl, program, parallel, uniforms, blank, lost = false;
-  function supported() {
-    if (!surface) {
-      surface = canvas(1);
-      gl = surface.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false });
-      if (gl) {
-        surface.addEventListener('webglcontextlost', e => {
-          e.preventDefault();
-          lost = true;
-          program = uniforms = blank = null;
-          for (const s of records.values()) {
-            s.art = s.texture = null;
-            queue(s);
-          }
-        });
-        surface.addEventListener('webglcontextrestored', () => {
-          lost = false;
-          // A sliced software draw may still be queued. Restart through
-          // prepare() before the next GL draw uses the new context.
-          pause();
-          for (const s of records.values()) {
-            s.print = s.building = null;
-            queue(s);
-          }
-        });
-      }
-    }
-    return !!gl && !lost;
-  }
+  // This is the entire GL backend. The same code runs locally if the host
+  // disallows blob workers or explicitly asks for a synchronous GL probe.
+  function device(surface, { vertex, fragment, WIDTH, SCALE }, notify) {
+    const gl = surface.getContext('webgl2', { alpha:true, antialias:false, depth:false, stencil:false });
+    if (!gl) return null;
+    const cache = new Map();
+    let program, parallel, linked, uniforms, blank;
+    surface.addEventListener('webglcontextlost', e => {
+      e.preventDefault();
+      cache.clear();
+      program = uniforms = blank = null;
+      notify('lost');
+    });
+    surface.addEventListener('webglcontextrestored', () => notify('restored'));
 
-  function texture(mip = false) {
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return tex;
-  }
+    function texture(mip = false) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return tex;
+    }
 
-  function prepare() {
-    if (!supported() || uniforms) return true;
-    if (!program) {
-      parallel = gl.getExtension('KHR_parallel_shader_compile');
-      program = gl.createProgram();
-      for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
-        const shader = gl.createShader(type);
-        gl.shaderSource(shader, source);
-        gl.compileShader(shader);
-        gl.attachShader(program, shader);
-        gl.deleteShader(shader);
-      }
-      gl.linkProgram(program);
-    }
-    if (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return false;
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.warn('Tess record, using Canvas 2D', gl.getProgramInfoLog(program));
-      gl.deleteProgram(program);
-      program = null;
-      lost = true;
-      return true;
-    }
-    gl.useProgram(program);
-    uniforms = {};
-    for (const key of ['size','inv','spin','slide','sleeve','mark','day','dotSize','hours','pitch','rows','hasArt','ink']) {
-      uniforms[key] = gl.getUniformLocation(program, key);
-    }
-    gl.uniform1i(uniforms.ink, 1);
-    blank = texture();
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    return true;
-  }
-
-  function upload(s) {
-    gl.activeTexture(gl.TEXTURE0);
-    if (!s.art && s.label && !s.badArt) {
-      s.art = texture(true);
-      try {
-        let image = s.label;
-        const max = Math.ceil(s.height * (s.sleeve ? 1 : LABEL));
-        if (image.width > max || image.height > max) {
-          const small = canvas(max);
-          small.getContext('2d').drawImage(image, 0, 0, max, max);
-          image = small;
+    // One idle callback per stage. Never force the browser to finish the
+    // compile in the same task as the link request.
+    function prepare() {
+      if (!program) {
+        parallel = gl.getExtension('KHR_parallel_shader_compile');
+        program = gl.createProgram();
+        linked = false;
+        for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, source);
+          gl.compileShader(shader);
+          gl.attachShader(program, shader);
+          gl.deleteShader(shader);
         }
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-        gl.generateMipmap(gl.TEXTURE_2D);
-      } catch {
-        gl.deleteTexture(s.art);
+        gl.linkProgram(program);
+        gl.flush();
+        return 'more';
+      }
+      if (!linked) {
+        if (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return 'more';
+        linked = gl.getProgramParameter(program, gl.LINK_STATUS);
+        if (!linked) {
+          console.warn('Tess record, using Canvas 2D', gl.getProgramInfoLog(program));
+          return 'fallback';
+        }
+        return 'more';
+      }
+      if (!uniforms) {
+        gl.useProgram(program);
+        uniforms = {};
+        for (const key of ['size','inv','spin','slide','sleeve','mark','day','dotSize','hours','pitch','rows','hasArt','ink']) {
+          uniforms[key] = gl.getUniformLocation(program, key);
+        }
+        gl.uniform1i(uniforms.ink, 1);
+        return 'more';
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      blank = texture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      return 'ready';
+    }
+
+    function upload(d) {
+      if (!cache.has(d.id)) cache.set(d.id, {});
+      const s = cache.get(d.id);
+      gl.activeTexture(gl.TEXTURE0);
+      if ('label' in d) {
+        if (s.art) gl.deleteTexture(s.art);
         s.art = null;
-        s.badArt = true;
+        if (d.label) {
+          s.art = texture(true);
+          try {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, d.label);
+            gl.generateMipmap(gl.TEXTURE_2D);
+          } catch {
+            gl.deleteTexture(s.art);
+            s.art = null;
+          }
+        }
+      }
+      gl.bindTexture(gl.TEXTURE_2D, s.art || blank);
+      gl.activeTexture(gl.TEXTURE1);
+      if (d.ink && s.capacity !== d.capacity) {
+        if (s.texture) gl.deleteTexture(s.texture);
+        s.texture = texture();
+        s.capacity = d.capacity;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WIDTH, s.capacity, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, s.texture || blank);
+      if (d.ink) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, d.dirty, WIDTH, d.rows-d.dirty, gl.RGBA, gl.UNSIGNED_BYTE, d.ink, 0);
+      }
+      return s;
+    }
+
+    function draw(d) {
+      const { width:w, height:h } = d;
+      if (surface.width < w) surface.width = w;
+      if (surface.height < h) surface.height = h;
+      gl.viewport(0, 0, w, h);
+      const s = upload(d), u = uniforms;
+      gl.uniform2f(u.size, w, h);
+      gl.uniformMatrix3fv(u.inv, false, d.matrix);
+      gl.uniform2f(u.spin, Math.cos(d.angle), Math.sin(d.angle));
+      gl.uniform1f(u.slide, d.slide * 1.33);
+      gl.uniform1i(u.sleeve, d.sleeve);
+      gl.uniform1i(u.hasArt, !!s.art);
+      gl.uniform1f(u.hours, d.hours);
+      gl.uniform1f(u.pitch, d.pitch);
+      gl.uniform1f(u.rows, s.capacity || 1);
+      gl.uniform2f(u.day, ...(d.day || [-1, -1]));
+      gl.uniform2f(u.mark, ...d.mark);
+      gl.uniform1f(u.dotSize, Math.max(.012, 1.62 / (SCALE * d.size)));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return surface;
+    }
+
+    function drop(id) {
+      const s = cache.get(id);
+      if (!s) return;
+      if (s.texture) gl.deleteTexture(s.texture);
+      if (s.art) gl.deleteTexture(s.art);
+      cache.delete(id);
+    }
+
+    return {
+      prepare, draw, drop,
+      shrink(w,h) {
+        if (surface.width > w) surface.width = w;
+        if (surface.height > h) surface.height = h;
+      },
+      reset() {
+        for (const id of cache.keys()) drop(id);
+        if (blank) gl.deleteTexture(blank);
+        if (program) { gl.useProgram(null); gl.deleteProgram(program); }
+        blank = uniforms = program = null;
+      }
+    };
+  }
+
+  function runWorker(device) {
+    let gpu, lost;
+    const notify = status => {
+      lost = status === 'lost';
+      self.postMessage({status});
+    };
+    self.onmessage = ({ data:d }) => {
+      if (d.init) {
+        gpu = device(new OffscreenCanvas(1,1), d.init, notify);
+        notify(gpu ? 'more' : 'fallback');
+      } else if (!gpu) return;
+      else if (d.prepare) {
+        if (!lost) notify(gpu.prepare());
+      } else if (d.drop) gpu.drop(d.drop);
+      else if (d.shrink) gpu.shrink(...d.shrink);
+      else {
+        if (!lost) {
+          const bitmap = gpu.draw(d).transferToImageBitmap();
+          self.postMessage({ token:d.token, bitmap }, [bitmap]);
+        }
+        d.label?.close();
+      }
+    };
+  }
+
+  const config = { vertex, fragment, WIDTH, SCALE };
+  // A bitmap can be as large as the biggest visible record. Also cap the
+  // total queue, even when a whole shelf comes into view at once.
+  const inflight = new Map(), maxFlights = 3;
+  let local, worker, noWorker = false, workerBusy = false, lost = false, ready = false, fallback = false;
+  let id = 0, token = 0;
+  function supported() {
+    if (!local && !worker && !fallback) {
+      local = device(canvas(1), config, statusChanged);
+      fallback = !local;
+    }
+    return !fallback && !lost;
+  }
+
+  function statusChanged(status) {
+    workerBusy = false;
+    ready = status === 'ready';
+    if (status === 'lost' || status === 'restored' || status === 'fallback') {
+      pause();
+      lost = status === 'lost';
+      fallback = status === 'fallback';
+      for (const s of records.values()) {
+        forget(s);
+        queue(s);
       }
     }
-    gl.bindTexture(gl.TEXTURE_2D, s.art || blank);
-    gl.activeTexture(gl.TEXTURE1);
-    if (!s.rows) {
-      gl.bindTexture(gl.TEXTURE_2D, blank);
-      return;
+    wake();
+  }
+
+  function receive({ data }) {
+    if (data.status) return statusChanged(data.status);
+    const s = inflight.get(data.token);
+    if (s) {
+      inflight.delete(data.token);
+      const { matrix, angle, moving } = s.flight;
+      s.flight = null;
+      if (s.visible && !document.hidden) {
+        blit(s, data.bitmap, matrix, angle);
+        if (moving) pending.add(s);
+      }
     }
-    if (!s.texture || s.capacity < s.rows) {
-      if (s.texture) gl.deleteTexture(s.texture);
-      s.texture = texture();
-      s.capacity = s.ink.length / (4 * WIDTH);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WIDTH, s.capacity, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      s.dirty = 0;
-    } else gl.bindTexture(gl.TEXTURE_2D, s.texture);
-    if (s.dirty < s.rows) {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, s.dirty, WIDTH, s.rows - s.dirty, gl.RGBA, gl.UNSIGNED_BYTE, s.ink, s.dirty * WIDTH * 4);
-      s.dirty = s.rows;
+    data.bitmap.close();
+    wake();
+  }
+
+  function start() {
+    // Even getContext alone can block for hundreds of milliseconds while
+    // Chromium brings up the GPU process. Keep that call off Spotify's UI.
+    if (!noWorker && window.Worker && window.OffscreenCanvas) {
+      const url = URL.createObjectURL(new Blob(['(',runWorker.toString(),')(',device.toString(),');'],
+        {type:'text/javascript'}));
+      try {
+        worker = new Worker(url);
+        worker.onmessage = receive;
+        worker.onerror = () => {
+          worker?.terminate();
+          worker = null;
+          // A restrictive worker policy still permits a local idle draw.
+          noWorker = true;
+          statusChanged('restored');
+        };
+        workerBusy = true;
+        worker.postMessage({init:config});
+        return;
+      } catch {
+        worker?.terminate();
+        worker = null;
+        workerBusy = false;
+      } finally { URL.revokeObjectURL(url); }
     }
+    supported();
+    wake();
+  }
+
+  function forget(s) {
+    if (s.flight) inflight.delete(s.flight.token);
+    s.flight = null;
+    s.last = s.dirty = s.capacity = 0;
+    s.sentLabel = undefined;
+    s.print = s.building = null;
   }
 
   function release(s) {
-    if (s.texture) gl.deleteTexture(s.texture);
-    if (s.art) gl.deleteTexture(s.art);
-    s.texture = s.art = null;
-    s.print = s.building = null;
+    if (s.last && worker && ready) worker.postMessage({drop:s.id});
+    local?.drop(s.id);
+    forget(s);
   }
 
   function point(s, ms) {
@@ -428,32 +625,73 @@
     return [Math.sin(t * TAU) * r, -Math.cos(t * TAU) * r];
   }
 
-  function draw(s) {
-    s.flat = !gl || lost;
-    s.drawn = true;
-    s.matrix = view(s.x.value, s.y.value);
-    if (s.flat) return drawFlat(s);
-    const { width: w, height: h } = s;
-    if (surface.width < w) surface.width = w;
-    if (surface.height < h) surface.height = h;
-    gl.viewport(0, 0, w, h);
-    upload(s);
-    const u = uniforms;
-    gl.uniform2f(u.size, w, h);
-    gl.uniformMatrix3fv(u.inv, false, s.matrix);
-    gl.uniform2f(u.spin, Math.cos(s.angle), Math.sin(s.angle));
-    gl.uniform1f(u.slide, s.slide.value * 1.33);
-    gl.uniform1i(u.sleeve, s.sleeve);
-    gl.uniform1i(u.hasArt, !!s.art);
-    gl.uniform1f(u.hours, s.rows ? s.total / HOUR : 0);
-    gl.uniform1f(u.pitch, s.pitch);
-    gl.uniform1f(u.rows, s.capacity || 1);
-    gl.uniform2f(u.day, ...(s.day || [-1, -1]));
-    gl.uniform2f(u.mark, ...(s.rows && s.now != null ? point(s, s.now) : [3, 3]));
-    gl.uniform1f(u.dotSize, Math.max(.012, 1.62 / (SCALE * s.size)));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  function blit(s, source, matrix, angle) {
+    const { width:w, height:h } = s;
     s.ctx.globalCompositeOperation = 'copy';
-    s.ctx.drawImage(surface, 0, surface.height - h, w, h, 0, 0, w, h);
+    s.ctx.drawImage(source, 0, source.height-h, w, h, 0, 0, w, h);
+    s.drawn = true;
+    s.matrix = matrix;
+    s.displayAngle = angle;
+    s.flat = false;
+  }
+
+  function labelFor(s) {
+    if (!s.label) return null;
+    const max = Math.ceil(s.height * (s.sleeve ? 1 : LABEL));
+    if (!worker && s.label.width <= max && s.label.height <= max) return s.label;
+    const n = Math.min(max, s.label.width || max);
+    const small = worker ? new OffscreenCanvas(n,n) : canvas(n);
+    try {
+      small.getContext('2d').drawImage(s.label,0,0,n,n);
+      return worker ? small.transferToImageBitmap() : small;
+    } catch { return null; }
+  }
+
+  function draw(s, moving) {
+    const matrix = view(s.x.value, s.y.value);
+    if (fallback || lost) {
+      s.flat = s.drawn = true;
+      s.matrix = matrix;
+      s.displayAngle = s.angle;
+      return drawFlat(s);
+    }
+    const { id, width, height, sleeve, size, angle, pitch, rows, day } = s;
+    const d = { id, width, height, sleeve, size, matrix, angle, pitch, rows, day,
+      slide:s.slide.value, hours:rows ? s.total/HOUR : 0,
+      mark:rows && s.now != null ? point(s,s.now) : [3,3] };
+    const transfers = [];
+    if (s.label !== s.sentLabel) {
+      d.label = labelFor(s);
+      if (worker && d.label) transfers.push(d.label);
+      s.sentLabel = s.label;
+    }
+    if (rows > s.capacity) {
+      s.capacity = s.ink.length / (4*WIDTH);
+      s.dirty = 0;
+    }
+    if (s.dirty < rows) {
+      d.dirty = s.dirty;
+      d.capacity = s.capacity;
+      d.ink = s.ink.subarray(s.dirty*WIDTH*4,rows*WIDTH*4);
+      if (worker) {
+        d.ink = d.ink.slice();
+        transfers.push(d.ink.buffer);
+      }
+      s.dirty = rows;
+    }
+    if (!worker) return blit(s,local.draw(d),matrix,angle);
+    // Backpressure keeps a slow GPU from accumulating superseded frames.
+    // Hit testing follows the last presented pose until the next arrives.
+    d.token = ++token;
+    s.flight = { token, matrix, angle, moving };
+    inflight.set(token,s);
+    try { worker.postMessage(d,transfers); }
+    catch {
+      // A tainted bitmap cannot cross into the worker.
+      d.label?.close();
+      d.label = null;
+      worker.postMessage(d);
+    }
   }
 
   // Cache the pigment in record space. Even without GL, turning a record
@@ -464,7 +702,8 @@
     const n = Math.min(800, s.height);
     if (!s.building) s.building = { pixels: new ImageData(n,n), row: 0 };
     const b = s.building, out = b.pixels.data, radius = n * SCALE;
-    const end = Math.min(n, b.row + Math.max(12, Math.floor(40000/n)));
+    const blur = 1 / (radius*s.pitch), detail = clamp((.38-blur)/.27);
+    const end = Math.min(n, b.row + Math.max(12, Math.floor(25000/n)));
     for (; b.row < end; b.row++) {
       const y = (b.row+.5-n/2)/radius;
       for (let j = 0; j < n; j++) {
@@ -473,13 +712,23 @@
         const a = Math.atan2(x,-y)/TAU, depth = (OUTER-r)/s.pitch-.5;
         const t = a + Math.round(depth-a);
         if (t < 0 || t*HOUR > s.total) continue;
-        const row = Math.floor(t);
-        const p = ((row+1)*WIDTH + PAD + Math.floor((t-row)*SAMPLES))*4;
+        const u = depth-t, tide = Math.sin(t*21.8+1.4*Math.sin(11.9*t)+1.2*Math.sin(7*x));
+        const eddy = Math.sin(42*t+.9*tide), time = t+detail*(.022*u*tide+.007*eddy*(1-4*u*u));
+        const row = Math.floor(time);
+        const p = ((row+1)*WIDTH + PAD + Math.floor((time-row)*SAMPLES))*4;
         const q = (b.row*n+j)*4;
-        const u = depth-t, mix = Math.abs(u)*.86;
-        const other = p + Math.sign(u)*WIDTH*4;
-        for (let k=0; k<3; k++) out[q+k] = s.ink[p+k]*(1-mix) + s.ink[other+k]*mix;
-        out[q+3] = s.day && (t < s.day[0] || t > s.day[1]) ? 25 : 228 - 155*mix;
+        const v = .5+u, w = .10+blur;
+        const lo = clamp(.5+(v-.36-.22*tide-.115*eddy)/w);
+        const mid = clamp(.5+(v-.62-.16*Math.sin(t*24.6)-.115*eddy)/w);
+        const hi = clamp(.5+(v-.80-.14*Math.sin(t*29.1-1.6*eddy))/w);
+        for (let k=0; k<3; k++) {
+          const a = s.ink[p+k], b = s.ink[p+k+STRIDE*4];
+          const c = s.ink[p+k+STRIDE*8], d = s.ink[p+k+STRIDE*12];
+          const streak = ((a*(1-lo)+b*lo)*(1-mid)+c*mid)*(1-hi)+d*hi;
+          out[q+k] = detail*streak+(1-detail)*(.65*a+.2*b+.15*c);
+        }
+        const gap = clamp(.5+(.455-Math.abs(u))/blur);
+        out[q+3] = s.day && (t < s.day[0] || t > s.day[1]) ? 25 : 222 * (.9+detail*(gap-.9));
       }
     }
     if (b.row < n) return false;
@@ -562,31 +811,52 @@
   const cancelIdle = window.cancelIdleCallback || clearTimeout;
   let observer, frame = 0, warming = 0, expiry = 0;
 
+  // A small spinning record must not keep a closed full-screen player's
+  // Retina buffer alive. Each visible canvas already has its own last frame.
+  function shrink() {
+    if (!worker && !local) return;
+    let width = 1, height = 1;
+    for (const s of records.values()) {
+      if (!s.visible || !s.last) continue;
+      width = Math.max(width, s.width);
+      height = Math.max(height, s.height);
+    }
+    if (worker && ready) worker.postMessage({shrink:[width,height]});
+    else local?.shrink(width,height);
+  }
+
   function trim() {
     expiry = 0;
     let active = false;
     const now = performance.now();
     for (const s of records.values()) {
-      if (s.last && now - s.last < 5000 && s.visible && !document.hidden) active = true;
-      else release(s);
+      if (s.visible && !document.hidden && (s.flight || pending.has(s) || (s.last && now - s.last < 5000))) active = true;
+      else {
+        if (s.flight) pending.add(s);
+        release(s);
+      }
     }
     if (active) expiry = setTimeout(trim, 5000);
-    else if (surface && (surface.width > 1 || surface.height > 1)) surface.width = surface.height = 1;
+    shrink();
   }
 
   function wake() {
-    if (frame || warming || document.hidden || !pending.size) return;
-    if (surface && (!gl || uniforms || lost)) frame = requestAnimationFrame(tick);
+    if (frame || warming || workerBusy || document.hidden || !pending.size || inflight.size >= maxFlights) return;
+    if (ready || fallback || lost) frame = requestAnimationFrame(tick);
     else warming = idle(() => {
       warming = 0;
       if (document.hidden || !pending.size) return;
-      if (prepare()) frame = requestAnimationFrame(tick);
-      else wake();
+      if (worker) {
+        workerBusy = true;
+        worker.postMessage({prepare:true});
+      } else if (local) statusChanged(local.prepare());
+      else start();
     }, { timeout: 250 });
   }
 
   function queue(s) {
     if (s.visible && s.target) {
+      if (s.flight) { s.flight.moving = true; return; }
       if (!pending.has(s)) s.previous = 0;
       pending.add(s);
       wake();
@@ -618,7 +888,9 @@
         release(s);
       }
     }
+    shrink();
     if (!pending.size) pause();
+    else wake();
   }
 
   // Closed-form critical damping is stable even if a frame was missed.
@@ -641,6 +913,7 @@
     const start = performance.now();
     // Give each visible canvas a turn even when a previous draw stalled.
     for (const s of [...pending]) {
+      if (inflight.size >= maxFlights) break;
       pending.delete(s);
       pending.add(s);
       if (s.pending < s.rows) {
@@ -653,7 +926,7 @@
           continue;
         }
       }
-      if (s.rows && (!gl || lost) && !s.print && !flatPrint(s)) {
+      if (s.rows && (fallback || lost) && !s.print && !flatPrint(s)) {
         if (performance.now() - start > 4) break;
         continue;
       }
@@ -669,8 +942,9 @@
         if (t >= s.spin.duration) s.spin = null;
       }
       const x = advance(s.x,dt), y = advance(s.y,dt), slide = advance(s.slide,dt);
-      draw(s);
-      if (!s.spin && !x && !y && !slide) pending.delete(s);
+      const moving = !!s.spin || x || y || slide;
+      draw(s, moving);
+      if (s.flight || !moving) pending.delete(s);
       if (performance.now() - start > 4) break;
     }
     if (!expiry) expiry = setTimeout(trim, 5100);
@@ -686,9 +960,9 @@
     target.height = height;
     target.style.width = (sleeve ? 1.65 : 1)*size+'px';
     target.style.height = size+'px';
-    const s = { target, ctx: target.getContext('2d'), sleeve, size, width, height,
+    const s = { id: ++id, target, ctx: target.getContext('2d'), sleeve, size, width, height,
       x: spring(), y: spring(), slide: spring(), angle: 0, total: 0, list: [],
-      rows: 0, dirty: 0, pending: 0, pitch: 1, now: null };
+      rows: 0, dirty: 0, capacity: 0, pending: 0, pitch: 1, now: null };
     if (!observer) {
       observer = new IntersectionObserver(observe);
       document.addEventListener('visibilitychange', visibility);
@@ -709,9 +983,6 @@
           changed = updateInk(s, data.segments ?? s.list, data.totalMs ?? s.total);
         }
         if ('label' in data && s.label !== data.label) {
-          if (s.art) gl.deleteTexture(s.art);
-          s.art = null;
-          s.badArt = false;
           s.label = data.label;
           changed = true;
         }
@@ -753,17 +1024,20 @@
         records.delete(s.target);
         observer.unobserve(s.target);
         release(s);
+        shrink();
         s.ctx = s.target = s.ink = s.label = s.list = null;
         if (!pending.size) pause();
+        else wake();
         if (!records.size) {
           observer.disconnect();
           observer = null;
           document.removeEventListener('visibilitychange', visibility);
           clearTimeout(expiry);
           trim();
-          if (blank) gl.deleteTexture(blank);
-          if (program) { gl.useProgram(null); gl.deleteProgram(program); }
-          blank = uniforms = program = null;
+          worker?.terminate();
+          worker = null;
+          workerBusy = ready = lost = false;
+          local?.reset();
         }
       }
     };
