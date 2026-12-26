@@ -41,7 +41,8 @@ The interface is neutral for every cover: window, side panels, page, cards, the 
 queue. Cover colour lives in the artwork itself (covers, playlist and artist heroes) and in the full-screen player, whose
 background is the cover blurred and darkened. **A still cover is shown as the original picture** (the owner's word):
 no gloss, sheen, tint, gradient, filter, inner border or recolouring over it; rounded corners and a shadow outside it
-are fine. Video and Vinyl keep their own looks. Green marks what is playing, as text or an icon, never as
+are fine. A shadow outside one cover must not fall across another: on the Dial, whose twelve covers sit a
+few points apart, shadows reach downwards only and lie under every cover. Video and Vinyl keep their own looks. Green marks what is playing, as text or an icon, never as
 a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
 
 ## Sizes and spacing (points, at every window size)

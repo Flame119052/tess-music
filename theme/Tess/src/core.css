@@ -1101,6 +1101,11 @@ html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInput::p
 html.tess svg[data-tess-orig-ico="1"] {
   display: none !important;
 }
+/* Spotify swaps in a new glyph node when a top-strip button changes state (Home, on Home). Tess's scripts pause while
+   the window is hidden, so the new node is hidden by style, or two houses show until they run again */
+html.tess #global-nav-bar button[data-tess-stock] svg:not([data-tess-ico]) {
+  display: none !important;
+}
 
 /* Discography list releases use their own flat backgrounds inside the main glass panel. */
 html.tess.tess-discography [data-testid="artist-page"] .contentSpacing [role="presentation"] > div > div:has(> div > [data-encore-id="text"][draggable="true"] > a[href^="/album/"]) {

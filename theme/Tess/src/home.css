@@ -134,6 +134,8 @@ html.tess [data-testid="home-ads-container"] {
   --turn: 0deg;
   position: absolute;
   inset: 0;
+  /* above the record, whose shadow would otherwise lie on the covers and turn with it */
+  z-index: 1;
   transform: rotate(var(--turn));
   transition: transform 0.6s var(--tess-spring);
 }
@@ -154,7 +156,8 @@ html.tess [data-testid="home-ads-container"] {
   overflow: hidden;
   /* each cover stays upright while the ring turns */
   transform: translate(var(--x), var(--y)) rotate(calc(-1 * var(--turn))) scale(0.86);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+  /* twelve covers sit a few points apart: a shadow reaches down only, never sideways onto the next one's picture */
+  box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.7);
   transition: transform 0.6s var(--tess-spring), box-shadow 0.35s;
 }
 .td-ring .td-cover {
@@ -178,7 +181,7 @@ html.tess [data-testid="home-ads-container"] {
 }
 .td-cover.on {
   transform: translate(var(--x), var(--y)) rotate(calc(-1 * var(--turn))) scale(1.22);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 10px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.85);
   z-index: 2;
 }
 /* the record in the middle: grooves, the chosen cover as its label, a moving sheen; spins only while music plays */
@@ -222,7 +225,8 @@ html.tess-playing .td-record {
 .td-marker {
   position: absolute;
   left: 50%;
-  top: -2px;
+  /* just above the selected cover and its ring (they reach 2.6% past the wheel), never on its picture */
+  top: calc(-2.6% - 12px);
   width: 0;
   height: 0;
   margin-left: -8px;
@@ -448,7 +452,7 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 }
 /* while the record plays the current song, its label shows that song's cover */
 #tess-dial.live .td-cover.on {
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6), 0 0 0 2px rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 10px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
 
 /* the pinned header is the panel's own colour, not glass: it fades in as you scroll, the text is there from the start */

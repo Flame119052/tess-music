@@ -351,6 +351,8 @@
     { uri: 'spotify:playlist:pl2', name: 'Saved Mix', type: 'playlist', images: [{ url: art('pl2') }], timestampMs: Date.now() - 259200000 },
   ];
 
+  // a full ring of twelve on the layout page, as a real library gives: the covers then sit as close as they really do
+  if (isLayout) for (let i = 1; i <= 8; i++) recents.push({ uri: `spotify:playlist:ring${i}`, name: `Ring Mix ${i}`, type: 'playlist', images: [{ url: art(`ring${i}`) }], timestampMs: Date.now() - (3 + i) * 86400000 });
   // ---------- Platform ----------
   const History = {
     location: { pathname: state.path },
@@ -831,6 +833,8 @@
   // ---------- 'layout' scenarios: Spotify 1.3's real frame, with its own (uneven) sizes, for the size and colour checks ----------
   const icon = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg></span>';
   const cross = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></span>';
+  // one ordinary filled house, as Spotify's Home button has; on Home it puts a fresh node in its place
+  const house = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l9 7v11h-6v-6H9v6H3V10z"/></svg>';
   const btn = (label, attrs = '') => `<button aria-label="${label}" data-encore-id="buttonTertiary" ${attrs}>${label === 'Close' ? cross : icon}</button>`;
   const QUEUE = [['Glass Harbour', 'Nora Vale'], ['Slow Orchard', 'The Testers'], ['Night Ferry', 'Second Artist'], ['Copper Wire', 'Ada Finch'], ['Low Tide', 'Third Artist']];
   const LAYOUT_CSS = `
@@ -938,7 +942,7 @@
       <div class="Root"><div class="Root__top-container">
         <div id="global-nav-bar" class="Root__globalNav">
           <div class="main-globalNav-historyButtonsContainer"><div class="main-globalNav-historyButtons">${btn('Go back')}${btn('Go forward')}</div></div>
-          <div class="main-globalNav-searchSection"><div><button aria-label="Home" data-encore-id="buttonTertiary" class="main-globalNav-link-icon">${icon.replace(/<svg.*<\/svg>/, (s) => s + s)}</button><div class="main-globalNav-searchInputSection"><form role="search" onsubmit="return false">${btn('Search', 'type="button"')}<input placeholder="What do you want to play?" aria-label="Search">${btn('Browse', 'type="button"')}</form></div></div></div>
+          <div class="main-globalNav-searchSection"><div><button aria-label="Home" data-encore-id="buttonTertiary" class="main-globalNav-link-icon"><span>${house}</span></button><div class="main-globalNav-searchInputSection"><form role="search" onsubmit="return false">${btn('Search', 'type="button"')}<input placeholder="What do you want to play?" aria-label="Search">${btn('Browse', 'type="button"')}</form></div></div></div>
           <div class="main-globalNav-contentRight"><div class="main-topBar-topbarContentRight"><div class="main-actionButtons">${btn("What's New")}${btn('Listening activity')}</div><button data-testid="user-widget-link" data-encore-id="buttonTertiary" class="main-userWidget-box" aria-label="Alex Test"><figure><img src="${art('user')}"></figure></button></div></div>
         </div>
         <div class="Root__nav-bar" id="Desktop_LeftSidebar_Id" style="--left-sidebar-width: 288;">
