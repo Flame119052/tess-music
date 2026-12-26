@@ -35,7 +35,7 @@ jobs:
       - name: Theme builds and parses
         run: node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
       - name: Patcher builds
-        run: cd patcher && go build ./... && go vet ./src/cmd/
+        run: cd patcher && go build ./... && go vet ./src/cmd/ && go test ./...
       - name: Installer, updater, wake and rescue tests (sandbox, fake launchctl/pmset/curl)
         run: |
           node tools/test-script-guards.mjs
