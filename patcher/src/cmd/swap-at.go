@@ -179,7 +179,7 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 			if old.Mode&unix.S_IFMT != unix.S_IFDIR {
 				return errors.New("invalid old Spotify folder")
 			}
-			if e = moveNoReplace(s.fd, oldName, appsName); e != nil {
+			if e = s.installMissing(oldName); e != nil {
 				return e
 			}
 			live, err = s.lstat(appsName)
@@ -252,7 +252,7 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 		return unix.Fsync(s.fd)
 	}
 	if missing {
-		if err := moveNoReplace(s.fd, newName, appsName); err != nil {
+		if err := s.installMissing(newName); err != nil {
 			return err
 		}
 		cleanup = false
@@ -320,6 +320,25 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 var exchange = exchangeAt
 var moveNoReplace = moveExclusive
 var moveOriginal = unix.Renameat
+
+// The parent lock is held for recovery and installation. Some external
+// volumes support neither exchange nor exclusive rename. Only on those
+// volumes, recheck the destination immediately before an ordinary rename.
+func (s *appsSwap) installMissing(from string) error {
+	err := moveNoReplace(s.fd, from, appsName)
+	if !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.ENOSYS) {
+		return err
+	}
+	if err := s.sameFolder(); err != nil {
+		return err
+	}
+	if _, err := s.lstat(appsName); err == nil {
+		return unix.EEXIST
+	} else if !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return unix.Renameat(s.fd, from, s.fd, appsName)
+}
 
 func (s *appsSwap) names(fd int, name string) bool {
 	var held unix.Stat_t
