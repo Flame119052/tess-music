@@ -72,7 +72,10 @@
     else header.removeAttribute('data-tess-empty-cover');
   }
   const markSoon = () => {
-    Promise.resolve().then(() => { if (!gone && !document.hidden) { markAddSongs(); markEmptyCover(); } });
+    const run = () => { if (!gone && !document.hidden) { markAddSongs(); markEmptyCover(); } };
+    Promise.resolve().then(run);
+    setTimeout(run, 0);
+    setTimeout(run, 250);
   };
   document.addEventListener('click', markSoon, true);
   onDispose(() => document.removeEventListener('click', markSoon, true));
@@ -357,7 +360,6 @@
     const actionBar = page?.querySelector('[data-testid="action-bar"]');
     if (!page || !header || !actionBar) return;
     if (current === uri && builtUri === uri && page.querySelector('#tess-dna') && header.querySelector('.tp-wall')) return;
-    const switched = current !== uri;
     current = uri;
     const gen = ++refreshGen;
     let tracks;
@@ -404,7 +406,7 @@
   const beat = setInterval(() => {
     if (gone) return clearInterval(beat);
     if (!document.hidden && route().startsWith('/playlist/')) { markAddSongs(); markEmptyCover(); scheduleRefresh(true); }
-  }, 30000);
+  }, 60000);
   onDispose(() => clearInterval(beat));
   render();
 })();

@@ -2206,8 +2206,8 @@
         row = el('<div class="tn-qrow"><img alt=""><div><b></b><span></span></div></div>');
         queueRowEls.set(key, row);
       }
-      if (row.dataset.sig !== rowSig) {
-        row.dataset.sig = rowSig;
+      if (row._tessSig !== rowSig) {
+        row._tessSig = rowSig;
         row.querySelector('img').src = t.image;
         row.querySelector('b').textContent = t.title;
         row.querySelector('span').textContent = t.artist || '';
@@ -2773,7 +2773,7 @@
     checkBarDrift();
   });
   every(2000, catchMissedSong);
-  every(30000, syncState);
+  every(30000, () => { syncState(); if (npOpen) scheduleQueueSync(); });
   // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
   const resyncPlayer = () => {
     if (stale() || document.hidden) return;
@@ -2844,18 +2844,23 @@
     ['event', 'Events'], ['folder', 'Folders'], ['local', 'Local Files'],
   ];
   const kindOf = (i) => {
+    if (i._tessKind) return i._tessKind;
+    let k;
     if (i.type === 'playlist') {
       // Spotify generates every Blend in the 37i9dQZF1EJ… id range; trust the uri before the name
-      if (i.uri?.startsWith('spotify:playlist:37i9dQZF1EJ')) return 'blend';
-      const own = (i.owner?.name || i.owner?.displayName || '').toLowerCase();
-      if (own === 'spotify') return / \+ /.test(i.name) ? 'blend' : 'spotify';
-      return i.isOwnedBySelf ? 'mine' : 'others';
-    }
-    if (i.type === 'album' || i.type === 'pre-release-album') return 'album';
-    if (i.type === 'concert') return 'event';
-    if (i.type === 'local-files') return 'local';
-    if (i.type === 'episode' || i.type === 'show') return 'show';
-    return i.type;
+      if (i.uri?.startsWith('spotify:playlist:37i9dQZF1EJ')) k = 'blend';
+      else {
+        const own = (i.owner?.name || i.owner?.displayName || '').toLowerCase();
+        if (own === 'spotify') k = / \+ /.test(i.name) ? 'blend' : 'spotify';
+        else k = i.isOwnedBySelf ? 'mine' : 'others';
+      }
+    } else if (i.type === 'album' || i.type === 'pre-release-album') k = 'album';
+    else if (i.type === 'concert') k = 'event';
+    else if (i.type === 'local-files') k = 'local';
+    else if (i.type === 'episode' || i.type === 'show') k = 'show';
+    else k = i.type;
+    i._tessKind = k;
+    return k;
   };
   const libFilter = new Set((() => { try { return JSON.parse(localStorage.getItem('tess:libFilter') || 'null'); } catch { return null; } })() || KINDS.map((k) => k[0]));
   const saveLibFilter = () => { try { localStorage.setItem('tess:libFilter', JSON.stringify([...libFilter])); } catch {} };
@@ -2888,7 +2893,20 @@
   let libLastSyncAt = 0;
   let libRefreshQueued = false;
   let libRootQueued = false;
-  const libSigOf = (list) => list.map((i) => [i.uri, i.lastPlayedAt, i.pinned ? 1 : 0, i.name, libImage(i), i._tessFolder || ''].join('|')).join('\n');
+  // Everything a row shows, cached per item so a 1,000-item read only re-hashes the items that changed.
+  const libItemSig = (it) => [
+    it.uri, it.lastPlayedAt || '', it.pinned ? 1 : 0, it.name || '', libImage(it), it._tessFolder || '',
+    it.type || '', it.owner?.name || '', it.owner?.displayName || '', it.artists?.[0]?.name || '',
+    it._tessUndated ? 1 : 0, it._tessRoot ? 1 : 0, it._tessFallback ? 1 : 0,
+  ].join('|');
+  const libSigOf = (list) => {
+    let s = '';
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      s += (it._tessLibSig || (it._tessLibSig = libItemSig(it))) + '\n';
+    }
+    return s;
+  };
   function scheduleLibApply() {
     if (stale()) return;
     if (document.hidden) { libDirty = true; return; }
@@ -2904,18 +2922,16 @@
   function applyLibraryUpdate() {
     const t0 = performance.now();
     const old = libUrisSeen;
-    const now = new Set(libItems.map((i) => i.uri));
+    const now = new Set();
+    for (let i = 0; i < libItems.length; i++) now.add(libItems[i].uri);
     const changed = [];
     for (const u of now) if (!old.has(u)) changed.push(u);
     for (const u of old) if (!now.has(u)) changed.push(u);
     libUrisSeen = now;
-    libSig = libSigOf(libItems);
-    const sidebar = document.getElementById('Desktop_LeftSidebar_Id');
-    const sTop = sidebar?.scrollTop || 0, lTop = ttList.scrollTop, lLeft = ttList.scrollLeft;
+    if (!libSig) libSig = libSigOf(libItems);
+    // Scroll position needs no save/restore: both scroll containers have overflow-anchor off, so adding, removing
+    // or moving a row leaves scrollTop alone. Reading or writing it here forced a layout of all 1,000 rows.
     renderTimeline();
-    if (sidebar && sidebar.scrollTop !== sTop) sidebar.scrollTop = sTop;
-    if (ttList.scrollTop !== lTop) ttList.scrollTop = lTop;
-    if (ttList.scrollLeft !== lLeft) ttList.scrollLeft = lLeft;
     resolveMissingCovers();
     libLastApplyMs = performance.now() - t0;
     libApplyCount++;
@@ -2926,7 +2942,14 @@
     if (libBare === !!all.length) { libBare = !all.length; placeTimeline(); }
     const sig = libSigOf(all);
     if (sig === libSig) return;
-    libItems = all;
+    // Reuse the existing item objects for rows whose data did not change, so their row, group and path caches
+    // survive a full LibraryAPI read (only the changed rows need work).
+    const prev = new Map(libItems.map((i) => [i.uri, i]));
+    libItems = all.map((raw) => {
+      const old = prev.get(raw.uri);
+      return old && old._tessLibSig === raw._tessLibSig ? old : raw;
+    });
+    libSig = sig;
     scheduleLibApply();
   }
   function queueLibReload() {
@@ -2960,22 +2983,44 @@
     if (u.startsWith('spotify:image:')) return imageUrl(u);
     return u.startsWith('http') ? u : '';
   };
+  const libPathCache = new Map();
   const libPath = (uri) => {
-    if (uri === 'spotify:local-files') return '/collection/local-files';
-    try { return Spicetify.URI.fromString(uri).toURLPath(true); } catch { const [, t, id] = uri.split(':'); return `/${t}/${id}`; }
+    let p = libPathCache.get(uri);
+    if (p !== undefined) return p;
+    if (uri === 'spotify:local-files') p = '/collection/local-files';
+    else {
+      try { p = Spicetify.URI.fromString(uri).toURLPath(true); } catch { const [, t, id] = uri.split(':'); p = `/${t}/${id}`; }
+    }
+    libPathCache.set(uri, p);
+    return p;
   };
+  // Today's group label depends on the date, not on every item; compute the day once per update and remember
+  // each item's group so a 1,000-row update does not parse 1,000 dates and call toLocaleDateString 1,000 times.
+  let libDayKey = 0, libTodayStart = 0;
+  const startLibraryDay = () => {
+    const now = new Date();
+    libDayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    libTodayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  };
+  const forgetLibItem = (it) => { delete it._tessKind; delete it._tessRowSig; delete it._tessGroup; delete it._tessGroupDay; delete it._tessPlayed; delete it._tessLibSig; };
   const groupOf = (it) => {
     if (it.pinned) return 'Pinned';
     // fallback items with no date anywhere are undated, not unplayed (#212): one neutral group, rootlist order
     if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'Not played yet';
-    const then = new Date(it.lastPlayedAt), now = new Date();
-    const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const days = Math.round((day(now) - day(then)) / 864e5);
-    if (days <= 0) return 'Today';
-    if (days === 1) return 'Yesterday';
-    if (days < 7) return 'This week';
-    if (days < 31) return 'This month';
-    return then.getFullYear() === now.getFullYear() ? then.toLocaleDateString(undefined, { month: 'long' }) : String(then.getFullYear());
+    if (!libDayKey) startLibraryDay();
+    if (it._tessGroupDay === libDayKey && it._tessGroup !== undefined) return it._tessGroup;
+    const then = new Date(it.lastPlayedAt);
+    const thenStart = new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime();
+    const days = Math.round((libTodayStart - thenStart) / 864e5);
+    let g;
+    if (days <= 0) g = 'Today';
+    else if (days === 1) g = 'Yesterday';
+    else if (days < 7) g = 'This week';
+    else if (days < 31) g = 'This month';
+    else g = then.getFullYear() === new Date(libTodayStart).getFullYear() ? then.toLocaleDateString(undefined, { month: 'long' }) : String(then.getFullYear());
+    it._tessGroupDay = libDayKey;
+    it._tessGroup = g;
+    return g;
   };
   const subOf = (it) => {
     const k = kindOf(it);
@@ -3062,15 +3107,15 @@
     for (const it of libItems) {
       const r = byUri.get(it.uri);
       if (!r) continue;
-      if (r.name && r.name !== it.name) { it.name = r.name; changed = true; }
+      let dirty = false;
+      if (r.name && r.name !== it.name) { it.name = r.name; dirty = true; }
       const rimg = libImage(r);
-      if (rimg && rimg !== libImage(it)) { it.images = r.images; changed = true; }
-      if (typeof r.pinned === 'boolean' && r.pinned !== !!it.pinned) { it.pinned = r.pinned; changed = true; }
+      if (rimg && rimg !== libImage(it)) { it.images = r.images; dirty = true; }
+      if (typeof r.pinned === 'boolean' && r.pinned !== !!it.pinned) { it.pinned = r.pinned; dirty = true; }
       const folder = r._tessFolder || null;
-      if ((it._tessFolder || null) !== folder) { it._tessFolder = folder; changed = true; }
+      if ((it._tessFolder || null) !== folder) { it._tessFolder = folder; dirty = true; }
+      if (dirty) { forgetLibItem(it); changed = true; }
     }
-    const listed = new Set(list.map((r) => r.uri));
-    for (const u of [...libTombstones]) if (!listed.has(u)) libTombstones.delete(u);
     return changed;
   }
   let libMe = null;
@@ -3101,7 +3146,7 @@
       if (stale() || rgen !== rootReadGen) return false;
     }
     let changed = mergeRootlist(list);
-    if (owned && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
+    if (owned && !libTombstones.has(uri) && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
       libItems = [{ ...item, _tessRoot: true }, ...libItems];
       changed = true;
     }
@@ -3170,6 +3215,7 @@
         }
       }
       if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
+      if (libTombstones.size) all = all.filter((i) => !libTombstones.has(i.uri));
       libLastSyncAt = Date.now();
       setLibraryItems(all);
     } catch {}
@@ -3221,6 +3267,7 @@
           // on the next render
           const cur = libItems.find((x) => x.uri === it.uri) || it;
           cur.images = [{ url }];
+          forgetLibItem(cur);
           const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"]`);
           if (!row) return;
           for (const n of row.querySelectorAll('.tt-art, .ts-cover, .ts-thumb, .ts-face')) n.style.backgroundImage = `url("${url}")`;
@@ -3254,7 +3301,9 @@
         chipEls.set(k, chip);
       }
       chip.setAttribute('aria-checked', String(libFilter.has(k)));
-      q(chip, 'small').textContent = counts.get(k);
+      const countText = String(counts.get(k));
+      const small = q(chip, 'small');
+      if (small.textContent !== countText) small.textContent = countText;
       seq.push(chip);
     }
     for (const [k, chip] of chipEls) if (!keep.has(k)) { chip.remove(); chipEls.delete(k); }
@@ -3287,7 +3336,7 @@
   const shelfRowEls = new Map();
   let emptyEl = null;
   let timelineMode = '';
-  let playingEl = null, hereEl = null;
+  let playingEl = null, hereEl = null, hereRoute = '';
 
   function bindRow(row, uri) {
     row.dataset.uri = uri;
@@ -3302,9 +3351,9 @@
     return row;
   }
   function updateListRow(row, it) {
-    const sig = rowSig(it);
-    if (row.dataset.sig === sig) return;
-    row.dataset.sig = sig;
+    const sig = it._tessRowSig || (it._tessRowSig = rowSig(it));
+    if (row._tessSig === sig) return;
+    row._tessSig = sig;
     row.dataset.name = it.name;
     row.title = it.name;
     const art = q(row, '.tt-art');
@@ -3315,61 +3364,103 @@
     q(row, 'b').textContent = it.name;
     q(row, 'small').textContent = subOf(it);
   }
+  // Move only the nodes that are out of order (the longest already-in-order run stays put). Moving a pinned row
+  // back into a 1,000-row list would otherwise shift every row after it one DOM call at a time.
+  function reconcileChildren(parent, desired) {
+    // Most updates (rename, cover, play state) do not change the order: check that first without building maps.
+    if (parent.childElementCount === desired.length) {
+      let i = 0, same = true;
+      for (const ch of parent.children) { if (ch !== desired[i++]) { same = false; break; } }
+      if (same) return;
+    }
+    const pos = new Map();
+    let n = 0;
+    for (const ch of parent.children) pos.set(ch, n++);
+    const seq = [], vals = [];
+    for (let i = 0; i < desired.length; i++) {
+      const p = pos.get(desired[i]);
+      if (p !== undefined) { seq.push(i); vals.push(p); }
+    }
+    const tails = [], prev = new Int32Array(seq.length).fill(-1);
+    for (let s = 0; s < seq.length; s++) {
+      const val = vals[s];
+      let lo = 0, hi = tails.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (vals[tails[mid]] < val) lo = mid + 1; else hi = mid; }
+      if (lo > 0) prev[s] = tails[lo - 1];
+      tails[lo] = s;
+    }
+    const stable = new Uint8Array(desired.length);
+    for (let s = tails.length ? tails[tails.length - 1] : -1; s >= 0; s = prev[s]) stable[seq[s]] = 1;
+    let anchor = null;
+    for (let i = desired.length - 1; i >= 0; i--) {
+      const node = desired[i];
+      if (!stable[i]) parent.insertBefore(node, anchor);
+      anchor = node;
+    }
+  }
   function renderList(shown) {
-    const desired = [];
-    let group = '';
+    const desired = [], wantedGroups = new Set();
+    let group = '', groupsShown = 0;
+    let moved = false;
     for (const it of shown) {
       const g = groupOf(it);
       if (g !== group) {
         group = g;
+        groupsShown++;
         let h = groupEls.get(g);
         if (!h) { h = el('<div class="tt-group" role="presentation"></div>'); h.textContent = g; groupEls.set(g, h); }
         desired.push(h);
+        wantedGroups.add(g);
       }
       let row = rowEls.get(it.uri);
-      if (!row) { row = createListRow(it); rowEls.set(it.uri, row); }
-      else updateListRow(row, it);
+      if (!row) { row = createListRow(it); rowEls.set(it.uri, row); hereRoute = ''; }
+      else if (row._tessSig !== (it._tessRowSig || (it._tessRowSig = rowSig(it)))) updateListRow(row, it);
       desired.push(row);
     }
-    const wantedRows = new Set(shown.map((i) => i.uri));
-    for (const [uri, row] of rowEls) {
-      if (!wantedRows.has(uri)) {
-        if (playingEl === row) playingEl = null;
-        if (hereEl === row) hereEl = null;
-        row.remove(); rowEls.delete(uri);
+    // rowEls only holds unique URIs, so a size mismatch means at least one row left the list.
+    if (rowEls.size !== shown.length) {
+      const wanted = new Set(shown.map((i) => i.uri));
+      for (const [uri, row] of rowEls) {
+        if (!wanted.has(uri)) {
+          if (playingEl === row) playingEl = null;
+          if (hereEl === row) { hereEl = null; hereRoute = ''; }
+          row.remove(); rowEls.delete(uri);
+          moved = true;
+        }
       }
     }
-    const wantedGroups = new Set();
-    for (let i = 0; i < desired.length; i++) {
-      if (desired[i].classList.contains('tt-group')) wantedGroups.add(desired[i].textContent);
+    if (groupEls.size !== groupsShown) {
+      for (const [g, h] of groupEls) if (!wantedGroups.has(g)) { h.remove(); groupEls.delete(g); moved = true; }
     }
-    for (const [g, h] of groupEls) if (!wantedGroups.has(g)) { h.remove(); groupEls.delete(g); }
     if (!shown.length) {
       if (!emptyEl) { emptyEl = el('<div class="tt-empty"></div>'); }
       emptyEl.textContent = libItems.length ? 'Nothing matches. Change what’s shown with the filter above.' : '';
       desired.push(emptyEl);
-    } else if (emptyEl) { emptyEl.remove(); emptyEl = null; }
-    for (let i = 0; i < desired.length; i++) {
-      const at = ttList.children[i];
-      if (at !== desired[i]) ttList.insertBefore(desired[i], at || null);
+    } else if (emptyEl) { emptyEl.remove(); emptyEl = null; moved = true; }
+    reconcileChildren(ttList, desired);
+    if (ttList.childElementCount !== desired.length) {
+      const keep = new Set(desired);
+      for (const ch of [...ttList.children]) if (!keep.has(ch)) { ch.remove(); moved = true; }
     }
-    const keep = new Set(desired);
-    for (const ch of [...ttList.children]) if (!keep.has(ch)) ch.remove();
     markTimeline();
+    return moved;
   }
   function renderTimeline() {
+    startLibraryDay();
     renderChips();
-    if (html.classList.contains('tess-lib-wide')) { renderShelves(); return; }
+    if (html.classList.contains('tess-lib-wide')) return renderShelves();
     timeline.classList.remove('shelves', 'river');
+    let moved = false;
     if (timelineMode !== 'list') {
       timelineMode = 'list';
-      rowEls.clear(); groupEls.clear(); emptyEl = null; playingEl = null; hereEl = null;
+      rowEls.clear(); groupEls.clear(); emptyEl = null; playingEl = null; hereEl = null; hereRoute = '';
       ttList.replaceChildren();
+      moved = true;
     }
     const needle = ttSearch.value.trim().toLowerCase();
     const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
     shown.sort(byRecent);
-    renderList(shown);
+    return renderList(shown) || moved;
   }
 
   // Cover Flow: in the river, covers turn toward you as they pass the middle (transforms only, once per frame
@@ -3488,9 +3579,9 @@
     return rec;
   }
   function updateShelfRec(rec, it) {
-    const sig = rowSig(it);
-    if (rec.dataset.sig === sig) return;
-    rec.dataset.sig = sig;
+    const sig = it._tessRowSig || (it._tessRowSig = rowSig(it));
+    if (rec._tessSig === sig) return;
+    rec._tessSig = sig;
     rec.dataset.name = it.name;
     rec.title = `${it.name} — ${subOf(it)}`;
     const img = libImage(it);
@@ -3517,9 +3608,10 @@
     timeline.classList.remove('river');
     timeline.classList.add('shelves');
     const modeChanged = timelineMode !== 'shelves';
+    let moved = modeChanged;
     if (modeChanged) {
       timelineMode = 'shelves';
-      shelfEls.clear(); shelfRowEls.clear(); playingEl = null; hereEl = null;
+      shelfEls.clear(); shelfRowEls.clear(); playingEl = null; hereEl = null; hereRoute = '';
       ttList.replaceChildren();
     }
     // only a real expand lands the shelves; typing or a library change mid-session just updates them in place
@@ -3557,34 +3649,35 @@
         keep.add(it.uri);
         let rec = st.recs.get(it.uri);
         const kind = it.type === 'artist' ? 'artist' : 'sleeve';
-        if (rec && rec.dataset.kind !== kind) { rec.remove(); shelfRowEls.delete(it.uri); st.recs.delete(it.uri); rec = null; }
-        if (!rec) { rec = createShelfRec(it); st.recs.set(it.uri, rec); shelfRowEls.set(it.uri, rec); }
+        if (rec && rec.dataset.kind !== kind) { rec.remove(); shelfRowEls.delete(it.uri); st.recs.delete(it.uri); rec = null; moved = true; hereRoute = ''; }
+        if (!rec) { rec = createShelfRec(it); st.recs.set(it.uri, rec); shelfRowEls.set(it.uri, rec); hereRoute = ''; }
         else updateShelfRec(rec, it);
         recSeq.push(rec);
       }
       for (const [uri, rec] of st.recs) {
         if (!keep.has(uri)) {
           if (playingEl === rec) playingEl = null;
-          if (hereEl === rec) hereEl = null;
-          rec.remove(); st.recs.delete(uri); shelfRowEls.delete(uri);
+          if (hereEl === rec) { hereEl = null; hereRoute = ''; }
+          rec.remove(); st.recs.delete(uri); shelfRowEls.delete(uri); moved = true;
         }
       }
-      for (let i = 0; i < recSeq.length; i++) { const at = st.row.children[i]; if (at !== recSeq[i]) st.row.insertBefore(recSeq[i], at || null); }
+      for (let i = 0; i < recSeq.length; i++) { const at = st.row.children[i]; if (at !== recSeq[i]) { st.row.insertBefore(recSeq[i], at || null); moved = true; } }
       const recKeep = new Set(recSeq);
-      for (const ch of [...st.row.children]) if (!recKeep.has(ch)) ch.remove();
+      for (const ch of [...st.row.children]) if (!recKeep.has(ch)) { ch.remove(); moved = true; }
       shelfSeq.push(st.shelf);
     }
     for (const [label, st] of shelfEls) {
       if (!keepShelves.has(label)) {
-        for (const rec of st.recs.values()) { if (playingEl === rec) playingEl = null; if (hereEl === rec) hereEl = null; shelfRowEls.delete(rec.dataset.uri); }
-        st.shelf.remove(); shelfEls.delete(label);
+        for (const rec of st.recs.values()) { if (playingEl === rec) playingEl = null; if (hereEl === rec) { hereEl = null; hereRoute = ''; } shelfRowEls.delete(rec.dataset.uri); }
+        st.shelf.remove(); shelfEls.delete(label); moved = true;
       }
     }
-    for (let i = 0; i < shelfSeq.length; i++) { const at = ttList.children[i]; if (at !== shelfSeq[i]) ttList.insertBefore(shelfSeq[i], at || null); }
+    for (let i = 0; i < shelfSeq.length; i++) { const at = ttList.children[i]; if (at !== shelfSeq[i]) { ttList.insertBefore(shelfSeq[i], at || null); moved = true; } }
     const shelfKeep = new Set(shelfSeq);
-    for (const ch of [...ttList.children]) if (!shelfKeep.has(ch)) ch.remove();
+    for (const ch of [...ttList.children]) if (!shelfKeep.has(ch)) { ch.remove(); moved = true; }
     markTimeline();
     if (arrived) stagger();
+    return moved;
   }
 
   const findRow = (uri) => (timelineMode === 'shelves' ? shelfRowEls.get(uri) : rowEls.get(uri));
@@ -3598,9 +3691,13 @@
     const here = route();
     let wantHere = null;
     if (here) {
-      const rows = timelineMode === 'shelves' ? shelfRowEls : rowEls;
-      for (const [u, row] of rows) if (libPath(u) === here) { wantHere = row; break; }
-    }
+      if (here === hereRoute) wantHere = hereEl;
+      else {
+        const rows = timelineMode === 'shelves' ? shelfRowEls : rowEls;
+        for (const [u, row] of rows) if (libPath(u) === here) { wantHere = row; break; }
+        hereRoute = here;
+      }
+    } else hereRoute = '';
     if (hereEl && hereEl !== wantHere) hereEl.classList.remove('here');
     if (wantHere) wantHere.classList.add('here');
     hereEl = wantHere;
@@ -3697,13 +3794,16 @@
       for (const u of uris) libTombstones.add(u);
       const before = libItems.length;
       libItems = libItems.filter((i) => !gone.has(i.uri));
+      libLoadGen++; // an older library answer must not bring a deleted item back
       if (libItems.length === before) return true;
       libSig = '';
       scheduleLibApply();
+      queueLibReload();
       return true;
     }
     if (op === 'add' || op === 'save' || op === 'follow') {
       const items = Array.isArray(d.items) ? d.items.filter((x) => x && typeof x === 'object' && x.uri) : [];
+      if (!items.length || items.some((x) => !x.name)) return false;
       let changed = false;
       for (const raw of items) {
         libTombstones.delete(raw.uri);
@@ -3711,7 +3811,7 @@
         libItems = [{ ...raw, _tessAdded: true }, ...libItems];
         changed = true;
       }
-      if (changed) { libSig = ''; scheduleLibApply(); return true; }
+      if (changed) { libLoadGen++; libSig = ''; scheduleLibApply(); return true; }
     }
     return false;
   };
@@ -3721,7 +3821,7 @@
     if (name === 'update_pin' && d?.uri) {
       const it = libItems.find((i) => i.uri === d.uri);
       if (it) {
-        if (!!it.pinned !== !!d.isPinned) { it.pinned = !!d.isPinned; libSig = ''; scheduleLibApply(); }
+        if (!!it.pinned !== !!d.isPinned) { it.pinned = !!d.isPinned; forgetLibItem(it); libSig = ''; scheduleLibApply(); }
         return;
       }
       queueLibReload();
@@ -3744,26 +3844,44 @@
     const op = String(d.operation || '').toLowerCase();
     const items = Array.isArray(d.items) ? d.items.filter((x) => x && typeof x === 'object' && x.uri) : [];
     if (!items.length) return;
+    if (op === 'remove' || op === 'delete' || op === 'unfollow') {
+      const gone = new Set(items.map((x) => x.uri));
+      for (const u of gone) libTombstones.add(u);
+      const before = libItems.length;
+      libItems = libItems.filter((i) => !gone.has(i.uri));
+      libLoadGen++; // an older library or rootlist answer must not bring a deleted item back
+      if (libItems.length !== before) { libSig = ''; scheduleLibApply(); }
+      return;
+    }
     let changed = false;
     const have = new Map(libItems.map((i) => [i.uri, i]));
+    let added = false;
     for (const raw of items) {
       const it = have.get(raw.uri);
       if (it) {
-        if (raw.name && raw.name !== it.name) { it.name = raw.name; changed = true; }
+        let dirty = false;
+        if (raw.name && raw.name !== it.name) { it.name = raw.name; dirty = true; }
         const img = libImage(raw);
-        if (img && img !== libImage(it)) { it.images = raw.images; changed = true; }
-        if (typeof raw.pinned === 'boolean' && raw.pinned !== !!it.pinned) { it.pinned = raw.pinned; changed = true; }
+        if (img && img !== libImage(it)) { it.images = raw.images; dirty = true; }
+        if (typeof raw.pinned === 'boolean' && raw.pinned !== !!it.pinned) { it.pinned = raw.pinned; dirty = true; }
         if (raw.type === 'playlist' && (op === 'move' || op === 'update')) {
           const folder = raw._tessFolder || (raw.folderUri || null);
-          if ((it._tessFolder || null) !== folder) { it._tessFolder = folder; changed = true; }
+          if ((it._tessFolder || null) !== folder) { it._tessFolder = folder; dirty = true; }
         }
-      } else if ((op === 'add' || op === 'create') && raw.type === 'playlist' && raw.isOwnedBySelf === true && !raw.folderUri && !libTombstones.has(raw.uri)) {
+        if (dirty) { forgetLibItem(it); changed = true; }
+      } else if ((op === 'add' || op === 'create') && raw.type === 'playlist' && raw.name && raw.isOwnedBySelf !== false && !raw.folderUri) {
+        libTombstones.delete(raw.uri);
         libItems = [{ ...raw, _tessRoot: true }, ...libItems];
         have.set(raw.uri, raw);
         changed = true;
+        added = true;
       }
     }
-    if (changed) { libSig = ''; scheduleLibApply(); }
+    if (changed) {
+      if (added) libLoadGen++; // a library read that started before the playlist existed must not drop it
+      libSig = '';
+      scheduleLibApply();
+    }
   };
   const onRootEvent = (name, e) => {
     if (stale()) return;
