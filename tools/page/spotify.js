@@ -11,12 +11,27 @@
   const html = (s) => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
 
   // ---------- localStorage seeding ----------
+  const isRealStart = scenario === 'real-start';
   try {
     if (params.get('keep') !== '1') {
-      for (const k of Object.keys(localStorage)) if (k.startsWith('tess:')) localStorage.removeItem(k);
+      const keepLoader = new Set(['tess:bundle', 'tess:good', 'tess:bad', 'tess:rev:stable']);
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith('tess:') && !(isRealStart && keepLoader.has(k))) localStorage.removeItem(k);
+      }
     }
     if (scenario !== 'welcome' && scenario !== 'fresh') localStorage.setItem('tess:onboarded', '1');
     if (scenario !== 'welcome' && scenario !== 'fresh' && scenario !== 'whatsnew-auto') localStorage.setItem('tess:seen-release', '__RELEASE__');
+    if (isRealStart && params.get('nodialcache') !== '1') {
+      const cachedDial = [
+        { uri: 'spotify:playlist:pl1', title: 'Test Playlist', subtitle: 'Alex Test', img: `${location.origin}/art/pl1.svg`, kind: 'playlist', source: 'recent', reason: 'Played recently' },
+        { uri: 'spotify:playlist:daily1', title: 'Daily Mix 1', subtitle: 'Made for Alex', img: `${location.origin}/art/d1.svg`, kind: 'playlist', source: 'madeFor', reason: 'Made for you' },
+        { uri: 'spotify:playlist:jump1', title: 'Jump Mix', subtitle: 'Jump back in', img: `${location.origin}/art/j1.svg`, kind: 'playlist', source: 'jumpBackIn', reason: 'Jump back in' },
+        { uri: 'spotify:album:alb1', title: 'Test Album One', subtitle: 'The Testers', img: `${location.origin}/art/alb1.svg`, kind: 'album', source: 'library', reason: 'From your library' },
+        { uri: 'spotify:playlist:rec1', title: 'Recent Mix', subtitle: 'Recently played', img: `${location.origin}/art/r1.svg`, kind: 'playlist', source: 'recent', reason: 'Played recently' },
+        { uri: 'spotify:playlist:stale1', title: 'Yesterday Mix', subtitle: 'Old cached pick', img: `${location.origin}/art/s1.svg`, kind: 'playlist', source: 'other', reason: 'For you' },
+      ];
+      localStorage.setItem('tess:dialItems', JSON.stringify(cachedDial));
+    }
     if (scenario === 'restore-settings') {
       localStorage.setItem('tess:settings', JSON.stringify({ videoFullscreen: false, npStyle: 'vinyl', coverVideo: false, panelVideo: false, artistVideo: false, tintWindow: false, sideLyrics: false, circadian: false }));
     }
@@ -371,6 +386,7 @@
       maybeFail('LibraryAPI');
       if ((scenario === 'library-down' && !window.__fake.libraryBack) || window.__fake.libraryDown) throw new Error('LibraryAPI unavailable');
       if (scenario === 'library-hangs') return new Promise(() => {});
+      if (isRealStart) await new Promise((r) => setTimeout(r, 400));
       log('LibraryAPI.getContents', offset);
       if (scenario === 'empty-library' || scenario === 'empty-library-both') return { items: [], totalLength: 0 };
       return { items: libItems.slice(offset, offset + limit), totalLength: libItems.length };
@@ -411,7 +427,12 @@
     raiseVolume() { this._volume = Math.min(1, this._volume + 0.1); },
     lowerVolume() { this._volume = Math.max(0, this._volume - 0.1); },
   };
-  const RecentlyPlayedAPI = { async getContexts() { return recents; } };
+  const RecentlyPlayedAPI = {
+    async getContexts() {
+      if (isRealStart) await new Promise((r) => setTimeout(r, 400));
+      return recents;
+    },
+  };
   const UserAPI = { async getUser() { maybeFail('UserAPI'); return { displayName: 'Alex Test', username: 'alex_test' }; } };
   const RootlistAPI = {
     async getContents() {
@@ -908,9 +929,21 @@
     }
   }
 
-  buildChrome();
-  syncNpv();
-  renderRoute(state.path);
+  if (isRealStart) {
+    // Reproduce Spotify's real boot order: empty shell first, then React mounts the chrome, bar and Home together.
+    document.body.innerHTML = '<div class="Root"></div>';
+    const mountDelay = Number(params.get('barDelay') ?? 120);
+    setTimeout(() => {
+      buildChrome();
+      syncNpv();
+      renderRoute(state.path);
+      window.__fake.spotifyMountedAt = performance.now();
+    }, mountDelay);
+  } else {
+    buildChrome();
+    syncNpv();
+    renderRoute(state.path);
+  }
   document.addEventListener('click', (e) => {
     if (!(e.target instanceof Element)) return;
     const bar = e.target.closest('[data-testid="action-bar-row"] button[aria-label]');
