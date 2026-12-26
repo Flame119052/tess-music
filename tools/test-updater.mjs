@@ -14,7 +14,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-import { boxes, sandbox } from './updater-sandbox.mjs';
+import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const INSTALL_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const SUPPORT_TOKEN = `tess_${'e'.repeat(64)}`;
@@ -25,36 +25,6 @@ const waitFor = (file, what) => {
   assert.ok(existsSync(file), what);
 };
 
-// A dist the real installer can install from, so a test can run the installer itself beside a running update.
-const installDist = (s) => {
-  const dist = join(s.box, 'install-dist');
-  const theme = join(s.box, 'install-theme', 'Tess');
-  mkdirSync(dist, { recursive: true });
-  mkdirSync(theme, { recursive: true });
-  writeFileSync(join(theme, 'theme.js'), '// theme\n');
-  execFileSync('tar', ['-czf', join(dist, 'patcher.tgz'), '-C', join(s.tess, 'bin', 'patcher'), '.']);
-  execFileSync('tar', ['-czf', join(dist, 'theme.tgz'), '-C', join(s.box, 'install-theme'), 'Tess']);
-  writeFileSync(join(dist, 'updater.sh'), readFileSync(join(root, 'installer', 'updater.sh')));
-  writeFileSync(join(dist, 'doctor.sh'), readFileSync(join(root, 'installer', 'doctor.sh')));
-  const h = (f) => sha(readFileSync(join(dist, f)));
-  writeFileSync(join(dist, 'components.txt'), [
-    `patcher ${h('patcher.tgz')} test://patcher.tgz src`,
-    `theme ${h('theme.tgz')} test://theme.tgz src`,
-    `updater ${h('updater.sh')} test://updater.sh src`,
-    `doctor ${h('doctor.sh')} test://doctor.sh src`,
-    'version 9.9.9',
-  ].join('\n') + '\n');
-  return dist;
-};
-const installerEnv = (s, dist, extra = {}) => ({
-  ...s.env,
-  TESS_DIST_BASE: 'test://dist',
-  TESS_CHANNEL: 'stable',
-  TESS_VERIFY: join(s.tess, 'bin', 'patcher', 'tess-verify'),
-  TESS_COMPONENTS: join(dist, 'components.txt'),
-  TESS_INSTALL_DIST: dist,
-  ...extra,
-});
 const launchLog = (s) => (existsSync(join(s.box, 'launchctl.log')) ? readFileSync(join(s.box, 'launchctl.log'), 'utf8') : '');
 
 try {

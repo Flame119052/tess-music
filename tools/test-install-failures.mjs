@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { boxes, sandbox } from './updater-sandbox.mjs';
+import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
 
 afterEach(() => {
   for (const box of boxes.splice(0)) rmSync(box, { recursive: true, force: true });
@@ -224,4 +224,77 @@ test('a refresh returning success with old files is never committed', () => {
   offer(s, 'theme', s.fixtures, 'Tess');
   assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
   assert.equal(text(join(s.apps, 'xpui/user.css')), 'old css\n');
+});
+
+// Spotify can finish its own update while Tess is copying a large player or sleeping.
+// Leave the new player as evidence so the assertions distinguish it from the backup.
+const newPlayer = `
+app="$TESS_SPOTIFY/Contents"
+mv "$app/Resources/Apps" "$app/Resources/previous" || exit 1
+/usr/bin/ditto "$app/Resources/previous" "$app/Resources/Apps" || exit 1
+echo newer > "$app/Resources/Apps/replacement"`;
+function changeDuringCopy(s, destination, change) {
+  stub(s, 'ditto', `/usr/bin/ditto "$@" || exit 1
+case "$2" in
+  *${destination}) ${change}
+    touch "$TESS_HOME/changed" ;;
+esac`);
+  stub(s, 'sleep', 'exit 0');
+}
+
+for (const change of ['new player', 'quarantine']) {
+  test('updater defers on ' + change + ' during the safety copy', () => {
+    const s = sandbox({ stock: true });
+    changeDuringCopy(s, '.apps-before-reapply', change === 'new player'
+      ? newPlayer : 'xattr -w com.apple.quarantine "0081;5f8d1e2c;Safari;" "$TESS_SPOTIFY" || exit 1');
+    s.run();
+    assert.ok(existsSync(join(s.tess, 'changed')));
+    noApply(s);
+    if (change === 'new player') assert.equal(text(join(s.apps, 'replacement')), 'newer\n');
+  });
+}
+
+test('installer stops if Spotify updates during the safety copy', () => {
+  const s = sandbox({ stock: true });
+  changeDuringCopy(s, 'original-*.new', newPlayer);
+  const r = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+    env: installerEnv(s, installDist(s)), encoding: 'utf8', timeout: 30000,
+  });
+  assert.ok(existsSync(join(s.tess, 'changed')), r.stderr + r.stdout);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /Spotify changed/);
+  stock(s);
+  assert.equal(text(join(s.apps, 'replacement')), 'newer\n');
+  assert.ok(!existsSync(join(s.state, 'version')));
+});
+
+test('a failed apply never rolls back over a new Spotify version', () => {
+  const s = sandbox({ stock: true });
+  const patcher = join(s.tess, 'bin/patcher/tess-patcher');
+  renameSync(patcher, patcher + '.real');
+  writeFileSync(patcher, `#!/bin/sh
+  if [ "$1" = backup ]; then
+    ${newPlayer}
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.4.0" "$app/Info.plist" || exit 1
+    exit 1
+  fi
+  exec "$0.real" "$@"`, { mode: 0o755 });
+  stub(s, 'sleep', 'exit 0');
+  s.run();
+  assert.match(text(join(s.spotify, 'Contents/Info.plist')), /1\.4\.0/);
+  assert.equal(text(join(s.apps, 'replacement')), 'newer\n');
+  assert.ok(!tried(s));
+});
+
+test('a prepared theme never replaces a different player at the same path', () => {
+  const s = sandbox();
+  const incoming = join(s.fixtures, 'Tess');
+  mkdirSync(incoming);
+  writeFileSync(join(incoming, 'theme.js'), 'TESS_BASELINE new');
+  writeFileSync(join(incoming, 'user.css'), 'body { color: red; }');
+  changeDuringCopy(s, 'theme-spotify/Apps', newPlayer);
+  offer(s, 'theme', s.fixtures, 'Tess');
+  assert.ok(existsSync(join(s.tess, 'changed')));
+  assert.equal(text(join(s.apps, 'replacement')), 'newer\n');
+  assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
 });
