@@ -1375,6 +1375,10 @@
   const rowIcons = `<button data-testid="watch-feed-entity-button" aria-label="Explore">${icon}</button>${btn('Enable Shuffle')}`;
   function layoutPage(path) {
     if (path.startsWith('/preferences')) return `<div class="contentSpacing"><h1>Settings</h1>${pageHTML(path)}</div>`;
+    if (path.startsWith('/album/')) {
+      return `<div data-testid="album-page"><div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper contentSpacing" style="display:flex;align-items:end;gap:24px;padding-top:24px"><div class="main-entityHeader-imageContainer"><img src="${art('alb1')}"></div><div class="main-entityHeader-headerText"><h1>Test Album One</h1></div></div></div>
+        ${layoutRow('Play', `${rowIcons}${btn('Download')}${btn('More options for Test Album One')}`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
+    }
     if (path.startsWith('/playlist/')) {
       return `<div data-testid="playlist-page"><div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper contentSpacing"><div></div><div class="main-entityHeader-imageContainer"><img src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><h1>Test Playlist</h1></div></div></div>
         ${layoutRow('Play Test Playlist', `${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song', 'Fourth Song', 'Fifth Song', 'Sixth Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
