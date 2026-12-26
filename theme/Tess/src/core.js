@@ -70,7 +70,8 @@
     const definition = Spicetify.GraphQL.Definitions[name];
     return Spicetify.GraphQL.Request ? Spicetify.GraphQL.Request(definition, variables) : Spicetify.Platform.GraphQLLoader(definition, variables);
   };
-  const isPlaying = () => !!safe(() => P.isPlaying(), false);
+  // With no song Spicetify still reports "playing", at a position of decades: nothing plays without a song.
+  const isPlaying = () => !!safe(() => P.data?.item && P.isPlaying(), false);
   const el = (html) => {
     const t = document.createElement('template');
     t.innerHTML = html.trim();
@@ -87,7 +88,7 @@
   // Each step says what it depends on; a change only runs the steps it can affect, and steps read only what changed.
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
-  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar';
+  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
   const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
@@ -156,6 +157,7 @@
     if (target.matches('.Root__right-sidebar-peek')) attrs.push('href');
     if (target.matches('.before-scroll-node')) attrs.push('class');
     if (target.matches('#global-nav-bar')) attrs.push('role');
+    if (target.matches('.main-entityHeader-backgroundColor')) attrs.push('style');
     if (!attrs.length) return;
     const mo = new MutationObserver(acceptRecords);
     mo.observe(target, { attributes: true, attributeFilter: attrs, attributeOldValue: true, subtree: true });
@@ -296,6 +298,8 @@
     onDispose(() => offs.forEach((off) => off()));
     return true;
   };
+  // an empty src draws a broken-picture outline; no src at all draws nothing
+  const setArt = (img, url) => { if (url) img.src = url; else img.removeAttribute('src'); };
   const imageUrl = (u) => (u && u.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   // Blurred-artwork backgrounds are painted small on a canvas and stretched by the GPU. It looks like a huge
   // CSS blur but costs a tiny fraction of the GPU memory and work.
@@ -358,6 +362,8 @@
     return x.getImageData(0, 0, size, size).data;
   }
   const item = () => P.data?.item;
+  const progress = () => (item() ? safe(() => P.getProgress(), 0) : 0);
+  const duration = () => (item() ? safe(() => P.getDuration(), 0) : 0);
   const meta = () => item()?.metadata || {};
   const artUrl = () => imageUrl(meta().image_xlarge_url || meta().image_large_url || meta().image_url);
   const fmt = (ms) => {
@@ -737,7 +743,7 @@
     // artist page: Spotify's colour blocks around the play row and under the page stay clear over the hero
     const artist = document.querySelector('[data-testid="artist-page"]');
     if (!artist) return;
-    for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty, .T2XRKvkWneSSMSOCEo40')) mark(n.parentElement, 'data-tess-artist-clear');
+    for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty')) mark(n.parentElement, 'data-tess-artist-clear');
     // everything under the play row; the play row is a .contentSpacing too. Its parent is Spotify's opaque page fill.
     const body = artist.querySelector('.contentSpacing:not([data-testid="action-bar"])');
     mark(body, 'data-tess-artist-body');
@@ -795,6 +801,20 @@
     // shelves grow as art streams in, so re-check scrollability on the same slow pass
     for (const car of document.querySelectorAll('[data-tess-carousel]')) car.__tessArrowSync?.();
   };
+  // How light a colour looks, 0 to 255.
+  const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Spotify paints an album or playlist header in the cover's colour. On a pale one its text turns dark.
+  const HEADERS = ':is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-container';
+  const markHeaderInk = () => {
+    for (const head of document.querySelectorAll(HEADERS)) {
+      // behind Tess's own cover wall and its empty-playlist tile the header is always dark
+      const paint = head.matches('.tp-header, [data-tess-empty-cover]') ? null : head.querySelector('.main-entityHeader-backgroundColor');
+      const rgb = paint && getComputedStyle(paint).backgroundColor.match(/[\d.]+/g)?.map(Number);
+      if (rgb && (rgb[3] ?? 1) > 0.5 && luma(rgb) > 150) mark(head, 'data-tess-ink', 'dark');
+      else head.removeAttribute('data-tess-ink');
+    }
+  };
+  onDraw(markHeaderInk, { roots: ['.main-entityHeader-container'], attrs: ['style', 'class'] });
   onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#Desktop_LeftSidebar_Id header', '#tess-timeline'] });
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
   // Related music videos (#192). The row is found by its video cards, which needs no language and no class names;
@@ -1035,7 +1055,7 @@
   // While the DJ plays, Spotify's own bar has a DJ button (no label, the DJ's icon) that asks the DJ to switch it up.
   // Tess shows its own copy of that button and clicks Spotify's, so it does exactly what Spotify's does.
   const stockDj = () => [...document.querySelectorAll('[data-testid="now-playing-bar"] button:not([aria-label]):not([data-testid])')]
-    .find((b) => b.querySelector('svg'));
+    .find((b) => b.querySelector('svg') && !b.closest('[data-testid^="now-playing-widget"]'));
   q(bar, '.tb-dj').onclick = () => stockDj()?.click();
   q(bar, '.tb-queue').onclick = () => spotifyButton('[data-testid="control-button-queue"]')?.click();
   q(bar, '.tb-mini').onclick = () => hooks.openMini();
@@ -1053,10 +1073,11 @@
   (() => {
     const m = meta();
     const art = artUrl();
-    const title = m.title || item()?.name || '';
+    const title = item() ? m.title || item().name || '' : 'Nothing playing';
+    bar.classList.toggle('empty', !item());
     const album = m.album_title || '';
     const sub = [m.artist_name, album.toLowerCase() !== title.toLowerCase() && album].filter(Boolean).join(' — ');
-    q(bar, '.tb-art img').src = art;
+    setArt(q(bar, '.tb-art img'), art);
     q(bar, '.tb-title span').textContent = title;
     q(bar, '.tb-sub span').textContent = sub;
     const playing = isPlaying();
@@ -1068,8 +1089,8 @@
     const repeat = safe(() => P.getRepeat(), 0);
     q(bar, '.tb-repeat').classList.toggle('active', repeat > 0);
     q(bar, '.tb-repeat').classList.toggle('one', repeat === 2);
-    const sb = saveButton();
-    const saved = sb ? /bright-accent/.test(sb.className) : safe(() => P.getHeart(), false);
+    const sb = item() ? saveButton() : null;
+    const saved = sb ? /bright-accent/.test(sb.className) : !!item() && safe(() => P.getHeart(), false);
     const hb = q(bar, '.tb-heart');
     hb.classList.toggle('active', saved);
     hb.dataset.v = saved ? I.saved : I.unsaved;
@@ -1078,7 +1099,7 @@
     barVol.value = safe(() => P.getVolume(), 0);
     const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
     q(bar, '.tb-quality').textContent = quality;
-    const sd = stockDj();
+    const sd = item() ? stockDj() : null;
     const djBtn = q(bar, '.tb-dj');
     djBtn.hidden = !sd;
     if (sd) {
@@ -1087,8 +1108,8 @@
       djBtn.innerHTML = svg;
       djBtn.style.setProperty('--dj', sd.style.backgroundColor || '');
     }
-    const dur = safe(() => P.getDuration(), 0) || 1;
-    const f = Math.min(1, Math.max(0, safe(() => P.getProgress(), 0) / dur));
+    const dur = duration() || 1;
+    const f = Math.min(1, Math.max(0, progress() / dur));
     q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
     markContainers();
   })();
@@ -1332,7 +1353,7 @@
     const cancelDrag = () => {
       if (!drag) return;
       letGo();
-      place(safe(() => P.getProgress(), 0));
+      place(progress());
     };
     armEl.addEventListener('pointerdown', (e) => {
       if (drag) return;
@@ -1370,7 +1391,7 @@
     const observer = new ResizeObserver(() => {
       if (!isVinyl()) return;
       measure();
-      if (bounds && !drag) place(safe(() => P.getProgress(), 0));
+      if (bounds && !drag) place(progress());
     });
     observer.observe(disc); observer.observe(host);
     onDispose(() => observer.disconnect());
@@ -1379,7 +1400,7 @@
   npArm = createArm(np, q(np, '.tn-disc'), q(np, '.tn-arm'), () => np.classList.contains('vinyl'));
   function placeSideArm() {
     if (!sideArm || !coverWrap?.isConnected) return;
-    sideArm.place(safe(() => P.getProgress(), 0));
+    sideArm.place(progress());
   }
 
   // ---------------- the queue: every song, in running order (#173) ----------------
@@ -2213,7 +2234,7 @@
     };
     const tick = () => {
       if (!mini || mini.closed) return;
-      const ms = P.getProgress();
+      const ms = progress();
       mq('.m-prog i').style.width = Math.min(100, (ms / (P.getDuration() || 1)) * 100) + '%';
       const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + 120) : -1;
       const text = i >= 0 ? lyrics.lines[i].text : '';
@@ -2456,7 +2477,7 @@
     q(np, '.tn-ribbon').replaceChildren();
     return;
     const rib = q(np, '.tn-ribbon');
-    const dur = P.getDuration() || 1;
+    const dur = duration() || 1;
     const lines = lyrics.sync === 'LINE_SYNCED' || lyrics.sync === 'SYLLABLE_SYNCED' ? lyrics.lines.filter((l) => l.text && !/^♪+$/.test(l.text)) : [];
     np.classList.toggle('has-ribbon', lines.length > 2);
     rib.replaceChildren(...lines.map((l) => {
@@ -2544,7 +2565,7 @@
     v.manualUntil = 0;
     v.last = -2;
     lastLine = -2;
-    updateLyrics(P.getProgress());
+    updateLyrics(progress());
     syncLabel();
   }
   np.querySelectorAll('.tn-sync button[data-d]').forEach((b) => { b.onclick = () => nudgeSync(+b.dataset.d); });
@@ -2635,7 +2656,7 @@
   let sideCoverSync = 0;
   function syncSideCover() {
     const syncId = ++sideCoverSync;
-    q(sideCover, 'img').src = artUrl();
+    setArt(q(sideCover, 'img'), artUrl());
     const uri = item()?.uri;
     const v = q(sideCover, 'video');
     sideCover.classList.remove('has-canvas');
@@ -2927,13 +2948,15 @@
     shownSong = songKey();
     const m = meta();
     const art = artUrl();
-    const title = m.title || item()?.name || '';
+    const title = item() ? m.title || item().name || '' : 'Nothing playing';
+    bar.classList.toggle('empty', !item());
+    np.classList.toggle('empty', !item());
     const album = m.album_title || '';
     const sub = [m.artist_name, album.toLowerCase() !== title.toLowerCase() && album].filter(Boolean).join(' — ');
-    q(bar, '.tb-art img').src = art;
+    setArt(q(bar, '.tb-art img'), art);
     q(bar, '.tb-title span').textContent = title;
     q(bar, '.tb-sub span').textContent = sub;
-    q(np, '.tn-cover img').src = art;
+    setArt(q(np, '.tn-cover img'), art);
     q(np, '.tn-text h2').textContent = title;
     q(np, '.tn-text p span').textContent = sub;
     const artCss = art ? `url("${art}")` : 'none';
@@ -2982,8 +3005,8 @@
       b.classList.toggle('active', repeat > 0);
       b.classList.toggle('one', repeat === 2);
     }
-    const sb = saveButton();
-    const saved = sb ? /bright-accent/.test(sb.className) : safe(() => P.getHeart(), false);
+    const sb = item() ? saveButton() : null;
+    const saved = sb ? /bright-accent/.test(sb.className) : !!item() && safe(() => P.getHeart(), false);
     for (const b of [q(bar, '.tb-heart'), q(np, '.tn-heart')]) {
       b.classList.toggle('active', saved);
       setHTML(b, saved ? I.saved : I.unsaved);
@@ -2998,7 +3021,7 @@
     syncDj();
   }
   function syncDj() {
-    const b = q(bar, '.tb-dj'), sd = stockDj();
+    const b = q(bar, '.tb-dj'), sd = item() ? stockDj() : null;
     b.hidden = !sd;
     if (!sd) { if (!deferDjAlign) alignDj(); return; }
     const svg = sd.querySelector('svg')?.outerHTML || '';
@@ -3014,7 +3037,7 @@
   let djShift = { x: 0, y: 0 };
   let djAnchor = null;
   function alignDj() {
-    const sd = stockDj(), b = q(bar, '.tb-dj');
+    const sd = item() ? stockDj() : null, b = q(bar, '.tb-dj');
     if (sd && b.hidden) { syncDj(); return; }
     if (!sd || b.hidden) {
       if (djAnchor) { djAnchor.style.removeProperty('transform'); djAnchor = null; }
@@ -3150,8 +3173,8 @@
   let barScale = -1;
   function animateBarProgress() {
     const line = q(bar, '.tb-prog i');
-    const dur = safe(() => P.getDuration(), 0) || 1;
-    const f = Math.min(1, Math.max(0, safe(() => P.getProgress(), 0) / dur));
+    const dur = duration() || 1;
+    const f = Math.min(1, Math.max(0, progress() / dur));
     const px = Math.round(f * (line.parentElement.clientWidth || 300));
     if (px === barScale) return;
     barScale = px;
@@ -3160,15 +3183,15 @@
   const checkBarDrift = animateBarProgress;
 
   function syncProgress() {
-    const ms = safe(() => P.getProgress(), 0);
-    const dur = safe(() => P.getDuration(), 0) || 1;
+    const ms = progress();
+    const dur = duration() || 1;
     const pct = Math.min(100, (ms / dur) * 100) + '%';
     if (npOpen) {
       npArm.place(ms);
       markRibbon(ms);
       q(np, '.tn-scrub i').style.width = pct;
       q(np, '.tn-cur').textContent = fmt(ms);
-      q(np, '.tn-rem').textContent = '-' + fmt(dur - ms);
+      q(np, '.tn-rem').textContent = '-' + fmt(Math.max(0, duration() - ms));
       updateLyrics(ms);
     }
   }
@@ -3184,6 +3207,24 @@
     requestAnimationFrame(loop);
   }
 
+  // Spotify briefly clears the player between songs. Confirm an empty player once,
+  // cancelling the check when a new track arrives, even if it is the same song.
+  let emptyTimer = 0;
+  const cancelEmpty = () => { clearTimeout(emptyTimer); emptyTimer = 0; };
+  onDispose(cancelEmpty);
+  function confirmEmpty() {
+    if (item()) { cancelEmpty(); return false; }
+    if (!emptyTimer && songKey() !== shownSong) emptyTimer = later(1000, () => {
+      emptyTimer = 0;
+      if (!stale() && !document.hidden && !item() && songKey() !== shownSong) {
+        syncTrack();
+        syncProgress();
+        animateBarProgress();
+        window.dispatchEvent(new Event('tess:song'));
+      }
+    });
+    return true;
+  }
   let songDue = false, trackDirty = false, songAnnounced = false;
   let songWatchTimer = 0, songWatchTries = 0;
   let playerDirty = false, playerQueued = false, queueDirty = false, queueQueued = false;
@@ -3227,7 +3268,7 @@
   onDispose(stopSongWatch);
   // The wrapper says nothing about a song that was already loaded when it connected, or whose details came later.
   function catchMissedSong() {
-    if (songDue || !item()) return;
+    if (songDue || confirmEmpty()) return;
     if (songKey() !== shownSong) {
       trackDirty = false;
       songWatchTries = 0;
@@ -3243,7 +3284,7 @@
     const force = trackDirty, announced = songAnnounced;
     trackDirty = false;
     songAnnounced = false;
-    if (force || (item() && key !== shownSong)) {
+    if (!confirmEmpty() && (force || key !== shownSong)) {
       const changed = !!item() && key !== shownSong;
       songWatchTries = 0;
       syncTrack();
@@ -3322,11 +3363,11 @@
   // Progress/lyrics while music plays, and slow backups for a missed event; idle or hidden does no work.
   every(1000, () => {
     if (npOpen || !isPlaying()) return;
-    updateLyrics(safe(() => P.getProgress(), 0));
+    updateLyrics(progress());
     placeSideArm();
     checkBarDrift();
   });
-  every(2000, () => { if (isPlaying()) catchMissedSong(); });
+  every(2000, () => { if (!item() || isPlaying()) catchMissedSong(); });
   // one early look also catches a song that was already loaded before the wrapper connected; it does not repeat
   watchSongDetails(true);
   every(30000, () => { syncState(); if (npOpen) scheduleQueueSync(); });
@@ -4789,21 +4830,33 @@
     return [...root.querySelectorAll('div')].find((d) => /url\(/.test(getComputedStyle(d).backgroundImage));
   }
 
-  // Light or dark text, picked from how bright the bottom of the header is.
+  // Light or dark name, picked from the part of the picture that is really behind it. The photo and the video both
+  // cover their box, cropping it, so the name's place on screen is mapped back into the picture.
   const probe = document.createElement('canvas');
   probe.width = 32;
   probe.height = 12;
-  function headerIsLight(source) {
+  function headerIsLight(source, box = source) {
     try {
       const ctx = probe.getContext('2d', { willReadFrequently: true });
       const w = source.videoWidth || source.naturalWidth;
       const h = source.videoHeight || source.naturalHeight;
-      if (!w || !h) return null;
-      ctx.drawImage(source, 0, h * 0.62, w, h * 0.3, 0, 0, 32, 12);
+      const name = document.querySelector('[data-testid="artist-page"] .main-entityHeader-headerText h1');
+      const b = box.getBoundingClientRect();
+      if (!w || !h || !name || !b.width || !b.height) return null;
+      const words = document.createRange();
+      words.selectNodeContents(name);
+      const t = words.getBoundingClientRect();
+      const style = getComputedStyle(box);
+      const [px, py] = (box === source ? style.objectPosition : style.backgroundPosition).split(' ').map((v) => parseFloat(v) / 100);
+      const scale = Math.max(b.width / w, b.height / h);
+      const x = Math.min(w - 1, Math.max(0, (t.left - b.left - (b.width - w * scale) * px) / scale));
+      const y = Math.min(h - 1, Math.max(0, (t.top - b.top - (b.height - h * scale) * py) / scale));
+      ctx.drawImage(source, x, y, Math.max(1, Math.min(w - x, t.width / scale)), Math.max(1, Math.min(h - y, t.height / scale)), 0, 0, 32, 12);
       const d = ctx.getImageData(0, 0, 32, 12).data;
       let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-      return sum / (d.length / 4) > 168;
+      for (let i = 0; i < d.length; i += 4) sum += luma([d[i], d[i + 1], d[i + 2]]);
+      // a portrait standing in for a missing header photo is drawn dimmed
+      return (sum / (d.length / 4)) * (html.classList.contains('tess-artist-portrait') ? 0.78 : 1) > 150;
     } catch {
       return null;
     }
@@ -4967,16 +5020,22 @@
       bg.parentElement.style.removeProperty('height');
       void h;
     };
-    fitHero();
-    heroScroll(artistScroller());
-    later(400, fitHero);
-    later(1200, fitHero);
-
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    // the name moves as the header settles, so it is read again after each fit
+    const inkName = () => {
+      if (!fresh() || !img.complete || bg.classList.contains('video-ready')) return;
+      const light = headerIsLight(img, bg);
+      if (light !== null) html.classList.toggle('tess-hero-light', light);
+    };
+    const settleHero = () => { fitHero(); inkName(); };
+    fitHero();
+    heroScroll(artistScroller());
+    later(400, settleHero);
+    later(1200, settleHero);
+
     img.onload = () => {
-      const light = headerIsLight(img);
-      if (light !== null && fresh()) html.classList.toggle('tess-hero-light', light);
+      inkName();
     };
     img.src = (getComputedStyle(bg).backgroundImage.match(/url\("?(.*?)"?\)/) || [])[1] || '';
 
@@ -5091,6 +5150,7 @@
   markContainers();
   markPeek();
   markVideoRows();
+  markHeaderInk();
   markSheet();
   markLibRows();
   markQueuePanels();
