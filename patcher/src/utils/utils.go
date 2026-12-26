@@ -99,7 +99,9 @@ func Unzip(src, dest string) error {
 			}
 
 			_, err = io.Copy(outFile, rc)
-			outFile.Close()
+			if closeErr := outFile.Close(); err == nil {
+				err = closeErr
+			}
 			rc.Close()
 			if err != nil {
 				return err
@@ -238,6 +240,14 @@ func FindLastMatch(input string, regexpTerm string) []string {
 		return extractSubmatches(input, matches[len(matches)-1])
 	}
 	return nil
+}
+
+// A partial rewrite of a required player script must abort staging. Logging
+// and continuing would allow a short write to become Spotify's live copy.
+func MustModifyFile(path string, repl func(string) string) {
+	if err := ModifyFile(path, repl); err != nil {
+		Fatal(err)
+	}
 }
 
 // ModifyFile opens file, changes file content by executing
