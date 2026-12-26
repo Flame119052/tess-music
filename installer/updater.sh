@@ -175,12 +175,18 @@ fetch_fail() {
   fi
 }
 
+# A truncated file can retain its executable bit. Check the installed tools
+# as well as downloaded replacements before trusting their exit status.
+usable_executable() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+usable_patcher() {
+  usable_executable "$1/tess-patcher" && usable_executable "$1/tess-verify"
+}
 fetch_components() {
   if ! get components.txt "$TMP/components.txt" || ! get components.sig "$TMP/components.sig"; then
     fetch_fail "parts list download failed" "Download failed" "Could not reach GitHub. Check your connection and click Try again."
     return 1
   fi
-  if ! "$VERIFY" "$TMP/components.txt" "$(tr -d '\n' < "$TMP/components.sig")"; then
+  if ! usable_executable "$VERIFY" || ! "$VERIFY" "$TMP/components.txt" "$(tr -d '\n' < "$TMP/components.sig")"; then
     fetch_fail "parts list failed its signature check; ignored" "Signature check failed" "Could not verify the release list. Try again in a moment."
     return 1
   fi
@@ -251,7 +257,7 @@ Click Tess Support anytime something in Spotify looks off — it can run a quick
 check_support_invite() {
   local in_app=0
   [ "${TESS_SUPPORT_ACTION:-}" = "install" ] && in_app=1
-  if [ ! -x "$VERIFY" ]; then
+  if ! usable_executable "$VERIFY"; then
     support_in_app failed 0 "Setup cannot verify files" "Tess verifier is missing. Run tess doctor and try again."
     return 0
   fi
@@ -320,7 +326,7 @@ check_support_invite() {
     log "support invite $invite_id: installer download failed"
     return 0
   fi
-  if ! "$VERIFY" "$TMP/support-install.sh" "$(tr -d '\n' < "$TMP/support-install.sig")"; then
+  if ! usable_executable "$VERIFY" || ! "$VERIFY" "$TMP/support-install.sh" "$(tr -d '\n' < "$TMP/support-install.sig")"; then
     touch "$STATE/.support-invite-retry-$invite_id"
     support_in_app failed 0 "Signature check failed" "Nothing was installed."
     log "support invite $invite_id: installer failed its signature check; nothing was installed"
@@ -420,7 +426,7 @@ check_support_invite() {
 if [ "${TESS_SUPPORT_ACTION:-}" = "install" ]; then
   mkdir -p "$STATE"
   [ -f "$HOME_TESS/install-id" ] || od -An -tx1 -N16 /dev/urandom | tr -d ' \n' > "$HOME_TESS/install-id"
-  if [ ! -x "$VERIFY" ]; then
+  if ! usable_executable "$VERIFY"; then
     support_in_app failed 0 "Setup cannot verify files" "Tess verifier is missing. Run tess doctor and try again."
     exit 0
   fi
@@ -487,11 +493,6 @@ on_signal() {
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
-usable_patcher() {
-  for _tool in "$1/tess-patcher" "$1/tess-verify"; do
-    [ -f "$_tool" ] && [ ! -L "$_tool" ] && [ -s "$_tool" ] && [ -x "$_tool" ] || return 1
-  done
-}
 # Tess-owned folders only. A kill between the two renames leaves the original
 # under .old. Recover it under the install lock, before even looking for the verifier.
 recover_folder() {
@@ -687,7 +688,7 @@ To allow it once: in System Settings › Privacy & Security › App Management, 
 # group to stop: it ignores INT, TERM and HUP, and this shell waits for it before it lets go of the lock.
 patcher_uncut() { ( trap '' INT TERM HUP; exec "$PATCHER" "$@" ) >> "$LOG" 2>&1; }
 swap_apps() {
-  [ -x "$PATCHER" ] || { log "Spotify swap: tess-patcher is missing; Spotify left as it was"; return 1; }
+  usable_executable "$PATCHER" || { log "Spotify swap: tess-patcher is missing; Spotify left as it was"; return 1; }
   patcher_uncut swap-apps "$APPS" "$1"
   local rc=$?
   case $rc in
@@ -725,6 +726,7 @@ player_id() { stat -L -f '%d:%i' "$APPS" 2>/dev/null; }
 reapply() {
   require_update_lock
   [ -f "$APPS/xpui.spa" ] || return 0
+  usable_executable "$PATCHER" || return 0
   local build original_player spv
   build=$(spotify_build) || return 0
   spv=${build##*:}
@@ -824,7 +826,7 @@ if [ ! -f "$HB" ] || [ -n "$(find "$HB" -mmin +1440 2>/dev/null)" ]; then touch 
 STAMP="$STATE/.checked"
 [ -z "$TESS_FORCE" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
 touch "$STAMP"
-[ -x "$VERIFY" ] || exit 0
+usable_executable "$VERIFY" || exit 0
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"; release_update_lock' EXIT
 fetch_components || exit 0

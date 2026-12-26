@@ -261,10 +261,11 @@ repair_helpers() {
   zsystem flock -t 0 -f repair_fd "$T/.installing.guard" 2>/dev/null || return 1
   [ ! -e "$T/.installing" ]
 }
+# A truncated file can retain its executable bit. Check the installed tools
+# as well as downloaded replacements before trusting their exit status.
+usable_executable() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
 usable_patcher() {
-  for _tool in "$1/tess-patcher" "$1/tess-verify"; do
-    [ -f "$_tool" ] && [ ! -L "$_tool" ] && [ -s "$_tool" ] && [ -x "$_tool" ] || return 1
-  done
+  usable_executable "$1/tess-patcher" && usable_executable "$1/tess-verify"
 }
 # Tess-owned folders only. A kill between the two renames leaves the original
 # under .old. Recover it under the install lock, before even looking for the verifier.
@@ -301,7 +302,7 @@ list_ok=""
 fetch_list() {
   [ -n "$can_repair" ] || return 1
   [ -n "$list_ok" ] && return 0
-  [ -x "$T/bin/patcher/tess-verify" ] || return 1
+  usable_executable "$T/bin/patcher/tess-verify" || return 1
   for u in "https://api.github.com/repos/$REPO/contents/dist" "https://raw.githubusercontent.com/$REPO/${TESS_PARTS_CHANNEL:-stable}/dist"; do
     h=(); [[ $u == *api.github* ]] && h=(-H "Accept: application/vnd.github.raw")
     q=""; [[ $u == *api.github* ]] && q="?ref=${TESS_PARTS_CHANNEL:-stable}"
@@ -316,7 +317,7 @@ fetch_part() {  # name dest: download a part named in the signed list and check 
   curl -fsSL --max-time 300 "$(echo "$line" | cut -d' ' -f3)" -o "$2" && [ "$(shasum -a 256 "$2" | cut -d' ' -f1)" = "$(echo "$line" | cut -d' ' -f2)" ]
 }
 
-if "$T/bin/patcher/tess-patcher" -v >/dev/null 2>&1 && [ -x "$T/bin/patcher/tess-verify" ]; then ok "patcher"; st+=(patcher=ok)
+if usable_patcher "$T/bin/patcher" && "$T/bin/patcher/tess-patcher" -v >/dev/null 2>&1; then ok "patcher"; st+=(patcher=ok)
 else
   bad "the patcher is damaged"; st+=(patcher=bad)
   # tess-verify may be gone with it; the rescue order is the way back then
@@ -327,7 +328,7 @@ else
     fix "downloaded the patcher again"
   fi
 fi
-if [ -f "$T/updater.sh" ] && zsh -n "$T/updater.sh" 2>/dev/null; then ok "updater"; st+=(updater=ok)
+if [ -f "$T/updater.sh" ] && [ -s "$T/updater.sh" ] && zsh -n "$T/updater.sh" 2>/dev/null; then ok "updater"; st+=(updater=ok)
 else
   bad "the updater is damaged"; st+=(updater=bad)
   if fetch_part updater "$TMP/u.sh" && [ -s "$TMP/u.sh" ] && zsh -n "$TMP/u.sh" &&
@@ -343,7 +344,7 @@ fi
 # tess-patcher, not in this script: macOS's App Management protection denies /usr/bin/ditto when launchd starts a
 # script under /bin/zsh. tools/check-safety.sh enforces it.
 swap_apps() {
-  if [ ! -x "$T/bin/patcher/tess-patcher" ]; then
+  if ! usable_executable "$T/bin/patcher/tess-patcher"; then
     bad "tess-patcher is missing, so Spotify's folder cannot be switched"; return 1
   fi
   local log="$TMP/swap.log" rc=0
