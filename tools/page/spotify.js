@@ -28,7 +28,7 @@
     }
   } catch {}
 
-  const art = (name) => `/art/${name}.svg`;
+  const art = (name) => `${location.origin}/art/${name}.svg`;
   const mkTrack = (id, title, artist, album, extra = {}) => ({
     uri: `spotify:track:${id}`,
     name: title,
@@ -122,6 +122,7 @@
       if (opts.paused !== undefined) state.paused = opts.paused;
       if (opts.context !== undefined) state.context = opts.context;
       Player.data = { item: state.item, context: state.context };
+      syncNpv();
       dispatch('songchange');
       dispatch('onplaypause');
     },
@@ -835,8 +836,8 @@
           <div class="tess-fake-npv-root">
             <div class="npv-media"><div data-testid="cover-art-slot"><div data-testid="cover-art-image"></div></div></div>
             <div class="npv-col">
-              <a href="/album/alb1">Midnight City Lights</a>
-              <a href="/artist/art1">The Testers</a>
+              <div class="npv-line npv-title"><div><a href="/album/alb1"><span>Midnight City Lights</span></a></div></div>
+              <div class="npv-line npv-artist"><div><a href="/artist/art1"><span>The Testers</span></a></div></div>
               <div data-testid="lyrics-npv-section"><div>Spotify lyrics preview</div></div>
             </div>
           </div>
@@ -885,7 +886,28 @@
     // settings nav needs scrollable; nothing extra
   }
 
+  function syncNpv() {
+    const it = state.item;
+    const title = it?.name || '';
+    const artist = (it?.artists || []).map((a) => a.name).filter(Boolean).join(', ');
+    const titleLink = document.querySelector('.npv-title a');
+    const artistLink = document.querySelector('.npv-artist a');
+    const toPath = (uri, fallback) => {
+      const parts = String(uri || '').split(':');
+      return parts.length >= 3 ? `/${parts[1]}/${parts[2]}` : fallback;
+    };
+    if (titleLink) {
+      titleLink.querySelector('span').textContent = title;
+      titleLink.setAttribute('href', toPath(it?.album?.uri, '/album/alb1'));
+    }
+    if (artistLink) {
+      artistLink.querySelector('span').textContent = artist;
+      artistLink.setAttribute('href', toPath(it?.artists?.[0]?.uri, '/artist/art1'));
+    }
+  }
+
   buildChrome();
+  syncNpv();
   renderRoute(state.path);
   document.addEventListener('click', (e) => {
     if (!(e.target instanceof Element)) return;
