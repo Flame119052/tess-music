@@ -20,6 +20,8 @@
 
 (function () {
   'use strict';
+  // Keep the hot loop local even in a wrapper with proxied globals.
+  const { Math, Date, Number, Array, Map, Set, String } = globalThis;
 
   // ---------------- tuning knobs ----------------
 
@@ -87,7 +89,10 @@
     return 'night';
   }
 
+  const titles = new Map();
   function titleSignals(title) {
+    if (titles.has(title)) return titles.get(title);
+    if (titles.size >= 2048) titles.clear();
     const t = String(title || '').toLowerCase();
     let weekday = -1;
     for (let i = 0; i < 7; i += 1) {
@@ -97,13 +102,16 @@
       : t.includes('afternoon') ? 'afternoon'
         : t.includes('evening') ? 'evening'
           : t.includes('night') ? 'night' : null;
-    return {
+    const signals = {
+      family: familyOf(title),
       weekday,
       bucket,
       daylist: t.includes('daylist'),
       discoverWeekly: t.includes('discover weekly'),
       releaseRadar: t.includes('release radar'),
     };
+    titles.set(title, signals);
+    return signals;
   }
 
   // "Daily Mix 1" and "Daily Mix 2" share a family; "Your Top Songs 2023" and
@@ -184,7 +192,10 @@
       current.pinned = current.pinned || !!c.pinned;
       current.isDj = current.isDj || c.source === 'dj';
     }
-    for (const item of byUri.values()) item.family = familyOf(item.title) || item.uri;
+    for (const item of byUri.values()) {
+      item.signals = titleSignals(item.title);
+      item.family = item.signals.family || item.uri;
+    }
     return Array.from(byUri.values());
   }
 
@@ -252,21 +263,21 @@
   }
 
   function reasonFor(item, signals, flags, env, historyPlayed) {
-    if (historyPlayed) return 'You play this from the dial';
-    if (item.isDj) return 'Your DJ, ready right now';
+    if (historyPlayed) return 'You played this before';
+    if (item.isDj) return 'Spotify DJ';
     if (signals.discoverWeekly && env.weekday === 1) return 'Your Monday discovery';
     if (signals.releaseRadar && env.weekday === 5) return 'New releases for Friday';
-    if (signals.daylist) return 'Your ' + titleCase(WEEKDAYS[env.weekday]) + ' ' + env.bucket + ' daylist';
+    if (signals.daylist) return 'Spotify’s daylist';
     if (item.source === 'timeOfDay') {
       if (signals.bucket === env.bucket && signals.weekday === env.weekday) {
         return 'Your ' + titleCase(WEEKDAYS[env.weekday]) + ' ' + env.bucket + ' mix';
       }
-      return 'Picked for this ' + env.bucket;
+      return 'From Spotify’s soundtrack shelf';
     }
     if (item.pinned) return 'Pinned in your library';
-    if (flags.comfort && flags.agePlayedDays <= 7) return 'Played most this week';
-    if (flags.discovery) return signals.discoverWeekly ? 'Fresh discoveries for you' : 'Something new for you';
-    if (flags.comfort && item.source === 'jumpBackIn') return 'Right where you left off';
+    if (flags.comfort && flags.agePlayedDays <= 7) return 'Played in the last week';
+    if (flags.discovery) return signals.discoverWeekly ? 'Discover Weekly' : 'From Spotify Home';
+    if (flags.comfort && item.source === 'jumpBackIn') return 'From Jump back in';
     if (flags.comfort && item.source === 'library') return 'From your library';
     if (item.source === 'madeFor') return 'From your Made For shelf';
     if (item.source === 'topMixes') return 'From your top mixes';
@@ -274,17 +285,17 @@
     if (item.source === 'jumpBackIn') return 'Jump back in';
     if (item.source === 'library') return 'From your library';
     if (item.kind === 'episode' || item.kind === 'show') return 'From a show for you';
-    return 'Picked for you';
+    return 'From Spotify Home';
   }
 
   // ---------------- score every candidate ----------------
 
-  function scoreAll(merged, hist, env) {
+  function scoreAll(merged, hist, env, personalize) {
     const currentHourBucket = env.bucket;
     const currentWeekday = env.weekday;
 
-    return merged.map((item) => {
-      const signals = titleSignals(item.title);
+    for (const item of merged) {
+      const signals = item.signals;
       const base = SOURCE_BASE[item.source] !== undefined ? SOURCE_BASE[item.source] : SOURCE_BASE.other;
       let raw = base;
 
@@ -305,21 +316,28 @@
       if (signals.discoverWeekly) raw += currentWeekday === 1 ? FRESHNESS : 3;
       if (signals.releaseRadar) raw += currentWeekday === 5 ? FRESHNESS : 3;
 
-      if (item.addedAt !== null) {
-        const age = Math.max(0, env.now - item.addedAt);
-        if (age < 3 * DAY) raw += NEW_ADDITION;
-        else if (age < 14 * DAY) raw += NEW_ADDITION * 0.45;
-      }
-
-      if (item.lastPlayedAt !== null) {
-        const age = Math.max(0, env.now - item.lastPlayedAt);
-        raw += RECENCY * Math.exp(-age / RECENCY_TAU);
-        if (hourBucket(item.lastPlayedAt) === currentHourBucket) raw += HABIT;
-      }
-
+      // On desktop TessTaste supplies the same library and listening
+      // signals as on Home and in the DJ. The standalone phone picker
+      // still has just Spotify's own dates and pins.
       if (item.shelfIndex !== null) raw += SHELF_PULL * Math.exp(-item.shelfIndex / 5);
       if (item.position !== null) raw += POSITION_PULL * Math.exp(-item.position / 8);
-      if (item.pinned) raw += PINNED;
+      let personal;
+      if (personalize) {
+        personal = personalize(item);
+        raw += personal.score;
+      } else {
+        if (item.addedAt !== null) {
+          const age = Math.max(0, env.now - item.addedAt);
+          if (age < 3 * DAY) raw += NEW_ADDITION;
+          else if (age < 14 * DAY) raw += NEW_ADDITION * 0.45;
+        }
+        if (item.lastPlayedAt !== null) {
+          const age = Math.max(0, env.now - item.lastPlayedAt);
+          raw += RECENCY * Math.exp(-age / RECENCY_TAU);
+          if (hourBucket(item.lastPlayedAt) === currentHourBucket) raw += HABIT;
+        }
+        if (item.pinned) raw += PINNED;
+      }
 
       // What the ring taught us about this exact item.
       const learned = hist.byUri.get(item.uri);
@@ -347,29 +365,13 @@
       const flags = classify(item, env.now, signals);
       const historyPlayed = !!learned && learned.played > 0.08;
 
-      return {
-        uri: item.uri,
-        title: item.title,
-        subtitle: item.subtitle,
-        img: item.img,
-        kind: item.kind,
-        source: item.source,
-        sources: item.sources,
-        family: item.family,
-        shelfIndex: item.shelfIndex,
-        position: item.position,
-        lastPlayedAt: item.lastPlayedAt,
-        addedAt: item.addedAt,
-        ownerIsSpotify: item.ownerIsSpotify,
-        pinned: item.pinned,
-        score: Math.round(score * 100) / 100,
-        flags,
-        signals,
-        historyPlayed,
-        isDj: item.isDj,
-        tie,
-      };
-    });
+      item.score = Math.round(score * 100) / 100;
+      item.flags = flags;
+      item.historyPlayed = historyPlayed;
+      item.why = personal?.reason;
+      item.tie = tie;
+    }
+    return merged;
   }
 
   // ---------------- pick a balanced set ----------------
@@ -612,7 +614,7 @@
     const merged = mergeCandidates(list);
     if (!merged.length) return [];
 
-    const meta = new Map(merged.map((item) => [item.uri, item]));
+    const meta = ctx.dialHistory?.length ? new Map(merged.map((item) => [item.uri, item])) : null;
     const hist = buildHistory(ctx.dialHistory, now, meta);
     const env = {
       now,
@@ -621,7 +623,7 @@
       daySeed: hash(new Date(now).toDateString()),
     };
 
-    const scored = scoreAll(merged, hist, env);
+    const scored = scoreAll(merged, hist, env, ctx.personalize);
     scored.sort((a, b) => b.score - a.score || b.tie - a.tie || (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0));
 
     const chosen = selectItems(scored, slots, currentUri);
@@ -642,7 +644,7 @@
       ownerIsSpotify: item.ownerIsSpotify,
       pinned: item.pinned,
       score: item.score,
-      reason: reasonFor(item, item.signals, item.flags, env, item.historyPlayed),
+      reason: item.why || reasonFor(item, item.signals, item.flags, env, item.historyPlayed),
     }));
   }
 

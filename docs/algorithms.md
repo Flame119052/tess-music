@@ -8,10 +8,11 @@ window turns.
 It is written for someone who does not write code. Each section ends with the
 places the rule is thinnest, so you can decide what to change.
 
-The four files that hold every rule:
+The main files behind these choices
 
 | File | What it decides |
 | --- | --- |
+| `theme/Tess/src/taste.js` | Local listening, feedback, ordering and DJ sets |
 | `theme/Tess/src/dial-pick.js` | The Dial: scoring, the twelve that survive, the order around the ring |
 | `theme/Tess/src/home.js` | Where Dial candidates come from, when the ring refreshes, "On this day" |
 | `theme/Tess/src/core.js` | Library, queue, vinyl arm, video fallback, colours |
@@ -19,6 +20,83 @@ The four files that hold every rule:
 
 `docs/dial-algorithm.md` is the older, deeper note on the scoring model alone.
 This file is the whole picture, including everything that happens around it.
+
+---
+
+## How Tess learns on this Mac
+
+Home, the Dial, Tess DJ and the optional sidebar order ask the same picker. It
+looks at up to 1,536 recent plays within 90 days. Time actually heard counts.
+A long pause stays part of the same play. We call it an early skip only when
+another song starts within 15 seconds and the listener heard under 25 seconds
+and under a third of the song. Older records without a duration use three
+minutes as an estimate and never earn a completion caption.
+
+Listening and successful transitions lose half their weight in 14 days. The
+shorter memory for recent favourites halves in two days, skips in five.
+Replays, saves, manual queue choices, the same hour (within an hour either
+way), weekdays versus weekends and what followed the last successful choice
+within 40 minutes all count. We score contexts as well as songs. Hides come
+first and never fade. With no history, Spotify's recents, pins, dates and
+shelves supply the evidence. A reason names something we actually saw.
+
+After 24 choices a small online model also learns which choices go together.
+It updates a weight for each choice given the hour, type of day and previous
+choice, increasing the chance of a good listen and lowering it for a skip.
+Songs and contexts have separate weights. Its contribution grows up to 80
+choices and is capped at 66 points. It replays at most 384 examples across
+48 recent choices on demand. Only the local listening record and up to 400
+feedback events plus explicit hides are needed across launches. A new play,
+feedback, a change of hour or a minute passing invalidates the score snapshot.
+Nothing trains at startup. The sidebar preserves its first order, appends new
+arrivals and honours hides until the caller explicitly refreshes it on reopen
+or away from the pointer. Account changes and history erasure reset it.
+
+### Predicting the next play
+
+Run `node tools/evaluate-taste.mjs` to reproduce this synthetic exercise.
+Each of five patterns has four independent generated listeners. Learn from
+their first 80 plays, then predict the next 120, one at a time. Reveal the
+outcome only after all six methods predict. Add 480 independent first plays
+for new listeners, for 2,880 predictions in all. All methods see the same
+32 songs, dates and pins. The previous Dial uses its actual 12-slot order
+and played history. Taste uses Home order. This measures a song choice, not
+whether somebody enjoys spinning the Dial or hears a better DJ set.
+
+Hit is the share of times the next song appeared in the first 1, 5 or 12
+places. MRR@12 averages one divided by its rank, scoring a miss as zero.
+Variety counts different first choices over the last 12 predictions. Repeat
+counts consecutive identical first choices. Neither includes one-play users.
+Skip is the simulator's possible skip for each first choice, including songs
+the listener didn't pick. Only the chosen outcome can teach the picker.
+These are simulated preferences, never a measured Spotify skip rate.
+
+| Method | Hit 1 | Hit 5 | Hit 12 | MRR@12 | Variety | Repeat | Skip |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Most recent | 7.4% | 41.8% | 59.0% | 0.200 | 7.89 | 8.0% | 28.7% |
+| Most played | 8.7% | 41.6% | 68.3% | 0.228 | 1.32 | 95.7% | 27.8% |
+| Previous Dial | 12.3% | 42.3% | 75.8% | 0.260 | 4.54 | 55.2% | 26.1% |
+| Online softmax | 30.1% | 57.0% | 72.0% | 0.415 | 4.13 | 44.6% | 22.8% |
+| Rules only | 28.6% | 55.8% | 71.2% | 0.404 | 4.11 | 47.5% | 21.3% |
+| Tess Taste | 28.9% | 58.1% | 73.8% | 0.415 | 3.98 | 48.2% | 22.2% |
+
+| Taste by listener | Hit 1 | Hit 5 | Hit 12 | MRR@12 |
+| --- | ---: | ---: | ---: | ---: |
+| Album | 54.0% | 85.2% | 89.8% | 0.665 |
+| Morning/night | 29.4% | 83.1% | 89.4% | 0.519 |
+| Hopper | 38.5% | 67.5% | 88.3% | 0.506 |
+| Explorer | 2.9% | 15.6% | 35.2% | 0.093 |
+| New | 35.0% | 46.5% | 61.5% | 0.411 |
+| Changed taste | 13.8% | 50.8% | 78.5% | 0.297 |
+
+We chose the model family on a separate pilot and froze the scoring rules
+before this replay. The combined picker wins on hit at five and improves
+reciprocal rank over the rules alone. That comes with fewer different first
+choices and 0.9 percentage points more simulated skips. The unconstrained
+online model wins at one, and the previous Dial at twelve. The DJ therefore
+keeps firm skip, repetition and discovery limits outside the predictor.
+An explorer is close to chance. Real listening and a Mac timing run are still
+needed. The simulation cannot establish a listener's mood or real-world lift.
 
 ---
 
@@ -65,6 +143,10 @@ If the two together produce fewer than four candidates, the Dial leaves the
 previous ring on screen rather than showing something thin (`home.js:161`).
 
 ### 1.2 How each candidate is scored
+
+The desktop Dial adds the shared listening score above before it balances the ring.
+These tables describe the original shelf rules. The desktop uses the shared
+recency, save and pin scores in place of the old last-hour bonus.
 
 Every candidate gets one number. It starts at the value of where it came from and
 then moves up and down with what is true right now

@@ -1443,3 +1443,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
   Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
+- **26 Dec 2026 · Shared listening score (#191, #181).** Replay a bounded tail of the existing account's
+  listening store on demand. A small online predictor improved reciprocal rank from 0.404 to 0.415 in
+  the generated holdout. Keep explicit hides and DJ limits outside it, and freeze the sidebar between
+  intentional refreshes. The phone retains its standalone shelf rules. Desktop adds the same evidence
+  to every surface before the Dial balances its covers. See [measurements](algorithms.md#predicting-the-next-play).
