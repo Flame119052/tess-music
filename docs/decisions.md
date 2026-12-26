@@ -1212,6 +1212,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   the library and page to the third row. Forcing that row to zero height hid both while the
   search and playback controls stayed visible. The fixed player already leaves the grid flow.
   Run `node tools/test-content-grid.mjs` after building with Spotify's DevTools port open.
+- **D-124 · 24 Dec 2026 · Agent** — Tess always reads whichever `Spicetify.Player` is there now and never keeps a copy
+  (#220). The wrapper swaps that object for a new one when Spotify's code has loaded, and only the new one is told about
+  songs. Since #200 Tess starts after 8 seconds at the latest, so on a slow start it kept the old one: progress and pause
+  worked, but title, artwork and lyrics stayed blank until Spotify was reopened. Tess also points the wrapper at Spotify's
+  player when it never finds it, and checks four times a second for a song the wrapper did not announce.
+  Lyrics, song video and missing covers asked for before Spotify can answer are asked for again once it can.
+  *Replaces* the one-time connection proposed in #221. Check: `node tools/test-live-player.mjs`.
 - **D-125 · 24 Dec 2026 · Agent** — Uninstall removes Tess only once Spotify is seen to be clean (#226). It used to ignore
   a failed restore, print "Spotify is back to normal" and delete the safety copy, which left a changed Spotify and nothing
   to repair it with, for example when macOS App Management blocked the change. Now it waits for Tess's own runs to end,
@@ -1227,10 +1234,59 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   sometimes the useful part. *Limit:* the rescue script on a Mac is never replaced, not by an update, a repair or running the
   install line again, so a Mac set up before this keeps the old filter in its rescue reports. Only a first install, or
   one made after uninstalling, gets the new one.
+- **D-127 · 24 Dec 2026 · Agent** — When a part of Spotify is missing, failing or late, Tess steps back instead of showing an
+  empty piece of itself (#235). With nothing to list, Spotify's own library shows; a failed read keeps the list already on
+  screen, and the account's playlists stand in when the library service fails. Tess's one click on Spotify's miniplayer
+  button is let through, because catching it again froze the page. Lyrics are cleared only after the player has been empty
+  for a second, since it can look empty between songs. Services that arrive after Tess started are picked up within half a
+  second. *Changes:* an account with an empty library now sees Spotify's own empty library, not a blank column.
+  Check: `node tools/test-page.mjs`, which runs the built theme on a stand-in Spotify page, so it proves the logic and not
+  how the real app looks.
+- **D-128 · 24 Dec 2026 · Agent** — Tess starts as soon as Spotify's player and the bar are there, and its placement work
+  runs only for the changes that affect it (#200, #58). Every placement step says which part of the page it depends on
+  (`onDraw(fn, { roots, selectors, attrs })`); a change to the page runs only the matching steps, once per frame, and a
+  full pass every 3 seconds is the backup. Only `aria-label` is watched everywhere: watching `style` and `class` across
+  the page cost five times what it saved whenever something animated. A step added without saying what it depends on
+  still runs for every added or removed element, so say it. While the window is hidden nothing is stored; one full pass
+  runs when it is shown. Anything Tess registers once must also be listed under `absent`, because Spotify's services can
+  now arrive after Tess. Measured with `node tools/measure-page.mjs` on the stand-in page with the processor slowed four
+  times: script while scrolling 381 → 36 ms of each second; the bar when services are late 8.2 → 0.13 s.
+  Check: `node tools/test-page.mjs`. Not measured in the real app yet.
+- **D-129 · 24 Dec 2026 · Agent** — An artist page shows its still picture at once, and the video fades in over it when its
+  first piece can play (#178). *Replaces* hiding the picture until the whole video had been downloaded. Leaving the page
+  cancels the download and frees the video. The last few clips are kept in memory (at most 6 and 8 MB) so going back is
+  instant. If the video stalls, the still comes back until it plays again. Check: `node tools/test-page.mjs`.
+  Real streaming from Spotify has not been tried yet.
+- **D-130 · 24 Dec 2026 · Agent** — A playlist you just made shows in Tess's sidebar as soon as its page opens (#185), read
+  from the account's own playlist list, because Spotify's library can hear about it much later. Only the playlist being
+  opened joins that way, and only when its owner's account id is yours. Spotify's library decides what is saved: when the
+  account's list stops listing something, Tess drops it only if it came from that list, and otherwise asks the library
+  again. An empty, failed or overtaken answer never clears the sidebar. An empty playlist gets a finished header, and Suggested songs use Tess's row layout
+  so long names stay readable (#186). Check: `node tools/test-page.mjs`. The markup was built from Spotify's known class
+  names and still needs a look in the real app.
+- **D-131 · 24 Dec 2026 · Agent** — The record in the side panel has the same arm as the full-screen one (#183): one
+  `createArm` drives both, and the small one works out how far it can lift from the panel's own edges. Only letting go changes playback; an interrupted
+  drag puts the arm back. The side record turns
+  once every 8 seconds and keeps turning under the pointer. An artist line too long for the panel scrolls as one piece, but
+  only when Tess recognises how Spotify built it; otherwise it is left alone. On the library shelf (#188) an item opens as a
+  sleeve in place, the full height of the row, and its neighbours move aside instead of being covered; Local Files gets a
+  folder on its cover. *Replaces* the 272 px pull-out. Check: `node tools/test-page.mjs`.
 - **D-132 · 24 Dec 2026 · Agent** — One check per push (#241). `check.yml` runs for pull requests and for pushes to
   `main`, and a newer push cancels the older run of the same pull request; runs on `main` always finish. Reopening a
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 
 - **D-157 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
+
+- **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
+  `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using
+  `shasum -a 256` or `sha256sum`, failing closed on missing files or failed/malformed hash output) and refuses any
+  change with a message that the public install line needs its own review and then a new pin. *Why:* trying to catch
+  every shell wrapper or spelling in `forwarder_problem`'s awk parser cannot be finished (full paths, shell flags,
+  stdin redirects, `${D}`, `\sh`, backticks, `xargs`, etc.), while `installer/install.sh` is a small stub that rarely
+  changes. `main`'s `forwarder_problem` stays as a second check for `--forwarder-fixture` and deliberate pin updates.
+  The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
+  and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
+  `sh tools/check-safety.sh`.

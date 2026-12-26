@@ -1,0 +1,1987 @@
+// Tess must keep working when a part of Spotify is missing, failing or late (#235). Runs the built theme on a stand-in
+// Spotify page in headless Chrome, several pages at once. Build first: node tools/build.mjs
+// Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
+// SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { findChrome, openBrowser } from './page/browser.mjs';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits, then lets every running transition finish: how long one takes depends on the machine.
+const settle = async (page, ms) => {
+  await wait(ms);
+  await page.run(`(async () => {
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const moving = document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running');
+      if (!moving.length) return;
+      await Promise.all(moving.map((a) => a.finished.catch(() => {})));
+    }
+  })()`);
+};
+const dragArm = (page, sel, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const now = parseFloat((arm.style.transform.match(/-?[\\d.]+/) || [-28])[0]);
+  const at = (a) => ({ clientX: cx - 80 * Math.sin(a * Math.PI / 180), clientY: cy + 80 * Math.cos(a * Math.PI / 180) });
+  const fire = (type, pt) => arm.dispatchEvent(new PointerEvent(type, { ...pt, pointerId: 1, bubbles: true, cancelable: true }));
+  fire('pointerdown', at(now));
+  fire('pointermove', at(${toAngle}));
+  fire('pointerup', at(${toAngle}));
+})()`);
+const holdArm = (page, sel, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const now = parseFloat((arm.style.transform.match(/-?[\\d.]+/) || [-28])[0]);
+  const at = (a) => ({ clientX: cx - 80 * Math.sin(a * Math.PI / 180), clientY: cy + 80 * Math.cos(a * Math.PI / 180) });
+  const fire = (type, pt) => arm.dispatchEvent(new PointerEvent(type, { ...pt, pointerId: 1, bubbles: true, cancelable: true }));
+  fire('pointerdown', at(now));
+  fire('pointermove', at(${toAngle}));
+})()`);
+const releaseArm = (page, sel) => page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, cancelable: true }))`);
+const armMove = (page, sel, pointerId, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const a = ${toAngle} * Math.PI / 180;
+  arm.dispatchEvent(new PointerEvent('pointermove', { clientX: cx - 80 * Math.sin(a), clientY: cy + 80 * Math.cos(a), pointerId: ${pointerId}, bubbles: true, cancelable: true }));
+})()`);
+const armUp = (page, sel, pointerId) => page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointerup', { pointerId: ${pointerId}, bubbles: true, cancelable: true }))`);
+const armState = (page, sel) => page.run(`(() => {
+  const a = document.querySelector('${sel}');
+  const m = a.style.transform.match(/-?[\\d.]+/);
+  return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.slice() };
+})()`);
+const armInsidePanel = (page, sel) => page.run(`(() => {
+  const p = document.querySelector('.Root__right-sidebar-peek').getBoundingClientRect();
+  const a = document.querySelector('${sel}').getBoundingClientRect();
+  return { panel: { left: p.left, right: p.right, top: p.top, bottom: p.bottom }, arm: { left: a.left, right: a.right, top: a.top, bottom: a.bottom } };
+})()`);
+const clickAt = async (page, x, y) => {
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+};
+const hoverSleeve = async (page, name) => {
+  for (let i = 0; i < 5; i++) {
+    const r = await page.run(`(() => {
+      const s = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].find((n) => n.dataset.name === ${JSON.stringify(name)});
+      if (!s) return null;
+      const b = s.getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    })()`);
+    if (!r) return false;
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
+    await settle(page, 140);
+    if (await page.run(`[...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].some((n) => n.dataset.name === ${JSON.stringify(name)} && n.matches(':hover'))`)) return true;
+  }
+  return false;
+};
+const chrome = findChrome();
+const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
+const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
+
+// More pages than cores only makes every page late: GitHub's machines have three.
+const pagesAtOnce = Math.max(1, Math.min(5, availableParallelism() - 1));
+
+test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
+  assert.ok(chrome, 'Chrome is installed');
+  const browser = await openBrowser(chrome);
+  t.after(() => browser.close());
+  const it = (name, scenario, run, { errors = true, first = '', reduced = false } = {}) => t.test(name, { skip: !!only && !only.test(name) }, async () => {
+    const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
+    try {
+      assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
+      await run(page);
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${scenario}.png`), await page.screenshot());
+      if (errors) assert.deepEqual(page.errors, [], 'nothing threw');
+    } finally { page.close(); }
+  });
+
+  const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
+  const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
+  const homeRead = '__tessHome.debug.reads().dial !== "pending"';
+  const shown = (what) => `document.querySelector('${what}').checkVisibility()`;
+  const lyricLines = 'document.querySelectorAll("#tess-np .tn-line").length';
+  const barWatch = `window.__barAt = 0;
+    new MutationObserver(() => { if (!window.__barAt && document.getElementById('tess-bar')) window.__barAt = performance.now(); })
+      .observe(document, { childList: true, subtree: true });`;
+  // One frame after the change, as the page draws it: placement runs in the animation frame the mutation schedules.
+  const oneFrame = `(async () => { await Promise.resolve(); await new Promise((r) => requestAnimationFrame(r)); })()`;
+  // Does this change to the page schedule placement work? Asked before anything else on the page can run: observers answer
+  // at the end of the current step, so other work Tess does meanwhile cannot be mistaken for it.
+  const schedules = (change) => `(async () => {
+    while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    ${change};
+    await Promise.resolve(); await Promise.resolve();
+    return __tess.debug.pending().queued;
+  })()`;
+  const openPlayer = async (page) => {
+    await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
+    assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
+  };
+
+  const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
+    'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
+  await Promise.all([
+    it('the side panel artist scrolls when it is too long', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee") && document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 4000), 'the long artist line becomes a scrolling marquee');
+      const info = await page.run(`(() => {
+        const box = document.querySelector('.npv-artist'), line = box.querySelector('[data-tess-marquee-text]');
+        return { overflow: line.scrollWidth - box.clientWidth, shift: parseFloat(box.style.getPropertyValue('--tess-marquee-shift')), anim: getComputedStyle(line).animationName, clip: getComputedStyle(box).overflowX, lineDisplay: getComputedStyle(line).display };
+      })()`);
+      assert.ok(info.overflow > 4, 'the artist name is wider than its line');
+      assert.ok(info.shift < -20, 'the marquee travels by the hidden amount');
+      assert.match(info.anim, /tess-marquee/);
+      assert.equal(info.clip, 'hidden');
+      assert.equal(info.lineDisplay, 'inline-block');
+    }),
+    it('a short side panel artist name stays still', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000), 'the artist line is handled');
+      await settle(page, 250);
+      const info = await page.run(`(() => { const box = document.querySelector('.npv-artist'), line = box.querySelector('[data-tess-marquee-text]'); return { scrolling: box.hasAttribute('data-tess-scrolling'), anim: getComputedStyle(line).animationName }; })()`);
+      assert.equal(info.scrolling, false);
+      assert.equal(info.anim, 'none');
+    }),
+    it('three artist links in one line scroll together', 'normal', async (page) => {
+      await page.run(`(() => {
+        Spicetify.Player.data.item.artists = ['a1', 'a2', 'a3'].map((id) => ({ uri: 'spotify:artist:' + id }));
+        const clip = document.querySelector('.npv-artist');
+        clip.innerHTML = '<div><a href="/artist/a1">Artist One With A Very Long Name</a>, <a href="/artist/a2">Artist Two With A Very Long Name</a>, <a href="/artist/a3">Artist Three With A Very Long Name</a></div>';
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000), 'the line scrolls');
+      const info = await page.run(`(() => {
+        const clip = document.querySelector('.npv-artist'), line = clip.firstElementChild;
+        const links = [...clip.querySelectorAll('a[href^="/artist/"]')];
+        return { boxIsClip: clip.hasAttribute('data-tess-marquee'), lineMarked: line.hasAttribute('data-tess-marquee-text'), anim: getComputedStyle(line).animationName, overflow: line.scrollWidth - clip.clientWidth, allInLine: links.every((a) => line.contains(a)), lineDisplay: getComputedStyle(line).display, linkDisplays: links.map((a) => getComputedStyle(a).display) };
+      })()`);
+      assert.ok(info.boxIsClip && info.lineMarked, 'the clipping parent and the whole line are marked');
+      assert.match(info.anim, /tess-marquee/);
+      assert.ok(info.overflow > 4);
+      assert.ok(info.allInLine, 'all three links are inside the moving line');
+      assert.equal(info.lineDisplay, 'inline-block');
+      assert.ok(info.linkDisplays.every((d) => d === 'inline'), 'links stay inline');
+    }),
+    it('three artist links each in their own inline span stay on one line and scroll together', 'normal', async (page) => {
+      await page.run(`(() => {
+        Spicetify.Player.data.item.artists = ['a1', 'a2', 'a3'].map((id) => ({ uri: 'spotify:artist:' + id }));
+        const clip = document.querySelector('.npv-artist');
+        clip.innerHTML = '<div><span><a href="/artist/a1">Artist One With A Very Long Name</a></span>, <span><a href="/artist/a2">Artist Two With A Very Long Name</a></span>, <span><a href="/artist/a3">Artist Three With A Very Long Name</a></span></div>';
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000), 'the line scrolls');
+      const info = await page.run(`(() => {
+        const clip = document.querySelector('.npv-artist'), line = clip.firstElementChild;
+        const spans = [...line.querySelectorAll('span')];
+        const links = [...line.querySelectorAll('a[href^="/artist/"]')];
+        return { boxIsClip: clip.hasAttribute('data-tess-marquee'), lineMarked: line.hasAttribute('data-tess-marquee-text'), anim: getComputedStyle(line).animationName, overflow: line.scrollWidth - clip.clientWidth, allInLine: links.every((a) => line.contains(a)), spanDisplays: spans.map((s) => getComputedStyle(s).display), tops: new Set(spans.map((s) => Math.round(s.getBoundingClientRect().top))).size, lineHeight: line.getBoundingClientRect().height };
+      })()`);
+      assert.ok(info.boxIsClip && info.lineMarked, 'the clipping parent and the whole line are marked');
+      assert.match(info.anim, /tess-marquee/);
+      assert.ok(info.overflow > 4);
+      assert.ok(info.allInLine);
+      assert.ok(info.spanDisplays.every((d) => d === 'inline'), 'the spans stay inline, not block');
+      assert.equal(info.tops, 1, 'the artists stay on one line');
+      assert.ok(info.lineHeight < 40, 'the line is one text line tall');
+    }),
+    it('changing from a long artist line to a short one stops the scroll, and an unrecognised structure loses all marks', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run('__fake.setTrack(__fake.tracks.t1)');
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee") && !document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 3000), 'the short artist line stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+      await page.run(`(() => { const clip = document.querySelector('.npv-artist'); window.__oldClip = clip; window.__oldLine = clip.firstElementChild; clip.innerHTML = '<a href="/artist/x">X</a>, <a href="/artist/y">Y</a>'; })()`);
+      await settle(page, 400);
+      const gone = await page.run(`({
+        oldBox: window.__oldClip.hasAttribute('data-tess-marquee') || window.__oldClip.hasAttribute('data-tess-scrolling'),
+        oldLine: window.__oldLine.hasAttribute('data-tess-marquee-text'),
+        anyBox: document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee]').length,
+        anyLine: document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee-text]').length,
+      })`);
+      assert.deepEqual(gone, { oldBox: false, oldLine: false, anyBox: 0, anyLine: 0 }, 'marks come off when the structure does not match');
+    }),
+    it('unloading Tess removes side artist marquee marks', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000));
+      await page.run('__tess.dispose()');
+      assert.equal(await page.run(`document.querySelectorAll('[data-tess-marquee], [data-tess-marquee-text]').length`), 0);
+    }),
+    it('the artist line follows the title block, not an earlier artist link', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => {
+        const col = document.querySelector('.tess-npv-col');
+        const other = document.createElement('div');
+        other.className = 'npv-line npv-other';
+        other.innerHTML = '<div><a href="/artist/other"><span>Unrelated Earlier Artist With A Long Name</span></a></div>';
+        col.insertBefore(other, col.firstElementChild);
+      })()`);
+      await page.run(oneFrame);
+      const info = await page.run(`({
+        artistMarked: document.querySelector('.npv-artist').hasAttribute('data-tess-marquee'),
+        artistScrolling: document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling'),
+        otherMarked: !!document.querySelector('.npv-other [data-tess-marquee], .npv-other [data-tess-marquee-text]'),
+        otherScrolling: !!document.querySelector('.npv-other [data-tess-scrolling]'),
+      })`);
+      assert.equal(info.otherMarked, false, 'the earlier unrelated artist link is not marked');
+      assert.equal(info.otherScrolling, false, 'the earlier unrelated artist link does not scroll');
+      assert.equal(info.artistMarked, true, 'the song artist line stays marked');
+      assert.equal(info.artistScrolling, true, 'the song artist line scrolls');
+      await page.run(`(() => {
+        const line = document.querySelector('.npv-artist');
+        const raw = document.createElement('a');
+        raw.href = '/artist/raw';
+        raw.textContent = 'Raw Unrelated Artist With A Long Name';
+        line.parentElement.insertBefore(raw, line);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(`document.querySelector('.npv-artist').hasAttribute('data-tess-marquee') && document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling')`), true, 'a raw unrelated link before the line does not take the mark');
+      assert.equal(await page.run(`document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee') || document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee-text')`), false);
+    }),
+    it('with no artist line, a recommended artist below the song is left alone', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => {
+        const line = document.querySelector('.npv-artist');
+        const other = document.createElement('div');
+        other.className = 'npv-line npv-recommended';
+        other.innerHTML = '<div><a href="/artist/recommended"><span>A Recommended Artist With A Very Long Name Indeed</span></a></div>';
+        line.after(other);
+        line.remove();
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(`document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee], .Root__right-sidebar-peek [data-tess-marquee-text]').length`), 0);
+    }),
+    it('changing the title anchor clears the old artist line mark', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000));
+      await page.run(`(() => {
+        const col = document.querySelector('.tess-npv-col');
+        window.__oldBox = document.querySelector('.npv-artist');
+        window.__oldLine = window.__oldBox.firstElementChild;
+        Spicetify.Player.data.item.artists = [{ uri: 'spotify:artist:new' }];
+        const meta = document.createElement('div');
+        meta.className = 'npv-meta2';
+        meta.innerHTML = '<div class="npv-line npv-title2"><div><a href="/album/new"><span>New Song</span></a></div></div><div class="npv-line npv-artist2"><div><a href="/artist/new"><span>New Artist With A Very Long Name That Scrolls</span></a></div></div>';
+        const oldTitle = col.querySelector('.npv-title');
+        const oldArtist = col.querySelector('.npv-artist');
+        col.insertBefore(meta, oldTitle);
+        oldTitle.remove();
+        oldArtist.remove();
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist2")?.hasAttribute("data-tess-marquee") && document.querySelector(".npv-artist2").hasAttribute("data-tess-scrolling")', 3000), 'the new artist line is marked');
+      const info = await page.run(`({
+        oldBox: window.__oldBox.hasAttribute('data-tess-marquee') || window.__oldBox.hasAttribute('data-tess-scrolling'),
+        oldLine: window.__oldLine.hasAttribute('data-tess-marquee-text'),
+        oldShift: window.__oldBox.style.getPropertyValue('--tess-marquee-shift'),
+      })`);
+      assert.deepEqual(info, { oldBox: false, oldLine: false, oldShift: '' }, 'the old mark is cleared when the title anchor changes');
+    }),
+    it('the artist line refits when its text changes in place', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`document.querySelector('.npv-artist a span').firstChild.nodeValue = 'Short'`);
+      assert.ok(await page.until('!document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 1500), 'the short name stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+    }),
+    it('the artist line refits when its panel box resizes', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '1000px'; document.getElementById('main').style.right = '1000px'; })()`);
+      assert.ok(await page.until(`(() => { const b = document.querySelector('.npv-artist'), l = b.querySelector('[data-tess-marquee-text]'); return b.clientWidth > l.scrollWidth && !b.hasAttribute('data-tess-scrolling'); })()`, 1500), 'the wider box stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '280px'; document.getElementById('main').style.right = '280px'; })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 1500), 'the narrower box scrolls again');
+    }),
+    it('the side record keeps turning under the pointer at a calm speed', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tess-side-cover")', 2000));
+      await settle(page, 300);
+      const r = await page.run('(() => { const b = document.querySelector(".tess-side-cover").getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
+      await settle(page, 200);
+      const read = () => page.run(`(() => {
+        const c = document.querySelector('.tess-side-cover'), s = getComputedStyle(c);
+        const m = s.transform.match(/matrix\\(([^)]+)\\)/);
+        return { hover: c.matches(':hover'), animation: s.animationName, duration: parseFloat(s.animationDuration), timing: s.animationTimingFunction, play: s.animationPlayState, scale: parseFloat(s.scale) || 1, angle: m ? Math.atan2(parseFloat(m[1].split(',')[1]), parseFloat(m[1].split(',')[0])) : null };
+      })()`);
+      const a = await read();
+      await settle(page, 350);
+      const b = await read();
+      assert.ok(a.hover, 'the pointer is on the record');
+      assert.equal(a.animation, 'tn-spin');
+      assert.ok(a.duration >= 6, `one turn every ${a.duration}s is calmer than 3.4s`);
+      assert.equal(a.timing, 'linear');
+      assert.equal(a.play, 'running');
+      assert.ok(a.scale > 1.005, 'hover lifts it with a separate scale, not the spin transform');
+      assert.notEqual(a.angle, b.angle, 'it keeps turning under the pointer');
+    }),
+    it('the side record has the same arm: lift pauses, drop plays from there', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm") && getComputedStyle(document.querySelector(".tess-cover-wrap.vinyl .tn-arm")).display !== "none" && document.querySelector(".tess-cover-wrap.vinyl .tn-arm").getBoundingClientRect().width > 0', 3000), 'the arm is on the side record');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm").style.transform.includes("rotate")', 2000), 'the arm is placed');
+      assert.equal(await page.run('__fake.state.paused'), false);
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '.tess-cover-wrap .tn-arm', -40);
+      assert.equal(await page.run('__fake.state.paused'), true, 'lifting the arm off pauses');
+      assert.ok(await page.run('__fake.logs.includes("pause")'));
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '.tess-cover-wrap .tn-arm', 12);
+      assert.equal(await page.run('__fake.state.paused'), false, 'dropping it on the record plays');
+      const logs = await page.run('__fake.logs');
+      assert.ok(logs.some((l) => l.startsWith('seek ')), 'it seeks to where the arm was set down');
+      assert.ok(logs.includes('play'), 'and starts playback');
+      const seeked = Number(logs.find((l) => l.startsWith('seek ')).split(' ')[1]);
+      assert.ok(seeked > 20000 && seeked < 190000, `seeked to a point inside the song (${seeked}ms)`);
+    }),
+    it('the side arm stays inside the panel at rest and playing, at narrow and wide widths', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      const inside = (m, where) => assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm stays inside the panel ${where} (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
+      for (const width of [220, 460]) {
+        await page.run(`document.querySelector('.Root__right-sidebar-peek').style.width = '${width}px'; document.getElementById('main').style.right = '${width}px'`);
+        await settle(page, 650);
+        await page.run('__fake.setPaused(false)');
+        await settle(page, 500);
+        inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `while playing at ${width}px`);
+        await page.run('__fake.setPaused(true)');
+        await settle(page, 550);
+        inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `at rest at ${width}px`);
+        await page.run('__fake.setPaused(false)');
+        await settle(page, 400);
+        await holdArm(page, '.tess-cover-wrap .tn-arm', -90);
+        await settle(page, 120);
+        inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `held at its furthest lifted angle at ${width}px`);
+        await releaseArm(page, '.tess-cover-wrap .tn-arm');
+        assert.equal(await page.run('__fake.state.paused'), true, `releasing at the lifted rest pauses at ${width}px`);
+      }
+    }),
+    it('the side arm ends up inside the panel when the panel widens with a transition', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.transition = 'none'; p.style.width = '60px'; document.getElementById('main').style.right = '60px'; })()`);
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run(`(async () => {
+        const arm = document.querySelector('.tess-cover-wrap .tn-arm');
+        await new Promise((resolve) => {
+          const mo = new MutationObserver(() => { mo.disconnect(); resolve(); });
+          mo.observe(arm, { attributes: true, attributeFilter: ['style'] });
+        });
+        arm.style.transition = 'none';
+        const p = document.querySelector('.Root__right-sidebar-peek');
+        __fake.setPaused(true);
+        p.style.transition = 'width 80ms linear';
+        p.style.width = '460px';
+        document.getElementById('main').style.right = '460px';
+      })()`);
+      await settle(page, 0);
+      const m = await armInsidePanel(page, '.tess-cover-wrap .tn-arm');
+      assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm ends up inside the widened panel (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
+    }),
+    it('the side arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
+      const sel = '.tess-cover-wrap .tn-arm';
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 250);
+      const before = await armState(page, sel);
+      assert.equal(before.paused, false);
+      const checkBack = async (why) => {
+        const s = await armState(page, sel);
+        assert.equal(s.held, false, `${why}: the arm lets go`);
+        assert.equal(s.paused, false, `${why}: playback stays playing`);
+        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
+      };
+      const reset = () => page.run('__fake.logs.length = 0');
+      await reset();
+      await holdArm(page, sel, 20);
+      assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'the arm is held');
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('pointercancel');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      await checkBack('lostpointercapture');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`window.dispatchEvent(new Event('blur'))`);
+      await checkBack('window blur');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await checkBack('window hiding');
+      await page.run(`Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await reset();
+      await holdArm(page, sel, 20);
+      await armMove(page, sel, 2, -20);
+      assert.ok((await armState(page, sel)).angle > 10, 'another pointer cannot move the held arm');
+      await armUp(page, sel, 2);
+      assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'another pointer cannot drop the held arm');
+      assert.equal(await page.run('__fake.state.paused'), false);
+      assert.deepEqual(await page.run('__fake.logs'), []);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('ignored pointer then cancel');
+      await reset();
+      await holdArm(page, sel, 12);
+      await armUp(page, sel, 1);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      const dropped = await armState(page, sel);
+      assert.equal(dropped.paused, false, 'the normal drop keeps playing');
+      assert.equal(dropped.held, false, 'the normal drop lets go');
+      assert.ok(dropped.logs.some((l) => l.startsWith('seek ')), 'a normal pointerup seeks');
+      assert.equal(dropped.logs.filter((l) => l === 'pause').length, 0, 'lost capture after pointerup does not undo the drop');
+      await reset();
+      const songBeforeUnload = await armState(page, sel);
+      await holdArm(page, sel, 20);
+      await page.run(`window.__arm = document.querySelector('${sel}')`);
+      await page.run('__tess.dispose()');
+      await page.run(oneFrame);
+      const afterUnload = await page.run(`(() => {
+        const a = window.__arm, m = a.style.transform.match(/-?[\\d.]+/);
+        return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.filter((l) => /^(pause|play|seek)/.test(l)) };
+      })()`);
+      assert.equal(afterUnload.held, false, 'unload lets go');
+      assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
+      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
+    }),
+    it('the full-screen arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
+      const sel = '#tess-np .tn-arm';
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('getComputedStyle(document.getElementById("tess-np")).transform === "none" && document.querySelector("#tess-np .tn-arm").style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 250);
+      const before = await armState(page, sel);
+      assert.equal(before.paused, false);
+      const checkBack = async (why) => {
+        const s = await armState(page, sel);
+        assert.equal(s.held, false, `${why}: the arm lets go`);
+        assert.equal(s.paused, false, `${why}: playback stays playing`);
+        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
+      };
+      const reset = () => page.run('__fake.logs.length = 0');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('pointercancel');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      await checkBack('lostpointercapture');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`window.dispatchEvent(new Event('blur'))`);
+      await checkBack('window blur');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await checkBack('window hiding');
+      await page.run(`Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await reset();
+      const songBeforeUnload = await armState(page, sel);
+      await holdArm(page, sel, 20);
+      await page.run(`window.__arm = document.querySelector('${sel}')`);
+      await page.run('__tess.dispose()');
+      await page.run(oneFrame);
+      const afterUnload = await page.run(`(() => {
+        const a = window.__arm, m = a.style.transform.match(/-?[\\d.]+/);
+        return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.filter((l) => /^(pause|play|seek)/.test(l)) };
+      })()`);
+      assert.equal(afterUnload.held, false, 'unload lets go');
+      assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
+      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
+    }),
+    it('the full-screen arm still lifts to pause and drops to play', 'normal', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector("#tess-np.vinyl .tn-arm") && getComputedStyle(document.querySelector("#tess-np.vinyl .tn-arm")).display !== "none"', 2000));
+      assert.ok(await page.until('getComputedStyle(document.getElementById("tess-np")).transform === "none" && document.querySelector("#tess-np .tn-arm").style.transform.includes("rotate")', 3000), 'the player settles and the arm is placed');
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '#tess-np .tn-arm', -40);
+      assert.equal(await page.run('__fake.state.paused'), true, 'lifting the arm off pauses');
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '#tess-np .tn-arm', 12);
+      assert.equal(await page.run('__fake.state.paused'), false, 'dropping it on the record plays');
+      const logs = await page.run('__fake.logs');
+      assert.ok(logs.some((l) => l.startsWith('seek ')), 'it seeks to where the arm was set down');
+      assert.ok(logs.includes('play'), 'and starts playback');
+    }),
+
+    it('hovering a library spine pulls the sleeve out without burying its neighbours', 'normal', async (page) => {
+      await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
+      assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
+      await settle(page, 400);
+      const read = () => page.run(`(() => {
+        const sleeves = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')];
+        const open = sleeves.find((s) => s.matches(':hover') || s.matches(':focus-visible'));
+        if (!open) return null;
+        const rect = (n) => { const b = n.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }; };
+        const preview = rect(open);
+        const cover = open.querySelector('.ts-cover'), disc = open.querySelector('.ts-disc'), name = open.querySelector('.ts-name'), spine = open.querySelector('.ts-spine');
+        const boxes = { cover: rect(cover), disc: rect(disc), name: rect(name), spine: rect(spine) };
+        const row = rect(open.closest('.ts-shelfrow')), shelf = rect(open.closest('.ts-shelf'));
+        const others = sleeves.filter((s) => s !== open).map(rect);
+        const overlap = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+        return {
+          name: open.dataset.name, width: preview.width, height: preview.height, preview, boxes, row, shelf,
+          coverOpacity: Number(getComputedStyle(cover).opacity), discOpacity: Number(getComputedStyle(disc).opacity),
+          nameOpacity: Number(getComputedStyle(name).opacity), spineOpacity: Number(getComputedStyle(spine).opacity),
+          nameText: name.querySelector('b').textContent,
+          coverBg: getComputedStyle(cover).backgroundImage, discBg: getComputedStyle(disc).backgroundImage,
+          overlapNeighbour: others.some((o) => overlap(preview, o) || Object.values(boxes).some((b) => overlap(b, o))),
+          insideRow: preview.left >= row.left - 0.5 && preview.right <= row.right + 0.5 && preview.top >= row.top - 0.5 && preview.bottom <= row.bottom + 0.5,
+          insideShelf: preview.left >= shelf.left - 0.5 && preview.right <= shelf.right + 0.5 && preview.top >= shelf.top - 0.5 && preview.bottom <= shelf.bottom + 0.5,
+          mags: sleeves.map((s) => Number(s.style.getPropertyValue('--mag') || 0)),
+        };
+      })()`);
+      const checkOpen = async (name, where, requireMag = true) => {
+        const p = await read();
+        assert.ok(p, `${where}: an item is open`);
+        assert.equal(p.name, name);
+        assert.ok(p.width >= 180 && p.height >= 210, `the sleeve uses its full height and opened width (${p.width}x${p.height})`);
+        assert.ok(p.coverOpacity > 0.9 && p.discOpacity > 0.9 && p.nameOpacity > 0.9 && p.spineOpacity > 0.9, 'cover, record, spine colour and name are visible');
+        assert.ok(p.boxes.cover.width >= 120 && Math.abs(p.boxes.cover.width - p.boxes.cover.height) < 1, 'the cover is large and square');
+        assert.equal(p.nameText, name);
+        for (const [k, box] of Object.entries(p.boxes)) assert.ok(box.left >= p.preview.left - 0.5 && box.right <= p.preview.right + 0.5 && box.top >= p.preview.top - 0.5 && box.bottom <= p.preview.bottom + 0.5, `${k} stays inside the opened sleeve`);
+        assert.equal(p.overlapNeighbour, false, 'no neighbour box overlaps the preview');
+        assert.ok(p.insideRow && p.insideShelf, 'the preview stays inside the shelf');
+        if (requireMag) assert.ok(p.mags.some((m) => m > 0.2), 'magnification still swells nearby spines');
+        assert.match(p.discBg, /conic-gradient/, 'the record has a groove highlight');
+        if (name === 'Local Files') assert.match(p.coverBg, /gradient|svg/, 'Local Files uses its green folder tile');
+        return p;
+      };
+      for (const name of ['Test Playlist', 'Saved Mix', 'Local Files']) {
+        assert.ok(await hoverSleeve(page, name), `${name} is hovered`);
+        await settle(page, 500);
+        await checkOpen(name, name);
+      }
+
+      const at = await page.run(`(() => { const s = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].find((n) => n.dataset.name === 'Local Files'); const b = s.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+      await page.run('__fake.logs.length = 0');
+      await clickAt(page, at.x, at.y);
+      assert.ok(await page.until('__fake.logs.includes("push /collection/local-files")', 1500), 'clicking still opens the item');
+
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 400 });
+      await settle(page, 500);
+      const after = await page.run(`(() => ({
+        hovered: document.querySelectorAll('.ts-shelfrow .ts-sleeve:hover').length,
+        visible: [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].filter((s) => Number(getComputedStyle(s.querySelector('.ts-cover')).opacity) > 0.05).length,
+        mags: [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].filter((s) => s.style.getPropertyValue('--mag')).length,
+        maxWidth: Math.max(...[...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].map((s) => s.getBoundingClientRect().width)),
+      }))()`);
+      assert.equal(after.hovered, 0, 'leaving clears the hover');
+      assert.equal(after.visible, 0, 'leaving hides the preview');
+      assert.equal(after.mags, 0, 'leaving clears magnification');
+      assert.ok(after.maxWidth < 100, `leaving closes the sleeve (${after.maxWidth}px)`);
+
+      await page.press('Tab');
+      await page.run(`document.querySelector('.ts-shelfrow .ts-sleeve').focus()`);
+      assert.ok(await page.until(`document.querySelector('.ts-shelfrow .ts-sleeve').matches(':focus-visible')`, 1500), 'keyboard focus shows the preview');
+      await settle(page, 500);
+      await checkOpen('Test Playlist', 'keyboard focus', false);
+    }),
+
+    ...[false, true].map((reduced) => it(`moving along the shelf opens every item once${reduced ? ', with less motion too' : ''}`, 'normal', async (page) => {
+      await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
+      assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
+      await settle(page, 500);
+      const row = await page.run(`(() => {
+        const el = document.querySelector('.ts-shelfrow'), r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, y: r.top + r.height / 2, names: [...el.querySelectorAll('.ts-sleeve')].map((s) => s.dataset.name) };
+      })()`);
+      const seq = [];
+      const end = Math.min(row.right - 5, row.left + 600);
+      for (let x = row.left + 5; x <= end; x += 8) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: row.y });
+        await wait(35);
+        seq.push(await page.run(`[...document.querySelector('.ts-shelfrow').querySelectorAll('.ts-sleeve')].filter((s) => s.matches(':hover')).map((s) => s.dataset.name).join(',') || null`));
+      }
+      const runs = [];
+      for (const name of seq) if (name !== null && runs[runs.length - 1] !== name) runs.push(name);
+      assert.equal(new Set(runs).size, runs.length, `no item opens twice while crossing (${runs.join(' -> ')})`);
+      assert.ok(runs.length <= row.names.length, `the open item changed at most once per item crossed (${runs.join(' -> ')})`);
+      assert.ok(row.names.every((n) => runs.includes(n)), `every item opened while crossing (${runs.join(' -> ')})`);
+    }, { reduced })),
+
+    ...parts.map((scenario) => it(`${scenario}: the song, the library and the full-screen player are there`, scenario, async (page) => {
+      assert.equal(await page.run(title), 'Midnight City Lights');
+      assert.ok(await page.until(`${rows} > 3`), 'the library lists something');
+      await openPlayer(page);
+      await wait(2300); // Tess's slowest steady timer
+    })),
+    ...[['podcast', 'Episode One: A Very Long Podcast'], ['local-file', 'Local Demo'], ['ads', 'Advertisement'], ['missing-artist-album', 'Just A Title'], ['no-art', 'Midnight City Lights']]
+      .map(([scenario, name]) => it(`${scenario} plays without an error`, scenario, async (page) => {
+        assert.equal(await page.run(title), name);
+        await openPlayer(page);
+      })),
+
+    it('everything Spotify has late is picked up once it is there', 'late-services', async (page) => {
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 12000), 'the library and the lyrics fill in');
+      assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 3000), 'the greeting learns the name');
+      await page.run('__fake.save("Just Saved")');
+      assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'and library changes are followed');
+    }),
+    it('late services: Tess starts before they arrive', 'late-services', async (page) => {
+      assert.ok((await page.run('window.__barAt')) < 6000, 'Tess starts without it, well before the 8 s limit');
+    }, { first: barWatch }),
+    it('late CosmosAsync: starts at once and lyrics fill in when it arrives', 'late-cosmos', async (page) => {
+      assert.ok((await page.run('window.__barAt')) < 6000, 'Tess starts without it, well before the 8 s limit');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until(`${lyricLines} === 4`, 4000), 'lyrics load once CosmosAsync arrives');
+    }, { first: barWatch }),
+    it('late CosmosAsync: track Canvas asks for its video once Cosmos arrives', 'late-cosmos', async (page) => {
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("CosmosAsync.get") && l.includes("/manifests/v9/json/sources/vid1"))', 4000), 'the track Canvas asks for its manifest');
+    }),
+    it('late CosmosAsync: canvas still retries when lyrics were already there', 'late-cosmos-lyrics', async (page) => {
+      assert.ok(await page.until(`${lyricLines} > 0`, 4000), 'fallback lyrics are on screen');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("CosmosAsync.get") && l.includes("/manifests/v9/json/sources/vid1"))', 4000), 'the track Canvas asks for its manifest');
+    }),
+    it('late CosmosAsync: artist video starts once Cosmos arrives', 'late-cosmos-artist', async (page) => {
+      await page.run('__fake.setPath("/artist/art1")');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("CosmosAsync.get") && l.includes("/manifests/v9/json/sources/vid1"))', 4000), 'the artist video asks for its manifest');
+    }),
+    it('late GraphQL: artist video and a missing cover fill in when it arrives', 'late-graphql', async (page) => {
+      assert.ok((await page.run('window.__barAt')) < 6000, 'Tess starts without it, well before the 8 s limit');
+      await page.run('__fake.setPath("/artist/art1")');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('document.querySelector(".tess-hero-switch")', 8000), 'artist video controls appear after GraphQL arrives');
+      assert.ok(await page.until('(document.querySelector(".tt-item[data-uri=\\"spotify:album:alb1\\"] .tt-art")?.style.backgroundImage || "").includes("/art/")', 3000), 'the missing cover fills in');
+    }, { first: barWatch }),
+    it('late LibraryAPI: the library fills in and follows changes', 'late-libraryapi', async (page) => {
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("LibraryAPI.getContents"))', 4000), 'the library is read once LibraryAPI arrives');
+      assert.ok(await page.until(`${rows} > 3`, 2000), 'the library lists something');
+      await page.run('__fake.save("Just Saved")');
+      assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'library changes are followed');
+    }),
+    it('late LibraryAPI: Home retries its unfinished reads and does not repeat finished ones', 'late-libraryapi', async (page) => {
+      assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && __tessHome.debug.reads().otd === "incomplete"', 10000), 'Home tried while LibraryAPI was missing');
+      const before = await page.run('__tessHome.debug.reads()');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('__tessHome.debug.reads().dial === "done" && __tessHome.debug.reads().otd === "done"', 8000), 'Home reads finish once LibraryAPI arrives');
+      assert.ok(await page.run('!document.getElementById("tess-otd").hidden && document.querySelectorAll("#tess-otd .otd-song").length > 0'), 'On this day shows its songs');
+      const done = await page.run('__tessHome.debug.reads()');
+      assert.equal(done.dialReads, before.dialReads + 1, 'the dial read retried once');
+      assert.equal(done.otdReads, before.otdReads + 1, 'On this day read retried once');
+      await page.run(`(async () => {
+        __fake.setPath('/playlist/pl1');
+        await new Promise((r) => requestAnimationFrame(r));
+        __fake.setPath('/');
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => requestIdleCallback(() => requestIdleCallback(r, { timeout: 2500 }), { timeout: 2500 }));
+      })()`);
+      const after = await page.run('__tessHome.debug.reads()');
+      assert.equal(after.dialReads, done.dialReads, 'a finished dial read is not repeated');
+      assert.equal(after.otdReads, done.otdReads, 'a finished On this day read is not repeated');
+    }),
+    it('a Spotify list that never answers does not re-pick the dial on every visit to Home', 'no-recentlyplayed', async (page) => {
+      assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && document.querySelectorAll("#tess-dial img").length > 0', 10000), 'the dial fills from what did answer');
+      const before = await page.run('__tessHome.debug.reads().dialReads');
+      await page.run(`(async () => {
+        __fake.setPath('/playlist/pl1');
+        await new Promise((r) => requestAnimationFrame(r));
+        __fake.setPath('/');
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => requestIdleCallback(() => requestIdleCallback(r, { timeout: 2500 }), { timeout: 2500 }));
+      })()`);
+      assert.equal(await page.run('__tessHome.debug.reads().dialReads'), before);
+    }),
+    it('a Spotify list that is asked and never answers does not keep the dial empty', 'recents-hang', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll("#tess-dial img").length > 0', 12000), 'the dial fills from what did answer');
+      assert.equal(await page.run('__tessHome.debug.reads().dial'), 'incomplete');
+    }),
+    it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
+      assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('(Spicetify.__menuItems || []).length === 1', 4000), 'the entry is added once');
+      await page.run('__tess.dispose()');
+      assert.equal(await page.run('Spicetify.__menuItems.length'), 0, 'and goes away with Tess');
+    }),
+    it('late UserAPI: the greeting learns the name when it arrives', 'late-userapi', async (page) => {
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('document.querySelector(".thm-title").textContent.endsWith(", Alex")', 5000), 'the greeting shows the name');
+    }),
+    it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
+      await openPlayer(page);
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-flow .tn-card").length > 0', 5000), 'queue cards appear once PlayerAPI arrives');
+    }),
+    it('late Queue: the open player fills its queue rows when Queue arrives', 'late-queue', async (page) => {
+      await openPlayer(page);
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-qrow").length'), 0, 'the queue is empty while Queue is missing');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-qrow").length === 2 && document.getElementById("tess-np").textContent.includes("Queued Song")', 5000), 'queue rows appear once Queue arrives');
+      assert.ok(await page.run('document.querySelectorAll("#tess-np .tn-flow .tn-card").length > 0'), 'queue cards are there too');
+    }),
+    it('late PlaybackAPI: the volume fills in when it arrives', 'late-playbackapi', async (page) => {
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('Math.abs(parseFloat(document.querySelector("#tess-bar .tb-vol input").value) - 0.7) < 0.01', 5000), 'volume shows once PlaybackAPI arrives');
+    }),
+    it('late PlaylistAPI: playlist analysis fills in when it arrives', 'late-playlistapi', async (page) => {
+      await page.run('__fake.setPath("/playlist/pl1")');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('document.getElementById("tess-dna") && document.querySelector(".tp-wall")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
+    }),
+    it('late player bar: Tess works once it arrives', 'late-bar', async (page) => {
+      assert.ok(await page.run('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")'), 'the bar is there when Tess starts');
+      assert.equal(await page.run(title), 'Midnight City Lights');
+      assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 4000), 'library and lyrics fill in');
+    }),
+    it('very late player bar: Tess starts without it and picks it up when it arrives', 'very-late-bar', async (page) => {
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
+      assert.equal(await page.run(title), 'Midnight City Lights');
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"] .dj-stock").style.transform', 3000), 'Spotify’s DJ button is moved behind Tess’s');
+    }),
+    it('icons: a late button gets Tess’s icon by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const b = document.createElement('button');
+        b.id = 'test-late-icon'; b.setAttribute('aria-label', 'Queue');
+        b.innerHTML = '<svg width="16" height="16"><path d="M0 0"/></svg>';
+        document.querySelector('#main-view').appendChild(b);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-late-icon svg[data-tess-ico]")?.dataset.tessIco'), 'Queue');
+      assert.equal(await page.run('document.querySelector("#test-late-icon svg:not([data-tess-ico])")?.getAttribute("data-tess-orig-ico")'), '1');
+    }),
+    it('icons: relabelling a button in place updates its icon by the next frame', 'normal', async (page) => {
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Home"] svg[data-tess-ico]\')?.dataset.tessIco'), 'Home');
+      await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Home"]\').setAttribute("aria-label", "Queue")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Queue"] svg[data-tess-ico]\')?.dataset.tessIco'), 'Queue');
+      await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Queue"]\').setAttribute("aria-label", "Something else")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Something else"] svg[data-tess-ico]\')'), null);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Something else"] svg:not([data-tess-ico])\').hasAttribute("data-tess-orig-ico")'), false);
+    }),
+    it('icons: replacing a button or its SVG keeps one Tess icon by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const old = document.querySelector('#global-nav-bar button[aria-label="Go back"]');
+        const fresh = old.cloneNode(true);
+        fresh.setAttribute('aria-label', 'Go forward');
+        fresh.querySelectorAll('svg[data-tess-ico]').forEach((n) => n.remove());
+        fresh.querySelector('svg:not([data-tess-ico])')?.removeAttribute('data-tess-orig-ico');
+        old.replaceWith(fresh);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelectorAll(\'#global-nav-bar button[aria-label="Go forward"] svg[data-tess-ico]\').length'), 1);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Go forward"] svg[data-tess-ico]\').dataset.tessIco'), 'Go forward');
+      await page.run(`(() => {
+        const b = document.querySelector('#global-nav-bar button[aria-label="Go forward"]');
+        const orig = b.querySelector('svg:not([data-tess-ico])');
+        const next = orig.cloneNode(true);
+        next.removeAttribute('data-tess-orig-ico');
+        orig.replaceWith(next);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelectorAll(\'#global-nav-bar button[aria-label="Go forward"] svg[data-tess-ico]\').length'), 1);
+      assert.equal(await page.run('document.querySelector(\'#global-nav-bar button[aria-label="Go forward"] svg:not([data-tess-ico])\').getAttribute("data-tess-orig-ico")'), '1');
+    }),
+    it('icons: a button moved into the page gets its icon by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const b = document.createElement('button');
+        b.id = 'test-move-icon'; b.setAttribute('aria-label', 'Queue');
+        b.innerHTML = '<svg width="16" height="16"></svg>';
+        document.getElementById('tess-bar').appendChild(b);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-move-icon svg[data-tess-ico]")'), null);
+      await page.run('document.querySelector("#main-view").appendChild(document.getElementById("test-move-icon"))');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-move-icon svg[data-tess-ico]")?.dataset.tessIco'), 'Queue');
+    }),
+    it('marks: late and replaced home cards and panel links are marked by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const card = document.createElement('div');
+        card.setAttribute('data-encore-id', 'card');
+        card.innerHTML = '<a href="/album/new"><img id="test-late-art" src="/art/x.svg"></a><div data-encore-id="cardTitle">New</div>';
+        document.querySelector('[data-testid="home-page"] .main-home-content').appendChild(card);
+        const wrap = document.createElement('div'); wrap.id = 'test-peek-wrap';
+        wrap.innerHTML = '<div><a href="/album/newalbum" id="test-peek-link">New</a></div>';
+        document.querySelector('.Root__right-sidebar-peek').appendChild(wrap);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-late-art").parentElement.hasAttribute("data-tess-art")'), true);
+      assert.equal(await page.run('document.querySelector("#test-peek-wrap").hasAttribute("data-tess-mask")'), true);
+      await page.run(`(() => {
+        const old = document.querySelector('#test-peek-wrap');
+        const wrap = document.createElement('div'); wrap.id = 'test-peek-wrap2';
+        wrap.innerHTML = '<div><a href="/album/newalbum2">New 2</a></div>';
+        old.replaceWith(wrap);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-peek-wrap2").hasAttribute("data-tess-mask")'), true);
+    }),
+    it('marks: home artwork turns round when its card’s artist link arrives, and square when it goes', 'normal', async (page) => {
+      await page.run(`(() => {
+        const card = document.createElement('div');
+        card.id = 'test-card-link'; card.setAttribute('data-encore-id', 'card');
+        card.innerHTML = '<a href="/album/new"><img id="test-card-art" src="/art/x.svg"></a>';
+        document.querySelector('[data-testid="home-page"] .main-home-content').appendChild(card);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), '');
+      await page.run(`(() => {
+        const a = document.createElement('a'); a.href = '/artist/art9'; a.textContent = 'Artist';
+        document.getElementById('test-card-link').appendChild(a);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), 'round');
+      await page.run(`document.querySelector('#test-card-link a[href="/artist/art9"]').remove()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-card-art").parentElement.getAttribute("data-tess-art")'), '', 'and square again when the link goes');
+    }),
+    it('marks: relabelled and re-ordered library rows are marked by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const lib = document.getElementById('Desktop_LeftSidebar_Id');
+        const row = document.createElement('div');
+        row.id = 'test-lib-row'; row.setAttribute('data-encore-id', 'listRow');
+        row.innerHTML = '<span data-encore-id="listRowTitle" class="bright-accent">Playing</span>';
+        lib.appendChild(row);
+        for (const [id, cls] of [['test-row-a', 'bright-accent'], ['test-row-b', '']]) {
+          const r = document.createElement('div');
+          r.id = id; r.setAttribute('data-encore-id', 'listRow');
+          r.innerHTML = '<span data-encore-id="listRowTitle" class="' + cls + '">' + id + '</span>';
+          lib.appendChild(r);
+        }
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-lib-row").hasAttribute("data-tess-row-playing")'), true);
+      assert.equal(await page.run('document.getElementById("test-row-a").hasAttribute("data-tess-row-playing")'), true);
+      assert.equal(await page.run('document.getElementById("test-row-b").hasAttribute("data-tess-row-playing")'), false);
+      await page.run('document.querySelector("#test-lib-row [data-encore-id=\\"listRowTitle\\"]").classList.remove("bright-accent")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-lib-row").hasAttribute("data-tess-row-playing")'), false);
+      await page.run(`(() => {
+        const a = document.querySelector('#test-row-a [data-encore-id="listRowTitle"]');
+        const b = document.querySelector('#test-row-b [data-encore-id="listRowTitle"]');
+        const ra = a.parentElement, rb = b.parentElement;
+        ra.appendChild(b);
+        rb.appendChild(a);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-row-a").hasAttribute("data-tess-row-playing")'), false);
+      assert.equal(await page.run('document.getElementById("test-row-b").hasAttribute("data-tess-row-playing")'), true);
+    }),
+    it('attributes: a style and class change no step reads does not schedule a frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const d = document.createElement('div'); d.id = 'test-attr-storm';
+        document.querySelector('#main-view').appendChild(d);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(schedules(`const d = document.getElementById('test-attr-storm');
+        d.style.color = 'red'; d.className = 'one'; d.style.color = 'blue'; d.className = 'two'`)), false, 'no placement work for unrelated attributes');
+      assert.equal(await page.run(schedules(`document.querySelector('#main-view').append(document.createElement('div'))`)), true, 'a new element does schedule some');
+    }),
+    it('artist page: styles changing while it scrolls run no placement work', 'normal', async (page) => {
+      await page.run(`(() => {
+        const d = document.createElement('div'); d.setAttribute('data-testid', 'artist-page');
+        d.innerHTML = '<div id="test-artist-inner"></div>';
+        document.querySelector('#main-view').appendChild(d);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(schedules(`const n = document.getElementById('test-artist-inner'); n.style.opacity = 0.5; n.className = 'x'`)), false);
+    }),
+    it('library: a sidebar Spotify draws again keeps its clear background by the next frame', 'normal', async (page) => {
+      const marked = 'document.getElementById("tess-timeline").parentElement.hasAttribute("data-tess-clear-bg")';
+      assert.equal(await page.run(marked), true);
+      await page.run(`(() => {
+        const old = document.getElementById('tess-timeline').parentElement;
+        const next = old.cloneNode(true);
+        next.removeAttribute('data-tess-clear-bg'); next.querySelector('#tess-timeline').remove();
+        next.removeAttribute('data-tess-sized');
+        old.replaceWith(next);
+      })()`);
+      await page.run(oneFrame);
+      assert.ok(await page.run('document.getElementById("tess-timeline")?.isConnected'), 'the timeline is back');
+      assert.equal(await page.run(marked), true);
+    }),
+    it('library: a header added inside the sidebar gets its clear background by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const lib = document.getElementById('Desktop_LeftSidebar_Id');
+        const wrap = document.createElement('div'); wrap.className = 'lib-head-wrap';
+        lib.querySelector('.lib-head-wrap').replaceWith(wrap);
+      })()`);
+      await page.run(oneFrame);
+      await page.run(`(() => {
+        const wrap = document.querySelector('#Desktop_LeftSidebar_Id .lib-head-wrap');
+        const h = document.createElement('header');
+        h.innerHTML = '<div role="listbox"></div>';
+        wrap.appendChild(h);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#Desktop_LeftSidebar_Id .lib-head-wrap").hasAttribute("data-tess-clear-bg")'), true);
+    }),
+    it('hidden window: changes collapse to one full pass when visible again', 'normal', async (page) => {
+      const out = await page.run(`(async () => {
+        // a frame asked for before the window hides would still run, and count as work done while hidden
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+        let hidden = true;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+        const before = __tess.debug.pending().flushes;
+        const main = document.querySelector('#main-view');
+        const btn = document.createElement('button');
+        btn.id = 'test-hidden-icon'; btn.setAttribute('aria-label', 'Queue');
+        btn.innerHTML = '<svg width="16" height="16"></svg>';
+        main.appendChild(btn);
+        for (let i = 0; i < 300; i++) { const d = document.createElement('div'); main.appendChild(d); d.remove(); }
+        await new Promise((r) => setTimeout(r, 0));
+        const whileHidden = __tess.debug.pending();
+        hidden = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const after = __tess.debug.pending();
+        const icon = !!document.querySelector('#test-hidden-icon svg[data-tess-ico]');
+        if (desc) Object.defineProperty(document, 'hidden', desc); else delete document.hidden;
+        btn.remove();
+        return { before, whileHidden, after, icon };
+      })()`);
+      assert.ok(out.whileHidden.full, 'hidden changes collapse to a full pass');
+      assert.ok(out.whileHidden.records <= 2, `hidden records stay bounded (${out.whileHidden.records})`);
+      assert.equal(out.whileHidden.queued, false, 'no placement is scheduled while hidden');
+      assert.equal(out.whileHidden.flushes, out.before, 'and none runs');
+      assert.equal(out.after.full, false, 'the full pass runs once when visible');
+      assert.equal(out.icon, true, 'nodes changed while hidden are placed when visible');
+    }),
+    it('hidden window: a frame queued just before hiding is cancelled and runs once on show', 'normal', async (page) => {
+      const out = await page.run(`(async () => {
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+        let hidden = false;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+        const before = __tess.debug.pending().flushes;
+        const b = document.createElement('button');
+        b.id = 'test-hide-queued'; b.setAttribute('aria-label', 'Queue');
+        b.innerHTML = '<svg width="16" height="16"></svg>';
+        document.querySelector('#main-view').appendChild(b);
+        await Promise.resolve(); await Promise.resolve();
+        const queued = __tess.debug.pending().queued;
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise((r) => requestAnimationFrame(r));
+        const whileHidden = __tess.debug.pending();
+        const iconWhileHidden = !!document.querySelector('#test-hide-queued svg[data-tess-ico]');
+        hidden = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(r));
+        const after = __tess.debug.pending();
+        const iconAfter = !!document.querySelector('#test-hide-queued svg[data-tess-ico]');
+        if (desc) Object.defineProperty(document, 'hidden', desc); else delete document.hidden;
+        b.remove();
+        return { before, queued, whileHidden, iconWhileHidden, after, iconAfter };
+      })()`);
+      assert.equal(out.queued, true, 'a frame is queued before hiding');
+      assert.equal(out.whileHidden.flushes, out.before, 'no placement ran while hidden');
+      assert.equal(out.whileHidden.full, true, 'the queued frame became one full pass');
+      assert.equal(out.whileHidden.records, 0, 'queued records were dropped');
+      assert.equal(out.whileHidden.queued, false, 'the queued frame was cancelled');
+      assert.equal(out.iconWhileHidden, false, 'the change waits until visible');
+      // the regular 3 second pass may get there first; then nothing is left for this one to do
+      assert.ok(out.after.flushes <= out.before + 1, 'at most one more pass runs on show');
+      assert.equal(out.after.full, false);
+      assert.equal(out.iconAfter, true);
+    }),
+    it('unload: a queued frame is cancelled and its records are cleared', 'normal', async (page) => {
+      const out = await page.run(`(async () => {
+        while (__tess.debug.pending().queued) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        const before = __tess.debug.pending().flushes;
+        const b = document.createElement('button');
+        b.id = 'test-unload-queued'; b.setAttribute('aria-label', 'Queue');
+        b.innerHTML = '<svg width="16" height="16"></svg>';
+        document.querySelector('#main-view').appendChild(b);
+        await Promise.resolve(); await Promise.resolve();
+        const queued = __tess.debug.pending().queued;
+        __tess.dispose();
+        const afterDispose = __tess.debug.pending();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const after = __tess.debug.pending();
+        return { before, queued, afterDispose, after };
+      })()`);
+      assert.equal(out.queued, true, 'a frame is queued before unloading');
+      assert.equal(out.afterDispose.queued, false, 'the queued frame is cancelled');
+      assert.equal(out.afterDispose.records, 0, 'queued records are cleared');
+      assert.equal(out.afterDispose.full, false, 'no full pass is left behind');
+      assert.equal(out.after.flushes, out.before, 'nothing runs after unload');
+    }),
+    it('watchers: a watched node leaving disconnects its observer at once, a moved node keeps it', 'normal', async (page) => {
+      const count = '__tess.debug.watchers()';
+      const start = await page.run(count);
+      await page.run(`(() => {
+        const b = document.createElement('div'); b.className = 'before-scroll-node'; b.id = 'test-watch-node';
+        document.querySelector('#main-view').appendChild(b);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(count), start + 1);
+      await page.run('document.body.appendChild(document.getElementById("test-watch-node"))');
+      await page.run(oneFrame);
+      assert.equal(await page.run(count), start + 1, 'a moved node keeps its observer');
+      const after = await page.run(`(async () => {
+        const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.getElementById('test-watch-node').remove();
+        await new Promise((r) => setTimeout(r, 0));
+        const n = __tess.debug.watchers();
+        if (desc) Object.defineProperty(document, 'hidden', desc); else delete document.hidden;
+        return n;
+      })()`);
+      assert.equal(after, start, 'a removed node disconnects its observer while hidden');
+    }),
+    it('marks: the artist hero host is marked when .before-scroll-node is a sibling of the artist page', 'normal', async (page) => {
+      await page.run(`(() => {
+        const holder = document.createElement('div'); holder.id = 'test-artist-holder';
+        const artistPage = document.createElement('div'); artistPage.setAttribute('data-testid', 'artist-page');
+        const before = document.createElement('div'); before.className = 'before-scroll-node';
+        const wrap = document.createElement('div'); wrap.id = 'test-hero-wrap';
+        const hero = document.createElement('div'); hero.id = 'test-hero'; wrap.appendChild(hero); before.appendChild(wrap);
+        holder.append(artistPage, before);
+        document.querySelector('#main-view').appendChild(holder);
+      })()`);
+      await page.run(oneFrame);
+      await page.run('document.getElementById("test-hero").classList.add("tess-hero-bg")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.getElementById("test-hero-wrap").hasAttribute("data-tess-hero-host")'), true);
+    }),
+    it('popups in body: a late-filled popup is dressed by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const popup = document.createElement('div'); popup.id = 'test-popup';
+        document.body.appendChild(popup);
+      })()`);
+      await wait(100);
+      await page.run(`(() => {
+        document.getElementById('test-popup').innerHTML =
+          '<button id="test-popup-btn" aria-label="Queue"><svg width="16" height="16"><path d="M0 0"/></svg></button>' +
+          '<div class="main-contextMenu-menu"><li><button class="main-contextMenu-menuItemButton"><div><span>Log out</span></div></button></li></div>';
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#test-popup-btn svg[data-tess-ico]")?.dataset.tessIco'), 'Queue');
+      assert.equal(await page.run('document.querySelector("#test-popup .main-contextMenu-menu").classList.contains("tess-account-menu")'), true);
+      assert.equal(await page.run('!!document.querySelector("#test-popup .main-contextMenu-menu .tess-mi-head")'), true);
+    }),
+    it('settings: the Theme section is built from #main-view headings by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        __fake.setPath('/preferences');
+        document.querySelector('[data-testid="settings-page"]')?.removeAttribute('data-testid');
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), true);
+    }),
+    it('settings: a checkbox added inside a retained row builds the Theme section by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        __fake.setPath('/preferences');
+        const old = document.querySelector('[data-testid="settings-page"]');
+        const pageEl = document.createElement('div'); pageEl.setAttribute('data-testid', 'settings-page');
+        const sec = (title, id) => {
+          const s = document.createElement('section');
+          s.innerHTML = '<h2>' + title + '</h2><hr><div data-settings-row><div><label for="' + id + '">' + title + '</label><span>Desc</span></div><div class="wrap"></div></div>';
+          return s;
+        };
+        pageEl.append(sec('Account', 'acc1'), sec('Playback', 'pb1'));
+        old.replaceWith(pageEl);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), false, 'not built without a checkbox yet');
+      await page.run(`(() => {
+        const input = document.createElement('input'); input.type = 'checkbox'; input.id = 'pb1';
+        document.querySelector('[data-testid="settings-page"] section:nth-child(2) [data-settings-row] .wrap').appendChild(input);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), true);
+    }),
+    it('glass: a search form in the top nav that gains role="search" is dressed by the next frame', 'normal', async (page) => {
+      await page.run(`(() => {
+        const old = document.querySelector('#global-nav-bar form');
+        const form = document.createElement('form'); form.innerHTML = '<input placeholder="Search">';
+        old.replaceWith(form);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#global-nav-bar form").classList.contains("tess-liquid")'), false);
+      await page.run('document.querySelector("#global-nav-bar form").setAttribute("role", "search")');
+      await page.run(oneFrame);
+      assert.equal(await page.run('document.querySelector("#global-nav-bar form").classList.contains("tess-liquid")'), true);
+    }),
+    it('support: a support button Spotify removes from the account row comes back by the next frame', 'support-invited', async (page) => {
+      assert.ok(await page.until('__fake.waiting() > 0', 4000), 'Tess asks');
+      await page.run('__fake.answer()');
+      assert.ok(await page.until('!!document.getElementById("tess-sup-btn")', 4000), 'the support button shows');
+      await page.run('document.getElementById("tess-sup-btn").remove()');
+      await page.run(oneFrame);
+      assert.ok(await page.run('!!document.getElementById("tess-sup-btn")'), 'the support button is put back');
+    }),
+
+    ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {
+      assert.ok(await page.until(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list is not hidden behind an empty one");
+    })),
+    it('a library that never answers', 'library-hangs', async (page) => {
+      assert.ok(await page.run(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list shows while Tess waits");
+      assert.ok(await page.until(`${rows} > 3`, 12000), 'the playlists show instead');
+      assert.ok(await page.run(`!${shown('.lib-list')} && ${shown('#tess-timeline')}`), 'and take its place');
+    }),
+    it('one failed read keeps the library on screen', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      const before = await page.run(rows);
+      await page.run('__fake.libraryDown = true; __fake.emitLibEvent("update")');
+      await wait(300);
+      assert.equal(await page.run(rows), before);
+      assert.ok(await page.run(`${shown('#tess-timeline')} && !${shown('.lib-list')}`));
+    }),
+
+    // #185: a new playlist shows in Tess's sidebar even when Spotify sends no library event, stays after its
+    // first song, and leaves when deleted; a rootlist change is heard too.
+    it('a new playlist shows in the sidebar when Spotify announces it', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new1', 'Fresh Mix', { event: true, inLibrary: true })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'the new playlist row appears');
+    }),
+    it('a new playlist with no library event shows from the route change, stays after its first song and leaves when deleted', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'route change + rootlist brings it in');
+      await page.run(`__fake.emitLibEvent('update')`);
+      await wait(400);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')'), 'stays while LibraryAPI lags');
+      const before = await page.run(rows);
+      await page.run('__fake.libraryDown = true; __fake.emitLibEvent("update")');
+      await wait(300);
+      assert.equal(await page.run(rows), before, 'one failed read keeps the list on screen');
+      await page.run('__fake.libraryDown = false');
+      await page.run(`document.querySelector('.main-trackList-rowAddToPlaylistButton').click()`);
+      assert.ok(await page.until('__fake.playlistContents("new1").length === 1', 1000), 'the song lands on the playlist');
+      await wait(500);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')'), 'row stays after its first song');
+      await page.run(`__fake.deletePlaylist('new1', { event: false })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 2000), 'deleted playlist leaves');
+    }),
+    it('a rootlist event removes a playlist the rootlist no longer lists', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new8', 'Gone Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000));
+      await page.run(`__fake.removeFromRootlist('new8')`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000), 'the deleted playlist leaves on the rootlist event');
+    }),
+    it('late RootlistAPI: playlist changes are followed once it arrives', 'late-rootlistapi', async (page) => {
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('__fake.logs.includes("RootlistAPI.addListener")', 3000), 'Tess follows it once it is there');
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new8', 'Gone Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000));
+      await page.run(`__fake.removeFromRootlist('new8')`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new8"]\')', 2000), 'the deleted playlist leaves on the rootlist event');
+    }),
+    it('opening an unknown public playlist leaves a healthy library and its folder children alone', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
+      await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two'])`);
+      const before = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
+      const libCalls = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/public1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist is read for the public playlist');
+      await page.run(oneFrame);
+      const after = await page.run('[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri).sort()');
+      assert.deepEqual(after, before, 'the rows do not change');
+      assert.equal(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length'), libCalls, 'the full library is not reread');
+      assert.ok(!after.some((u) => u.includes('folder') || u.includes('f1')), 'folder and nested playlists are not added');
+    }),
+    it('once the library answers, nothing of the stand-in list from the account playlists stays behind', 'library-down', async (page) => {
+      await page.run(`__fake.addRootFolder('f1', ['Folder Mix One', 'Folder Mix Two']); __fake.rootsBack = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} > 3`), 'the account playlists stand in');
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:folder:f1"]\')', 2000), 'with its folder');
+      await page.run(`__fake.libraryBack = true; __fake.emitLibEvent('update')`);
+      const uris = '[...document.querySelectorAll("#tess-timeline .tt-item")].map((n) => n.dataset.uri)';
+      const left = `${uris}.filter((u) => /:folder:f1$|:playlist:f1-/.test(u))`;
+      await wait(500);
+      assert.deepEqual(await page.run(left), []);
+      assert.ok(await page.run(`${rows} > 3`), 'the library shows');
+    }),
+    it('an empty answer about the account playlists removes nothing', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.emitRootEvent('update')`);
+      await wait(200);
+      const before = await page.run(rows);
+      await page.run(`__fake.rootsEmpty = true; __fake.emitRootEvent('update')`);
+      await wait(300);
+      assert.equal(await page.run(rows), before);
+    }),
+    it('an owned playlist the rootlist omits from the start stays in a healthy library', 'partial-rootlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'));
+      await page.run(`__fake.emitRootEvent('update')`);
+      await wait(400);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'stays when the rootlist answer never had it');
+      await page.run(`__fake.setPath('/playlist/public1')`);
+      await wait(400);
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'still there after an unknown route');
+    }),
+    it('a partial rootlist answer keeps a saved playlist and asks LibraryAPI again', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
+      const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.emitRootEvent('update')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist lists the playlist');
+      const libReads = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      await page.run(`__fake.removeFromRootlist('pl1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length > ${libReads}`, 3000), 'LibraryAPI is asked again');
+      assert.ok(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')'), 'the saved playlist stays');
+    }),
+    it('a saved playlist omitted by the rootlist leaves after LibraryAPI drops it without a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      const rootReads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.emitRootEvent('update')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${rootReads}`, 3000), 'the rootlist lists the playlist');
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"]\')', 2000));
+      await page.run(`__fake.deletePlaylist('pl1', { event: false })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 4000), 'the deleted row leaves');
+    }),
+    it('a saved playlist leaves promptly with a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"]\')', 2000));
+      await page.run(`__fake.deletePlaylist('pl1', { event: true })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 4000), 'the deleted row leaves');
+    }),
+    it('a new playlist from the rootlist leaves promptly with a library event', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.createPlaylist('new7', 'Event Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new7"]\')', 3000));
+      await page.run(`__fake.deletePlaylist('new7', { event: true })`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new7"]\')', 4000), 'the deleted row leaves');
+    }),
+    it('a playlist omitted from the account playlists leaves the fallback list', 'library-down', async (page) => {
+      await page.run(`__fake.rootsBack = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} > 3`, 4000), 'the account playlists stand in');
+      await page.run(`__fake.removeFromRootlist('pl1')`);
+      assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]\')', 3000), 'the omitted fallback row leaves');
+    }),
+    it('an overtaken playlist read never leaves the stand-in list blank', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`), 'the account playlists stand in');
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
+      await page.run(`__fake.holdRoots = 1; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until('__fake.waiting() > 0', 3000), 'the reload waits for the account playlists');
+      const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.emitRootEvent('update')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 3000), 'a newer read overtakes it');
+      const libReads = await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length');
+      await page.run('__fake.answer()');
+      assert.ok(await page.until(`__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length > ${libReads}`, 3000), 'the overtaken reload asks again');
+      await page.run(oneFrame);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+      await page.run(`__fake.addRootPlaylist('late1', 'Late Mix'); __fake.emitLibEvent('update')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:late1"]\')', 4000), 'and still follows the account');
+    }),
+    it('an empty playlist answer keeps the stand-in list, and deleting the last playlist still empties it', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
+      const reads = '__fake.logs.filter((l) => l.startsWith("LibraryAPI.getContents")).length';
+      const before = await page.run(reads);
+      await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${reads} > ${before}`, 3000), 'the library is read again');
+      await settle(page, 100);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+      await page.run(`__fake.rootsEmpty = false; __fake.keepOnlyRootPlaylist('pl1'); __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} === 1`, 3000), 'one playlist left');
+      await page.run(`__fake.rootsEmpty = true; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until(`${rows} === 0`, 3000), 'and then none');
+    }),
+    it('a failed playlist read keeps the stand-in list', 'empty-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.rootFail = 1; __fake.emitLibEvent('update')`);
+      assert.ok(await page.until('__fake.logs.includes("RootlistAPI.fail")', 3000), 'the read fails');
+      await page.run(oneFrame);
+      assert.ok(await page.run(`${rows} > 3`), 'the list stays');
+    }),
+    it('someone else with the same display name does not count as the owner', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.addRootPlaylist('twin1', 'Twin Mix', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test', username: 'another_alex' } }); __fake.addRootPlaylist('twin2', 'Nameless Twin', { isOwnedBySelf: undefined, owner: { displayName: 'Alex Test' } })`);
+      const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/twin1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 3000));
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin1"]\')'), false);
+      const reads2 = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/twin2')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads2}`, 3000));
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:twin2"]\')'), false, 'nor does one without an account id');
+    }),
+    it('an older rootlist answer cannot bring a deleted playlist back', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the route rootlist answer is held');
+      await page.run(`__fake.deletePlaylist('new1', { event: false, navigate: false }); __fake.emitRootEvent('update')`);
+      assert.ok(await page.until('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length >= 2', 2000), 'the newer rootlist answer runs');
+      await page.run(oneFrame);
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 10; i++) await Promise.resolve(); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]'); })()`);
+      assert.equal(back, false, 'the older answer changes nothing');
+    }),
+    it('an unknown route answer only adds while that route is still open', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the route rootlist answer is held');
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 10; i++) await Promise.resolve(); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]'); })()`);
+      assert.equal(back, false, 'a playlist the route left is not added');
+    }),
+    it('a failed newer rootlist read still lets the next route recover the playlist', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdRoots = 1; __fake.createPlaylist('new1', 'Fresh Mix', { event: false, inLibrary: false })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the route rootlist answer is held');
+      await page.run(`__fake.rootFail = 1; __fake.emitRootEvent('update')`);
+      assert.ok(await page.until('__fake.logs.includes("RootlistAPI.fail")', 2000), 'the newer read fails');
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 10; i++) await Promise.resolve(); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]'); })()`);
+      assert.equal(back, false, 'the older answer is discarded');
+      await page.run(`__fake.setPath('/')`);
+      await page.run(`__fake.setPath('/playlist/new1')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new1"]\')', 3000), 'the next route recovers it');
+    }),
+    it('the route shortcut adds only owned playlists; followed ones still come through LibraryAPI', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.addRootPlaylist('mine2', 'Mine', { isOwnedBySelf: undefined, owner: { uri: 'spotify:user:alex_test' } })`);
+      await page.run(`__fake.setPath('/playlist/mine2')`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:mine2"]\')', 3000), 'an owned playlist is added');
+      await page.run(`__fake.addRootPlaylist('unknown1', 'Unknown', { isOwnedBySelf: undefined, owner: {} })`);
+      const reads = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/unknown1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads}`, 2000), 'the rootlist is read for the route');
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:unknown1"]\')'), false, 'unknown ownership is not added');
+      await page.run(`__fake.addRootPlaylist('follow1', 'Followed Mix', { isOwnedBySelf: false, owner: { name: 'Someone Else' } })`);
+      const reads2 = await page.run('__fake.logs.filter((l) => l === "RootlistAPI.getContents").length');
+      await page.run(`__fake.setPath('/playlist/follow1')`);
+      assert.ok(await page.until(`__fake.logs.filter((l) => l === "RootlistAPI.getContents").length > ${reads2}`, 2000), 'the rootlist is read again');
+      await page.run(oneFrame);
+      assert.equal(await page.run('!!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:follow1"]\')'), false, 'a followed playlist is not added by the route shortcut');
+      await page.run(`__fake.addLibraryPlaylist('follow1', 'Followed Mix', { isOwnedBySelf: false, owner: { name: 'Someone Else' } })`);
+      assert.ok(await page.until('document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:follow1"]\')', 3000), 'LibraryAPI still brings a followed playlist in');
+    }),
+    it('ordinary playlist song rows with an Add to playlist button are never marked for the add-songs layout', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-trackList-trackListRow .main-trackList-rowAddToPlaylistButton\')'));
+      await wait(300);
+      assert.equal(await page.run('document.querySelectorAll("[data-tess-add-row]").length'), 0);
+    }),
+    it('normal playlist and album headers keep the styles they had before the empty-cover rules', 'normal', async (page) => {
+      const styles = `(() => {
+        const page = document.querySelector('[data-testid="playlist-page"], [data-testid="album-page"]');
+        const hdr = page.querySelector('.main-entityHeader-container');
+        const imgWrap = page.querySelector('.main-entityHeader-imageContainer');
+        const title = page.querySelector('.main-entityHeader-container h1');
+        const hs = getComputedStyle(hdr), is = getComputedStyle(imgWrap), ts = getComputedStyle(title);
+        return { minHeight: hdr.computedStyleMap().get('min-height')?.toString(), bg: hs.backgroundColor, imgBg: is.backgroundImage, imgShadow: is.boxShadow, titleSize: ts.fontSize, titleWeight: ts.fontWeight, marked: hdr.hasAttribute('data-tess-empty-cover') };
+      })()`;
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container\')'));
+      const playlist = await page.run(styles);
+      assert.deepEqual(playlist, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
+      await page.run(`__fake.setPath('/album/alb1')`);
+      assert.ok(await page.until('document.querySelector(\'[data-testid="album-page"] .main-entityHeader-container\')'));
+      const album = await page.run(styles);
+      assert.deepEqual(album, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
+    }),
+    it('an empty playlist header is marked for the placeholder and the mark goes when a cover arrives', 'empty-playlist', async (page) => {
+      assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover]\')', 3000), 'the placeholder header is marked');
+      await page.run(`__fake.addCover()`);
+      assert.ok(await page.until('!document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover]\')', 3500), 'the mark goes once a cover arrives');
+    }),
+
+    // #185: the empty playlist page has a readable title, a Tess placeholder and usable Add / Name and details.
+    it('an empty playlist page looks finished and its actions look available', 'empty-playlist', async (page) => {
+      assert.ok(await page.until(`(() => {
+        const page = document.querySelector('[data-testid="playlist-page"]'), css = (sel) => getComputedStyle(page.querySelector(sel));
+        return parseFloat(css('.main-entityHeader-container h1').fontSize) !== 24 && +css('[data-testid="action-bar"] button[aria-label="Add"]').opacity >= 0.95;
+      })()`), 'Tess dresses the empty playlist');
+      const info = await page.run(`(() => {
+        const page = document.querySelector('[data-testid="playlist-page"]');
+        const title = page.querySelector('.main-entityHeader-container h1');
+        const ts = getComputedStyle(title);
+        const ph = page.querySelector('.main-entityHeader-imagePlaceholder');
+        const ps = getComputedStyle(ph);
+        const svg = ph.querySelector('svg').getBoundingClientRect();
+        const bg = getComputedStyle(page.querySelector('.main-entityHeader-backgroundColor'));
+        const add = page.querySelector('[data-testid="action-bar"] button[aria-label="Add"]');
+        const det = page.querySelector('[data-testid="action-bar"] button[aria-label="Name and details"]');
+        const st = (b) => { const s = getComputedStyle(b); return { opacity: +s.opacity, color: s.color, radius: parseFloat(s.borderRadius), disabled: b.disabled }; };
+        return {
+          title: { size: parseFloat(ts.fontSize), family: ts.fontFamily, weight: +ts.fontWeight },
+          placeholder: { radius: parseFloat(ps.borderRadius), image: ps.backgroundImage, icon: { w: svg.width, h: svg.height } },
+          bg: { color: bg.backgroundColor, image: bg.backgroundImage },
+          add: st(add), det: st(det),
+        };
+      })()`);
+      assert.ok(info.title.size >= 28 && info.title.size <= 32, `title is readable (${info.title.size}px)`);
+      assert.match(info.title.family, /-apple-system|SF Pro|Helvetica/);
+      assert.equal(info.title.weight, 700);
+      assert.ok(info.placeholder.radius >= 8, 'placeholder has Tess corner radius');
+      assert.ok(!info.placeholder.image.includes('201, 203, 212'), 'placeholder is not the pale block');
+      assert.ok(info.placeholder.icon.w <= 90 && info.placeholder.icon.h <= 90, `note icon fits (${info.placeholder.icon.w}px)`);
+      assert.ok(/rgba\(0, 0, 0, 0\)|transparent/.test(info.bg.color) && info.bg.image === 'none', 'no washed-out header block');
+      for (const [name, b] of [['Add', info.add], ['Name and details', info.det]]) {
+        assert.equal(b.disabled, false);
+        assert.ok(b.opacity >= 0.95, `${name} is not dimmed (opacity ${b.opacity})`);
+        const m = b.color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        assert.ok(m && +m[1] > 200 && +m[2] > 200 && +m[3] > 200, `${name} is readable (${b.color})`);
+        assert.ok(b.radius >= 8, `${name} is a Tess control`);
+      }
+      await page.run(`document.querySelector('[data-testid="action-bar"] button[aria-label="Add"]').click()`);
+      await page.run(`document.querySelector('[data-testid="action-bar"] button[aria-label="Name and details"]').click()`);
+      assert.ok(await page.run('__fake.logs.includes("action-bar Add") && __fake.logs.includes("action-bar Name and details")'), 'the buttons still respond');
+    }),
+
+    // #186: long titles and artists in Suggested songs are readable, the rows are Tess's own design, adding and
+    // filtering still work.
+    it('suggested songs keep long titles and artists readable, add songs and filter', 'suggested-long', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll(".main-trackList-trackListRow").length >= 4'));
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-add-row]").length >= 4', 3000), 'the add-songs rows are marked');
+      const rowsInfo = await page.run(`(() => [...document.querySelectorAll('[data-tess-add-row]')].map((row) => {
+        const title = row.querySelector('.main-trackList-rowTitle');
+        const sub = row.querySelector('.main-trackList-rowSubTitle');
+        const btn = row.querySelector('.main-trackList-rowAddToPlaylistButton');
+        const info = (el) => { const s = getComputedStyle(el); return { text: el.textContent, clipped: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1, whiteSpace: s.whiteSpace, textOverflow: s.textOverflow, height: el.getBoundingClientRect().height, fontSize: parseFloat(s.fontSize) }; };
+        const rs = getComputedStyle(row); const bs = getComputedStyle(btn);
+        return { title: info(title), sub: info(sub), row: { height: row.getBoundingClientRect().height, radius: parseFloat(rs.borderRadius), bg: rs.backgroundColor }, btn: { w: btn.getBoundingClientRect().width, radius: parseFloat(bs.borderRadius), visible: btn.checkVisibility() } };
+      }))()`);
+      assert.equal(rowsInfo.length, 4);
+      for (const r of rowsInfo) {
+        for (const [kind, el] of [['title', r.title], ['artist', r.sub]]) {
+          assert.ok(!el.clipped, `${kind} "${el.text}" is not cut off`);
+          assert.notEqual(el.textOverflow, 'ellipsis');
+          assert.notEqual(el.whiteSpace, 'nowrap');
+        }
+      }
+      const long = rowsInfo[0];
+      assert.ok(long.title.height >= long.title.fontSize * 2.2, `long title wraps to a second line (${long.title.height}px)`);
+      assert.ok(long.sub.height >= long.sub.fontSize * 2.2, 'long artist wraps');
+      for (const r of rowsInfo) {
+        assert.ok(r.row.radius >= 8, 'row has Tess rounding');
+        assert.ok(r.btn.visible && r.btn.w >= 28 && r.btn.radius >= 14, 'plus button is a Tess round button');
+        assert.ok(r.row.height >= 48 && r.row.height <= 110, `row has a readable height (${r.row.height}px)`);
+      }
+      await page.run(`document.querySelector('[data-tess-add-row] .main-trackList-rowAddToPlaylistButton').click()`);
+      assert.ok(await page.until('__fake.playlistContents("pl1").includes("spotify:track:s1")', 1000), 'the song is added');
+      assert.ok(await page.run('__fake.logs.some((l) => l.startsWith("playlistAdd"))'));
+      await page.run(`(() => { const i = document.querySelector('.playlist-inlineSearchBox-filterInput'); i.value = 'paper'; i.dispatchEvent(new Event('input')); })()`);
+      const visible = await page.run(`[...document.querySelectorAll('[data-tess-add-row]')].filter((r) => r.checkVisibility()).length`);
+      assert.equal(visible, 1, 'search narrows the list to the matching song');
+      assert.ok(await page.run(`document.querySelector('[data-tess-add-row]:not([hidden]) .main-trackList-rowTitle').textContent === 'Paper Planes'`));
+      await page.run(`(() => { const i = document.querySelector('.playlist-inlineSearchBox-filterInput'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
+      assert.equal(await page.run(`[...document.querySelectorAll('[data-tess-add-row]')].filter((r) => r.checkVisibility()).length`), 4, 'clearing shows all again');
+    }),
+    it('suggested-song marks follow reused rows and clear on unload', 'suggested-long', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-add-row]").length >= 4', 3000));
+      const dropped = await page.run(`(() => {
+        const rows = [...document.querySelectorAll('.playlist-playlist-recommendedTrackList .main-trackList-trackListRow')];
+        const gone = rows[0];
+        gone.querySelector('.main-trackList-rowAddToPlaylistButton').remove();
+        const fresh = document.createElement('div');
+        fresh.className = 'main-trackList-trackListRow'; fresh.id = 'test-fresh-suggest-row';
+        fresh.innerHTML = '<div class="main-trackList-rowMainContent"><div class="main-trackList-rowTitle">Fresh</div></div><button class="main-trackList-rowAddToPlaylistButton" aria-label="Add Fresh">+</button>';
+        document.querySelector('.playlist-playlist-recommendedTrackList .main-trackList-trackList').appendChild(fresh);
+        document.body.click();
+        return gone.dataset.uri;
+      })()`);
+      assert.ok(await page.until(`!document.querySelector('.main-trackList-trackListRow[data-uri="${dropped}"]').hasAttribute('data-tess-add-row')`, 3000), 'a row that no longer qualifies loses its mark');
+      assert.ok(await page.until('document.getElementById("test-fresh-suggest-row").hasAttribute("data-tess-add-row")', 3000), 'a row that newly qualifies gets its mark');
+      await page.run('__tessPlaylist.dispose()');
+      assert.equal(await page.run('document.querySelectorAll("[data-tess-add-row]").length'), 0, 'unload clears every mark');
+    }),
+
+    it('the miniplayer button asks Spotify once when there is no floating window', 'normal', async (page) => {
+      await page.run(`Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
+        document.querySelector('#tess-bar .tb-mini').click()`);
+      await wait(400);
+      assert.equal(await page.run('__fake.pipClicks'), 1, 'one click, not a loop');
+      assert.ok(await page.run('__fake.logs.includes("spotify-miniplayer")'), "Spotify's own miniplayer gets it");
+    }),
+    it("Spotify's miniplayer button still opens Tess's", 'normal', async (page) => {
+      await page.run(`window.asked = 0;
+        Object.defineProperty(window, 'documentPictureInPicture', { value: { requestWindow: () => { asked++; return new Promise(() => {}); } }, configurable: true });
+        document.querySelector('[data-testid="pip-toggle-button"]').click()`);
+      assert.ok(await page.until('asked === 1', 1500));
+      assert.ok(!await page.run('__fake.logs.includes("spotify-miniplayer")'));
+    }),
+
+    it('lyrics go when the music is cleared', 'normal', async (page) => {
+      assert.ok(await page.until(`${lyricLines} === 4`));
+      await page.run('__fake.setTrack(null, { context: null })');
+      assert.ok(await page.until(`${lyricLines} === 0 && !document.querySelector(".tess-side-lyrics:not([hidden])")`, 2500));
+    }),
+    it('lyrics stay when the player looks empty for a moment', 'normal', async (page) => {
+      assert.ok(await page.until(`${lyricLines} === 4`));
+      await page.run(`window.fewest = 4; setInterval(() => { fewest = Math.min(fewest, ${lyricLines}); }, 20);
+        __fake.setTrack(null); setTimeout(() => __fake.setTrack(__fake.tracks.t1), 300)`);
+      await wait(1700);
+      assert.equal(await page.run('fewest'), 4);
+    }),
+    it('two short gaps in a row do not add up to a cleared player', 'normal', async (page) => {
+      assert.ok(await page.until(`${lyricLines} === 4`));
+      await page.run(`window.fewest = 4; setInterval(() => { fewest = Math.min(fewest, ${lyricLines}); }, 20);
+        const gap = (at) => { setTimeout(() => __fake.setTrack(null), at); setTimeout(() => __fake.setTrack(__fake.tracks.t1), at + 600); };
+        gap(0); gap(800)`);
+      await wait(2800);
+      assert.equal(await page.run('fewest'), 4);
+    }),
+    it('nothing playing: the player opens with its no-lyrics layout', 'nothing-playing', async (page) => {
+      await openPlayer(page);
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("no-lyrics")', 2000));
+    }),
+
+    it('the welcome keeps the keyboard inside and Escape skips it', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      const inside = 'document.getElementById("tess-welcome").contains(document.activeElement)';
+      assert.ok(await page.run(inside), 'it has the keyboard from the start');
+      const seen = new Set();
+      for (let step = 0; step < 4; step++) {
+        for (let n = 0; n < 7; n++) {
+          await page.press('Tab', n === 6);
+          assert.ok(await page.run(inside), `Tab ${n} on step ${step} stays inside`);
+          seen.add(await page.run('document.activeElement.className || document.activeElement.dataset.v || document.activeElement.dataset.key'));
+        }
+        if (step < 3) await page.run('document.querySelector("#tess-welcome .tw-next").click()');
+      }
+      for (const control of ['tw-skip', 'tw-next', 'vinyl', 'sideLyrics']) assert.ok(seen.has(control), `Tab reaches ${control}`);
+      await page.run('document.querySelector("#tess-welcome .tw-skip").focus()');
+      await page.press('Escape');
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
+      assert.equal(await page.run('localStorage.getItem("tess:onboarded")'), '1');
+    }),
+
+    it('unloading Tess ends its wait for the account name', 'no-userapi', async (page) => {
+      await page.run(`window.asked = 0; __tessHome.dispose();
+        Spicetify.Platform.UserAPI = { getUser: async () => { asked++; return { displayName: 'Alex Test', username: 'alex_test' }; } }`);
+      await wait(1200);
+      assert.equal(await page.run('asked'), 0);
+    }),
+    // The two answers Tess can be left waiting for the longest: an artist's video, and Tess Support.
+    ...[
+      ['artist-video', '/artist/art1', '.tess-hero-switch', '.tess-hero-switch, .tess-hero-video, .tess-hero-made, .tess-hero-bg'],
+      ['support-invited', '/', '#tess-sup-invite', '#tess-sup-btn, #tess-sup-invite, #tess-sup-chat'],
+    ].flatMap(([scenario, path, piece, pieces]) => {
+      const there = `document.querySelectorAll('${pieces}').length`;
+      const unload = '__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()';
+      const open = async (page) => {
+        await page.run(`__fake.setPath('${path}')`);
+        assert.ok(await page.until('__fake.waiting() > 0'), 'Tess asks');
+        await wait(1500);
+      };
+      return [
+        it(`${scenario}: shows once answered, and unloading Tess removes it`, scenario, async (page) => {
+          await open(page);
+          await page.run('__fake.answer()');
+          assert.ok(await page.until(`document.querySelector('${piece}')`), 'it shows');
+          await page.run(unload);
+          assert.equal(await page.run(there), 0);
+        }),
+        it(`${scenario}: an answer after Tess is unloaded changes nothing`, scenario, async (page) => {
+          await open(page);
+          await page.run(unload);
+          await page.run('__fake.answer()');
+          await wait(1500);
+          assert.equal(await page.run(there), 0);
+          assert.equal(await page.run('document.documentElement.className'), '');
+        }),
+      ];
+    }),
+    // Artist header video (#178): the still shows at once, the video streams from its first segment, reopening is
+    // cached within a fixed memory budget, and leaving or choosing Photo cancels what is still downloading.
+    ...(() => {
+      const segs = '__fake.logs.filter((l) => l.startsWith("fetch.seg")).length';
+      const lookups = '__fake.logs.filter((l) => l.startsWith("GraphQL.Request queryArtistOverview")).length';
+      const manifests = '__fake.logs.filter((l) => l.startsWith("CosmosAsync.get") && l.includes("/manifests/")).length';
+      const startHero = `(() => {
+        window.__m = { t0: performance.now(), picture: null, play: null, segAtPlay: null };
+        const tick = () => {
+          const bg = document.querySelector('.before-scroll-node .artist-bg, .before-scroll-node .tess-hero-bg');
+          if (bg && parseFloat(getComputedStyle(bg).opacity) > 0.9 && bg.checkVisibility() && window.__m.picture == null) {
+            window.__m.picture = performance.now() - window.__m.t0;
+          }
+          const v = document.querySelector('.tess-hero-video.ready');
+          if (v && window.__m.play == null) {
+            window.__m.play = performance.now() - window.__m.t0;
+            window.__m.segAtPlay = __fake.logs.filter((l) => l.startsWith('fetch.seg')).length;
+          }
+          if (window.__m.picture == null || window.__m.play == null) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+        __fake.setPath('/artist/art1');
+      })()`;
+      return [
+        it('artist-video: the still shows at once and the video starts on its first segment', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null', 1200), 'the video becomes playable before the clip is all in');
+          assert.ok(await page.until('__fake.logs.includes("MediaSource.endOfStream")', 3000), 'the rest streams in behind it');
+          const m = await page.run(`(() => {
+            const logs = __fake.logs;
+            return { ...window.__m, total: ${segs}, loop: document.querySelector('.tess-hero-video')?.loop,
+              playAt: logs.findIndex((l) => l.startsWith('video.play')),
+              lastSegAt: logs.map((l) => l.startsWith('fetch.seg')).lastIndexOf(true) };
+          })()`);
+          assert.ok(m.picture != null && m.picture < m.play, `the still is up before the video (still ${Math.round(m.picture)} ms, video ${Math.round(m.play)} ms)`);
+          assert.ok(m.playAt > 0 && m.playAt < m.lastSegAt, 'playback starts before the remaining segments are fetched');
+          assert.equal(m.total, 5, 'all five segments are fetched eventually');
+          assert.equal(m.loop, true, 'the finished clip loops');
+        }),
+        it('artist-video: the video waits for a frame before fading in', 'artist-video', async (page) => {
+          await page.run(`(() => {
+            __fake.autoVideoReady = false;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __fake.setPath('/artist/art1');
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video") && __fake.blobUrls.open.size === 1', 2500), 'the video is attached');
+          assert.ok(await page.until('__fake.logs.some((l) => l.startsWith("video.play"))', 1500), 'playback started');
+          const before = await page.run(`({ ready: !!document.querySelector('.tess-hero-video.ready'), videoReady: document.querySelector('.tess-hero-bg')?.classList.contains('video-ready'), still: parseFloat(getComputedStyle(document.querySelector('.tess-hero-bg')).opacity) > 0.9, state: document.querySelector('.tess-hero-video').readyState })`);
+          assert.equal(before.state, 0, 'no decoded frame yet');
+          assert.equal(before.ready, false, 'not faded in before a frame is ready');
+          assert.equal(before.videoReady, false, 'the still keeps the slow zoom');
+          assert.equal(before.still, true, 'the still is shown');
+          await page.run('__fake.markVideoReady(document.querySelector(".tess-hero-video"))');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready") && document.querySelector(".tess-hero-bg").classList.contains("video-ready")', 800), 'fades in once ready');
+        }),
+        it('artist-video: a stream that fails before the header mounts is not shown', 'artist-video', async (page) => {
+          await page.run(`(() => {
+            __fake.failSegAt = 3;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __fake.setPath('/artist/art1');
+            document.querySelector('.before-scroll-node .artist-bg')?.remove();
+            document.querySelector('[data-testid="artist-page"] .main-entityHeader-container img')?.remove();
+          })()`);
+          assert.ok(await page.until('__fake.blobUrls.created === 1 && __fake.blobUrls.open.size === 0 && __fake.logs.some((l) => l.startsWith("MediaSource.revoke"))', 2500), 'the stream fails and frees its URL before mount');
+          await page.run(`(() => {
+            const holder = document.querySelector('.before-scroll-node');
+            const div = document.createElement('div');
+            div.className = 'artist-bg';
+            div.style.backgroundImage = "url('/art/artist1.svg')";
+            holder.appendChild(div);
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-bg") && document.querySelector(".tess-hero-switch")', 2500), 'the header mounts');
+          await page.run(oneFrame);
+          const state = await page.run(`({ ready: !!document.querySelector('.tess-hero-video.ready'), videoReady: document.querySelector('.tess-hero-bg')?.classList.contains('video-ready'), src: document.querySelector('.tess-hero-video')?.src || '' })`);
+          assert.equal(state.ready, false, 'the failed video is not marked ready');
+          assert.equal(state.videoReady, false, 'the header stays on the still');
+          assert.equal(state.src, '', 'no source is attached');
+        }),
+        it('artist-video: rerunning the same artist keeps the running video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          const before = await page.run(`(() => {
+            window.__v = document.querySelector('.tess-hero-video');
+            return { created: __fake.blobUrls.created, plays: __fake.logs.filter((l) => l.startsWith('video.play')).length, url: window.__v._tessUrl };
+          })()`);
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          await page.run('__tess.debug.onRoute()');
+          await settle(page, 0);
+          const after = await page.run(`({ same: document.querySelector('.tess-hero-video') === window.__v, url: document.querySelector('.tess-hero-video')?._tessUrl, created: __fake.blobUrls.created, plays: __fake.logs.filter((l) => l.startsWith('video.play')).length, ready: document.querySelector('.tess-hero-video')?.classList.contains('ready'), videoReady: document.querySelector('.tess-hero-bg')?.classList.contains('video-ready'), open: __fake.blobUrls.open.size })`);
+          assert.equal(after.same, true, 'the same video element stays attached');
+          assert.equal(after.url, before.url, 'its blob URL is kept');
+          assert.equal(after.created, before.created, 'no new video URL is made');
+          assert.equal(after.plays, before.plays, 'playback is not restarted');
+          assert.equal(after.ready, true, 'the video stays ready');
+          assert.equal(after.videoReady, true, 'the header keeps the video');
+          assert.equal(after.open, 1, 'the existing URL stays open');
+        }),
+        it('artist-video: a lost Photo/Video switch comes back without restarting the video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('window.__v = document.querySelector(".tess-hero-video"); document.querySelector(".tess-hero-switch").remove(); __tess.debug.onRoute()');
+          assert.ok(await page.until('document.querySelectorAll(".tess-hero-switch").length === 1', 1500), 'the switch is back');
+          assert.equal(await page.run('document.querySelector(".tess-hero-video") === window.__v && __fake.blobUrls.created'), 1, 'the video was left alone');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video")', 1000), 'and the switch works');
+        }),
+        it('artist-video: a real artist or Photo/Video change restarts the header video', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          const first = await page.run(`({ v: (window.__v1 = document.querySelector('.tess-hero-video')), created: __fake.blobUrls.created })`);
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0 && !document.querySelector(".tess-hero-video")', 1000), 'Photo removes the video');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready") && __fake.blobUrls.open.size === 1', 2000), 'Video starts again');
+          assert.ok(await page.run(`document.querySelector('.tess-hero-video') !== window.__v1 && __fake.blobUrls.created > ${first.created}`), 'a new stream is made');
+          await page.run(`(() => {
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            window.__v2 = document.querySelector('.tess-hero-video');
+            __fake.setPath('/artist/art2');
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready") && document.querySelector(".tess-hero-video") !== window.__v2', 2500), 'another artist gets a new video');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 1, 'only the new URL is open');
+        }),
+        it('artist-video: a rerun starts a video that never began', 'artist-video', async (page) => {
+          await page.run(`window.__gql = Spicetify.GraphQL; Spicetify.GraphQL = undefined; __fake.setPath('/artist/art1')`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-bg")', 1500), 'the still header is up');
+          assert.ok(!await page.run('!!document.querySelector(".tess-hero-video")'));
+          await page.run(`(() => {
+            Spicetify.GraphQL = window.__gql;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __tess.debug.onRoute();
+          })()`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 2500), 'the video starts on the retry');
+        }),
+        it('artist-video: opening the same artist again is near instant with no new download', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the first open finishes');
+          const before = await page.run(`({ qa: ${lookups}, manifests: ${manifests}, segs: ${segs} })`);
+          await page.run('__fake.setPath("/")');
+          await wait(150);
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null', 1000), 'the second open plays from remembered data');
+          const after = await page.run(`({ ...window.__m, qa: ${lookups}, manifests: ${manifests}, segs: ${segs}, waiting: __fake.waiting() })`);
+          assert.equal(after.qa, before.qa, 'the artist lookup was remembered');
+          assert.equal(after.manifests, before.manifests, 'the manifest was remembered');
+          assert.equal(after.segs, before.segs, 'the downloaded segments were reused');
+          assert.ok(after.picture != null && after.picture <= after.play, 'the still is there first again');
+          assert.equal(after.waiting, 0, 'nothing is left waiting on Spotify');
+        }),
+        it('artist-video: leaving the page stops the remaining segment downloads', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until(`${segs} >= 1`, 1500), 'the first segment is requested');
+          await page.run('__fake.setPath("/")');
+          await wait(80);
+          const at = await page.run(segs);
+          await wait(1200);
+          assert.equal(await page.run(segs), at, 'no more segments are fetched after leaving');
+        }),
+        it('artist-video: choosing Photo stops downloads and is remembered; Video still works', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('document.querySelector(".tess-hero-switch [data-v=photo]")', 2000), 'the switch shows');
+          assert.ok(await page.until(`${segs} >= 1`, 1500), 'downloads have started');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          await wait(80);
+          const at = await page.run(segs);
+          await wait(1200);
+          assert.equal(await page.run(segs), at, 'choosing Photo stops the rest');
+          assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:heroPref") || "{}")["spotify:artist:art1"]'), 'photo');
+          assert.ok(await page.run('!document.querySelector(".tess-hero-video")'), 'the video is gone');
+          assert.ok(await page.run('parseFloat(getComputedStyle(document.querySelector(".tess-hero-bg")).opacity) > 0.9'), 'the still stays');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 2500), 'Video still works');
+          assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:heroPref") || "{}")["spotify:artist:art1"]'), undefined);
+        }),
+        it('artist-video: leaving after the video loads revokes its blob URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          assert.ok(await page.run('__fake.blobUrls.created === 1 && __fake.blobUrls.open.size === 1'), 'one blob URL is open');
+          await page.run('__fake.setPath("/")');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'leaving revokes the blob URL');
+          assert.equal(await page.run('__fake.blobUrls.revoked'), 1);
+        }),
+        it('artist-video: leaving mid-download stops and revokes its blob URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('__fake.blobUrls.open.size === 1 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 1', 1500), 'the video is loading');
+          await page.run('__fake.setPath("/")');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'leaving mid-download revokes the blob URL');
+          assert.equal(await page.run('__fake.blobUrls.revoked'), 1);
+        }),
+        it('artist-video: choosing Photo revokes the blob URL loaded or mid-download', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'Photo revokes the loaded video URL');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=video]").click()');
+          assert.ok(await page.until('__fake.blobUrls.created === 2 && __fake.blobUrls.open.size === 1', 1500), 'Video starts a new stream');
+          await page.run('document.querySelector(".tess-hero-switch [data-v=photo]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'Photo revokes the loading video URL');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('artist-video: unloading Tess revokes a loaded header video URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null && __fake.logs.includes("MediaSource.endOfStream")', 3500), 'the video loads');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 0, 'unloading revokes the loaded URL');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('artist-video: unloading Tess revokes a loading header video URL', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('__fake.blobUrls.open.size === 1 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 1', 1500), 'the video is loading');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 0, 'unloading revokes the loading URL');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('artist-video: a failed later segment keeps the still', 'artist-video', async (page) => {
+          await page.run(`__fake.failSegAt = 3; __fake.holdFailure = true; ${startHero}`);
+          assert.ok(await page.until('window.__m.play != null && __fake.waiting() > 0', 4000), 'the first frame plays');
+          await page.run('__fake.answer()');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video.ready")', 1500), 'the video falls back');
+          const state = await page.run(`(() => {
+            const bg = document.querySelector('.tess-hero-bg');
+            return { bg: !!bg, opacity: bg && getComputedStyle(bg).opacity, videoReady: bg?.classList.contains('video-ready'), ready: !!document.querySelector('.tess-hero-video.ready') };
+          })()`);
+          assert.ok(state.bg && Number(state.opacity) > 0.9, 'the still header is still there');
+          assert.equal(state.videoReady, false, 'the slow zoom returns');
+          assert.equal(state.ready, false, 'the failed video is hidden');
+        }),
+        it('artist-video: a stalled later segment falls back to the still and returns when it plays', 'artist-video', async (page) => {
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null', 4000), 'the first frame plays');
+          await page.run(`document.querySelector('.tess-hero-video.ready').dispatchEvent(new Event('waiting'))`);
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video.ready")', 1500), 'a stalled video shows the still');
+          assert.ok(await page.run('parseFloat(getComputedStyle(document.querySelector(".tess-hero-bg")).opacity) > 0.9'));
+          await page.run(`document.querySelector('.tess-hero-video').dispatchEvent(new Event('playing'))`);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 800), 'playing brings the video back');
+        }),
+        it('artist-video: a broken sourceopen wait ends and releases the URL', 'artist-video', async (page) => {
+          for (const trigger of ['sourceclose', 'sourceended', 'video-error']) {
+            await page.run(`(() => {
+              __fake.autoSourceOpen = false;
+              window.__v = document.createElement('video');
+              window.__pDone = undefined;
+              __tess.debug.playCanvas(window.__v, 'open-test').then((ok) => { window.__pDone = ok; });
+            })()`);
+            assert.ok(await page.until('__fake.blobUrls.open.size === 1', 1500), `the URL waits for sourceopen (${trigger})`);
+            await page.run(trigger === 'video-error'
+              ? `window.__v.dispatchEvent(new Event('error'))`
+              : `__fake.mediaSources.at(-1).dispatchEvent(new Event('${trigger}'))`);
+            assert.ok(await page.until('window.__pDone !== undefined', 800), `the wait ends on ${trigger}`);
+            assert.equal(await page.run('window.__pDone'), false, `the stream gives up on ${trigger}`);
+            assert.equal(await page.run('__fake.blobUrls.open.size'), 0, `the URL is released on ${trigger}`);
+            assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+          }
+        }),
+        it('artist-video: a broken stream while appending falls back to the still', 'artist-video', async (page) => {
+          await page.run(`(() => {
+            __fake.autoAppend = false;
+            const auto = setInterval(() => { if (__fake.waiting()) { clearInterval(auto); __fake.answer(); } }, 5);
+            __fake.setPath('/artist/art1');
+          })()`);
+          const appends = '__fake.logs.filter((l) => l.startsWith("MediaSource.append")).length';
+          assert.ok(await page.until(`${appends} >= 1`, 2500), 'init is being appended');
+          await page.run('__fake.mediaSources.at(-1).buffer.finish()');
+          assert.ok(await page.until(`${appends} >= 2`, 2000), 'first segment is being appended');
+          await page.run('__fake.mediaSources.at(-1).buffer.finish()');
+          assert.ok(await page.until('document.querySelector(".tess-hero-video.ready")', 1500), 'the first frame plays');
+          assert.ok(await page.until(`${appends} >= 3`, 2000), 'a later segment is being appended');
+          await page.run('__fake.mediaSources.at(-1).dispatchEvent(new Event("sourceended"))');
+          assert.ok(await page.until('!document.querySelector(".tess-hero-video.ready") && __fake.blobUrls.open.size === 0', 1500), 'the broken stream falls back and frees its URL');
+          assert.ok(await page.run('parseFloat(getComputedStyle(document.querySelector(".tess-hero-bg")).opacity) > 0.9'), 'the still stays');
+        }),
+        it('artist-video: a lookup before GraphQL arrives is not remembered', 'artist-video', async (page) => {
+          await page.run(`window.__gql = Spicetify.GraphQL; Spicetify.GraphQL = undefined; __fake.setPath('/artist/art1')`);
+          await wait(150);
+          assert.ok(await page.run('!document.querySelector(".tess-hero-switch")'));
+          await page.run('Spicetify.GraphQL = window.__gql; __fake.setPath("/")');
+          await wait(100);
+          await page.run(startHero);
+          assert.ok(await page.until('window.__m.play != null', 1500), 'asks again once GraphQL arrives');
+        }),
+        it('canvas: the full-screen player and side panel start on the first segment and loop', 'canvas', async (page) => {
+          assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && document.querySelector(".tess-side-cover.has-canvas")', 1200), 'both surfaces play');
+          assert.ok(await page.until('__fake.logs.filter((l) => l === "MediaSource.endOfStream").length >= 2', 3000), 'both finish streaming');
+          assert.ok(await page.run('[...document.querySelectorAll("video")].filter((v) => v.loop).length >= 2'), 'both loop');
+        }),
+        it('canvas: a failed or empty Canvas lookup is asked again', 'canvas', async (page) => {
+          await page.run(`(() => {
+            window.__realReq = Spicetify.GraphQL.Request;
+            window.__fail = true;
+            Spicetify.GraphQL.Request = (def, vars) => window.__fail ? Promise.reject(new Error('GraphQL not ready')) : __realReq(def, vars);
+            __fake.setTrack(__fake.tracks.t2);
+          })()`);
+          await wait(250);
+          assert.ok(await page.run('!document.getElementById("tess-np").classList.contains("has-canvas")'));
+          await page.run('window.__fail = false; __fake.setTrack(__fake.tracks.t2)');
+          assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas")', 2000), 'the same song is asked again once GraphQL answers');
+        }),
+        it('canvas: a late Canvas lookup after unloading makes no blob URLs', 'canvas', async (page) => {
+          assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && __fake.logs.some((l) => l.startsWith("CosmosAsync.get") && l.includes("/manifests/"))', 2000), 'the manifest is cached');
+          await page.run(`__fake.holdCanvasFor = 'spotify:track:t2'; __fake.setTrack(__fake.tracks.t2)`);
+          assert.ok(await page.until('__fake.waiting() > 0', 1500), 'the new song lookup is held');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          const before = await page.run('({ created: __fake.blobUrls.created, revoked: __fake.blobUrls.revoked, open: __fake.blobUrls.open.size })');
+          assert.equal(before.open, 0, 'unloading releases the old videos');
+          await page.run('__fake.answer()');
+          await settle(page, 0);
+          const after = await page.run('({ created: __fake.blobUrls.created, revoked: __fake.blobUrls.revoked, open: __fake.blobUrls.open.size })');
+          assert.equal(after.created, before.created, 'no new blob URL is made after unload');
+          assert.equal(after.open, 0, 'nothing stays open');
+          assert.equal(after.revoked, after.created);
+        }),
+        it('canvas: switching to Artwork mid-download releases both blob URLs', 'canvas', async (page) => {
+          assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
+          await page.run('document.querySelector("#tess-np .tn-look [data-look=cover]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'aborted streams release their blob URLs');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('canvas: a newer stream on the same element keeps its own blob URL', 'canvas', async (page) => {
+          assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
+          assert.ok(await page.until('[...document.querySelectorAll("#tess-np video, .tess-side-cover video")].filter((v) => v.readyState >= 2).length === 1', 3000), 'the side panel already shows a frame');
+          await page.run('__fake.canvasFiles[__fake.tracks.t2.uri] = "vid2"; __fake.setTrack(__fake.tracks.t2)');
+          assert.ok(await page.until('__fake.blobUrls.created === 4 && __fake.blobUrls.revoked === 2 && __fake.blobUrls.open.size === 2', 1500), 'the old URLs are revoked and the new streams stay open');
+          await page.run('document.querySelector("#tess-np .tn-look [data-look=cover]").click()');
+          assert.ok(await page.until('__fake.blobUrls.open.size === 0', 800), 'closing releases the newer URLs');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('canvas: unloading Tess mid-download releases both blob URLs', 'canvas', async (page) => {
+          assert.ok(await page.until('__fake.blobUrls.open.size === 2 && __fake.logs.filter((l) => l.startsWith("fetch.seg")).length >= 2', 1500), 'both surfaces are streaming');
+          await page.run('__tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose()');
+          assert.equal(await page.run('__fake.blobUrls.open.size'), 0, 'unloading releases the shared videos');
+          assert.equal(await page.run('__fake.blobUrls.created'), await page.run('__fake.blobUrls.revoked'));
+        }),
+        it('canvas: downloaded video data stays within a small fixed limit', 'canvas', async (page) => {
+          assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && document.querySelector(".tess-side-cover.has-canvas") && __fake.logs.filter((l) => l === "MediaSource.endOfStream").length >= 2', 3000), 'the page starts settled');
+          await page.run(`(() => {
+            __fake.segBytes = 600000;
+            window.__segFetches = 0;
+            window.__realFetch = window.fetch;
+            window.fetch = (url, opts) => {
+              if (String(url).includes('/seg/')) { window.__segFetches++; return Promise.resolve(new Response(new Uint8Array(600000))); }
+              return window.__realFetch(url, opts);
+            };
+          })()`);
+          for (const id of ['m1', 'm2', 'm3']) {
+            await page.run(`window.__p_${id} = __tess.debug.playCanvas(document.createElement('video'), '${id}')`);
+            assert.ok(await page.until(`window.__p_${id}`, 500));
+            await wait(120);
+          }
+          const stats = await page.run('__tess.debug.canvasCache()');
+          assert.ok(stats.entries < 3, `the oldest clip was evicted (${stats.entries} kept)`);
+          assert.ok(stats.bytes <= 8 * 1024 * 1024, `memory stays under the fixed limit (${stats.bytes} bytes)`);
+          const before = await page.run('window.__segFetches');
+          await page.run(`window.__p_m1b = __tess.debug.playCanvas(document.createElement('video'), 'm1')`);
+          assert.ok(await page.until('window.__p_m1b', 500));
+          await wait(120);
+          assert.ok(await page.run('window.__segFetches') > before, 'the evicted clip downloads again');
+          const afterM1 = await page.run('window.__segFetches');
+          await page.run(`window.__p_m3b = __tess.debug.playCanvas(document.createElement('video'), 'm3')`);
+          assert.ok(await page.until('window.__p_m3b', 500));
+          await wait(120);
+          assert.equal(await page.run('window.__segFetches'), afterM1, 'the kept clip is reused');
+        }),
+      ];
+    })(),
+    // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
+    ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      const onPage = `[document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
+      await page.run('__fake.setPath("/preferences")');
+      await wait(200);
+      const left = await page.run(`(async () => {
+        __fake.setPath('${path}'); __fake.setTrack(__fake.tracks.t2); __fake.emitLibEvent('update');
+        document.querySelector('#tess-bar .tb-shuffle').click();
+        await Promise.resolve();
+        __tess.dispose(); __tessHome.dispose(); __tessPlaylist.dispose(); __fake.logs.length = 0;
+        return ${onPage};
+      })()`);
+      assert.equal(left, '');
+      await wait(3400);
+      assert.equal(await page.run(onPage), '', 'nothing comes back');
+      assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
+    })),
+  ]);
+});
