@@ -1306,3 +1306,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   carry their own glyphs, 48px tab floors, subdued greys and a pulled-out tab strip; the stand-in now carries them too.
   Tess hides every Spotify glyph in an icon-only button, not only the first. Dial records show their picture at full
   strength, set apart by size, ring and marker instead of dimming. The queue's close button is 28, the tabs' height.
+- **D-169 · 26 Dec 2026 · Agent** — Nothing on the Dial is drawn across a cover (#268). The ring sits above the spinning
+  record, whose shadow had turned across the covers; the covers' own drop shadows reach only downwards, because twelve of
+  them sit a few points apart; the white pointer moved just above the selected cover, which had it on its picture. The
+  check reads every cover against its picture at two angles of the record, on a full ring of twelve. Tess also marks a
+  button whose glyph it replaced, so a fresh Spotify glyph (Home, on Home) stays hidden even while scripts are paused.
