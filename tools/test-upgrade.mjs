@@ -289,7 +289,8 @@ try {
     const config = join(home, 'config');
     const env = sandboxEnv(home, { ...baseEnv, TESS_HOME: tess, TESS_CONFIG: config, TESS_SPOTIFY: spotify });
     pointAt(oldDist);
-    const installed = run('/bin/sh', [join(root, 'installer/tess-install.sh')], env);
+    writeFileSync(join(home, 'install.sh'), readFileSync(join(root, 'installer/tess-install.sh')));
+    const installed = run('/bin/sh', [join(home, 'install.sh')], env);
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     assert.match(installed.stdout, /Test install/);
     assert.match(readFileSync(join(spotify, 'Contents/Resources/Apps/xpui/extensions/theme.js'), 'utf8'), new RegExp(OLD_MARKER));
@@ -324,7 +325,8 @@ try {
     const config = join(home, 'config');
     const env = sandboxEnv(home, { ...baseEnv, TESS_HOME: tess, TESS_CONFIG: config, TESS_SPOTIFY: spotify });
     pointAt(newDist);
-    const installed = run('/bin/sh', [join(root, 'installer/tess-install.sh')], env);
+    writeFileSync(join(home, 'install.sh'), readFileSync(join(root, 'installer/tess-install.sh')));
+    const installed = run('/bin/sh', [join(home, 'install.sh')], env);
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     assert.match(installed.stdout, /Test install/);
     const updated = run('/bin/zsh', [join(tess, 'updater.sh')], { ...env, TESS_FORCE: '1' });
