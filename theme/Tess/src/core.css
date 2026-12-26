@@ -4549,7 +4549,10 @@ html.tess #main-view [data-testid="action-bar-row"] [data-encore-id="buttonSecon
   padding-block: 0;
 }
 
-/* one left margin down the page */
+/* one left margin down the page; Spotify's empty spacer would push the cover a gap further in */
+html.tess #main-view .main-entityHeader-contentWrapper > div:empty {
+  display: none;
+}
 html.tess #main-view .contentSpacing,
 #tess-home-masthead,
 html.tess #main-view [data-testid="playlist-page"] .main-entityHeader-contentWrapper,

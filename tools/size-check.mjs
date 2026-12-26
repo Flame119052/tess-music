@@ -9,10 +9,10 @@ const TOP = {
   news: '#global-nav-bar button[aria-label="What\'s New"]', friends: '#global-nav-bar button[aria-label*="ctivity"]',
   me: '#global-nav-bar [data-testid="user-widget-link"]',
   support: '?#global-nav-bar #tess-sup-btn',
-  create: '.Root__nav-bar button[aria-label="Create"]', expand: '.Root__nav-bar button[aria-label="Expand Your Library"]',
-  libSearch: '#tess-timeline .tt-search', show: '#tess-timeline .tt-filter',
-  tabQueue: '.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(1)', tabRecent: '.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(2)',
-  close: '.Root__right-sidebar [data-testid="PanelHeader_CloseButton"] button',
+  create: '~.Root__nav-bar button[aria-label="Create"]', expand: '~.Root__nav-bar button[aria-label="Expand Your Library"]',
+  libSearch: '~#tess-timeline .tt-search', show: '~#tess-timeline .tt-filter',
+  tabQueue: '^.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(1)', tabRecent: '^.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(2)',
+  close: '^.Root__right-sidebar [data-testid="PanelHeader_CloseButton"] button',
 };
 const BAR = {
   shuffle: '#tess-bar .tb-shuffle', prev: '#tess-bar .tb-prev', play: '#tess-bar .tb-play', next: '#tess-bar .tb-next', repeat: '#tess-bar .tb-repeat',
@@ -58,9 +58,12 @@ function measure(view, spec, region) {
   const shown = (e) => e && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getBoundingClientRect().width > 1;
   const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, r: r.right, y: r.top, b: r.bottom, w: r.width, h: r.height }; };
   const named = {};
+  // '?' may be absent; '~' only with the library open; '^' only with the side panel docked
+  const rail = (document.querySelector('.Root__nav-bar')?.offsetWidth || 0) < 160;
+  const floats = document.documentElement.dataset.tessLayout === 'float';
   for (const [name, raw] of Object.entries(spec.need)) {
-    const e = [...document.querySelectorAll(raw.replace(/^\?/, ''))].find(shown);
-    if (!e) { if (!raw.startsWith('?')) named[name] = null; continue; }
+    const e = [...document.querySelectorAll(raw.replace(/^[?~^]/, ''))].find(shown);
+    if (!e) { if (!(raw.startsWith('?') || (raw.startsWith('~') && rail) || (raw.startsWith('^') && floats))) named[name] = null; continue; }
     const glyph = e.matches('button') && !e.innerText.trim() && e.querySelector('svg');
     named[name] = { ...box(e), glyph: glyph && shown(glyph) ? box(glyph) : null };
   }

@@ -3,11 +3,12 @@
 // Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
+import { judge, measureSource } from './size-check.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Waits, then lets every running transition finish: how long one takes depends on the machine.
@@ -1983,5 +1984,110 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     })),
+    // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
+    ...[[1440, 900, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      // at this width Spotify itself folds the library into its 72px rail
+      await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${library}')`);
+      const failed = [];
+      const check = async (view, note = '') => {
+        await settle(page, 700);
+        await page.run('__tess.debug.place()');
+        await settle(page, 500);
+        const { lines, fails } = judge(JSON.parse(await page.run(`JSON.stringify(${measureSource(view)})`)));
+        if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== ${view}${note} at ${width}: ${lines.length} checks, ${fails.length} failed\n${lines.join('\n')}\n`);
+        if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `layout-${view}${note.replace(/\W+/g, '-')}-${width}.png`), await page.screenshot());
+        failed.push(...fails.map((f) => `${view}${note}: ${f}`));
+        assert.ok(lines.length > 10, `${view} has controls to measure`);
+      };
+      await check('home');
+      // the support button is leaving (#256): the right group has to space the same with and without it
+      await page.run(`document.getElementById('tess-sup-btn')?.style.setProperty('display', 'none', 'important')`);
+      await check('home', ' without support');
+      await page.run('__fake.setPath("/playlist/pl1")');
+      await check('playlist');
+      await page.run('__fake.setPath("/artist/art1")');
+      await check('artist');
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500));
+      await wait(900);
+      await check('full');
+      assert.deepEqual(failed, []);
+    })),
+    it('side panels keep any width that leaves the page 640, and only the dragged one gives way', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      const widths = `[Math.round(document.querySelector('.Root__nav-bar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__right-sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__main-view').getBoundingClientRect().width)]`;
+      const lib = (w) => `document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${w}')`;
+      const side = (w) => `document.querySelector('.main-nowPlayingView-container').style.width = '${w}px'`;
+      const at = async (change) => { await page.run(change); await settle(page, 500); return page.run(widths); };
+      await settle(page, 1200);
+      let [l, r] = await at(`${lib(420)}, ${side(340)}`);
+      assert.deepEqual([l, r], [420, 340], 'both wide and both fit: neither is capped');
+      const [l2, r2, m2] = await at(side(420));
+      assert.equal(l2, 420, 'the panel not being dragged stays put');
+      assert.ok(r2 < 420 && m2 >= 640, `the dragged one stops where the page reaches 640 (side ${r2}, page ${m2})`);
+      const [, , m3] = await at(lib(460));
+      assert.ok(m3 >= 640, `a library dragged past 440 is still not the expanded view (page ${m3})`);
+    }),
+    // ---------- colour (#268): the window takes the cover's own hue or none ----------
+    it('grey, white and black covers give a neutral window; coloured ones keep their own hue', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await page.run(`(() => { const s = document.createElement('style'); s.textContent = '*, *::before, *::after { transition: none !important; }'; document.head.appendChild(s); })()`);
+      const covers = {
+        grey: [['#808080', 1]], white: [['#ffffff', 1]], black: [['#000000', 1]],
+        red: [['#d21f1f', 1]], blue: [['#1f56d2', 1]], yellow: [['#f2d41b', 1]],
+        // mostly teal, with smaller blocks that must not win or blend into a hue of their own
+        multi: [['#139c8c', 0.6], ['#d22f7a', 0.2], ['#e8a21a', 0.2]],
+      };
+      const hues = { red: 0, blue: 221, yellow: 52, multi: 173 };
+      const report = [];
+      let n = 0;
+      for (const [name, blocks] of Object.entries(covers)) {
+        await page.run(`(() => {
+          const c = document.createElement('canvas'); c.width = c.height = 300;
+          const x = c.getContext('2d'); let at = 0;
+          for (const [colour, share] of ${JSON.stringify(blocks)}) { x.fillStyle = colour; x.fillRect(0, at * 300, 300, share * 300); at += share; }
+          const t = __fake.tracks.t1, url = c.toDataURL();
+          __fake.setTrack({ ...t, uri: 'spotify:track:c${++n}', name: '${name}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } });
+        })()`);
+        await wait(1500);
+        const sample = async (points) => {
+          const shot = (await page.screenshot()).toString('base64');
+          if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `colour-${name}${points.full ? '-full' : ''}.png`), Buffer.from(shot, 'base64'));
+          return page.run(`(async () => {
+            const i = new Image(); i.src = 'data:image/png;base64,${shot}'; await i.decode();
+            const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+            const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+            return Object.fromEntries(Object.entries(${points.js}).map(([k, p]) => [k, [...x.getImageData(p[0], p[1], 1, 1).data].slice(0, 3)]));
+          })()`);
+        };
+        const inWindow = await sample({ js: `(() => {
+          const r = (s) => document.querySelector(s).getBoundingClientRect();
+          const low = (s) => { const b = r(s); return [b.left + 6, b.bottom - 24]; };
+          return { window: [3, innerHeight / 2], library: low('.Root__nav-bar'), page: low('.Root__main-view'), side: low('.Root__right-sidebar'), bar: [r('#tess-bar').left + 40, r('#tess-bar').top + 4] };
+        })()` });
+        await page.run('document.querySelector("#tess-bar .tb-art").click()');
+        await wait(900);
+        const inPlayer = await sample({ full: true, js: '({ fullTop: [innerWidth / 2, 90], fullCorner: [12, innerHeight - 12], fullMiddle: [innerWidth / 2, innerHeight / 2] })' });
+        await page.run('document.querySelector("#tess-np .tn-close").click()');
+        await wait(600);
+        for (const [where, rgb] of Object.entries({ ...inWindow, ...inPlayer })) {
+          const [r, g, b] = rgb, max = Math.max(r, g, b), chroma = max - Math.min(r, g, b);
+          const hue = !chroma ? 0 : (60 * (max === r ? (g - b) / chroma : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4) + 360) % 360;
+          report.push(`${name} ${where}: rgb(${rgb}) chroma ${chroma}${chroma ? ` hue ${Math.round(hue)}` : ''}`);
+          if (!(name in hues)) assert.ok(chroma <= 4, `${name} cover: ${where} is neutral, got rgb(${rgb})`);
+          // glass is a neutral fill over the window, so the bar keeps too little colour to have a hue; full screen is the
+          // cover itself, so a cover of several colours shows several
+          else if (where !== 'bar' && !(name === 'multi' && where.startsWith('full'))) {
+            const off = Math.abs(((hue - hues[name] + 540) % 360) - 180);
+            assert.ok(chroma >= 4 && off <= 12, `${name} cover: ${where} keeps hue ${hues[name]}, got rgb(${rgb}), ${Math.round(off)} degrees away`);
+          }
+          // white text at the dimmest alpha in use still reads at 4.5:1 on it
+          const lum = [r, g, b].map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+          assert.ok(lum < 0.09, `${name} cover: ${where} is dark enough for text, got rgb(${rgb})`);
+        }
+      }
+      if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== colour\n${report.join('\n')}\n`);
+    }),
   ]);
 });
