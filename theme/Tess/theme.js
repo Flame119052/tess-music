@@ -2509,7 +2509,7 @@
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
     { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
     { ready: () => safe(() => Spicetify.Queue), again: () => { if (npOpen) { renderQueue(); renderFlow(); } } },
-    { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { if (!libItems.length) loadLibrary(); } },
+    { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
   if (absent.length) {
@@ -2599,6 +2599,125 @@
     return who ? `${label} · ${who}` : label;
   };
 
+  async function readRootlist({ recent: wantRecent = true, nested = false } = {}) {
+    try {
+      const roots = await within(8000, Spicetify.Platform.RootlistAPI.getContents());
+      // Real last-played dates (and covers) from Spotify's own recents, keyed by uri. getContexts
+      // items carry timestampMs (seconds or ms, as home.js already normalises) and images.
+      const recent = new Map();
+      if (wantRecent) {
+        try {
+          const ctxs = await within(8000, Spicetify.Platform.RecentlyPlayedAPI.getContexts());
+          for (const c of ctxs || []) {
+            if (!c?.uri || recent.has(c.uri)) continue;
+            const ms = c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : 0;
+            recent.set(c.uri, { at: ms ? new Date(ms).toISOString() : null, img: c.images?.[0]?.url || c.images?.[0]?.uri || '' });
+          }
+        } catch {}
+      }
+      const seen = new Set();
+      const out = [];
+      const add = (it) => {
+        if (!it?.uri || !it?.name || seen.has(it.uri)) return;
+        seen.add(it.uri);
+        const rec = recent.get(it.uri);
+        const lastPlayedAt = rec?.at || it.lastPlayedAt || null;
+        out.push({
+          ...it,
+          pinned: !!it.pinned,
+          lastPlayedAt,
+          _tessUndated: !lastPlayedAt,
+          images: libImage(it) ? it.images : (rec?.img ? [{ url: rec.img }] : it.images),
+        });
+        if (nested && it.type === 'folder') for (const child of it.items || []) add(child);
+      };
+      for (const it of roots?.items || roots || []) add(it);
+      return out;
+    } catch { return null; }
+  }
+
+  // Playlists a successful rootlist answer has listed this session. A playlist is only treated as deleted
+  // when an earlier answer had it and a later successful one does not; a partial or unfamiliar answer never
+  // drops rows that the library read gave us.
+  let rootListSeen = new Set();
+  let rootReadGen = 0;
+  function noteRootlist(list) {
+    if (!list.length) return new Set(); // Spotify can answer with nothing before its own sync has run
+    const now = new Set(list.filter((i) => i.type === 'playlist').map((i) => i.uri));
+    const gone = new Set([...rootListSeen].filter((u) => !now.has(u)));
+    rootListSeen = now;
+    return gone;
+  }
+  const rootOnlyRow = (i) => !!(i._tessRoot || i._tessFallback);
+  // A rootlist omission removes rootlist-only rows at once; rows LibraryAPI gave us are left for a fresh
+  // LibraryAPI read to decide.
+  function reconcileRootlist(gone) {
+    if (!gone.size) return false;
+    let changed = false;
+    if (libItems.some((i) => gone.has(i.uri) && rootOnlyRow(i))) {
+      libItems = libItems.filter((i) => !(gone.has(i.uri) && rootOnlyRow(i)));
+      changed = true;
+    }
+    if (libItems.some((i) => gone.has(i.uri))) queueLibReload();
+    return changed;
+  }
+  function afterRootlistChange() {
+    libBare = !libItems.length;
+    placeTimeline();
+    libSig = '';
+    renderTimeline();
+  }
+  let libMe = null;
+  async function libUser() {
+    if (libMe) return libMe;
+    try { const u = await within(4000, Spicetify.Platform.UserAPI.getUser()); if (u) libMe = u; } catch {}
+    return libMe;
+  }
+  function sameUser(it, me) {
+    if (it.isOwnedBySelf === true) return true;
+    if (it.isOwnedBySelf === false) return false;
+    if (!me) return false;
+    // by account id only: display names are not unique
+    const ids = (u) => [u.username, u.id, (u.uri || '').split(':').pop()].map((v) => String(v || '').toLowerCase()).filter(Boolean);
+    const mine = ids(me);
+    return ids(it.owner || {}).some((id) => mine.includes(id));
+  }
+  // An unknown playlist route reads the rootlist alone; only an owned playlist that route still points at
+  // may join a non-empty library list (never every folder or nested playlist in the rootlist).
+  async function syncRoutePlaylist(uri) {
+    const rgen = ++rootReadGen;
+    const list = await readRootlist({ recent: false, nested: true });
+    if (!list || stale() || rgen !== rootReadGen) return false;
+    const item = list.find((i) => i.uri === uri && i.type === 'playlist');
+    let owned = false;
+    if (item) {
+      owned = item.isOwnedBySelf === true || (item.isOwnedBySelf !== false && sameUser(item, await libUser()));
+      if (stale() || rgen !== rootReadGen) return false;
+    }
+    const gone = noteRootlist(list);
+    let changed = reconcileRootlist(gone);
+    if (owned && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
+      libItems = [{ ...item, _tessRoot: true }, ...libItems];
+      changed = true;
+    }
+    if (changed) {
+      libLoadGen++;
+      afterRootlistChange();
+      resolveMissingCovers();
+    }
+    return !!item;
+  }
+  async function syncRootlist() {
+    const rgen = ++rootReadGen;
+    const list = await readRootlist({ recent: false, nested: true });
+    if (!list || stale() || rgen !== rootReadGen) return;
+    const gone = noteRootlist(list);
+    if (reconcileRootlist(gone)) {
+      libLoadGen++;
+      afterRootlistChange();
+    }
+  }
+
   async function loadLibrary() {
     const gen = ++libLoadGen;
     try {
@@ -2613,39 +2732,39 @@
         if (libItems.length) return; // one failed read must not replace the list already shown
         all = [];
       }
-      if (!all.length) {
-        // LibraryAPI can sit at zero for a whole session (its sync has not run: the stock sidebar grid is
-        // empty then too, measured on 1.3.11 — #200 follow-up). RootlistAPI has the account's playlists
-        // regardless, so fall back to it rather than leave the sidebar empty; the LibraryAPI events and
-        // the 60 s retry below replace these with the real items (with play dates and pins) once sync lands.
-        try {
-          const roots = await within(8000, Spicetify.Platform.RootlistAPI.getContents());
-          // Real last-played dates (and covers) from Spotify's own recents, keyed by uri. getContexts
-          // items carry timestampMs (seconds or ms, as home.js already normalises) and images.
-          const recent = new Map();
-          try {
-            const ctxs = await within(8000, Spicetify.Platform.RecentlyPlayedAPI.getContexts());
-            for (const c of ctxs || []) {
-              if (!c?.uri || recent.has(c.uri)) continue;
-              const ms = c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : 0;
-              recent.set(c.uri, { at: ms ? new Date(ms).toISOString() : null, img: c.images?.[0]?.url || c.images?.[0]?.uri || '' });
-            }
-          } catch {}
-          const seen = new Set();
-          for (const it of roots?.items || roots || []) {
-            if (!it?.uri || !it?.name || seen.has(it.uri)) continue;
-            seen.add(it.uri);
-            const rec = recent.get(it.uri);
-            const lastPlayedAt = rec?.at || it.lastPlayedAt || null;
-            all.push({
-              ...it,
-              pinned: !!it.pinned,
-              lastPlayedAt,
-              _tessUndated: !lastPlayedAt,
-              images: libImage(it) ? it.images : (rec?.img ? [{ url: rec.img }] : it.images),
-            });
+      if (gen !== libLoadGen || stale()) return;
+      // LibraryAPI can sit at zero for a whole session (its sync has not run: the stock sidebar grid is
+      // empty then too, measured on 1.3.11 — #200 follow-up). RootlistAPI has the account's playlists
+      // regardless, so use it when the library has nothing; while a rootlist-only playlist added by a route
+      // is on screen, read it again to keep that one row while the rootlist has it and drop it when it goes.
+      const needRoots = !all.length || libItems.some((i) => i._tessRoot);
+      if (needRoots) {
+        const rgen = ++rootReadGen;
+        const list = await readRootlist({ nested: !!all.length });
+        if (gen !== libLoadGen || stale()) return;
+        if (list && rgen === rootReadGen) {
+          const gone = noteRootlist(list);
+          if (all.length) {
+            const have = new Set(all.map((i) => i.uri));
+            const keep = libItems.filter((i) => i._tessRoot && rootListSeen.has(i.uri) && !gone.has(i.uri) && !have.has(i.uri));
+            const order = new Map(list.map((it, idx) => [it.uri, idx]));
+            keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
+            all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
+          } else {
+            // an empty answer can mean Spotify has not synced yet; only believe it when one playlist was left to delete
+            if (!list.length && libItems.length > 1 && libItems.some((i) => i._tessFallback)) return;
+            all = list.map((it) => ({ ...it, _tessFallback: true }));
           }
-        } catch {}
+        } else if (!all.length) {
+          // no usable answer from either service: keep the list on screen, and read again if a newer read overtook this one
+          if (list) { queueLibReload(); return; }
+          if (libItems.length) return;
+        } else {
+          // the rootlist answer failed or was superseded: keep route-added rows while LibraryAPI answers the rest
+          const have = new Set(all.map((i) => i.uri));
+          const keep = libItems.filter((i) => i._tessRoot && !have.has(i.uri));
+          all = keep.concat(all);
+        }
       }
       if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
       if (libBare === !!all.length) { libBare = !all.length; placeTimeline(); }
@@ -3053,6 +3172,11 @@
   // Spotify announces every library change (pin, unpin, save, remove, rename); reload right away on those,
   // coalesced so a burst of changes is one reload. The slow timer is only a backup.
   let libReloadQueued = false;
+  const queueLibReload = () => {
+    if (libReloadQueued) return;
+    libReloadQueued = true;
+    Promise.resolve().then(() => { libReloadQueued = false; loadLibrary(); });
+  };
   const onLibChange = (e) => {
     // a pin or unpin carries its answer, so show it immediately; then confirm with one fresh read
     const d = e?.data;
@@ -3060,9 +3184,7 @@
       const it = libItems.find((i) => i.uri === d.uri);
       if (it && it.pinned !== d.isPinned) { it.pinned = d.isPinned; libSig = ''; renderTimeline(); }
     }
-    if (libReloadQueued) return;
-    libReloadQueued = true;
-    Promise.resolve().then(() => { libReloadQueued = false; loadLibrary(); });
+    queueLibReload();
   };
   const LIB_EVENTS = ['update', 'update_pin', 'update_item', 'operation_complete'];
   const followLibrary = () => {
@@ -3071,6 +3193,36 @@
     onDispose(() => { for (const name of LIB_EVENTS) libEvents.removeListener(name, onLibChange); });
   };
   safe(followLibrary);
+  // Rootlist changes are the same signal for the account's own playlists; not every Spotify build exposes them.
+  const followRootlist = () => {
+    const rootEvents = Spicetify.Platform.RootlistAPI?.getEvents?.();
+    if (!rootEvents?.addListener) return;
+    const onRoot = () => { syncRootlist(); };
+    for (const name of LIB_EVENTS) { try { rootEvents.addListener(name, onRoot); } catch {} }
+    onDispose(() => { for (const name of LIB_EVENTS) { try { rootEvents.removeListener?.(name, onRoot); } catch {} } });
+  };
+  safe(followRootlist);
+  // A new playlist opens its own page before (or without) a library event: a route to a playlist Tess doesn't
+  // know reads the rootlist alone for that playlist; leaving a playlist page catches a delete that navigated away.
+  let lastLibRoute = route();
+  const unlistenLibRoute = Spicetify.Platform.History.listen(() => {
+    const from = lastLibRoute;
+    const path = route();
+    if (path === from) return;
+    lastLibRoute = path;
+    const m = path.match(/^\/playlist\/([A-Za-z0-9]+)/);
+    if (m) {
+      const uri = 'spotify:playlist:' + m[1];
+      if (!libItems.some((i) => i.uri === uri)) {
+        syncRoutePlaylist(uri).then((found) => {
+          if (!found && !stale() && route() === path) later(700, () => { if (route() === path) syncRoutePlaylist(uri); });
+        });
+      }
+    } else if (/^\/playlist\//.test(from)) {
+      later(150, syncRootlist);
+    }
+  });
+  onDispose(() => typeof unlistenLibRoute === 'function' && unlistenLibRoute());
   every(60000, loadLibrary);
   loadLibrary();
   // what's playing lights up now; a few seconds later the library reloads so it moves to Today
@@ -5541,6 +5693,38 @@
   const img = (u) => (u?.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   const cache = new Map();
 
+  // Mark the add-songs rows so Tess's row layout only touches that list, never the playlist's own track list.
+  function markAddSongs() {
+    if (gone) return;
+    const boxes = document.querySelectorAll('.playlist-playlist-playlistInlineCurationWrapper, .playlist-playlist-recommendedTrackList, .playlist-playlist-searchResultListContainer');
+    const keep = new Set();
+    for (const box of boxes) {
+      for (const row of box.querySelectorAll('.main-trackList-trackListRow, .playlist-playlist-listItem, [role="row"], [role="listitem"]')) {
+        if (row.querySelector('.main-trackList-rowAddToPlaylistButton, button[aria-label^="Add" i]')) keep.add(row);
+      }
+    }
+    for (const row of document.querySelectorAll('[data-tess-add-row]')) {
+      if (!keep.has(row)) row.removeAttribute('data-tess-add-row');
+    }
+    for (const row of keep) row.setAttribute('data-tess-add-row', '');
+  }
+  // Mark a playlist header only while it really shows the placeholder, so normal playlists keep their own header.
+  function markEmptyCover() {
+    if (gone) return;
+    const header = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-container');
+    if (!header) return;
+    const placeholder = header.querySelector('.main-entityHeader-imagePlaceholder');
+    const cover = header.querySelector('img.main-entityHeader-image, .main-entityHeader-image');
+    if (placeholder && !cover) header.setAttribute('data-tess-empty-cover', '');
+    else header.removeAttribute('data-tess-empty-cover');
+  }
+  const markSoon = () => {
+    setTimeout(() => { markAddSongs(); markEmptyCover(); }, 0);
+    setTimeout(() => { markAddSongs(); markEmptyCover(); }, 250);
+  };
+  document.addEventListener('click', markSoon, true);
+  onDispose(() => document.removeEventListener('click', markSoon, true));
+
   async function loadPlaylist(uri) {
     if (cache.has(uri)) return cache.get(uri);
     const p = (async () => {
@@ -5658,6 +5842,8 @@
   let current = '';
   async function render() {
     if (gone) return;
+    markAddSongs();
+    markEmptyCover();
     const m = route().match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (!m) { current = ''; return; }
     const uri = 'spotify:playlist:' + m[1];
@@ -5684,9 +5870,11 @@
     actionBar.after(buildDNA(a));
   }
   onDispose(() => document.querySelectorAll('#tess-dna, .tp-wall').forEach((n) => n.remove()));
+  onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
+  onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));
   const unlisten = Spicetify.Platform.History.listen(() => { current = ''; setTimeout(render, 300); setTimeout(render, 1200); });
   onDispose(() => typeof unlisten === 'function' && unlisten());
-  const beat = setInterval(() => { if (!document.hidden && route().startsWith('/playlist/')) render(); }, 2000);
+  const beat = setInterval(() => { if (!document.hidden && route().startsWith('/playlist/')) { markAddSongs(); markEmptyCover(); render(); } }, 2000);
   onDispose(() => clearInterval(beat));
   render();
 })();
