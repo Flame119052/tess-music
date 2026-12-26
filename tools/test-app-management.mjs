@@ -145,9 +145,19 @@ exit 2
 `, { mode: 0o755 });
 
   writeFileSync(join(fakeBin, 'pmset'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  for (const name of ['launchctl', 'open']) {
-    writeFileSync(join(fakeBin, name), `#!/bin/sh\necho "$@" >> "$TESS_FAKE_DIR/${name}.log"\nexit 0\n`, { mode: 0o755 });
-  }
+  writeFileSync(join(fakeBin, 'open'), '#!/bin/sh\necho "$@" >> "$TESS_FAKE_DIR/open.log"\n', { mode: 0o755 });
+  // An unloaded job must stay gone after bootout. Otherwise every installer stops
+  // at the busy-helper check before reaching the real filesystem denial.
+  writeFileSync(join(fakeBin, 'launchctl'), `#!/bin/sh
+echo "$@" >> "$TESS_FAKE_DIR/launchctl.log"
+label=\${2##*/}
+case "$1" in
+  print) [ -f "$TESS_FAKE_DIR/$label.loaded" ] || exit 113 ;;
+  bootout) rm -f "$TESS_FAKE_DIR/$label.loaded" ;;
+  bootstrap) job=\${3##*/}; touch "$TESS_FAKE_DIR/\${job%.plist}.loaded" ;;
+esac
+exit 0
+`, { mode: 0o755 });
   // A dialog in a sandbox is never shown (the updater returns before osascript when TESS_TEST is set); writing down any
   // call proves the test itself did not silently fall back to one.
   writeFileSync(join(fakeBin, 'osascript'), '#!/bin/sh\necho "$@" >> "$TESS_TEST_OSASCRIPT_LOG"\nexit 0\n', { mode: 0o755 });
