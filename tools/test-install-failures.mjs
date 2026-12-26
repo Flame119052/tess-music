@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
@@ -329,7 +329,7 @@ test('repair cannot use a truncated installed verifier', () => {
   assert.ok(!existsSync(join(s.state, 'version')));
 });
 
-for (const kind of ['dead', 'empty', 'live', 'legacy live']) {
+for (const kind of ['dead', 'empty', 'garbled', 'live', 'legacy live', 'garbled new']) {
   test('doctor with a damaged updater and a ' + kind + ' marker', () => {
     const s = sandbox({ realDoctor: true });
     const file = join(s.tess, 'updater.sh');
@@ -340,7 +340,7 @@ for (const kind of ['dead', 'empty', 'live', 'legacy live']) {
     const exited = spawnSync('/usr/bin/true');
     assert.equal(exited.status, 0);
     const marker = {
-      empty: '', dead: 'updater:' + exited.pid + ':' + start + ':abcd\n',
+      empty: '', garbled: 'upd#4 1x', 'garbled new': 'upd#4 1x', dead: 'updater:' + exited.pid + ':' + start + ':abcd\n',
       live: 'installer:' + process.pid + ':' + start + ':abcd\n',
       'legacy live': 'installer:' + process.pid + ':abcd\n',
     }[kind];
@@ -349,13 +349,15 @@ for (const kind of ['dead', 'empty', 'live', 'legacy live']) {
     writeFileSync(s.env.TESS_ASSET, good);
     writeFileSync(s.env.TESS_COMPONENTS, 'updater ' + sha + ' test://installer src\nrev 12\n');
     writeFileSync(lock, marker);
+    // Nobody can be named from a damaged line, so only its age says the run is gone.
+    if (kind === 'garbled') { const old = Date.now() / 1000 - 3600; utimesSync(lock, old, old); }
     writeFileSync(file, 'if then\n');
     const r = spawnSync('/bin/zsh', [join(s.tess, 'doctor.sh'), 'check'], {
       env: s.env, encoding: 'utf8', timeout: 30000,
     });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /the updater is damaged/);
-    if (kind.endsWith('live')) {
+    if (kind.endsWith('live') || kind === 'garbled new') {
       assert.equal(text(lock), marker);
       assert.equal(text(file), 'if then\n');
     } else {

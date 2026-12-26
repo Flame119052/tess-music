@@ -253,12 +253,14 @@ APPS="$SPOTIFY/Contents/Resources/Apps"
 # is not evidence that the process is gone.
 marker_held() {
   local rest owner_pid started actual
+  # A line damaged by a power cut names nobody. The updater waits half an hour before clearing one, so this does too:
+  # waiting for ever would leave a Mac with a damaged updater no way back.
+  [ -n "$1" ] || return 1
   case $1 in
     *:*:*) rest=${1#*:}; owner_pid=${rest%%:*}; rest=${rest#*:} ;;
-    '') return 1 ;;
-    *) return 0 ;;
+    *) owner_pid="" ;;
   esac
-  case $owner_pid in ''|0*|*[!0-9]*) return 0 ;; esac
+  case $owner_pid in ''|0*|*[!0-9]*) [ -z "$(find "$T/.installing" -mmin +30 2>/dev/null)" ]; return ;; esac
   actual=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$owner_pid" 2>/dev/null | tr -d ' :')
   if [ -z "$actual" ]; then kill -0 "$owner_pid" 2>/dev/null; return; fi
   case $rest in
