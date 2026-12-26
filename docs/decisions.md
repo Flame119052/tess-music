@@ -1443,3 +1443,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
   Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
+- **D-179 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
+  After first paint it publishes `window.__tessListening = { store, account }` and emits `tess:listening-ready`
+  on window. Read the pair again on this event, including after sign-out when it is absent. Await `store.ready`
+  before reading totals. Only this owner starts the tracker and disposes it on account changes or theme unload.
+  Settings asks for confirmation before erasing the current account’s weeks on this Mac.

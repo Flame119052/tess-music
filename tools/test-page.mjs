@@ -2752,7 +2752,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
 
     it('unloading Tess ends its wait for the account name', 'no-userapi', async (page) => {
-      await page.run(`window.asked = 0; __tessHome.dispose();
+      await page.run(`window.asked = 0; __tessHome.dispose(); __tess.dispose();
         Spicetify.Platform.UserAPI = { getUser: async () => { asked++; return { displayName: 'Alex Test', username: 'alex_test' }; } }`);
       await wait(1200);
       assert.equal(await page.run('asked'), 0);
