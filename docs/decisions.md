@@ -1288,3 +1288,16 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
   and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
   `sh tools/check-safety.sh`.
+- **D-169 · 26 Dec 2026 · Agent** — Cache-first verified loader and same-frame start-up (#200). `theme/loader/loader.js`
+  now verifies the cached bundle (`tess:bundle`, or `tess:good` when the cached version is marked bad) with every existing
+  trust check (Ed25519 signatures on JS, CSS and signed envelope, SHA-256 hashes, channel match, per-channel `rev` floor,
+  and `tess:bad` skip) in parallel, runs it at once via blob script/stylesheet URLs, and fetches newer releases in the
+  background for the next Spotify start instead of blocking startup up to 3 s. A first-ever start, invalid cache or
+  channel switch still fetches synchronously (up to 3 s) and falls back to `TESS_BASELINE`. `core.js` replaces its 100 ms
+  boot poll with a `MutationObserver` on `[data-testid="now-playing-bar"]`, mounts and populates `#tess-bar` with zero
+  layout reads in the same frame as Spotify's bar, yields for first paint, and compiles/runs the rest lazily in short
+  post-paint slices (`initRest()`, idle off-thread `toBlob` Liquid Glass lens filters, radial-gradient aurora). `home.js`
+  observes `[data-testid="home-page"]` immediately, draws the cached Dial in the same frame as Home, fixes the initial
+  `lastRefresh = 0` suppression, and refreshes the ring in place without reshuffling surviving slots or jumping
+  selection. Check: `node tools/test-loader.mjs`, `node tools/test-loader-perf.mjs`, `node tools/test-startup.mjs`, and
+  `node tools/test-page.mjs` (plus real-app verification on macOS before shipping).

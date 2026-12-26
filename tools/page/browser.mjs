@@ -30,7 +30,9 @@ html,body{margin:0;height:100%;background:#111;color:#fff}
 .npv-col [data-testid="lyrics-npv-section"]{margin-top:12px;padding:10px;border-radius:10px;background:rgba(255,255,255,.05)}
 </style></head>`;
 const PAGE = `${PAGE_HEAD}<body><script src="/spotify.js"></script><script src="/theme.js"></script></body></html>`;
-const PAGE_LOADER = `${PAGE_HEAD}<body><script src="/spotify.js"></script><script src="/loader-seed.js"></script><script src="/loader.js"></script></body></html>`;
+// Seed the pre-existing localStorage cache before spotify.js starts its boot timer (as on a real launch where
+// localStorage is already on disk), then install the mock network handler before loader.js runs.
+const PAGE_LOADER = `${PAGE_HEAD}<body><script src="/loader-storage.js"></script><script src="/spotify.js"></script><script src="/loader-seed.js"></script><script src="/loader.js"></script></body></html>`;
 
 async function buildLoaderAssets(themeJs, userCss) {
   const enc = new TextEncoder();
@@ -53,17 +55,14 @@ async function buildLoaderAssets(themeJs, userCss) {
   const next = await makeRelease(6, '0.2.73', `/* rev 6 */\n${themeJs}`, userCss);
   const loaderSrc = read('theme/loader/loader.js').replace('__TESS_PUBLIC_KEY__', pub)
     + `\nfunction TESS_BASELINE() {\n${themeJs}\n}\n`;
-  const seedSrc = `(() => {
+  const cachedJson = JSON.stringify(cached.bundle);
+  const storageSrc = `(() => {
     const params = new URLSearchParams(location.search);
-    const delayMs = Number(params.get('updateDelay') ?? 600);
-    const cachedBundle = ${JSON.stringify(cached.bundle)};
-    const nextManifest = ${JSON.stringify(JSON.stringify(next.manifest))};
-    const nextJs = ${JSON.stringify(next.bundle.js)};
-    const nextCss = ${JSON.stringify(next.bundle.css)};
+    const cachedJson = ${JSON.stringify(cachedJson)};
     try {
       if (params.get('nocache') !== '1') {
-        localStorage.setItem('tess:bundle', JSON.stringify(cachedBundle));
-        localStorage.setItem('tess:good', JSON.stringify(cachedBundle));
+        localStorage.setItem('tess:bundle', cachedJson);
+        localStorage.setItem('tess:good', cachedJson);
         localStorage.setItem('tess:rev:stable', '5');
       } else {
         localStorage.removeItem('tess:bundle');
@@ -72,6 +71,10 @@ async function buildLoaderAssets(themeJs, userCss) {
       }
       localStorage.removeItem('tess:bad');
     } catch {}
+  })();`;
+  const seedSrc = `(() => {
+    const params = new URLSearchParams(location.search);
+    const delayMs = Number(params.get('updateDelay') ?? 600);
     const origFetch = window.fetch.bind(window);
     window.__loaderNet = { requests: [], finishedAt: 0 };
     window.fetch = (input, init) => {
@@ -79,8 +82,9 @@ async function buildLoaderAssets(themeJs, userCss) {
       if (url.startsWith('https://api.github.com/') || url.startsWith('https://cdn.jsdelivr.net/')) {
         window.__loaderNet.requests.push({ url, at: performance.now() });
         const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
-        const text = path === 'manifest.json' ? nextManifest : path === 'theme.js' ? nextJs : path === 'user.css' ? nextCss : null;
-        return new Promise((resolve) => setTimeout(() => {
+        const local = path === 'manifest.json' ? '/next-manifest.json' : path === 'theme.js' ? '/next-theme.js' : path === 'user.css' ? '/next-user.css' : null;
+        return new Promise((resolve) => setTimeout(async () => {
+          const text = local ? await origFetch(location.origin + local).then((r) => (r.ok ? r.text() : null)).catch(() => null) : null;
           window.__loaderNet.finishedAt = performance.now();
           resolve(text == null
             ? { ok: false, status: 404, text: async () => '' }
@@ -90,21 +94,30 @@ async function buildLoaderAssets(themeJs, userCss) {
       return origFetch(input, init);
     };
   })();`;
-  return { loaderSrc, seedSrc };
+  return {
+    loaderSrc, storageSrc, seedSrc,
+    nextManifest: JSON.stringify(next.manifest),
+    nextJs: next.bundle.js,
+    nextCss: next.bundle.css,
+  };
 }
 
 export async function openBrowser(chromePath) {
   const release = read('theme/Tess/src/core.js').match(/WHATS_NEW = \{\s*id: '([^']+)'/)[1];
   const themeJs = read('theme/Tess/theme.js');
   const userCss = read('theme/Tess/user.css');
-  const { loaderSrc, seedSrc } = await buildLoaderAssets(themeJs, userCss);
+  const { loaderSrc, storageSrc, seedSrc, nextManifest, nextJs, nextCss } = await buildLoaderAssets(themeJs, userCss);
   const files = {
     '/': ['text/html; charset=utf-8', PAGE],
     '/loader': ['text/html; charset=utf-8', PAGE_LOADER],
     '/user.css': ['text/css', userCss],
     '/theme.js': ['text/javascript', themeJs],
     '/loader.js': ['text/javascript', loaderSrc],
+    '/loader-storage.js': ['text/javascript', storageSrc],
     '/loader-seed.js': ['text/javascript', seedSrc],
+    '/next-manifest.json': ['application/json', nextManifest],
+    '/next-theme.js': ['text/javascript', nextJs],
+    '/next-user.css': ['text/css', nextCss],
     '/spotify.js': ['text/javascript', read('tools/page/spotify.js').replace('__RELEASE__', release)],
   };
   const server = http.createServer((req, res) => {
