@@ -137,9 +137,9 @@
       libItems.push({ uri: 'spotify:album:' + name, name, type: 'album', images: [], lastPlayedAt: new Date().toISOString(), pinned: true });
       window.__fake.emitLibEvent('update', { list: 'albums' });
     },
-    saveItem(item, list = 'albums') {
+    saveItem(item, list = 'albums', { event = true } = {}) {
       if (!libItems.some((i) => i.uri === item.uri)) libItems.unshift({ ...item, lastPlayedAt: new Date().toISOString(), pinned: !!item.pinned });
-      window.__fake.emitLibEvent('update', { list });
+      if (event) window.__fake.emitLibEvent('update', { list });
     },
     removeItem(uri, list = 'albums') {
       const i = libItems.findIndex((x) => x.uri === uri);
@@ -290,6 +290,12 @@
     addCover() {
       const box = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-imageContainer');
       if (box) box.innerHTML = `<img class="main-entityHeader-image" src="${art('pl1')}">`;
+      const id = (state.path.match(/^\/playlist\/([^/]+)/) || [])[1];
+      if (id) window.__fake.emitPlaylistEvent('update', { uri: 'spotify:playlist:' + id });
+    },
+    removeCover() {
+      const box = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-imageContainer');
+      if (box) box.innerHTML = '<div class="main-entityHeader-imagePlaceholder"></div>';
       const id = (state.path.match(/^\/playlist\/([^/]+)/) || [])[1];
       if (id) window.__fake.emitPlaylistEvent('update', { uri: 'spotify:playlist:' + id });
     },
