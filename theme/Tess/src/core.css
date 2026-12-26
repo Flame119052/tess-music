@@ -248,6 +248,25 @@ html.tess .main-view-container__scroll-node-child {
 .tess-marquee.scrolling span {
   animation: tess-marquee 11s ease-in-out infinite;
 }
+/* Spotify's own artist line in the Now Playing panel: the link moves inside its clipped wrapper */
+html.tess [data-tess-marquee] {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+html.tess [data-tess-marquee] > [data-tess-marquee-text] {
+  display: inline-block;
+  white-space: nowrap;
+}
+html.tess [data-tess-marquee][data-tess-scrolling] {
+  -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent) !important;
+  mask-image: linear-gradient(90deg, #000 88%, transparent) !important;
+}
+html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
+  animation: tess-marquee 11s ease-in-out infinite;
+}
 @keyframes tess-marquee {
   0%, 12% { transform: translateX(0); }
   45%, 62% { transform: translateX(var(--tess-marquee-shift, 0)); }
@@ -748,6 +767,180 @@ html.tess :is([data-testid="album-page"], [data-testid="playlist-page"]) .main-t
 }
 html.tess :is([data-testid="album-page"], [data-testid="playlist-page"]) .main-trackList-trackListHeader {
   border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+/* Empty / just-created playlist header (marked by the script when the placeholder is really shown):
+   Spotify swaps the cover for a note placeholder and paints a colour block behind it. Keep Tess's dark
+   glass tile and readable title instead of a giant note over a pale slab. */
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] {
+  min-height: auto;
+  background: transparent !important;
+}
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] :is(.main-entityHeader-background, .main-entityHeader-backgroundColor, .main-entityHeader-overlay, .main-entityHeader-gradient, [class*="mixingBackground"]) {
+  background: transparent !important;
+}
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] .main-entityHeader-imageContainer {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03)) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] .main-entityHeader-imagePlaceholder {
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  overflow: hidden;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03)) !important;
+  color: rgba(255, 255, 255, 0.55) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 60px rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] .main-entityHeader-imagePlaceholder svg {
+  width: min(34%, 64px) !important;
+  height: auto !important;
+  max-width: 64px;
+  max-height: 64px;
+  opacity: 0.75;
+}
+html.tess [data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover] :is(h1, [data-testid="entityTitle"]) {
+  font-family: var(--tess-font) !important;
+  font-size: 30px !important;
+  font-weight: 700 !important;
+  line-height: 1.15 !important;
+  letter-spacing: -0.01em;
+  margin: 6px 0 2px;
+  color: #fff !important;
+}
+/* Add and Name and details look available before the page has been clicked */
+html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a):is([aria-label="Add" i], [aria-label="Add songs" i], [aria-label="Name and details" i], [aria-label="Edit details" i]) {
+  color: #fff !important;
+  opacity: 1 !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  border-radius: 10px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  padding: 0 14px !important;
+  min-height: 36px;
+  font: 600 14px var(--tess-font) !important;
+  transition: background 0.18s, transform 0.16s var(--tess-ease-out);
+}
+html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a):is([aria-label="Add" i], [aria-label="Add songs" i], [aria-label="Name and details" i], [aria-label="Edit details" i]) :is(span, svg) {
+  color: inherit !important;
+}
+html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a):is([aria-label="Add" i], [aria-label="Add songs" i], [aria-label="Name and details" i], [aria-label="Edit details" i]) > span {
+  background: transparent !important;
+}
+html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a):is([aria-label="Add" i], [aria-label="Add songs" i], [aria-label="Name and details" i], [aria-label="Edit details" i]):hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a):is([aria-label="Add" i], [aria-label="Add songs" i], [aria-label="Name and details" i], [aria-label="Edit details" i]):active {
+  transform: scale(0.96);
+}
+html.tess [data-testid="playlist-page"] [data-testid="action-bar"] :is(button, a):is([aria-label="Add" i], [aria-label="Add songs" i], [aria-label="Name and details" i], [aria-label="Edit details" i]):is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.45 !important;
+}
+
+/* Suggested songs in the add-songs list: long titles and artists wrap onto a second line in Tess's own rows */
+html.tess [data-tess-add-row] {
+  height: auto !important;
+  min-height: 62px;
+  padding: 8px 10px !important;
+  margin: 2px 0;
+  border-radius: 12px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05) !important;
+  transition: background 0.18s;
+}
+html.tess [data-tess-add-row][hidden],
+html.tess [data-tess-add-row][aria-hidden="true"] {
+  display: none !important;
+}
+html.tess [data-tess-add-row]:hover {
+  background: rgba(255, 255, 255, 0.075) !important;
+}
+html.tess [data-tess-add-row] :is(.main-trackList-rowSectionStart, .main-trackList-rowMainContent) {
+  min-width: 0 !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowSectionStart {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  max-width: none !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowImage {
+  flex: none;
+  width: 44px !important;
+  height: 44px !important;
+  border-radius: 8px !important;
+  object-fit: cover;
+}
+html.tess [data-tess-add-row] :is(.main-trackList-rowTitle, .main-trackList-rowSubTitle) {
+  display: block;
+  height: auto !important;
+  max-height: none !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+  line-height: 1.35 !important;
+  font-family: var(--tess-font);
+}
+html.tess [data-tess-add-row] .main-trackList-rowTitle {
+  color: #fff !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowSubTitle {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.62) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  font-size: 20px;
+  line-height: 1;
+  transition: background 0.18s, transform 0.16s var(--tess-ease-out);
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton svg {
+  width: 16px;
+  height: 16px;
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  transform: scale(1.05);
+}
+html.tess [data-tess-add-row] .main-trackList-rowAddToPlaylistButton:active {
+  transform: scale(0.94);
+}
+/* the inline add-songs search field matches Tess's timeline search */
+html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInputContainer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInput {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  font: 13.5px var(--tess-font);
+  color: #fff;
+}
+html.tess [data-testid="playlist-page"] .playlist-inlineSearchBox-filterInput::placeholder {
+  color: rgba(255, 255, 255, 0.45);
 }
 
 html.tess svg[data-tess-orig-ico="1"] {
@@ -1306,6 +1499,9 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
   position: relative;
   padding: 64px 0 16px;
 }
+.tess-cover-wrap.vinyl {
+  padding-right: 10px;
+}
 .tess-side-cover {
   all: unset;
   position: relative;
@@ -1317,10 +1513,10 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
   cursor: zoom-in;
   background: rgba(255, 255, 255, 0.06);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45), inset 0 0 0 1px var(--tess-hairline);
-  transition: transform 0.35s var(--tess-spring), box-shadow 0.35s;
+  transition: scale 0.35s var(--tess-spring), box-shadow 0.35s;
 }
 .tess-side-cover:hover {
-  transform: scale(1.012);
+  scale: 1.012;
   box-shadow: 0 24px 50px rgba(0, 0, 0, 0.55);
 }
 .tess-side-cover img,
@@ -1491,7 +1687,8 @@ html.tess #queue-panel [data-encore-id="buttonPrimary"] {
 html.tess:not(.tess-lib-rail) #Desktop_LeftSidebar_Id .tess-lib-hidden {
   display: none !important;
 }
-html.tess.tess-lib-rail #tess-timeline {
+html.tess.tess-lib-rail #tess-timeline,
+html.tess #tess-timeline[hidden] {
   display: none;
 }
 #tess-timeline {
@@ -2092,15 +2289,6 @@ html.tess #global-nav-bar {
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* artist pages: the header picture waits for the video, so it goes dark → video with nothing in between */
-html.tess.tess-artist .before-scroll-node > div {
-  transition: opacity 0.7s ease-out;
-}
-html.tess.tess-artist.tess-hero-wait .before-scroll-node > div {
-  opacity: 0;
-  transition: none;
-}
-
 .ts-row:has(.ts-art img:not([src])) .ts-art,
 .ts-row .ts-art:has(img[src=""]) {
   background: rgba(255, 255, 255, 0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-opacity='.7' stroke-width='1.5'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='M10.5 10.5l3 3'/%3E%3C/svg%3E") center / 20px no-repeat;
@@ -2518,7 +2706,8 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 #tess-np.mode-queue.vinyl .tn-flow { display: block; }
 
 /* vinyl: the cover becomes the label of a spinning record, a tonearm swings on while it plays */
-#tess-np .tn-arm {
+#tess-np .tn-arm,
+.tess-cover-wrap .tn-arm {
   display: none;
   position: absolute;
 }
@@ -2566,8 +2755,10 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 }
 /* the record's own square box: the arm anchors to this, never the stage, so it tracks the vinyl
    wherever the stage puts it — and it does not shrink when a paused cover scales down */
-.tn-disc { position: relative; }
-#tess-np.vinyl .tn-arm {
+.tn-disc,
+.tess-disc { position: relative; }
+#tess-np.vinyl .tn-arm,
+.tess-cover-wrap.vinyl .tn-arm {
   display: block !important;
   position: absolute;
   right: -4%;
@@ -2581,7 +2772,14 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   cursor: grab;
   touch-action: none;
 }
-#tess-np.vinyl .tn-arm.held {
+.tess-cover-wrap.vinyl .tn-arm {
+  right: 0;
+}
+.tess-cover-wrap.vinyl .tess-side-look {
+  left: calc(50% - 5px);
+}
+#tess-np.vinyl .tn-arm.held,
+.tess-cover-wrap.vinyl .tn-arm.held {
   cursor: grabbing;
   transition: none;
   filter: drop-shadow(0 16px 22px rgba(0, 0, 0, 0.55));
@@ -2772,11 +2970,12 @@ html.tess [data-tess-bar-host] {
   color: rgba(255, 255, 255, 0.5);
 }
 .ts-shelfrow {
+  --ts-open-w: 188px;
   display: flex;
   align-items: flex-end;
   gap: 5px;
   min-height: 236px;
-  padding: 0 18px 14px;
+  padding: 0 calc(var(--ts-open-w) + 18px) 14px 18px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -2815,14 +3014,32 @@ html.tess [data-tess-bar-host] {
   cursor: pointer;
   transition: width 0.3s var(--tess-spring), transform 0.45s var(--tess-spring);
 }
+#tess-timeline .ts-sleeve.ts-local {
+  --spine: 30, 215, 96;
+}
 #tess-timeline .ts-sleeve::before,
 #tess-timeline .ts-sleeve::after {
   display: none;
+}
+/* the open sleeve also holds the gap on each side: a pointer resting there would close it, the row would slide back
+   under the pointer, and the next sleeve would never open */
+#tess-timeline .ts-sleeve:hover::after {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: 0 -5px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  z-index: -1;
+  background: none;
+  box-shadow: none;
 }
 /* spine: cover colour, a printed-cardboard sheen, title running up, a tiny cover at the foot */
 .ts-spine {
   position: absolute;
   inset: 0;
+  z-index: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2833,7 +3050,7 @@ html.tess [data-tess-bar-host] {
     linear-gradient(90deg, rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.12) 22%, rgba(255, 255, 255, 0.02) 60%, rgba(0, 0, 0, 0.28)),
     rgb(var(--spine));
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 6px 14px rgba(0, 0, 0, 0.35);
-  transition: opacity 0.3s;
+  transition: opacity 0.3s, box-shadow 0.3s, border-radius 0.3s;
 }
 .ts-spine b {
   writing-mode: vertical-rl;
@@ -2846,6 +3063,7 @@ html.tess [data-tess-bar-host] {
   letter-spacing: 0.01em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  transition: opacity 0.2s;
 }
 .ts-thumb {
   width: 26px;
@@ -2853,20 +3071,28 @@ html.tess [data-tess-bar-host] {
   border-radius: 3px;
   background: center / cover;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  transition: opacity 0.2s;
 }
-/* the sleeve front and its record, hidden behind the spine until pulled out */
+/* the sleeve front and its record, hidden behind the spine until pulled out in place */
 .ts-cover {
   position: absolute;
-  left: 0;
-  bottom: 0;
+  left: 4px;
+  top: 4px;
   width: 214px;
   height: 214px;
   border-radius: 6px;
   background: center / cover;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   opacity: 0;
-  transform: scale(0.96);
+  transform: scale(0.42);
+  transform-origin: left top;
+  pointer-events: none;
   transition: opacity 0.3s, transform 0.5s var(--tess-spring);
+}
+.ts-sleeve.ts-local .ts-cover {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' fill-opacity='.92' d='M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2h7A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z'/%3E%3C/svg%3E") center / 42% no-repeat,
+    linear-gradient(135deg, #2a9d5c, #1ed760);
 }
 .ts-disc {
   position: absolute;
@@ -2876,31 +3102,74 @@ html.tess [data-tess-bar-host] {
   height: 200px;
   border-radius: 50%;
   background:
-    radial-gradient(circle, rgb(var(--spine)) 0 17%, #111 17.5% 19%, transparent 19.5%),
+    radial-gradient(circle, rgb(var(--spine)) 0 24%, #111 24.5% 27%, transparent 27.5%),
+    conic-gradient(from 20deg, transparent, rgba(255, 255, 255, 0.16), transparent 22%, transparent 50%, rgba(255, 255, 255, 0.1), transparent 72%),
     repeating-radial-gradient(circle, #0e0e11 0 1.4px, #1c1c21 1.4px 2.8px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5), inset 0 0 0 1.5px rgba(255, 255, 255, 0.24);
   opacity: 0;
+  transform: translate(2px, -35px) scale(0.5);
+  pointer-events: none;
   transition: transform 0.6s var(--tess-spring), opacity 0.3s;
+}
+.ts-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 132px;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.25s, transform 0.3s var(--tess-spring);
+}
+.ts-name b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font: 650 13px/1.28 var(--tess-font);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 #tess-timeline .ts-sleeve:hover,
 #tess-timeline .ts-sleeve:focus-visible {
-  width: 272px;
-  transform: translateY(-10px);
+  width: var(--ts-open-w, 188px);
+  transform: translateY(-4px);
+  background: transparent;
   z-index: 2;
 }
 #tess-timeline .ts-sleeve:hover .ts-spine,
 #tess-timeline .ts-sleeve:focus-visible .ts-spine {
+  opacity: 1;
+  border-radius: 6px;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+#tess-timeline .ts-sleeve:hover .ts-spine b,
+#tess-timeline .ts-sleeve:focus-visible .ts-spine b,
+#tess-timeline .ts-sleeve:hover .ts-thumb,
+#tess-timeline .ts-sleeve:focus-visible .ts-thumb {
   opacity: 0;
 }
 #tess-timeline .ts-sleeve:hover .ts-cover,
 #tess-timeline .ts-sleeve:focus-visible .ts-cover {
   opacity: 1;
-  transform: none;
+  transform: scale(0.598);
+  z-index: 2;
 }
 #tess-timeline .ts-sleeve:hover .ts-disc,
 #tess-timeline .ts-sleeve:focus-visible .ts-disc {
   opacity: 1;
-  transform: translateX(56px) rotate(40deg);
+  transform: translate(2px, -35px) scale(0.68);
+  z-index: 1;
+}
+#tess-timeline .ts-sleeve:hover .ts-name,
+#tess-timeline .ts-sleeve:focus-visible .ts-name {
+  opacity: 1;
+  transform: none;
 }
 #tess-timeline .ts-sleeve.ts-pinned .ts-spine {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4), 0 6px 14px rgba(0, 0, 0, 0.35);
@@ -3096,6 +3365,7 @@ html.tess ::-webkit-scrollbar-track {
 }
 #tess-welcome.bye { opacity: 0; }
 .tw-card {
+  outline: none;
   position: relative;
   width: min(560px, 92vw);
   min-height: 400px;
@@ -3475,8 +3745,8 @@ html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
   border-radius: 50%;
   background: repeating-radial-gradient(circle, #0d0d10 0 1.6px, #1a1a1f 1.6px 3.2px);
   box-shadow: 0 24px 50px rgba(0, 0, 0, 0.5);
-  /* 30 steps a second: looks the same on a turning record, half the redraws of 60 */
-  animation: tn-spin 3.4s steps(102) infinite;
+  /* one calm turn every 8 s, smooth instead of stepped */
+  animation: tn-spin 8s linear infinite;
   animation-play-state: paused;
 }
 html.tess-playing .tess-cover-wrap.vinyl .tess-side-cover { animation-play-state: running; }
