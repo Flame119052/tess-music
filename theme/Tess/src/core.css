@@ -1692,6 +1692,7 @@ html.tess #tess-timeline[hidden] {
   display: none;
 }
 #tess-timeline {
+  overflow-anchor: none;
   position: relative;
   flex: 1;
   min-height: 0;

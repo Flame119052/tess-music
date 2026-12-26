@@ -528,14 +528,58 @@
     idle(() => gone || refreshDial(), { timeout: 800 });
     idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
+  let libRefreshQueued = false, libRefreshForce = false, libOtdDirty = false;
+  const scheduleLibRefresh = (force, otd) => {
+    if (gone || !isHome()) return;
+    if (document.hidden) { homeDirty = true; libRefreshForce = libRefreshForce || !!force; libOtdDirty = libOtdDirty || !!otd; return; }
+    libRefreshForce = libRefreshForce || !!force;
+    libOtdDirty = libOtdDirty || !!otd;
+    if (libRefreshQueued) return;
+    libRefreshQueued = true;
+    const run = () => {
+      libRefreshQueued = false;
+      if (gone || !isHome() || document.hidden) return;
+      const forceNow = libRefreshForce, otdNow = libOtdDirty;
+      libRefreshForce = false; libOtdDirty = false;
+      refreshDial(forceNow || dialIncomplete);
+      if (otdNow) { otdDay = ''; otdDone = false; }
+      if (!otdDone) fillOnThisDay();
+    };
+    if (libRefreshForce) requestAnimationFrame(run);
+    else {
+      const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+      idle(run, { timeout: 800 });
+    }
+  };
   const retryReads = () => {
     if (gone || !isHome()) return;
-    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(dialIncomplete), { timeout: 800 });
-    if (!otdDone) idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+    if (dialIncomplete || dialRunning) scheduleLibRefresh(dialIncomplete, false);
+    if (!otdDone) {
+      const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+      idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+    }
   };
   window.addEventListener('tess:library', retryReads);
   onDispose(() => window.removeEventListener('tess:library', retryReads));
+  // A library change (save, remove, follow, playlist made/renamed) updates Home's Dial and On this day when visible;
+  // while hidden it waits and catches up on show.
+  let homeDirty = false;
+  const onLibraryChange = () => {
+    if (gone || !isHome()) return;
+    if (document.hidden) { homeDirty = true; return; }
+    scheduleLibRefresh(true, true);
+  };
+  window.addEventListener('tess:library-change', onLibraryChange);
+  onDispose(() => window.removeEventListener('tess:library-change', onLibraryChange));
+  const onHomeVisible = () => {
+    if (gone || document.hidden || !isHome()) return;
+    if (homeDirty) { homeDirty = false; scheduleLibRefresh(true, true); }
+    render();
+  };
+  document.addEventListener('visibilitychange', onHomeVisible);
+  onDispose(() => document.removeEventListener('visibilitychange', onHomeVisible));
+  window.addEventListener('online', onHomeVisible);
+  onDispose(() => window.removeEventListener('online', onHomeVisible));
   self.debug = { reads: () => ({ dial: dialReads && !dialRunning ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
@@ -595,7 +639,7 @@
   onDispose(() => mo.disconnect());
   const unlisten = Spicetify.Platform.History.listen(() => { requestAnimationFrame(render); setTimeout(render, 400); });
   onDispose(() => typeof unlisten === 'function' && unlisten());
-  const beat = setInterval(() => { if (!document.hidden && isHome()) render(); }, 4000);
+  const beat = setInterval(() => { if (!document.hidden && isHome()) render(); }, 30000);
   onDispose(() => clearInterval(beat));
   render();
   learnName();
