@@ -1357,3 +1357,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   of the list (added by hand, Autoplay, the DJ) plays on its own. With the DJ on, the row shows whatever it has lined
   up and Spotify's "The DJ doesn't have a queue" card is hidden; with nothing lined up the card stays and the row says
   so. Check: `node tools/test-page.mjs`. Clicking and the DJ have not been tried in the real app.
+- **D-173 · 25 Dec 2026 · Agent** — Pressing Video on the Now Playing panel's cover also turns "Animated artwork in the
+  Now Playing panel" back on, because the press would otherwise change nothing (#196). Spotify 1.3.14 also has no
+  `Spicetify.GraphQL.Request`, so song and artist video lookups go through a small `ask()` that falls back to
+  Spotify's own `Platform.GraphQLLoader`. That lookup is a commit of its own, to be dropped when #264's
+  `TessLink.graphql` lands. Check: `node tools/test-page.mjs`.
