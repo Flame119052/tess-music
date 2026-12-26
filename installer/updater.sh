@@ -436,8 +436,9 @@ fi
 # One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
 # <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
 # install can never take over or delete a running update's lock, and an update never starts beside an install. The
-# start time tells a reused process number apart from the owner. An older Tess left an empty marker, which still
-# counts as held until it is half an hour old.
+# start time tells a reused process number apart from the owner. An older Tess wrote an empty marker, which still
+# counts as held until it is half an hour old, or a line of three fields (<kind>:<pid>:<nonce>), which is held while
+# that process is alive.
 lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
   case $1 in *:*:*:*) ;; *) return 1 ;; esac
   local rest=${1#*:} pid start
@@ -451,8 +452,12 @@ zmodload zsh/system || exit 0
 zsystem flock -t 0 -f update_lock_fd "$LOCK.guard" 2>/dev/null || exit 0
 lock_line=$(cat "$LOCK" 2>/dev/null)
 case $lock_line in
-  updater:*) ;;                                     # another update: the kernel lock above already decided
+  # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
   *:*:*:*) if lock_owner_alive "$lock_line"; then exit 0; fi ;;
+  # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+  *:*:*) old_pid=${lock_line#*:}; old_pid=${old_pid%%:*}
+    if kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
+  # an even older one wrote an empty marker, which names nobody
   *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
 esac
 lock_owner="updater:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
@@ -463,10 +468,23 @@ printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" || exit 0
 owns_update_lock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ]; }
 require_update_lock() { owns_update_lock || exit 0; }
 release_update_lock() {
+  [ -n "$update_lock_fd" ] || return 0
   owns_update_lock && rm -f "$LOCK"
-  zsystem flock -u "$update_lock_fd"
+  zsystem flock -u "$update_lock_fd" 2>/dev/null || true
+  update_lock_fd=""
 }
 trap 'release_update_lock' EXIT
+# A stop order (launchd booting the job out, or a person pressing Ctrl-C) must not leave the marker behind, and must
+# never cut off a folder swap: the patcher that is switching Spotify's interface is waited for, then the lock is let
+# go and this run leaves. Only this run's own line is ever removed.
+on_signal() {
+  trap '' INT TERM HUP
+  release_update_lock
+  exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 mkdir -p "$STATE"
 if [ -f "$STATE/.restart-pending" ]; then restart_spotify_when_idle || true; fi
 # Tidy-ups for older installs. This script updates itself, so a change to how Tess is set up on a Mac goes here.
@@ -634,9 +652,12 @@ To allow it once: in System Settings › Privacy & Security › App Management, 
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
 # tess-patcher, not in this script: macOS's App Management protection denies /usr/bin/ditto when launchd starts a
 # script under /bin/zsh, so a shell copy in the background could never update Spotify. tools/check-safety.sh enforces it.
+# The patcher writes Spotify's folder, so it must never be cut off half way, even when launchd tells the whole process
+# group to stop: it ignores INT, TERM and HUP, and this shell waits for it before it lets go of the lock.
+patcher_uncut() { ( trap '' INT TERM HUP; exec "$PATCHER" "$@" ) >> "$LOG" 2>&1; }
 swap_apps() {
   [ -x "$PATCHER" ] || { log "Spotify swap: tess-patcher is missing; Spotify left as it was"; return 1; }
-  "$PATCHER" swap-apps "$APPS" "$1" >> "$LOG" 2>&1
+  patcher_uncut swap-apps "$APPS" "$1"
   local rc=$?
   case $rc in
     0) return 0 ;;
@@ -699,7 +720,7 @@ reapply() {
   log "Spotify $spv is stock; applying Tess"
   local bak="$HOME_TESS/.apps-before-reapply"
   rm -rf "$bak"; ditto "$APPS" "$bak" || return 0
-  if "$PATCHER" backup apply --no-restart >> "$LOG" 2>&1 && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
+  if patcher_uncut backup apply --no-restart && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
     rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
     log "Tess applied to Spotify $spv"
     [ -n "$running" ] && restart_spotify_when_idle || true
