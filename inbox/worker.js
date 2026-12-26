@@ -9,7 +9,8 @@
 // Cost: everything here stays inside Cloudflare's free allowances even under a flood. Requests over the per-IP limit
 // are refused by Cloudflare's rate limiter before any database work; past the daily total only one row is read per
 // request; at most DAILY_CAP reports are stored a day (~6 rows written each), kept 30 days, 24 KB each at most.
-import { clean as cleanText, stripInvisible } from '../support/bot/skills/tess-support/scripts/privacy.mjs';
+import { clean as cleanText } from '../support/bot/skills/tess-support/scripts/privacy.mjs';
+import { stripInvisible } from '../shared/report-text.mjs';
 
 const MAX_BODY = 32 * 1024;
 // A support report carries the person's words, the bot's diagnosis and the finished write-up, so it is allowed more
