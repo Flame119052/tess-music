@@ -1,12 +1,16 @@
 // Measures and asserts the #200 startup targets (A, B, C, D) on the stand-in Spotify page with the real loader,
 // verified cache, slow update check, late Spotify bar + Home, and delayed Dial API data.
 // Usage: lockf -k /tmp/tess-chrome.lock node tools/test-startup.mjs [--runs=10] [--measure-only] [--json]
+// Linux: flock -x /tmp/tess-chrome.lock env CHROME=/usr/bin/google-chrome node tools/test-startup.mjs --trace
+// --trace includes the first three seconds after paint. Use the same switches on both sides of a comparison.
+import { watchCache, startupTrace } from './page/startup-trace.mjs';
 import assert from 'node:assert/strict';
 import { findChrome, openBrowser } from './page/browser.mjs';
 
 const args = process.argv.slice(2);
 const runsArg = args.find((a) => a.startsWith('--runs='));
 const RUNS = runsArg ? Number(runsArg.split('=')[1]) : 10;
+const trace = args.includes('--trace');
 const measureOnly = args.includes('--measure-only');
 const jsonOut = args.includes('--json');
 
@@ -60,6 +64,7 @@ const WATCH = `(() => {
     }
     if (!M.tessBarAt && document.getElementById('tess-bar')) {
       M.tessBarAt = now;
+      if (${trace}) performance.mark('startup:bar');
       M.tessBarFrame = M.frame;
     }
     if (!M.homeAt && document.querySelector('[data-testid="home-page"]')) {
@@ -145,7 +150,8 @@ async function runSeries(browser, slow) {
   const rows = [];
   for (let i = 0; i < RUNS; i++) {
     const page = await browser.open('real-start', {
-      first: WATCH,
+      first: trace ? watchCache + WATCH : WATCH,
+      trace,
       slow,
       loader: true,
       profile: true,
@@ -175,8 +181,10 @@ async function runSeries(browser, slow) {
       await page.until('(() => { try { return JSON.parse(localStorage.getItem("tess:bundle") || "null")?.rev === 6; } catch { return false; } })()', 3000);
       await new Promise((r) => setTimeout(r, 120));
 
+      if (trace) await page.run('new Promise(resolve => setTimeout(resolve, Math.max(0, __startM.tessBarAt + 3500 - performance.now())))');
       const stopNow = await page.run('performance.now()');
       const { profile } = await page.send('Profiler.stop');
+      const breakdown = trace ? startupTrace(await page.stopTrace()) : null;
       const m = await page.run(`(() => {
         const M = window.__startM;
         const covers = [...document.querySelectorAll('#tess-dial .td-cover')];
@@ -217,12 +225,14 @@ async function runSeries(browser, slow) {
           stagedVersion: storedBundle?.version || null,
           stagedRev: storedBundle?.rev || 0,
           netFinishedAt: window.__loaderNet?.finishedAt || 0,
+          longTasks: M.longTasks,
           errors: [],
         };
       })()`);
       assert.deepEqual(page.errors, [], `no page errors on run ${i + 1}`);
       const prof = analyzeProfile(profile, m.tessBarAt, stopNow);
       rows.push({
+        ...(trace && { breakdown: { ...breakdown, longTasksAfter1s: m.longTasks.filter((t) => t.start > m.tessBarAt + 1000).length } }),
         barLagMs: round1(m.barLagMs),
         barSameFrame: m.barSameFrame,
         blockingBeforePaintMs: prof.blockingBeforePaintMs,
@@ -262,6 +272,10 @@ async function runSeries(browser, slow) {
     plainSpotifyFramesMax: worst(rows.map((r) => r.plainSpotifyFrames)),
     blankBarFramesMax: worst(rows.map((r) => r.blankBarFrames)),
     stagedNextAll: rows.every((r) => r.runningVersion === '0.2.72' && r.stagedRev === 6),
+    ...(trace && { breakdown: Object.fromEntries(Object.keys(rows[0].breakdown).map((name) => {
+      const values = rows.map((r) => r.breakdown[name]);
+      return [name, { middle: middle(values), worst: worst(values) }];
+    })) }),
     raw: rows,
   };
 }
@@ -283,6 +297,7 @@ if (jsonOut) {
 } else {
   for (const s of [normal, slowed]) {
     console.log(`\n=== Startup (${s.slow}x CPU, ${s.runs} runs) ===`);
+    if (trace) console.table(s.breakdown);
     console.table({
       'A. Bar lag after Spotify bar (ms)': s.barLagMs,
       'A. Bar same frame (all runs)': { middle: s.barSameFrameAll, worst: s.barSameFrameAll },

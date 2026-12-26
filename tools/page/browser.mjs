@@ -205,7 +205,7 @@ export async function openBrowser(chromePath) {
   let pages = 0;
   return {
     // first: a script that runs before the page's own; slow: CPU slowdown; reduced: the Mac asks for less motion
-    async open(scenario, { first = '', slow = 1, reduced = false, loader = false, query = '', profile = false } = {}) {
+    async open(scenario, { first = '', slow = 1, reduced = false, loader = false, query = '', profile = false, trace = false } = {}) {
       const target = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();
       const page = await connect(target.webSocketDebuggerUrl);
       // a host name each, so pages open side by side do not share localStorage
@@ -219,6 +219,7 @@ export async function openBrowser(chromePath) {
         await page.send('Profiler.setSamplingInterval', { interval: 200 });
         await page.send('Profiler.start');
       }
+      if (trace) await page.startTrace();
       const loaded = page.loaded();
       const base = loader ? '/loader' : '/';
       const extra = query ? `&${query}` : '';
@@ -246,12 +247,17 @@ async function connect(url) {
   const errors = [];
   let last = 0;
   let onLoad = () => {};
+  let events, finishTrace;
   socket.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
     if (msg.id) {
       const { resolve, reject } = waiting.get(msg.id);
       waiting.delete(msg.id);
       if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
+    } else if (msg.method === 'Tracing.dataCollected') {
+      events.push(...msg.params.value);
+    } else if (msg.method === 'Tracing.tracingComplete') {
+      finishTrace(events);
     } else if (msg.method === 'Page.loadEventFired') {
       onLoad();
     } else if (msg.method === 'Runtime.exceptionThrown') {
@@ -273,6 +279,15 @@ async function connect(url) {
   };
   return {
     send, run, errors, // errors holds uncaught ones and promises nobody handled
+    startTrace: async () => {
+      events = [];
+      await send('Tracing.start', { categories: 'devtools.timeline,blink.user_timing,v8,v8.compile,disabled-by-default-v8.compile' });
+    },
+    stopTrace: async () => {
+      const result = new Promise((resolve) => { finishTrace = resolve; });
+      await send('Tracing.end');
+      return result;
+    },
     loaded: () => new Promise((resolve) => { onLoad = resolve; }),
     // GitHub's machines are several times slower; a longer limit costs nothing when the answer comes
     async until(expression, ms = 6000) {
