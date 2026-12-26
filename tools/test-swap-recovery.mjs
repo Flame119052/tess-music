@@ -109,9 +109,23 @@ version=1.3.9.2055
   assert.throws(() => patch('apply'), 'the unreadable overlay must stop apply');
   assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n', 'failed apply kept the original');
   rmSync(broken);
+  // A nonempty HTML page or loader alone is insufficient. Neither case may
+  // displace stock Spotify when the page cannot actually start the loader.
+  writeFileSync(join(raw, 'index.html'), '<html><body>spicetifyWrapper');
+  assert.throws(() => patch('apply'), 'an unlinked loader must stop apply');
+  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n');
+  writeFileSync(join(raw, 'index.html'), '<html><body>spicetifyWrapper</body></html>');
+  writeFileSync(join(theme, 'theme.js'), 'truncated loader');
+  assert.throws(() => patch('apply'), 'a missing baseline must stop apply');
+  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n');
+  writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE sandbox');
   patch('apply');
   assert.equal(readFileSync(join(apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE sandbox');
   assert.equal(readFileSync(join(apps, 'xpui/user.css'), 'utf8'), 'body { color: red; }');
+  const metadata = join(apps, 'xpui/spicetify-config.json');
+  rmSync(metadata);
+  mkdirSync(metadata);
+  assert.throws(() => patch('refresh'), 'a failed configuration write must stop a staged refresh');
   patch('restore');
   assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), original);
   assert.ok(!existsSync(join(apps, 'xpui')));

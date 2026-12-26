@@ -86,8 +86,12 @@ func buildInterface(dir string) error {
 	if settingSection.Key("current_theme").String() == "Tess" {
 		xpui := filepath.Join(dir, "xpui")
 		page, err := os.ReadFile(filepath.Join(xpui, "index.html"))
-		if err != nil || !strings.Contains(string(page), "spicetifyWrapper") {
-			return fmt.Errorf("missing Spotify wrapper in staged interface")
+		if err != nil || !strings.Contains(string(page), "spicetifyWrapper") || !strings.Contains(string(page), "extensions/theme.js") {
+			return fmt.Errorf("missing Spotify wrapper or Tess loader link in staged interface")
+		}
+		loader, err := os.ReadFile(filepath.Join(xpui, "extensions", "theme.js"))
+		if err != nil || !strings.Contains(string(loader), "TESS_BASELINE") {
+			return fmt.Errorf("missing Tess baseline in staged interface")
 		}
 		for _, file := range []string{"extensions/theme.js", "helper/spicetifyWrapper.js", "colors.css", "user.css", "spicetify-config.json"} {
 			info, err := os.Stat(filepath.Join(xpui, file))
@@ -150,19 +154,14 @@ func refreshThemeCSS() {
 	}
 
 	configJsonBytes, err := json.MarshalIndent(configJson, "", "    ")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(appDestPath, "xpui", "spicetify-config.json"), configJsonBytes, 0700)
+	}
 	if err != nil {
 		spinner.Fail("Failed to update theme's styles")
-		utils.PrintError("Cannot convert colors.ini to JSON")
-	} else {
-		if err := os.WriteFile(
-			filepath.Join(appDestPath, "xpui", "spicetify-config.json"),
-			configJsonBytes, 0700); err != nil {
-			spinner.Fail("Failed to update theme's styles")
-			utils.PrintError(err.Error())
-		} else {
-			spinner.Success("Updated theme's styles")
-		}
+		utils.Fatal(err)
 	}
+	spinner.Success("Updated theme's styles")
 }
 
 func refreshThemeAssets() {
@@ -224,7 +223,7 @@ func refreshThemeJS() {
 		filepath.Join(themeFolder, "theme.js"),
 		filepath.Join(appDestPath, "xpui", "extensions")); err != nil {
 		spinner.Fail("Failed to update theme's script")
-		utils.PrintError(err.Error())
+		utils.Fatal(err)
 	} else {
 		spinner.Success("Updated theme's script")
 	}
