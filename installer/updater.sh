@@ -487,6 +487,11 @@ on_signal() {
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
+usable_patcher() {
+  for _tool in "$1/tess-patcher" "$1/tess-verify"; do
+    [ -f "$_tool" ] && [ ! -L "$_tool" ] && [ -s "$_tool" ] && [ -x "$_tool" ] || return 1
+  done
+}
 # Tess-owned folders only. A kill between the two renames leaves the original
 # under .old. Recover it under the install lock, before even looking for the verifier.
 recover_folder() {
@@ -888,6 +893,7 @@ while read -r name sha url _src; do
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
   [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ] || { problem "$name: checksum mismatch; ignored"; continue; }
+  [ -s "$f" ] || { problem "$name: empty download"; continue; }
   require_update_lock
   if [ "$name" = theme ]; then
     [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
@@ -917,7 +923,7 @@ while read -r name sha url _src; do
       cp "$f" "$HOME_TESS/updater.sh.new" && chmod +x "$HOME_TESS/updater.sh.new" && mv "$HOME_TESS/updater.sh.new" "$HOME_TESS/updater.sh" || continue ;;
     patcher)
       rm -rf "$HOME_TESS/bin/patcher.new" && mkdir -p "$HOME_TESS/bin/patcher.new" || continue
-      tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && [ -x "$HOME_TESS/bin/patcher.new/tess-patcher" ] && [ -x "$HOME_TESS/bin/patcher.new/tess-verify" ] || { problem "patcher: bad archive"; continue; }
+      tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && usable_patcher "$HOME_TESS/bin/patcher.new" || { problem "patcher: bad archive"; continue; }
       require_update_lock
       switch_folder "$HOME_TESS/bin/patcher" || { problem "patcher: could not replace the patcher"; continue; }
       new_patcher=1; install_rescue ;;
@@ -949,7 +955,12 @@ while read -r name sha url _src; do
       SPICETIFY_CONFIG="$TMP/theme-config" "$PATCHER" config spotify_path "$TMP/theme-spotify" >/dev/null 2>&1 \
         && SPICETIFY_CONFIG="$TMP/theme-config" "$PATCHER" refresh --no-restart >/dev/null 2>&1 \
         || { problem "theme: staged refresh failed"; continue; }
-      grep -q "TESS_BASELINE" "$TMP/theme-spotify/Apps/xpui/extensions/theme.js" || { problem "theme: loader is incomplete"; continue; }
+      # A failed refresh can leave the old, perfectly valid loader in the copy.
+      # Require both files from this release before recording its digest.
+      player="$TMP/theme-spotify/Apps/xpui"
+      grep -q "TESS_BASELINE" "$player/extensions/theme.js" && [ -s "$player/user.css" ] && [ -s "$player/colors.css" ] &&
+        cmp -s "$TMP/theme/Tess/theme.js" "$player/extensions/theme.js" &&
+        cmp -s "$TMP/theme/Tess/user.css" "$player/user.css" || { problem "theme: staged files are incomplete"; continue; }
       require_update_lock
       [ ! -f "$APPS/xpui.spa" ] && spotify_patchable "$SPOTIFY" || continue
       if spotify_running && spotify_playing; then continue; fi

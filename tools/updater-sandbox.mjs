@@ -107,7 +107,19 @@ case "$*" in
     fi
     rm -rf "$APPS"; mv "$stage" "$APPS"; exit 0 ;;
   *" -v"*|-v) exit 0 ;;
-  *config*) echo "$@" >> "$TESS_PATCHER_LOG"; exit 0 ;;
+  config*)
+    echo "$@" >> "$TESS_PATCHER_LOG"
+    if [ "$2" = spotify_path ] && [ "$SPICETIFY_CONFIG" != "$TESS_CONFIG" ]; then
+      echo "$3" > "$SPICETIFY_CONFIG/target"
+    fi
+    exit 0 ;;
+  refresh*)
+    [ "$TESS_SKIP_REFRESH" = 1 ] && exit 0
+    target=$(cat "$SPICETIFY_CONFIG/target") || exit 1
+    [ "$target" = "\${SPICETIFY_CONFIG%/*}/theme-spotify" ] || exit 1
+    cp "$SPICETIFY_CONFIG/Themes/Tess/theme.js" "$target/Apps/xpui/extensions/theme.js" || exit 1
+    cp "$SPICETIFY_CONFIG/Themes/Tess/user.css" "$target/Apps/xpui/user.css" || exit 1
+    exit 0 ;;
 esac
 exit 0
 `);

@@ -1334,3 +1334,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-176 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
   Check both patcher executables before replacement, keep the current verifier on failure and leave the updater
   in place until its replacement has passed syntax checks. Validation alone never downloads a replacement.
+- **D-177 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
+  Check the staged loader and stylesheet against the downloaded copies. A refresh can return success while leaving
+  the old files behind, so a baseline marker alone cannot prove this update was installed.
