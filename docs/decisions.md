@@ -1306,3 +1306,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-169 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
 - **D-147 · 25 Dec 2026 · Agent** — Health report intake and display share their text filter outside Support (#56). Table fields are flattened to one line while the report body retains its structure.
 - **D-146 · 25 Dec 2026 · Agent** — Stopping rescue checks the recorded order window and matches the Tess path literally (#116). If the process record cannot be verified, the command leaves the process group alone.
+- **D-135 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
+  CI and the existing review gates still apply. A review by a different provider arranged by the
+  coordinating agent counts during the pause. The repository owner decides merges. The shared hub owns hosted jobs and machine watcher routing (D-120).
