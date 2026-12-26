@@ -6,8 +6,17 @@
   const half = (age, days) => Math.pow(0.5, Math.max(0, age) / (days * DAY));
   const when = v => typeof v === 'number' ? v : v ? Date.parse(v.isoString || v) : NaN;
   const weekend = d => d.getDay() % 6 === 0;
-  const artistOf = x => x?.artists?.[0]?.name || x?.artist || '';
-  const isTrack = uri => uri?.startsWith('spotify:track:');
+  const artistOf = x => x?.artists?.[0]?.name || x?.artist || (typeof x?.artists?.[0] === 'string' ? x.artists[0] : '');
+  const isTrack = uri => typeof uri === 'string' && uri.startsWith('spotify:track:');
+  function sameArtist(a, b) {
+    if (!a || !b) return false;
+    const artist = x => typeof x === 'string' ? x : x?.name;
+    if (artistOf(a) === artistOf(b)) return true;
+    const others = x => Array.isArray(x.artists) ? x.artists : [artistOf(x)];
+    if (a.artists?.length > 1 || b.artists?.length > 1)
+      return others(a).some(x => artist(x) && others(b).some(y => artist(x) === artist(y)));
+    return false;
+  }
   const valid = s => typeof s === 'string' && s.length > 0;
   const descending = (a, b) => b.score - a.score;
   const clamp = x => Math.min(1, Math.max(0, x));
@@ -317,7 +326,7 @@
       }
       return explain(locked.concat(fresh).slice(0, limit));
     }
-    function session({ seed, pool = [], mood, length = 12, offset = 0 } = {}) {
+    function session({ seed, pool = [], mood, length = 12, offset = 0, landing } = {}) {
       if (closed || !Array.isArray(pool) || !(length > 0)) return [];
       const m = snapshot(), own = [], radio = [];
       const seedUri = typeof seed === 'string' ? seed : seed?.uri;
@@ -346,6 +355,8 @@
       }
       const picks = [];
       const count = Math.min(100, Math.floor(length));
+      const close = own.find(r => r.item.uri === landing)?.item ||
+        (count >= 5 && own.length >= count ? own[1]?.item : null);
       for (let i = 0; i < count; i++) {
         const slot = i + offset;
         const land = i === count - 1;
@@ -356,7 +367,7 @@
           let best, max = -Infinity, tried = 0;
           for (const row of list) {
             const x = row.item;
-            if (used.has(x.uri) || artistOf(x) === artistOf(prev)) continue;
+            if (used.has(x.uri) || sameArtist(x,prev)) continue;
             // Keep a deep library cheap. Look beyond a run of ineligible
             // artists, but smooth only among the strongest viable songs.
             if (++tried > 64) break;
@@ -365,13 +376,17 @@
             if (prev?.tempo && x.tempo) fit -= Math.min(9, Math.abs(x.tempo - prev.tempo) / 5);
             if (prev?.year && x.year) fit -= Math.min(5, Math.abs(x.year - prev.year) / 4);
             if (prev?.genre && x.genre === prev.genre) fit += skips.length === 2 ? -12 : 4;
-            if (land || !slot) fit += m.rows.get(x.uri)?.heard || x.saved ? 8 : 0;
+            if (land || !slot) fit += (m.rows.get(x.uri)?.heard || x.saved) ? 8 : 0;
+            if (close && x.uri === close.uri) fit += land ? 50 : -50;
+            if (close && i === count - 2 && sameArtist(close,x)) fit -= 20;
             if (fit > max) { best = row; max = fit; }
           }
           return best;
         }
         const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
-        const best = (surprise && choose(radio)) || choose(own);
+        const discovery = surprise && choose(radio);
+        const best = discovery && own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
+          ? discovery : choose(own);
         if (!best) break;
         used.add(best.item.uri);
         const reason = follows?.get(best.item.uri) >= 0.5 ? 'You’ve played this next' : best.reason;

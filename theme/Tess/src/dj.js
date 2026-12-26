@@ -15,9 +15,10 @@
     const artist = artistName(item);
     if (!artist) return;
     const release = item.release?.isoString || item.album?.releaseDate?.isoString;
-    const year = item.year || (release && Number(release.slice(0,4)));
+    const year = item.year || (typeof release === 'string' && Number(release.slice(0,4)));
     return {
       uri:item.uri, artist, source, saved:source === 'library', addedAt:item.addedAt,
+      artists:Array.isArray(item.artists) ? item.artists : undefined,
       album:item.album?.uri || item.metadata?.album_uri || (typeof item.album === 'string' ? item.album : ''),
       year, tempo:item.tempo, energy:item.energy, genre:item.genre || item.genres?.[0],
     };
@@ -65,7 +66,7 @@
       const state = run = { off:[], timeout:null };
       const active = () => run === state;
       const pool = new Map(), played = new Set();
-      let current = initial, expected, own, nextUp, manual = [], count = 0, ready = false;
+      let current = initial, expected, own, nextUp, landing, manual = [], count = 0, ready = false;
       let heard = 0, since, remaining = Infinity, priorContext = player.contextUri();
       const available = () => {
         const data = player.data();
@@ -106,9 +107,11 @@
           return;
         }
         if (count >= 12) { stop('Set finished'); return; }
-        const seed = current && { uri:current.uri, artist:artistName(current) };
+        const seed = current && (pool.get(current.uri) || candidate(current, 'current') || { uri:current.uri, artist:artistName(current) });
         const items = [...pool.values()].filter(item => !played.has(item.uri));
-        const [pick] = taste.session({ seed, pool:items, mood, length:12-count, offset:count });
+        const plan = taste.session({ seed, pool:items, mood, length:12-count, offset:count, landing });
+        const pick = plan[0];
+        if (!landing && plan.length === 12) landing = plan.at(-1).uri;
         if (!pick) {
           stop(count ? 'Set finished' : 'Save or play a few songs to start a set.');
           return;
@@ -130,7 +133,7 @@
         since = player.isPlaying() ? at : null;
         if (duration > 0) remaining = duration - player.getProgress();
         if (own && duration > 0) own.duration = duration;
-        if (ready && since != null && remaining <= 0 && read() && !manual.length) {
+        if (ready && duration > 0 && remaining <= 0 && read() && !manual.length) {
           settle();
           choose();
         }
@@ -153,8 +156,9 @@
         const user = queued(item) || manual.some(x => occurrence(x,item));
         // A new album, a search result or another player means the listener
         // took over. Only follow a known Spotify transition in this context.
-        const advanced = !expected && ((item && context === priorContext &&
-          (occurrence(nextUp,item) || item.provider === 'autoplay')) || (!item && remaining <= 1500));
+        const nearEnd = remaining - (since == null ? 0 : now() - since) <= 1500;
+        const advanced = !expected && ((item && ((context === priorContext && occurrence(nextUp,item)) ||
+          item.provider === 'autoplay')) || (!item && nearEnd));
         if (!arriving && !user && !advanced) { stop(); return; }
         clearTimeout(state.timeout);
         settle();

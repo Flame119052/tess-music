@@ -56,9 +56,9 @@ test('nothing runs until start, two early skips change direction, next finish re
   accept();
   assert.equal(states.at(-1).reason,'From your library');
   tick(6000); dj.next(); accept();
-  assert.equal(writes.at(-1),song(1).uri);
+  assert.equal(writes.at(-1),song(2).uri, 'the second favourite stays in reserve for the last track');
   tick(8000); dj.next(); accept();
-  assert.notEqual(writes.at(-1),song(2).uri);
+  assert.ok(+writes.at(-1).split(':s').at(-1) >= 10, 'a second skip reaches outside the leading cluster');
   assert.deepEqual(signals.map(e => e.type),['skip','skip']);
   tick(180000); accept();
   assert.equal(signals.at(-1).type,'finish');
@@ -98,6 +98,7 @@ test('radio and related choices only enter slots four and nine and never send lo
   assert.equal(writes.length,12);
   assert.equal(writes[3],song(98).uri);
   assert.equal(writes[8],song(68).uri);
+  assert.equal(writes.at(-1),song(1).uri, 'lands on the reserved favourite');
   assert.deepEqual(lookups,['spotify:artist:a99','spotify:artist:other']);
   assert.equal(dj.active(),false);
 });

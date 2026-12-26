@@ -210,3 +210,23 @@ test('cost per request, including fresh scores for every library row and every D
     assert.ok(+dj.median < 10);
   }
 });
+
+test('the arc uses measured energy, respects collaborators and will not end on radio', () => {
+  const brain = window.TessTaste.create({ now:() => start });
+  const seed = { ...a, artists:[{ name:a.artist },{ name:b.artist }] };
+  const low = { ...c, energy:0.22 }, high = { ...d, energy:0.8 };
+  assert.deepEqual(brain.session({ pool:[b], seed }), []);
+  assert.equal(brain.session({ pool:[low,high], mood:'upbeat' })[0].uri, high.uri);
+  assert.equal(brain.session({ pool:[low,high], mood:'calm' })[0].uri, low.uri);
+  assert.equal(brain.session({ pool:[low,{ ...high,artist:low.artist,source:'radio' }], offset:3 })[0].uri,low.uri);
+});
+
+test('the model is optional for sparse accounts and never leaks through a hide', () => {
+  const { brain, hear, advance } = rig();
+  for (let i=0; i<30; i++) { hear(i%2 === 0 ? a : b); advance(hour); }
+  const pool = [a,b,c];
+  assert.ok(brain.order(pool)[0].score > 10);
+  brain.hide(a.uri); brain.hide(b.uri);
+  assert.deepEqual(brain.order(pool).map(x => x.item.uri),[c.uri]);
+  assert.deepEqual(brain.session({pool}).map(x => x.uri),[c.uri]);
+});
