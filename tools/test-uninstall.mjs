@@ -61,7 +61,8 @@ exit 0
   return s;
 }
 const uninstall = (s) => new Promise((resolve) => {
-  execFile('/bin/sh', [join(root, 'installer/uninstall.sh')], {
+  writeFileSync(join(s.box, 'uninstall.sh'), readFileSync(join(root, 'installer/uninstall.sh')));
+  execFile('/bin/sh', [join(s.box, 'uninstall.sh')], {
     encoding: 'utf8', timeout: 20000,
     env: {
       ...process.env, HOME: s.home, TESS_TEST: '1', TESS_WAIT: '1', TESS_HOME: s.tess, TESS_CONFIG: s.config, SPICETIFY_STATE: s.backup, TESS_SPOTIFY: s.spotify,
