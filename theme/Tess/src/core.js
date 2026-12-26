@@ -2059,7 +2059,8 @@
     // The map is neutral except at the rim. Skip the interior even on a large menu.
     const band = Math.ceil(Math.max(bezel, r));
     const neutral = new Uint32Array(new Uint8Array([128, 128, 0, 255]).buffer)[0];
-    new Uint32Array(mapData.data.buffer).fill(neutral);
+    const colour = new Uint32Array(mapData.data.buffer), shine = new Uint32Array(specData.data.buffer);
+    colour.fill(neutral);
     for (let py = 0; py < h; py++) {
       const skipMid = py >= band && py < h - band && band * 2 < w;
       for (let px = 0; px < w; px++) {
@@ -2067,8 +2068,11 @@
         const i = (py * w + px) * 4;
         const x = px + 0.5 < r ? px + 0.5 - r : px + 0.5 > w - r ? px + 0.5 - (w - r) : 0;
         const y = py + 0.5 < r ? py + 0.5 - r : py + 0.5 > h - r ? py + 0.5 - (h - r) : 0;
-        let dist = Math.hypot(x, y), nx, ny, fromRim;
-        if (x && y) { nx = x / dist; ny = y / dist; fromRim = r - dist; }
+        let nx, ny, fromRim;
+        if (x && y) {
+          const dist = Math.hypot(x, y);
+          nx = x / dist; ny = y / dist; fromRim = r - dist;
+        }
         else {
           // along the straight sides the nearest rim is the closest edge
           const l = px + 0.5, t = py + 0.5, right = w - l, bottom = h - t;
@@ -2076,7 +2080,12 @@
           nx = fromRim === l ? -1 : fromRim === right ? 1 : 0;
           ny = nx ? 0 : fromRim === t ? -1 : 1;
         }
-        if (fromRim < 0 || fromRim >= bezel) continue;
+        // The entire straight run between corners samples the same point on the rim profile.
+        const repeat = px === band && w > 2 * band;
+        if (fromRim < 0 || fromRim >= bezel) {
+          if (repeat) px = w - band - 1;
+          continue;
+        }
         const d = profile[Math.min(profile.length - 1, (fromRim / bezel * profile.length) | 0)] / max;
         mapData.data[i] = 128 - nx * d * 127;
         mapData.data[i + 1] = 128 - ny * d * 127;
@@ -2085,6 +2094,12 @@
         const light = facing * Math.sqrt(edge);
         specData.data[i] = specData.data[i + 1] = specData.data[i + 2] = 255;
         specData.data[i + 3] = 215 * light * light;
+        if (repeat) {
+          const start = py * w + px, end = (py + 1) * w - band;
+          colour.fill(colour[start], start + 1, end);
+          shine.fill(shine[start], start + 1, end);
+          px = w - band - 1;
+        }
       }
     }
     map.getContext('2d').putImageData(mapData, 0, 0);
