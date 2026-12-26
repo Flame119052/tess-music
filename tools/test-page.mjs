@@ -10,6 +10,87 @@ import test from 'node:test';
 import { findChrome, openBrowser } from './page/browser.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits, then lets every running transition finish: how long one takes depends on the machine.
+const settle = async (page, ms) => {
+  await wait(ms);
+  await page.run(`(async () => {
+    for (let i = 0; i < 5; i++) {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const moving = document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running');
+      if (!moving.length) return;
+      await Promise.all(moving.map((a) => a.finished.catch(() => {})));
+    }
+  })()`);
+};
+const dragArm = (page, sel, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const now = parseFloat((arm.style.transform.match(/-?[\\d.]+/) || [-28])[0]);
+  const at = (a) => ({ clientX: cx - 80 * Math.sin(a * Math.PI / 180), clientY: cy + 80 * Math.cos(a * Math.PI / 180) });
+  const fire = (type, pt) => arm.dispatchEvent(new PointerEvent(type, { ...pt, pointerId: 1, bubbles: true, cancelable: true }));
+  fire('pointerdown', at(now));
+  fire('pointermove', at(${toAngle}));
+  fire('pointerup', at(${toAngle}));
+})()`);
+const holdArm = (page, sel, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const now = parseFloat((arm.style.transform.match(/-?[\\d.]+/) || [-28])[0]);
+  const at = (a) => ({ clientX: cx - 80 * Math.sin(a * Math.PI / 180), clientY: cy + 80 * Math.cos(a * Math.PI / 180) });
+  const fire = (type, pt) => arm.dispatchEvent(new PointerEvent(type, { ...pt, pointerId: 1, bubbles: true, cancelable: true }));
+  fire('pointerdown', at(now));
+  fire('pointermove', at(${toAngle}));
+})()`);
+const releaseArm = (page, sel) => page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, cancelable: true }))`);
+const armMove = (page, sel, pointerId, toAngle) => page.run(`(() => {
+  const arm = document.querySelector('${sel}');
+  const p = arm.parentElement.getBoundingClientRect();
+  const w = arm.clientWidth, h = arm.clientHeight;
+  const cs = getComputedStyle(arm);
+  const left = parseFloat(cs.left) || (p.width - w), top = parseFloat(cs.top) || 0;
+  const cx = p.left + left + w / 2, cy = p.top + top + h * 0.1;
+  const a = ${toAngle} * Math.PI / 180;
+  arm.dispatchEvent(new PointerEvent('pointermove', { clientX: cx - 80 * Math.sin(a), clientY: cy + 80 * Math.cos(a), pointerId: ${pointerId}, bubbles: true, cancelable: true }));
+})()`);
+const armUp = (page, sel, pointerId) => page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointerup', { pointerId: ${pointerId}, bubbles: true, cancelable: true }))`);
+const armState = (page, sel) => page.run(`(() => {
+  const a = document.querySelector('${sel}');
+  const m = a.style.transform.match(/-?[\\d.]+/);
+  return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.slice() };
+})()`);
+const armInsidePanel = (page, sel) => page.run(`(() => {
+  const p = document.querySelector('.Root__right-sidebar-peek').getBoundingClientRect();
+  const a = document.querySelector('${sel}').getBoundingClientRect();
+  return { panel: { left: p.left, right: p.right, top: p.top, bottom: p.bottom }, arm: { left: a.left, right: a.right, top: a.top, bottom: a.bottom } };
+})()`);
+const clickAt = async (page, x, y) => {
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+};
+const hoverSleeve = async (page, name) => {
+  for (let i = 0; i < 5; i++) {
+    const r = await page.run(`(() => {
+      const s = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].find((n) => n.dataset.name === ${JSON.stringify(name)});
+      if (!s) return null;
+      const b = s.getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    })()`);
+    if (!r) return false;
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
+    await settle(page, 140);
+    if (await page.run(`[...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].some((n) => n.dataset.name === ${JSON.stringify(name)} && n.matches(':hover'))`)) return true;
+  }
+  return false;
+};
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
@@ -49,18 +130,6 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     await Promise.resolve(); await Promise.resolve();
     return __tess.debug.pending().queued;
   })()`;
-  // Waits, then lets every running transition finish: how long one takes depends on the machine.
-  const settle = async (page, ms) => {
-    await wait(ms);
-    await page.run(`(async () => {
-      for (let i = 0; i < 5; i++) {
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const moving = document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running');
-        if (!moving.length) return;
-        await Promise.all(moving.map((a) => a.finished.catch(() => {})));
-      }
-    })()`);
-  };
   const openPlayer = async (page) => {
     await page.run('document.querySelector("#tess-bar .tb-lyrics").click()');
     assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 1500), 'the full-screen player opens');
@@ -69,6 +138,485 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
   await Promise.all([
+    it('the side panel artist scrolls when it is too long', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee") && document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 4000), 'the long artist line becomes a scrolling marquee');
+      const info = await page.run(`(() => {
+        const box = document.querySelector('.npv-artist'), line = box.querySelector('[data-tess-marquee-text]');
+        return { overflow: line.scrollWidth - box.clientWidth, shift: parseFloat(box.style.getPropertyValue('--tess-marquee-shift')), anim: getComputedStyle(line).animationName, clip: getComputedStyle(box).overflowX, lineDisplay: getComputedStyle(line).display };
+      })()`);
+      assert.ok(info.overflow > 4, 'the artist name is wider than its line');
+      assert.ok(info.shift < -20, 'the marquee travels by the hidden amount');
+      assert.match(info.anim, /tess-marquee/);
+      assert.equal(info.clip, 'hidden');
+      assert.equal(info.lineDisplay, 'inline-block');
+    }),
+    it('a short side panel artist name stays still', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000), 'the artist line is handled');
+      await settle(page, 250);
+      const info = await page.run(`(() => { const box = document.querySelector('.npv-artist'), line = box.querySelector('[data-tess-marquee-text]'); return { scrolling: box.hasAttribute('data-tess-scrolling'), anim: getComputedStyle(line).animationName }; })()`);
+      assert.equal(info.scrolling, false);
+      assert.equal(info.anim, 'none');
+    }),
+    it('three artist links in one line scroll together', 'normal', async (page) => {
+      await page.run(`(() => {
+        Spicetify.Player.data.item.artists = ['a1', 'a2', 'a3'].map((id) => ({ uri: 'spotify:artist:' + id }));
+        const clip = document.querySelector('.npv-artist');
+        clip.innerHTML = '<div><a href="/artist/a1">Artist One With A Very Long Name</a>, <a href="/artist/a2">Artist Two With A Very Long Name</a>, <a href="/artist/a3">Artist Three With A Very Long Name</a></div>';
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000), 'the line scrolls');
+      const info = await page.run(`(() => {
+        const clip = document.querySelector('.npv-artist'), line = clip.firstElementChild;
+        const links = [...clip.querySelectorAll('a[href^="/artist/"]')];
+        return { boxIsClip: clip.hasAttribute('data-tess-marquee'), lineMarked: line.hasAttribute('data-tess-marquee-text'), anim: getComputedStyle(line).animationName, overflow: line.scrollWidth - clip.clientWidth, allInLine: links.every((a) => line.contains(a)), lineDisplay: getComputedStyle(line).display, linkDisplays: links.map((a) => getComputedStyle(a).display) };
+      })()`);
+      assert.ok(info.boxIsClip && info.lineMarked, 'the clipping parent and the whole line are marked');
+      assert.match(info.anim, /tess-marquee/);
+      assert.ok(info.overflow > 4);
+      assert.ok(info.allInLine, 'all three links are inside the moving line');
+      assert.equal(info.lineDisplay, 'inline-block');
+      assert.ok(info.linkDisplays.every((d) => d === 'inline'), 'links stay inline');
+    }),
+    it('three artist links each in their own inline span stay on one line and scroll together', 'normal', async (page) => {
+      await page.run(`(() => {
+        Spicetify.Player.data.item.artists = ['a1', 'a2', 'a3'].map((id) => ({ uri: 'spotify:artist:' + id }));
+        const clip = document.querySelector('.npv-artist');
+        clip.innerHTML = '<div><span><a href="/artist/a1">Artist One With A Very Long Name</a></span>, <span><a href="/artist/a2">Artist Two With A Very Long Name</a></span>, <span><a href="/artist/a3">Artist Three With A Very Long Name</a></span></div>';
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000), 'the line scrolls');
+      const info = await page.run(`(() => {
+        const clip = document.querySelector('.npv-artist'), line = clip.firstElementChild;
+        const spans = [...line.querySelectorAll('span')];
+        const links = [...line.querySelectorAll('a[href^="/artist/"]')];
+        return { boxIsClip: clip.hasAttribute('data-tess-marquee'), lineMarked: line.hasAttribute('data-tess-marquee-text'), anim: getComputedStyle(line).animationName, overflow: line.scrollWidth - clip.clientWidth, allInLine: links.every((a) => line.contains(a)), spanDisplays: spans.map((s) => getComputedStyle(s).display), tops: new Set(spans.map((s) => Math.round(s.getBoundingClientRect().top))).size, lineHeight: line.getBoundingClientRect().height };
+      })()`);
+      assert.ok(info.boxIsClip && info.lineMarked, 'the clipping parent and the whole line are marked');
+      assert.match(info.anim, /tess-marquee/);
+      assert.ok(info.overflow > 4);
+      assert.ok(info.allInLine);
+      assert.ok(info.spanDisplays.every((d) => d === 'inline'), 'the spans stay inline, not block');
+      assert.equal(info.tops, 1, 'the artists stay on one line');
+      assert.ok(info.lineHeight < 40, 'the line is one text line tall');
+    }),
+    it('changing from a long artist line to a short one stops the scroll, and an unrecognised structure loses all marks', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run('__fake.setTrack(__fake.tracks.t1)');
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee") && !document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 3000), 'the short artist line stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+      await page.run(`(() => { const clip = document.querySelector('.npv-artist'); window.__oldClip = clip; window.__oldLine = clip.firstElementChild; clip.innerHTML = '<a href="/artist/x">X</a>, <a href="/artist/y">Y</a>'; })()`);
+      await settle(page, 400);
+      const gone = await page.run(`({
+        oldBox: window.__oldClip.hasAttribute('data-tess-marquee') || window.__oldClip.hasAttribute('data-tess-scrolling'),
+        oldLine: window.__oldLine.hasAttribute('data-tess-marquee-text'),
+        anyBox: document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee]').length,
+        anyLine: document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee-text]').length,
+      })`);
+      assert.deepEqual(gone, { oldBox: false, oldLine: false, anyBox: 0, anyLine: 0 }, 'marks come off when the structure does not match');
+    }),
+    it('unloading Tess removes side artist marquee marks', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000));
+      await page.run('__tess.dispose()');
+      assert.equal(await page.run(`document.querySelectorAll('[data-tess-marquee], [data-tess-marquee-text]').length`), 0);
+    }),
+    it('the artist line follows the title block, not an earlier artist link', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => {
+        const col = document.querySelector('.tess-npv-col');
+        const other = document.createElement('div');
+        other.className = 'npv-line npv-other';
+        other.innerHTML = '<div><a href="/artist/other"><span>Unrelated Earlier Artist With A Long Name</span></a></div>';
+        col.insertBefore(other, col.firstElementChild);
+      })()`);
+      await page.run(oneFrame);
+      const info = await page.run(`({
+        artistMarked: document.querySelector('.npv-artist').hasAttribute('data-tess-marquee'),
+        artistScrolling: document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling'),
+        otherMarked: !!document.querySelector('.npv-other [data-tess-marquee], .npv-other [data-tess-marquee-text]'),
+        otherScrolling: !!document.querySelector('.npv-other [data-tess-scrolling]'),
+      })`);
+      assert.equal(info.otherMarked, false, 'the earlier unrelated artist link is not marked');
+      assert.equal(info.otherScrolling, false, 'the earlier unrelated artist link does not scroll');
+      assert.equal(info.artistMarked, true, 'the song artist line stays marked');
+      assert.equal(info.artistScrolling, true, 'the song artist line scrolls');
+      await page.run(`(() => {
+        const line = document.querySelector('.npv-artist');
+        const raw = document.createElement('a');
+        raw.href = '/artist/raw';
+        raw.textContent = 'Raw Unrelated Artist With A Long Name';
+        line.parentElement.insertBefore(raw, line);
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(`document.querySelector('.npv-artist').hasAttribute('data-tess-marquee') && document.querySelector('.npv-artist').hasAttribute('data-tess-scrolling')`), true, 'a raw unrelated link before the line does not take the mark');
+      assert.equal(await page.run(`document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee') || document.querySelector('a[href="/artist/raw"]').hasAttribute('data-tess-marquee-text')`), false);
+    }),
+    it('with no artist line, a recommended artist below the song is left alone', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => {
+        const line = document.querySelector('.npv-artist');
+        const other = document.createElement('div');
+        other.className = 'npv-line npv-recommended';
+        other.innerHTML = '<div><a href="/artist/recommended"><span>A Recommended Artist With A Very Long Name Indeed</span></a></div>';
+        line.after(other);
+        line.remove();
+      })()`);
+      await page.run(oneFrame);
+      assert.equal(await page.run(`document.querySelectorAll('.Root__right-sidebar-peek [data-tess-marquee], .Root__right-sidebar-peek [data-tess-marquee-text]').length`), 0);
+    }),
+    it('changing the title anchor clears the old artist line mark', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee")', 4000));
+      await page.run(`(() => {
+        const col = document.querySelector('.tess-npv-col');
+        window.__oldBox = document.querySelector('.npv-artist');
+        window.__oldLine = window.__oldBox.firstElementChild;
+        Spicetify.Player.data.item.artists = [{ uri: 'spotify:artist:new' }];
+        const meta = document.createElement('div');
+        meta.className = 'npv-meta2';
+        meta.innerHTML = '<div class="npv-line npv-title2"><div><a href="/album/new"><span>New Song</span></a></div></div><div class="npv-line npv-artist2"><div><a href="/artist/new"><span>New Artist With A Very Long Name That Scrolls</span></a></div></div>';
+        const oldTitle = col.querySelector('.npv-title');
+        const oldArtist = col.querySelector('.npv-artist');
+        col.insertBefore(meta, oldTitle);
+        oldTitle.remove();
+        oldArtist.remove();
+      })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist2")?.hasAttribute("data-tess-marquee") && document.querySelector(".npv-artist2").hasAttribute("data-tess-scrolling")', 3000), 'the new artist line is marked');
+      const info = await page.run(`({
+        oldBox: window.__oldBox.hasAttribute('data-tess-marquee') || window.__oldBox.hasAttribute('data-tess-scrolling'),
+        oldLine: window.__oldLine.hasAttribute('data-tess-marquee-text'),
+        oldShift: window.__oldBox.style.getPropertyValue('--tess-marquee-shift'),
+      })`);
+      assert.deepEqual(info, { oldBox: false, oldLine: false, oldShift: '' }, 'the old mark is cleared when the title anchor changes');
+    }),
+    it('the artist line refits when its text changes in place', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`document.querySelector('.npv-artist a span').firstChild.nodeValue = 'Short'`);
+      assert.ok(await page.until('!document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 1500), 'the short name stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+    }),
+    it('the artist line refits when its panel box resizes', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '1000px'; document.getElementById('main').style.right = '1000px'; })()`);
+      assert.ok(await page.until(`(() => { const b = document.querySelector('.npv-artist'), l = b.querySelector('[data-tess-marquee-text]'); return b.clientWidth > l.scrollWidth && !b.hasAttribute('data-tess-scrolling'); })()`, 1500), 'the wider box stops scrolling');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '280px'; document.getElementById('main').style.right = '280px'; })()`);
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 1500), 'the narrower box scrolls again');
+    }),
+    it('the side record keeps turning under the pointer at a calm speed', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tess-side-cover")', 2000));
+      await settle(page, 300);
+      const r = await page.run('(() => { const b = document.querySelector(".tess-side-cover").getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
+      await settle(page, 200);
+      const read = () => page.run(`(() => {
+        const c = document.querySelector('.tess-side-cover'), s = getComputedStyle(c);
+        const m = s.transform.match(/matrix\\(([^)]+)\\)/);
+        return { hover: c.matches(':hover'), animation: s.animationName, duration: parseFloat(s.animationDuration), timing: s.animationTimingFunction, play: s.animationPlayState, scale: parseFloat(s.scale) || 1, angle: m ? Math.atan2(parseFloat(m[1].split(',')[1]), parseFloat(m[1].split(',')[0])) : null };
+      })()`);
+      const a = await read();
+      await settle(page, 350);
+      const b = await read();
+      assert.ok(a.hover, 'the pointer is on the record');
+      assert.equal(a.animation, 'tn-spin');
+      assert.ok(a.duration >= 6, `one turn every ${a.duration}s is calmer than 3.4s`);
+      assert.equal(a.timing, 'linear');
+      assert.equal(a.play, 'running');
+      assert.ok(a.scale > 1.005, 'hover lifts it with a separate scale, not the spin transform');
+      assert.notEqual(a.angle, b.angle, 'it keeps turning under the pointer');
+    }),
+    it('the side record has the same arm: lift pauses, drop plays from there', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm") && getComputedStyle(document.querySelector(".tess-cover-wrap.vinyl .tn-arm")).display !== "none" && document.querySelector(".tess-cover-wrap.vinyl .tn-arm").getBoundingClientRect().width > 0', 3000), 'the arm is on the side record');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm").style.transform.includes("rotate")', 2000), 'the arm is placed');
+      assert.equal(await page.run('__fake.state.paused'), false);
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '.tess-cover-wrap .tn-arm', -40);
+      assert.equal(await page.run('__fake.state.paused'), true, 'lifting the arm off pauses');
+      assert.ok(await page.run('__fake.logs.includes("pause")'));
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '.tess-cover-wrap .tn-arm', 12);
+      assert.equal(await page.run('__fake.state.paused'), false, 'dropping it on the record plays');
+      const logs = await page.run('__fake.logs');
+      assert.ok(logs.some((l) => l.startsWith('seek ')), 'it seeks to where the arm was set down');
+      assert.ok(logs.includes('play'), 'and starts playback');
+      const seeked = Number(logs.find((l) => l.startsWith('seek ')).split(' ')[1]);
+      assert.ok(seeked > 20000 && seeked < 190000, `seeked to a point inside the song (${seeked}ms)`);
+    }),
+    it('the side arm stays inside the panel at rest and playing, at narrow and wide widths', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      const inside = (m, where) => assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm stays inside the panel ${where} (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
+      for (const width of [220, 460]) {
+        await page.run(`document.querySelector('.Root__right-sidebar-peek').style.width = '${width}px'; document.getElementById('main').style.right = '${width}px'`);
+        await settle(page, 650);
+        await page.run('__fake.setPaused(false)');
+        await settle(page, 500);
+        inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `while playing at ${width}px`);
+        await page.run('__fake.setPaused(true)');
+        await settle(page, 550);
+        inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `at rest at ${width}px`);
+        await page.run('__fake.setPaused(false)');
+        await settle(page, 400);
+        await holdArm(page, '.tess-cover-wrap .tn-arm', -90);
+        await settle(page, 120);
+        inside(await armInsidePanel(page, '.tess-cover-wrap .tn-arm'), `held at its furthest lifted angle at ${width}px`);
+        await releaseArm(page, '.tess-cover-wrap .tn-arm');
+        assert.equal(await page.run('__fake.state.paused'), true, `releasing at the lifted rest pauses at ${width}px`);
+      }
+    }),
+    it('the side arm ends up inside the panel when the panel widens with a transition', 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.transition = 'none'; p.style.width = '60px'; document.getElementById('main').style.right = '60px'; })()`);
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run(`(async () => {
+        const arm = document.querySelector('.tess-cover-wrap .tn-arm');
+        await new Promise((resolve) => {
+          const mo = new MutationObserver(() => { mo.disconnect(); resolve(); });
+          mo.observe(arm, { attributes: true, attributeFilter: ['style'] });
+        });
+        arm.style.transition = 'none';
+        const p = document.querySelector('.Root__right-sidebar-peek');
+        __fake.setPaused(true);
+        p.style.transition = 'width 80ms linear';
+        p.style.width = '460px';
+        document.getElementById('main').style.right = '460px';
+      })()`);
+      await settle(page, 0);
+      const m = await armInsidePanel(page, '.tess-cover-wrap .tn-arm');
+      assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm ends up inside the widened panel (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
+    }),
+    it('the side arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
+      const sel = '.tess-cover-wrap .tn-arm';
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
+      await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector(".tess-cover-wrap.vinyl .tn-arm")?.style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 250);
+      const before = await armState(page, sel);
+      assert.equal(before.paused, false);
+      const checkBack = async (why) => {
+        const s = await armState(page, sel);
+        assert.equal(s.held, false, `${why}: the arm lets go`);
+        assert.equal(s.paused, false, `${why}: playback stays playing`);
+        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
+      };
+      const reset = () => page.run('__fake.logs.length = 0');
+      await reset();
+      await holdArm(page, sel, 20);
+      assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'the arm is held');
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('pointercancel');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      await checkBack('lostpointercapture');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`window.dispatchEvent(new Event('blur'))`);
+      await checkBack('window blur');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await checkBack('window hiding');
+      await page.run(`Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await reset();
+      await holdArm(page, sel, 20);
+      await armMove(page, sel, 2, -20);
+      assert.ok((await armState(page, sel)).angle > 10, 'another pointer cannot move the held arm');
+      await armUp(page, sel, 2);
+      assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'another pointer cannot drop the held arm');
+      assert.equal(await page.run('__fake.state.paused'), false);
+      assert.deepEqual(await page.run('__fake.logs'), []);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('ignored pointer then cancel');
+      await reset();
+      await holdArm(page, sel, 12);
+      await armUp(page, sel, 1);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      const dropped = await armState(page, sel);
+      assert.equal(dropped.paused, false, 'the normal drop keeps playing');
+      assert.equal(dropped.held, false, 'the normal drop lets go');
+      assert.ok(dropped.logs.some((l) => l.startsWith('seek ')), 'a normal pointerup seeks');
+      assert.equal(dropped.logs.filter((l) => l === 'pause').length, 0, 'lost capture after pointerup does not undo the drop');
+      await reset();
+      const songBeforeUnload = await armState(page, sel);
+      await holdArm(page, sel, 20);
+      await page.run(`window.__arm = document.querySelector('${sel}')`);
+      await page.run('__tess.dispose()');
+      await page.run(oneFrame);
+      const afterUnload = await page.run(`(() => {
+        const a = window.__arm, m = a.style.transform.match(/-?[\\d.]+/);
+        return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.filter((l) => /^(pause|play|seek)/.test(l)) };
+      })()`);
+      assert.equal(afterUnload.held, false, 'unload lets go');
+      assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
+      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
+    }),
+    it('the full-screen arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
+      const sel = '#tess-np .tn-arm';
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('getComputedStyle(document.getElementById("tess-np")).transform === "none" && document.querySelector("#tess-np .tn-arm").style.transform.includes("rotate")', 3000), 'the arm is placed');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 250);
+      const before = await armState(page, sel);
+      assert.equal(before.paused, false);
+      const checkBack = async (why) => {
+        const s = await armState(page, sel);
+        assert.equal(s.held, false, `${why}: the arm lets go`);
+        assert.equal(s.paused, false, `${why}: playback stays playing`);
+        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
+      };
+      const reset = () => page.run('__fake.logs.length = 0');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
+      await checkBack('pointercancel');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))`);
+      await checkBack('lostpointercapture');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`window.dispatchEvent(new Event('blur'))`);
+      await checkBack('window blur');
+      await reset();
+      await holdArm(page, sel, 20);
+      await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await checkBack('window hiding');
+      await page.run(`Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      await reset();
+      const songBeforeUnload = await armState(page, sel);
+      await holdArm(page, sel, 20);
+      await page.run(`window.__arm = document.querySelector('${sel}')`);
+      await page.run('__tess.dispose()');
+      await page.run(oneFrame);
+      const afterUnload = await page.run(`(() => {
+        const a = window.__arm, m = a.style.transform.match(/-?[\\d.]+/);
+        return { held: a.classList.contains('held'), angle: m ? parseFloat(m[0]) : null, paused: __fake.state.paused, logs: __fake.logs.filter((l) => /^(pause|play|seek)/.test(l)) };
+      })()`);
+      assert.equal(afterUnload.held, false, 'unload lets go');
+      assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
+      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
+    }),
+    it('the full-screen arm still lifts to pause and drops to play', 'normal', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np .tn-look button[data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector("#tess-np.vinyl .tn-arm") && getComputedStyle(document.querySelector("#tess-np.vinyl .tn-arm")).display !== "none"', 2000));
+      assert.ok(await page.until('getComputedStyle(document.getElementById("tess-np")).transform === "none" && document.querySelector("#tess-np .tn-arm").style.transform.includes("rotate")', 3000), 'the player settles and the arm is placed');
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '#tess-np .tn-arm', -40);
+      assert.equal(await page.run('__fake.state.paused'), true, 'lifting the arm off pauses');
+      await page.run('__fake.logs.length = 0');
+      await dragArm(page, '#tess-np .tn-arm', 12);
+      assert.equal(await page.run('__fake.state.paused'), false, 'dropping it on the record plays');
+      const logs = await page.run('__fake.logs');
+      assert.ok(logs.some((l) => l.startsWith('seek ')), 'it seeks to where the arm was set down');
+      assert.ok(logs.includes('play'), 'and starts playback');
+    }),
+
+    it('hovering a library spine pulls the sleeve out without burying its neighbours', 'normal', async (page) => {
+      await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
+      assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
+      await settle(page, 400);
+      const read = () => page.run(`(() => {
+        const sleeves = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')];
+        const open = sleeves.find((s) => s.matches(':hover') || s.matches(':focus-visible'));
+        if (!open) return null;
+        const rect = (n) => { const b = n.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }; };
+        const preview = rect(open);
+        const cover = open.querySelector('.ts-cover'), disc = open.querySelector('.ts-disc'), name = open.querySelector('.ts-name'), spine = open.querySelector('.ts-spine');
+        const boxes = { cover: rect(cover), disc: rect(disc), name: rect(name), spine: rect(spine) };
+        const row = rect(open.closest('.ts-shelfrow')), shelf = rect(open.closest('.ts-shelf'));
+        const others = sleeves.filter((s) => s !== open).map(rect);
+        const overlap = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+        return {
+          name: open.dataset.name, width: preview.width, height: preview.height, preview, boxes, row, shelf,
+          coverOpacity: Number(getComputedStyle(cover).opacity), discOpacity: Number(getComputedStyle(disc).opacity),
+          nameOpacity: Number(getComputedStyle(name).opacity), spineOpacity: Number(getComputedStyle(spine).opacity),
+          nameText: name.querySelector('b').textContent,
+          coverBg: getComputedStyle(cover).backgroundImage, discBg: getComputedStyle(disc).backgroundImage,
+          overlapNeighbour: others.some((o) => overlap(preview, o) || Object.values(boxes).some((b) => overlap(b, o))),
+          insideRow: preview.left >= row.left - 0.5 && preview.right <= row.right + 0.5 && preview.top >= row.top - 0.5 && preview.bottom <= row.bottom + 0.5,
+          insideShelf: preview.left >= shelf.left - 0.5 && preview.right <= shelf.right + 0.5 && preview.top >= shelf.top - 0.5 && preview.bottom <= shelf.bottom + 0.5,
+          mags: sleeves.map((s) => Number(s.style.getPropertyValue('--mag') || 0)),
+        };
+      })()`);
+      const checkOpen = async (name, where, requireMag = true) => {
+        const p = await read();
+        assert.ok(p, `${where}: an item is open`);
+        assert.equal(p.name, name);
+        assert.ok(p.width >= 180 && p.height >= 210, `the sleeve uses its full height and opened width (${p.width}x${p.height})`);
+        assert.ok(p.coverOpacity > 0.9 && p.discOpacity > 0.9 && p.nameOpacity > 0.9 && p.spineOpacity > 0.9, 'cover, record, spine colour and name are visible');
+        assert.ok(p.boxes.cover.width >= 120 && Math.abs(p.boxes.cover.width - p.boxes.cover.height) < 1, 'the cover is large and square');
+        assert.equal(p.nameText, name);
+        for (const [k, box] of Object.entries(p.boxes)) assert.ok(box.left >= p.preview.left - 0.5 && box.right <= p.preview.right + 0.5 && box.top >= p.preview.top - 0.5 && box.bottom <= p.preview.bottom + 0.5, `${k} stays inside the opened sleeve`);
+        assert.equal(p.overlapNeighbour, false, 'no neighbour box overlaps the preview');
+        assert.ok(p.insideRow && p.insideShelf, 'the preview stays inside the shelf');
+        if (requireMag) assert.ok(p.mags.some((m) => m > 0.2), 'magnification still swells nearby spines');
+        assert.match(p.discBg, /conic-gradient/, 'the record has a groove highlight');
+        if (name === 'Local Files') assert.match(p.coverBg, /gradient|svg/, 'Local Files uses its green folder tile');
+        return p;
+      };
+      for (const name of ['Test Playlist', 'Saved Mix', 'Local Files']) {
+        assert.ok(await hoverSleeve(page, name), `${name} is hovered`);
+        await settle(page, 500);
+        await checkOpen(name, name);
+      }
+
+      const at = await page.run(`(() => { const s = [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].find((n) => n.dataset.name === 'Local Files'); const b = s.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+      await page.run('__fake.logs.length = 0');
+      await clickAt(page, at.x, at.y);
+      assert.ok(await page.until('__fake.logs.includes("push /collection/local-files")', 1500), 'clicking still opens the item');
+
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 400 });
+      await settle(page, 500);
+      const after = await page.run(`(() => ({
+        hovered: document.querySelectorAll('.ts-shelfrow .ts-sleeve:hover').length,
+        visible: [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].filter((s) => Number(getComputedStyle(s.querySelector('.ts-cover')).opacity) > 0.05).length,
+        mags: [...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].filter((s) => s.style.getPropertyValue('--mag')).length,
+        maxWidth: Math.max(...[...document.querySelectorAll('.ts-shelfrow .ts-sleeve')].map((s) => s.getBoundingClientRect().width)),
+      }))()`);
+      assert.equal(after.hovered, 0, 'leaving clears the hover');
+      assert.equal(after.visible, 0, 'leaving hides the preview');
+      assert.equal(after.mags, 0, 'leaving clears magnification');
+      assert.ok(after.maxWidth < 100, `leaving closes the sleeve (${after.maxWidth}px)`);
+
+      await page.press('Tab');
+      await page.run(`document.querySelector('.ts-shelfrow .ts-sleeve').focus()`);
+      assert.ok(await page.until(`document.querySelector('.ts-shelfrow .ts-sleeve').matches(':focus-visible')`, 1500), 'keyboard focus shows the preview');
+      await settle(page, 500);
+      await checkOpen('Test Playlist', 'keyboard focus', false);
+    }),
+
+    ...[false, true].map((reduced) => it(`moving along the shelf opens every item once${reduced ? ', with less motion too' : ''}`, 'normal', async (page) => {
+      await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
+      assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
+      await settle(page, 500);
+      const row = await page.run(`(() => {
+        const el = document.querySelector('.ts-shelfrow'), r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, y: r.top + r.height / 2, names: [...el.querySelectorAll('.ts-sleeve')].map((s) => s.dataset.name) };
+      })()`);
+      const seq = [];
+      const end = Math.min(row.right - 5, row.left + 600);
+      for (let x = row.left + 5; x <= end; x += 8) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: row.y });
+        await wait(35);
+        seq.push(await page.run(`[...document.querySelector('.ts-shelfrow').querySelectorAll('.ts-sleeve')].filter((s) => s.matches(':hover')).map((s) => s.dataset.name).join(',') || null`));
+      }
+      const runs = [];
+      for (const name of seq) if (name !== null && runs[runs.length - 1] !== name) runs.push(name);
+      assert.equal(new Set(runs).size, runs.length, `no item opens twice while crossing (${runs.join(' -> ')})`);
+      assert.ok(runs.length <= row.names.length, `the open item changed at most once per item crossed (${runs.join(' -> ')})`);
+      assert.ok(row.names.every((n) => runs.includes(n)), `every item opened while crossing (${runs.join(' -> ')})`);
+    }, { reduced })),
+
     ...parts.map((scenario) => it(`${scenario}: the song, the library and the full-screen player are there`, scenario, async (page) => {
       assert.equal(await page.run(title), 'Midnight City Lights');
       assert.ok(await page.until(`${rows} > 3`), 'the library lists something');
