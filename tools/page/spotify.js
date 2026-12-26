@@ -825,8 +825,9 @@
 
   // ---------- 'layout' scenarios: Spotify 1.3's real frame, with its own (uneven) sizes, for the size and colour checks ----------
   const isLayout = scenario.startsWith('layout');
-  const icon = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="6"/></svg></span>';
-  const btn = (label, attrs = '') => `<button aria-label="${label}" data-encore-id="buttonTertiary" ${attrs}>${icon}</button>`;
+  const icon = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg></span>';
+  const cross = '<span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></span>';
+  const btn = (label, attrs = '') => `<button aria-label="${label}" data-encore-id="buttonTertiary" ${attrs}>${label === 'Close' ? cross : icon}</button>`;
   const LAYOUT_CSS = `
     body { font: 14px -apple-system, sans-serif; }
     button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
@@ -856,6 +857,13 @@
     .Root #main { position: static; height: 100%; }
     .main-view-container, .main-view-container__scroll-node { height: 100%; }
     #main-view .contentSpacing { padding: 0 40px; }
+    .Root { height: 100vh; overflow: hidden; }
+    .filters .chips { padding-top: 12px; }
+    .tess-lib-rail .lib-list, .tess-lib-rail .main-yourLibraryX-headerContent button { display: none; }
+    #main-view { min-height: 100%; }
+    .filters { padding-top: 20px; }
+    .tracks { padding: 8px 24px; }
+    .tracks div { display: flex; gap: 16px; height: 48px; align-items: center; color: #b3b3b3; }
     [data-testid="home-page"] .filters { position: sticky; top: 0; }
     .filters .chips { display: flex; gap: 8px; }
     [data-encore-id="chip"] { height: 32px; padding: 0; }
@@ -888,14 +896,14 @@
   function layoutPage(path) {
     if (path.startsWith('/playlist/')) {
       return `<div data-testid="playlist-page"><div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper contentSpacing"><div></div><div class="main-entityHeader-imageContainer"><img src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><h1>Test Playlist</h1></div></div></div>
-        ${layoutRow(`${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}</div>`;
+        ${layoutRow(`${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song', 'Fourth Song', 'Fifth Song', 'Sixth Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
     }
     if (path.startsWith('/artist/')) {
       return `<div data-testid="artist-page"><div class="before-scroll-node-placeholder"></div><div class="before-scroll-node"></div><div class="main-entityHeader-container" style="height:240px"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
         ${layoutRow(`${rowIcons}<button data-encore-id="buttonSecondary">Following</button>${btn('More options for The Testers')}`)}</div>`;
     }
     const chips = ['All', 'Music', 'Podcasts'].map((c) => `<button data-encore-id="chip"><span>${c}</span></button>`).join('');
-    return `<div data-testid="home-page"><div class="filters"><div class="contentSpacing"><div class="chips">${chips}</div></div></div><div class="contentSpacing"><section data-testid="component-shelf" class="shelf"><h2>Jump back in</h2></section></div></div>`;
+    return `<div data-testid="home-page"><div class="filters"><div class="contentSpacing"><div class="chips">${chips}</div></div></div><div class="contentSpacing main-home-content"><section data-testid="component-shelf" class="shelf"><h2>Jump back in</h2></section></div></div>`;
   }
   function buildLayout() {
     document.head.prepend(html(`<style>${LAYOUT_CSS}</style>`));
@@ -913,7 +921,7 @@
         <div class="Root__main-view"><div id="main"><div class="main-view-container"><div class="main-view-container__scroll-node" style="overflow:auto"><div id="main-view"></div></div></div></div></div>
         <div class="Root__right-sidebar"><div class="Root__right-sidebar-peek"><aside><div class="main-nowPlayingView-container" style="width: 280px">
           <div class="main-nowPlayingView-headerContainer"><div class="main-nowPlayingView-headerWrapper"><div data-encore-id="tabs"><div data-encore-id="tabList" role="tablist"><button role="tab" data-encore-id="tabItem" aria-selected="true">Queue</button><button role="tab" data-encore-id="tabItem">Recently played</button></div></div><span><div data-testid="PanelHeader_CloseButton">${btn('Close')}</div></span></div></div>
-          <div id="queue-panel"><button class="jam-close" aria-label="Close">${icon}</button><button data-encore-id="buttonPrimary">Start a Jam</button></div>
+          <div id="queue-panel"><button class="jam-close" aria-label="Close">${cross}</button><button data-encore-id="buttonPrimary">Start a Jam</button></div>
         </div></aside></div></div>
       </div></div>
       <aside data-testid="now-playing-bar">
