@@ -337,6 +337,13 @@
       }
       own.sort(descending);
       radio.sort(descending);
+      // Without genres or eras, take the second skip as a request to
+      // leave the current cluster of favourites for a different one.
+      if (skips.length === 2 && own.length > 2 && !skips.some(e => e.genre)) {
+        const pivot = Math.min(12, Math.floor(own.length / 2));
+        for (let i = 0; i < pivot; i++) own[i].score -= 35;
+        own.sort(descending);
+      }
       const picks = [];
       const count = Math.min(100, Math.floor(length));
       for (let i = 0; i < count; i++) {
@@ -363,7 +370,7 @@
           }
           return best;
         }
-        const surprise = !land && slot % 5 === 3 && !skips.length;
+        const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
         const best = (surprise && choose(radio)) || choose(own);
         if (!best) break;
         used.add(best.item.uri);

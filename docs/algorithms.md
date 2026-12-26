@@ -52,6 +52,33 @@ Nothing trains at startup. The sidebar preserves its first order, appends new
 arrivals and honours hides until the caller explicitly refreshes it on reopen
 or away from the pointer. Account changes and history erasure reset it.
 
+### Tess DJ
+
+The listener starts a set of up to twelve on Home. Tess reads up to 5,000
+Liked Songs and recently heard music. The opener and landing favour familiar
+songs. Slots four and nine may come from Spotify Radio or Autoplay in the
+current queue, or the top songs of related artists. The related lookup uses
+Spotify's existing artist overview query for the **currently playing** artist
+and at most three artists returned by Spotify. Local history, ratings and
+feedback are never request parameters. With no related data the set stays
+in the listener's music. Two discoveries in twelve is a ceiling for a full
+set, never a promise that a suggestion is new to the listener.
+
+The DJ leaves out songs heard in the last 40 minutes, skipped within a day
+or played three times in a day. It requires a named artist and avoids
+consecutive songs by the same lead artist. An energy curve rises in the middle
+and eases back down if energy is present. Tempo, year and genre can help
+neighbours fit. The common fallback is what has actually followed what before.
+A quick skip rests the artist and holds off discoveries. Two change direction
+by moving away from that genre, album or group of leading favourites.
+
+Tess sends a single play when needed. It never writes a future pick to
+Spotify's queue. Personal additions play first. A manual selection, remote
+playback, repeat one, a missing native queue or Stop ends the DJ's control.
+Stop leaves the current song playing. Spotify DJ and its button stay separate.
+On a Mac we still need to check song-end event order, native Next, gaps
+between individual plays, related artist fields and available audio metadata.
+
 ### Predicting the next play
 
 Run `node tools/evaluate-taste.mjs` to reproduce this synthetic exercise.

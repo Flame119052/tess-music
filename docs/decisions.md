@@ -1448,3 +1448,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   the generated holdout. Keep explicit hides and DJ limits outside it, and freeze the sidebar between
   intentional refreshes. The phone retains its standalone shelf rules. Desktop adds the same evidence
   to every surface before the Dial balances its covers. See [measurements](algorithms.md#predicting-the-next-play).
+- **26 Dec 2026 · Keep the Tess DJ set local (#191).** Spotify can expose a queue without a reliable way
+  to remove exactly one occurrence of a song. Plan locally and play one track at a time. Yield to personal
+  additions, a manual selection or Spotify DJ. If the native queue cannot be checked, stop. The related
+  artist lookup can use the player’s current artist and Spotify’s own results only. Test native transitions,
+  autoplay and optional related artist data in Spotify before shipping.
