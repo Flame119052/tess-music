@@ -1674,7 +1674,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
 
     ...['library-down', 'empty-library-both'].map((scenario) => it(`${scenario}: Spotify's own library shows when Tess has nothing to list`, scenario, async (page) => {
-      assert.ok(await page.until(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list is not hidden behind an empty one");
+      assert.ok(await page.until(`${shown('.lib-list')} && !${shown('#tess-timeline .tt-list')}`), "Spotify's list is not hidden behind an empty one");
+      if (scenario === 'empty-library-both') {
+        assert.ok(await page.until(`${shown('.tw-turn')} && document.querySelector('.tw-line span').textContent.includes('Play a song')`));
+      }
     })),
     it('a library that never answers', 'library-hangs', async (page) => {
       assert.ok(await page.run(`${shown('.lib-list')} && !${shown('#tess-timeline')}`), "Spotify's list shows while Tess waits");
@@ -1956,7 +1959,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const made = await atRate(page, rate, `__fake.addRootPlaylist('${id}', '${name}'); __fake.emitRootEvent('operation_complete', { operation: 'add', items: [{ ...__fake.findRootItem('${id}') }] })`, `${rowSel(id)}?.querySelector('b')?.textContent === '${name}'`);
         expectNextFrame(made, `playlist made @${rate}x`);
         assert.equal(await page.run(`__tess.debug.libItems().some(i => i.uri === 'spotify:playlist:${id}')`), true, 'made playlist joins the library');
-        await page.run(`window.__liveRow${rate} = ${rowSel(id)}`);
+        await page.run(`window.__liveRow${rate} = ${rowSel(id)}; window.__liveRow${rate}.scrollIntoView({block:'center'})`);
         const pos = await page.run(`(() => { const b = ${rowSel(id)}.getBoundingClientRect(); return { x: b.left + 20, y: b.top + b.height / 2 }; })()`);
         await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pos.x, y: pos.y });
         await settle(page, 80);
@@ -1972,6 +1975,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const afterCover = await page.run(`({ same: ${rowSel(id)} === window.__liveRow${rate}, hover: ${rowSel(id)}.matches(':hover') })`);
         assert.equal(afterCover.same, true, 'cover change keeps the row node');
         assert.equal(afterCover.hover, true, 'cover change keeps hover on the row');
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 650, y: 120 });
         const pinned = await atRate(page, rate, `__fake.pin('spotify:playlist:${id}', true)`, `(${groupOfRow(id)} === 'Pinned')`);
         expectNextFrame(pinned, `pinned @${rate}x`);
         assert.equal(await page.run(`__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:${id}')?.pinned`), true, 'pinned state kept');
@@ -2244,7 +2248,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.equal(state.scroll, 80, `${label}: scroll position is kept`);
         assert.equal(state.keep, true, `${label}: an unaffected row keeps its node`);
         // The 10 ms budget is Tess's own apply work. Event-to-screen time also includes the stand-in page's frame
-        // drawing (software-drawn with 1,000 rows, about 85 ms per idle frame on this machine), so the frame count
+        // drawing, so the frame count
         // is the strict check there and TIMINGS prints both numbers separately.
         if (process.env.TIMINGS) console.log(`#279 ${label} apply: ${state.ms.toFixed(2)} ms`);
         assert.ok(state.ms < 10, `${label}: update work stays under 10 ms (${state.ms.toFixed(2)} ms)`);
