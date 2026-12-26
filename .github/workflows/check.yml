@@ -42,6 +42,7 @@ jobs:
           node tools/test-installer-legacy.mjs
           node tools/test-installer-legacy.mjs --command
           node tools/test-uninstall.mjs
+          node --test tools/test-install-failures.mjs
           node tools/test-updater.mjs
           node tools/test-upgrade.mjs
           node tools/test-wake.mjs
