@@ -1395,3 +1395,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and a video or advert is left uncovered. Tess hides both places Spotify offers that window (its bar, and the cover in
   the side panel), so the panel's cover carries the button again. *Why.* Spotify builds that window itself, so restyling its inside would mean
   chasing hashed class names. Check: `node tools/test-page.mjs`. Not tried in the real app.
+- **D-144 · 25 Dec 2026 · Agent** — The column header over a song list has nothing behind it at rest, and once stuck is a
+  rounded piece of glass inset from the page edges, not a dark bar from edge to edge (#182). The songs under it are
+  blurred to colour, and the columns do not move. Check: `node tools/test-page.mjs`.
