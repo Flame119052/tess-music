@@ -9,14 +9,15 @@
   const onDispose = (fn) => disposers.push(fn);
   const self = {};
   window.__tessHome = self;
-  self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  let gone = false;
+  self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
   const homeT0 = Date.now();
   while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tessHome !== self) return; // a newer copy started while this one waited
+  if (gone || window.__tessHome !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
-  const P = Spicetify.Player;
+  const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   const isPlaying = () => !!safe(() => P.isPlaying(), false);
   const html = document.documentElement;
@@ -36,19 +37,23 @@
   // ---------- greeting ----------
   let firstName = '';
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
-  (async () => {
+  async function learnName() {
     try {
+      for (let n = 0; !gone && !Spicetify.Platform?.UserAPI && n < 120; n++) await new Promise((r) => setTimeout(r, 250)); // late on a slow start
+      if (gone) return;
       const u = await Spicetify.Platform.UserAPI.getUser();
       let name = u?.displayName || '';
       const looksLikeId = (n) => !n || n === u?.username || /^[a-z0-9]{20,}$/i.test(n);
       if (looksLikeId(name)) {
+        for (let n = 0; !gone && !Spicetify.CosmosAsync && n < 120; n++) await new Promise((r) => setTimeout(r, 250));
+        if (gone) return;
         const prof = await Spicetify.CosmosAsync.get(`https://spclient.wg.spotify.com/user-profile-view/v3/profile/${u.username}?playlist_limit=0&artist_limit=0&episode_limit=0`).catch(() => null);
         name = prof?.name || '';
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
     } catch { firstName = ''; }
-    render();
-  })();
+    if (!gone) render();
+  }
   const greeting = () => {
     const h = new Date().getHours();
     return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -110,23 +115,31 @@
     });
     return out;
   }
+  // Spotify can leave a request unanswered for good; give up on it so the rest can still show
+  const within = (ms, ask) => {
+    let timer;
+    return Promise.race([(async () => ask())(), new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
+  };
   async function apiCandidates() {
+    const [recents, library] = await Promise.allSettled([
+      within(8000, () => Spicetify.Platform.RecentlyPlayedAPI.getContexts()),
+      within(8000, () => Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 })),
+    ]);
+    dialIncomplete = recents.status === 'rejected' || library.status === 'rejected';
     const out = [{ uri: DJ_URI, title: 'DJ', subtitle: 'Music and commentary picked for you', img: DJ_IMG, source: 'dj', kind: 'dj', shelfIndex: null, position: 0, lastPlayedAt: null, addedAt: null, ownerIsSpotify: true, pinned: false }];
     try {
-      const recent = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
-      (recent || []).slice(0, 20).forEach((c, position) => {
+      (recents.value || []).slice(0, 20).forEach((c, position) => {
         if (!c.uri?.startsWith('spotify:')) return;
         out.push({ uri: c.uri, title: c.name, subtitle: c.owner?.displayName || '', img: imageOf(c.images?.[0]?.url), source: 'recent', kind: kindOf(c.uri), shelfIndex: null, position, lastPlayedAt: c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : null, addedAt: null, ownerIsSpotify: (c.owner?.displayName || '') === 'Spotify', pinned: false });
       });
-    } catch {}
+    } catch { dialIncomplete = true; }
     try {
-      const lib = await Spicetify.Platform.LibraryAPI.getContents({ limit: 100, offset: 0 });
-      (lib.items || []).forEach((i, position) => {
+      (library.value?.items || []).forEach((i, position) => {
         const img = imageOf(i.images?.[0]?.url);
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
         out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
       });
-    } catch {}
+    } catch { dialIncomplete = true; }
     return out;
   }
 
@@ -157,29 +170,45 @@
 
   let shownKey = '';
   let lastRefresh = 0;
-  async function refreshDial() {
+  let dialIncomplete = false;
+  let dialReads = 0;
+  let dialRunning = false;
+  let dialAgain = false;
+  async function refreshDial(force = false) {
     // the ring is chosen at most once a minute (and when home first loads), so it never shuffles under your hand
-    if (items.length && performance.now() - lastRefresh < 60000) return;
+    if (items.length && !force && performance.now() - lastRefresh < 60000) return;
+    if (dialRunning) { dialAgain = true; return; }
+    dialRunning = true;
     lastRefresh = performance.now();
-    const cands = [...shelfCandidates(), ...(await apiCandidates())];
-    if (cands.length < 4) return;
-    const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
-    let picked;
-    try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
-    // whatever is playing right now sits on the ring and is the one selected
-    const cur = P.data?.context?.uri;
-    if (cur && !picked.some((i) => i.uri === cur)) {
-      const c = cands.find((x) => x.uri === cur) || currentContextItem();
-      if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
+    dialReads++;
+    try {
+      const cands = [...shelfCandidates(), ...(await apiCandidates())];
+      if (gone) return;
+      if (cands.length < 4) return;
+      const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
+      let picked;
+      try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
+      // whatever is playing right now sits on the ring and is the one selected
+      const cur = P.data?.context?.uri;
+      if (cur && !picked.some((i) => i.uri === cur)) {
+        const c = cands.find((x) => x.uri === cur) || currentContextItem();
+        if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
+      }
+      const key = picked.map((i) => i.uri).join();
+      if (key === shownKey) return;
+      shownKey = key;
+      items = picked;
+      try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
+      buildRing();
+      const playingAt = items.findIndex((i) => i.uri === cur);
+      select(playingAt >= 0 ? playingAt : 0, true);
+    } finally {
+      dialRunning = false;
+      if (dialAgain) {
+        dialAgain = false;
+        if (dialIncomplete) refreshDial(true);
+      }
     }
-    const key = picked.map((i) => i.uri).join();
-    if (key === shownKey) return;
-    shownKey = key;
-    items = picked;
-    try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
-    buildRing();
-    const playingAt = items.findIndex((i) => i.uri === cur);
-    select(playingAt >= 0 ? playingAt : 0, true);
   }
   function currentContextItem() {
     const ctx = P.data?.context;
@@ -346,18 +375,21 @@
   const otd = el(`<section id="tess-otd" hidden><div class="otd-head"><h2></h2><small></small></div><div class="otd-row"></div></section>`);
   onDispose(() => otd.remove());
   let otdDay = '';
+  let otdDone = false;
+  let otdReads = 0;
   async function fillOnThisDay() {
     const today = new Date();
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
+    otdReads++;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
-        const r = await Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off });
+        const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
-    } catch { otdDay = ''; return; } // try again next time instead of hiding it until tomorrow
+    } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
     const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const gap = (t) => { const a = new Date(t.addedAt); return Math.abs(dayStart(new Date(today.getFullYear(), a.getMonth(), a.getDate())) - dayStart(today)) / 864e5; };
     const past = all.filter((t) => t.addedAt && new Date(t.addedAt).getFullYear() < today.getFullYear());
@@ -365,7 +397,7 @@
     let title = 'On this day';
     if (!picks.length) { picks = past.filter((t) => gap(t) <= 3); title = 'This week, years ago'; }
     if (!picks.length) { picks = past.filter((t) => gap(t) <= 7); title = 'Around now, years ago'; }
-    if (!picks.length) { otd.hidden = true; return; }
+    if (!picks.length) { otd.hidden = true; otdDone = true; return; }
     picks.sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt));
     const years = [...new Set(picks.map((t) => today.getFullYear() - new Date(t.addedAt).getFullYear()))];
     otd.querySelector('h2').textContent = title;
@@ -386,11 +418,12 @@
       return c;
     }));
     otd.hidden = false;
+    otdDone = true;
   }
 
   // ---------- placement ----------
   function render() {
-    if (window.__tessHome !== self) return;
+    if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
     document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd').forEach((n) => { if (n !== masthead && n !== dial && n !== otd) n.remove(); });
     html.classList.toggle('tess-home', isHome());
@@ -427,9 +460,18 @@
     }
     if (content && dial.nextElementSibling !== otd) dial.after(otd);
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    idle(() => refreshDial(), { timeout: 800 });
-    idle(() => fillOnThisDay(), { timeout: 2000 });
+    idle(() => gone || refreshDial(), { timeout: 800 });
+    idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
+  const retryReads = () => {
+    if (gone || !isHome()) return;
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(dialIncomplete), { timeout: 800 });
+    if (!otdDone) idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+  };
+  window.addEventListener('tess:library', retryReads);
+  onDispose(() => window.removeEventListener('tess:library', retryReads));
+  self.debug = { reads: () => ({ dial: dialReads && !dialRunning ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
@@ -452,6 +494,9 @@
   onDispose(() => P.removeEventListener('songchange', onContext));
   P.addEventListener('songchange', onSong);
   P.addEventListener('onplaypause', onSong);
+  const onMissedSong = () => { onContext(); onSong(); };
+  window.addEventListener('tess:song', onMissedSong);
+  onDispose(() => window.removeEventListener('tess:song', onMissedSong));
   onDispose(() => { P.removeEventListener('songchange', onSong); P.removeEventListener('onplaypause', onSong); html.classList.remove('tess-home'); });
   const ro = new ResizeObserver(() => layoutRing());
   ro.observe(wheel);
@@ -476,4 +521,5 @@
   const beat = setInterval(() => { if (!document.hidden && isHome()) render(); }, 4000);
   onDispose(() => clearInterval(beat));
   render();
+  learnName();
 })();
