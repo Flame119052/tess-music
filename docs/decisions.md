@@ -1367,3 +1367,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Spotify gives every card a fixed 210 px, which left the hole. The row is found by its `data-video-preview-card`
   cards, so it works in any language. *Replaces* PR #215, which matched the English label. Check:
   `node tools/test-page.mjs` (on a copy of Spotify's markup and rules). Not tried in the real app.
+- **D-143 · 25 Dec 2026 · Agent** — An artist page is one surface down to the bottom (#184). Every block under the header
+  is the same dark glass card tinted from the header photo, instead of Spotify's shelves on black. The About the artist
+  card takes its colour from its own photo and shows six whole lines of the biography; the details sheet shows all of
+  it, keeps each photo uncropped over a soft copy of itself, and sets the figures out as tiles. Spotify 1.3.14 gives the
+  card and sheet no stable names, so they are found by their shape, read from the installed app; they still need a look
+  in the running app. A dark header is dimmed less on scroll, so the lower page does not read as black. The chosen
+  Photo/Video pill keeps its white fill against the older rule that clears radio groups for Spotify's zoom setting.
+  The artist video asks Spotify's own loader when Spicetify has no `GraphQL.Request` (#259). Check:
+  `node tools/test-page.mjs`.

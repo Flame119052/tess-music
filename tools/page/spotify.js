@@ -998,6 +998,118 @@
       <button aria-label="Name and details" data-encore-id="buttonTertiary" ${grey ? 'style="color:#6f6f76;opacity:.55"' : ''}>Name and details</button>
     </div></div>`;
 
+
+  // ---------- artist page, About card and details sheet, shaped as Spotify 1.3.14 draws them ----------
+  // Its hashed class names are stood in for by plain stock-* ones (Tess must not rely on either).
+  const BIO = 'The Testers formed in 1995 around two singers who met as dancers on a late night television show. With a third vocalist joining soon after, the group recorded a debut single that cracked the Top 40 early the next year. The follow up was an even bigger hit, and they went on to score ten consecutive Top Ten entries, including the title track of their first album and a chart-topping ballad that radio still plays. A second album followed, then a covers collection that closed the decade.';
+  const shelfHTML = (title, n, kind, wide) => `<section class="stock-shelf" data-shelf="shelf" aria-label="${esc(title)}">
+      <div class="stock-shelfhead"><h2>${esc(title)}</h2><a href="#">Show all</a></div>
+      <div class="stock-grid${wide ? ' wide' : ''}">${Array.from({ length: n }, (_, i) => `<div data-encore-id="card"><img src="${art(kind + i)}" alt=""><div data-encore-id="cardTitle">${esc(title)} ${i + 1}</div><div data-encore-id="cardSubtitle">${2024 - i} • Single</div></div>`).join('')}</div>
+    </section>`;
+  const concertsHTML = () => `<div><div class="stock-shelfhead"><h2>On Tour</h2><a href="#">View all upcoming concerts (53)</a></div>
+      <ul class="stock-concerts">${[['Nov', 25, 'Milan'], ['Nov', 27, 'Madrid'], ['Nov', 28, 'Lisbon'], ['Feb', 2, 'Birmingham']].map(([m, d, city]) => `<li><a href="/concert/${city}"><time class="stock-date"><p>${m}</p><p>${d}</p></time><div><b>${city}</b><span>The Testers</span><span>Fri 8:30 PM • Arena</span></div></a></li>`).join('')}</ul></div>`;
+  const aboutOnPageHTML = () => `<div><div><h2>About</h2><div class="stock-aboutgrid"><button type="button" aria-label="The Testers" class="stock-aboutbig" style="background-image:linear-gradient(rgba(0,0,0,.1),rgba(0,0,0,.6)),url('${art('photo-about')}')"><div class="stock-aboutbig-content"><div>304,974 monthly listeners</div><div>${BIO}</div></div></button></div></div></div>`;
+  const artistFullHTML = (bare) => `<style>
+      [data-testid="artist-page"] { background: #121212; }
+      .stock-fill { background-color: #121212; isolation: isolate; }
+      .artist-bg { position: absolute; inset: 0; background-size: cover; }
+      .contentSpacing { padding: 0 24px; }
+      .stock-popular { display: grid; grid-template-columns: ${bare ? '1fr' : '2fr 1fr'}; gap: 24px; }
+      .stock-popular h2, .stock-shelfhead h2, .stock-aboutwrap h2 { font-size: 24px; margin: 24px 0 12px; }
+      .stock-row { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 8px; }
+      .stock-row img { width: 40px; height: 40px; border-radius: 4px; }
+      .stock-shelf { margin-top: 8px; }
+      .stock-shelfhead { display: flex; justify-content: space-between; align-items: baseline; }
+      .stock-shelfhead a { color: #a7a7a7; font-size: 14px; }
+      .stock-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      .stock-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+      .stock-grid.wide img { aspect-ratio: 16 / 9; }
+      .stock-grid [data-encore-id="card"] { padding: 10px; }
+      .stock-concerts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+      .stock-concerts a { display: flex; gap: 12px; color: #fff; text-decoration: none; }
+      .stock-date p { margin: 0; }
+      .stock-date { width: 56px; height: 56px; display: grid; place-items: center; background: #1f1f1f; border-radius: 4px; }
+      .stock-concerts a > div:last-child { display: flex; flex-direction: column; font-size: 13px; color: #a7a7a7; }
+      .stock-concerts a > div:last-child b { color: #fff; font-size: 15px; }
+      .stock-aboutbig { all: unset; box-sizing: border-box; display: flex; align-items: flex-end; width: 100%; max-width: 680px; min-height: 340px; padding: 24px; background-size: cover; background-position: center; cursor: pointer; }
+      .stock-aboutbig-content { display: flex; flex-direction: column; gap: 8px; max-width: 480px; }
+      .stock-aboutbig-content div:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+    </style>
+    <section data-testid="artist-page" data-test-uri="spotify:artist:art1"><div class="stock-overview">
+      <div class="before-scroll-node-placeholder"></div>
+      <div class="before-scroll-node">${scenario === 'artist-full-nophoto' ? '' : `<div><div class="artist-bg" style="background-image:url('${art('photo-hero')}')"></div></div>`}</div>
+      <div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-imageContainer"><img class="main-entityHeader-image" src="${art('photo-hero')}"></div><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
+      <div class="stock-fill"><div><div class="contentSpacing" data-testid="action-bar"><div data-testid="action-bar-row"><button aria-label="Play"><span></span></button><button aria-label="Follow">Follow</button></div></div></div>
+      <div class="contentSpacing">
+        <div><div class="stock-popular"><div><h2>Popular</h2>${[1, 2, 3, 4, 5].map((i) => `<div class="stock-row" data-testid="tracklist-row"><span>${i}</span><img src="${art('pop' + i)}" alt=""><span>Song number ${i}</span></div>`).join('')}</div>${bare ? '' : `<div><h2>Artist pick</h2><img src="${art('pick')}" alt="" style="width:100%;border-radius:6px"></div>`}</div></div>
+        ${shelfHTML('Discography', 6, 'disc')}
+        ${shelfHTML('Featuring The Testers', 6, 'feat')}
+        ${bare ? '' : shelfHTML('Music videos', 6, 'video', true)}
+        ${bare ? '' : concertsHTML()}
+        <div class="stock-aboutwrap">${aboutOnPageHTML()}</div>
+        ${shelfHTML('Fans also like', 6, 'fans')}
+        <div></div>
+      </div></div>
+    </div></section>`;
+
+  const aboutCardHTML = () => `<style>
+      .stock-about-wrap { border-radius: 8px; overflow: hidden; margin-top: 12px; }
+      .stock-about { display: flex; flex-direction: column; position: relative; overflow: hidden; background: #1f1f1f; }
+      .stock-about a, .stock-about button { position: relative; z-index: 1; }
+      .stock-about-head { position: relative; height: 220px; padding: 16px 16px 0; box-sizing: border-box; background-size: cover; background-position: center; }
+      .stock-about-head h2 { margin: 0; font-size: 16px; }
+      .stock-about-head h2 button { all: unset; cursor: pointer; }
+      .stock-about-body { padding: 16px; background: #1f1f1f; }
+      .stock-about-body > a { color: #fff; font-weight: 700; text-decoration: none; }
+      .stock-about-row button, .stock-credits button { border: 1px solid #727272; background: transparent; color: #fff; border-radius: 999px; padding: 4px 14px; }
+      .stock-about-row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; color: #a7a7a7; font-size: 14px; }
+      .stock-about-bio { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: #a7a7a7; font-size: 14px; line-height: 20px; }
+      .stock-about-overlay { position: absolute; inset: 0; z-index: 0; }
+    </style>
+    <div class="stock-about-wrap"><div><div class="stock-about">
+      <div><div class="stock-about-head" style="background-image:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,0) 50%),url('${art('photo-about')}')"><div><h2><div><button type="button">About the artist</button></div></h2></div></div>
+        <div class="stock-about-body"><a href="/artist/art1"><span>The Testers</span></a><div class="stock-about-row"><div>304,974 monthly listeners</div><button type="button" data-encore-id="buttonSecondary">Follow</button></div><span dir="auto" class="stock-about-bio">${BIO}</span></div></div>
+      <div aria-hidden="true" class="stock-about-overlay"></div>
+    </div></div></div>
+    <section class="stock-credits"><h2>Credits</h2><a href="/artist/art1"><span>The Testers</span></a><button type="button">Follow</button></section>`;
+
+  const openArtistDetails = ({ images = 1, bio = true } = {}) => {
+    const d = html(`<dialog aria-label="The Testers" class="stock-sheet">
+      <style>
+        .stock-sheet { padding: 0; border: 0; color: #fff; background: #121212; border-radius: 8px; width: 768px; max-width: 90vw; max-height: 70vh; flex-direction: column; overflow: hidden; }
+        .stock-sheet[open] { display: flex; }
+        .stock-sheet > button { position: absolute; top: 16px; right: 16px; z-index: 2; width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; }
+        .stock-scroll { overflow: auto; min-height: 0; }
+        .stock-gallery { position: relative; width: 100%; padding-bottom: 56.25%; }
+        .stock-gallery ul { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; display: flex; overflow: hidden; background: #000; }
+        .stock-gallery li { flex: 0 0 100%; }
+        .stock-gallery img { width: 100%; height: 100%; object-fit: contain; }
+        .stock-content { padding: 40px; }
+        .stock-cols { display: flex; flex-direction: row; }
+        .stock-stats { display: flex; flex-direction: column; margin-right: 40px; }
+        .stock-stats b { font-size: 32px; }
+        .stock-stats > div { margin-bottom: 24px; display: flex; flex-direction: column; }
+        .stock-biocol { width: 509px; margin-top: -12px; }
+        .stock-bio { color: #a7a7a7; }
+        .stock-details { margin-top: 24px; padding: 16px; border-radius: 8px; background: #242424; }
+      </style>
+      <button type="button" aria-label="Close">×</button>
+      <div class="stock-scroll"><div style="display:contents">
+        ${images ? `<div class="stock-gallery"><ul>${Array.from({ length: images }, (_, i) => `<li aria-hidden="${i > 0}"><img src="${art('photo-sheet' + i)}" alt=""></li>`).join('')}</ul></div>` : ''}
+        <div class="stock-content"><div class="stock-cols">
+          <div class="stock-stats"><div><b>189,292</b><span>Followers</span></div><div><b>304,974</b><span>Monthly Listeners</span></div>
+            <div><b style="font-size:15px">Ho Chi Minh City, VN</b><span>19,332 listeners</span></div><div><b style="font-size:15px">Hanoi, VN</b><span>18,454 listeners</span></div></div>
+          <div class="stock-biocol">${bio ? `<div class="stock-bio" dir="auto">${[BIO, BIO, BIO].map((p) => `<p>${p}</p>`).join('')}</div>` : ''}
+            <div class="stock-details"><h2>Artist details</h2><ul><li><span>Verified by Spotify</span></li><li><span>Released music in the last year</span></li></ul></div></div>
+        </div></div>
+      </div></div>
+    </dialog>`);
+    d.querySelector('button').onclick = () => d.remove();
+    document.body.appendChild(d);
+    d.showModal();
+    return d;
+  };
+
   function pageHTML(path) {
     if (path === '/' || path === '/home') {
       const card = (uri, title, sub, img) => `<div data-encore-id="card"><a href="/${uri.split(':')[1]}/${uri.split(':')[2]}"><img src="${img}"></a><div id="card-title-${uri}">${title}</div><div data-encore-id="cardTitle">${title}</div><div data-encore-id="cardSubtitle">${sub}</div></div>`;
@@ -1049,6 +1161,9 @@
         </div>`;
     }
     if (path.startsWith('/artist/')) {
+      if (scenario.startsWith('artist-full') || scenario === 'artist-bare') {
+        return path.split('/')[3] === 'discography' ? '<section data-testid="artist-page"><div class="contentSpacing"><div>Discography list</div></div></section>' : artistFullHTML(scenario === 'artist-bare');
+      }
       const bg = scenario === 'artist-nophoto' ? '' : `<div class="artist-bg" style="background-image:url('${art('artist1')}')"></div>`;
       return `<div data-testid="artist-page">
         <div class="before-scroll-node-placeholder"></div>
@@ -1308,6 +1423,8 @@
     syncNpv();
     renderRoute(state.path);
   }
+  if (scenario === 'about-card') document.querySelector('.npv-col').insertAdjacentHTML('beforeend', aboutCardHTML());
+  window.__fake.openArtistDetails = openArtistDetails;
   document.addEventListener('click', (e) => {
     if (!(e.target instanceof Element)) return;
     const bar = e.target.closest('[data-testid="action-bar-row"] button[aria-label]');
@@ -1329,6 +1446,13 @@
       try { Object.defineProperty(window, 'documentPictureInPicture', { value: { requestWindow: () => new Promise(() => {}) }, configurable: true }); } catch {}
     }
   }, true);
+
+  // ?gql=loader is Spotify 1.3.14 (#259): no Spicetify.GraphQL.Request, only Spotify's own loader. ?gql=none has neither.
+  if (params.get('gql')) {
+    const request = GraphQL.Request;
+    delete GraphQL.Request;
+    if (params.get('gql') === 'loader') Platform.GraphQLLoader = (def, vars) => { log('GraphQLLoader', def?.name); return request(def, vars); };
+  }
 
   // Expose Spicetify, with delayed-arrival scenarios.
   const expose = () => { window.Spicetify = Spicetify; };

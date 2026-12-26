@@ -1193,6 +1193,159 @@ html:not(.tess-artist) .tess-hero-video {
   display: none;
 }
 
+/* Keep a single neutral surface between artist sections, right to the last row (#184). */
+html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: var(--tess-panel) !important;
+}
+html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] > :not(:empty) {
+  margin: 0 0 16px !important;
+  padding: 6px 20px 18px !important;
+  border-radius: 20px;
+  background: #28282a !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] h2 {
+  font-size: 22px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em !important;
+  margin-top: 14px !important;
+  margin-bottom: 12px !important;
+}
+/* show dates: a small glass tile, like the rest of the page */
+html.tess.tess-artist [data-testid="artist-page"] a[href^="/concert/"] > time:first-child {
+  background: rgba(255, 255, 255, 0.09) !important;
+  border-radius: 12px !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+/* Keep each About picture separate from the heading and biography. */
+html.tess.tess-artist [data-testid="artist-page"] button[aria-label][style*="background-image"] {
+  flex-direction: column;
+  align-items: stretch !important;
+  background: none !important;
+  padding: 0 !important;
+  gap: 16px;
+}
+html.tess.tess-artist [data-testid="artist-page"] button[aria-label][style*="background-image"]::before {
+  content: "";
+  display: block;
+  width: 100%;
+  aspect-ratio: 2;
+  background: var(--tess-photo) center / cover;
+  border-radius: 14px;
+}
+html.tess .Root__right-sidebar-peek [data-tess-about] {
+  border-radius: 18px !important;
+  background: var(--tess-panel) !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-head] {
+  background: none !important;
+  height: auto !important;
+  padding: 0 !important;
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-head] h2 { padding: 16px; }
+html.tess .Root__right-sidebar-peek [data-tess-about-head][style*="background-image"]::after {
+  content: "";
+  display: block;
+  aspect-ratio: 1.25;
+  background: var(--tess-photo) center / cover;
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-body] {
+  background: transparent !important;
+  padding: 6px 16px 18px !important;
+}
+html.tess .Root__right-sidebar-peek [data-tess-about-body] > a {
+  font-size: 19px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em;
+}
+/* whole lines only, ending in an ellipsis; the sheet behind the card has all of it */
+html.tess .Root__right-sidebar-peek [data-tess-about-bio] {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6 !important;
+  overflow: hidden;
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.82) !important;
+  font-size: 13.5px !important;
+  line-height: 20px !important;
+}
+
+/* ---- artist details sheet: the same glass, the whole biography (#184) ---- */
+html.tess [data-tess-sheet] {
+  width: min(760px, 92vw) !important;
+  max-width: 92vw !important;
+  max-height: 86vh !important;
+  border: 0 !important;
+  border-radius: 22px !important;
+  color: #fff;
+  background: var(--tess-panel) !important;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--tess-glass-line) !important;
+}
+html.tess dialog[data-tess-sheet]::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+html.tess [data-tess-sheet-strip] {
+  background: transparent !important;
+}
+html.tess [data-tess-sheet-slide] {
+  position: relative;
+  overflow: hidden;
+}
+html.tess [data-tess-sheet-slide]::before {
+  content: "";
+  position: absolute;
+  inset: -48px;
+  background: var(--tess-slide) center / cover;
+  filter: blur(40px) saturate(1.3) brightness(0.7);
+}
+html.tess [data-tess-sheet-slide] img {
+  position: relative;
+}
+html.tess [data-tess-sheet-columns] {
+  gap: 24px;
+}
+html.tess [data-tess-sheet-figures] {
+  flex: 0 0 200px;
+  margin: 0 !important;
+}
+html.tess [data-tess-sheet-figures] > :not(button) {
+  margin: 0 0 8px !important;
+  padding: 12px 14px;
+  border-radius: var(--tess-radius);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-tess-sheet-story] {
+  flex: 1;
+  width: auto !important;
+  min-width: 0;
+  margin: 0 !important;
+}
+html.tess [data-tess-sheet-story] > [dir="auto"] {
+  display: block !important;
+  -webkit-line-clamp: unset !important;
+  overflow: visible !important;
+  overflow-wrap: break-word;
+  color: rgba(255, 255, 255, 0.85) !important;
+  font-size: 15px !important;
+  line-height: 1.6 !important;
+}
+html.tess [data-tess-sheet-card] {
+  border-radius: 14px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-tess-sheet] > button[aria-label] {
+  border-radius: 50%;
+  background: rgba(20, 20, 24, 0.66) !important;
+  box-shadow: inset 0 0 0 1px var(--tess-glass-line);
+}
+
 /* ================= window and panels =================
    One neutral material for every panel, on a darker neutral window. */
 :root {
@@ -1447,6 +1600,16 @@ html.tess.tess-artist .tess-hero-bg::before {
   background: rgb(16, 16, 19);
   opacity: calc(var(--tess-scroll-p, 0) * 0.5);
   pointer-events: none;
+}
+/* a dark picture needs less dimming: at full strength the lower page read as plain black (#184) */
+html.tess.tess-artist:not(.tess-hero-light) .tess-hero-bg {
+  filter:
+    blur(calc(var(--tess-scroll-p, 0) * 42px))
+    brightness(calc(1 - var(--tess-scroll-p, 0) * 0.38))
+    saturate(calc(1 + var(--tess-scroll-p, 0) * 0.25));
+}
+html.tess.tess-artist:not(.tess-hero-light) .tess-hero-bg::before {
+  opacity: calc(var(--tess-scroll-p, 0) * 0.28);
 }
 
 /* the strip and the page's name appear together (core.js bandTitle); artist pages have their own timing above */
@@ -2647,7 +2810,6 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
   background: rgba(255, 255, 255, 0.92) !important;
   color: #111;
 }
-
 /* artist picture/video always covers the whole page area, top to bottom, at any window size */
 html.tess.tess-artist [data-tess-hero-host] {
   position: absolute !important;

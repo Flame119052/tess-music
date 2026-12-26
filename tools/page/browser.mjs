@@ -117,6 +117,9 @@ const cover = (name) => {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${back}"/><g fill="${ink}" stroke="${ink}" stroke-width="0">${SHAPES[n % SHAPES.length]}</g></svg>`;
 };
 
+// a stand-in photograph: an evening sky, a sun and two hills, so colour taken from a picture has something to take
+const PHOTO = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3f8f"/><stop offset=".55" stop-color="#b4507a"/><stop offset="1" stop-color="#e8955a"/></linearGradient></defs><rect width="600" height="600" fill="url(#s)"/><circle cx="420" cy="260" r="70" fill="#ffd9a0"/><path d="M0 430 Q150 320 320 440 T600 420 V600 H0Z" fill="#4a2350"/><path d="M0 500 Q200 420 380 520 T600 500 V600 H0Z" fill="#241338"/></svg>';
+
 export async function openBrowser(chromePath) {
   const release = read('theme/Tess/src/core.js').match(/WHATS_NEW = \{\s*id: '([^']+)'/)[1];
   const themeJs = read('theme/Tess/theme.js');
@@ -139,7 +142,7 @@ export async function openBrowser(chromePath) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     const [type, body] = files[path] || (path.startsWith('/art/')
-      ? ['image/svg+xml', cover(path.slice(5))]
+      ? ['image/svg+xml', path.startsWith('/art/photo') ? PHOTO : cover(path.slice(5))]
       : path.startsWith('/seg/')
         ? ['application/octet-stream', Buffer.alloc(Number(url.searchParams.get('bytes')) || 1024, path)]
         : []);

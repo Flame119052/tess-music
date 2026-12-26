@@ -5,6 +5,9 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 Live updates, 26 Dec 2026. Every Tess part (sidebar, full-size shelves, playlist page, player, queue, Home) now updates from Spotify's own events in the next drawn frame, changing only what changed and keeping scroll, hover and open shelves, with no work while hidden or offline and a catch-up when shown or back online (#279, D-169). The stand-in page tests pass at normal and 4× slowed CPU with 1,000 playlists; it has not run in the real Spotify app yet.
 Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
 
+Artist pages, 25 Dec 2026. The lower page, the About the artist card and the details sheet have one design (#184).
+Passes on the stand-in page; not yet seen in the real Spotify app.
+
 ## Releases
 
 | Channel | Who follows it | Version |
