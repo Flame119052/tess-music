@@ -10,9 +10,10 @@
   header { justify-content: space-between }
   h1 { margin: 0; font-size: 24px; letter-spacing: -.75px }
   p, label { margin: 6px 0; color: #bcbcbc }
-  button { font: inherit; border: 0; background: #ffffff19; border-radius: 20px; padding: 8px 16px; cursor: pointer }
+  button, select { font: inherit; border: 0; background: #ffffff19; border-radius: 20px; padding: 8px 16px; cursor: pointer }
   button:hover, button[aria-pressed=true] { background: white; color: #121214 }
   button:active { transform: scale(.96) }
+  select { border-right: 10px solid transparent; padding-right: 4px }
   main { display: flex; align-items: center; justify-content: space-around; flex-wrap: wrap; margin: 32px auto }
   figure { margin: 0; text-align: center }
   canvas { display: block; max-width: 100%; aspect-ratio: auto; height: auto !important }
@@ -24,8 +25,16 @@
   <nav>
     <button id="play">Spin</button>
     <button id="day" aria-pressed="false">One day</button>
-    <button id="long" aria-pressed="false">120 hours</button>
-    <button id="empty" aria-pressed="false">Blank</button>
+    <select id="taste" aria-label="Listening history">
+      <option value="original">Mixed week</option><option value="one">One album</option>
+      <option value="eight">Eight albums</option><option value="many">300 songs</option>
+    </select>
+    <select id="hours" aria-label="Listening hours">
+      <option value="0">Blank</option><option value="1">1 hour</option>
+      <option value="8">8 hours</option><option selected value="11.36">11 h 22 min</option>
+      <option value="15">15 hours</option><option value="25">25 hours</option>
+      <option value="60">60 hours</option><option value="120">120 hours</option>
+    </select>
   </nav>
 </header>
 <main>
@@ -107,6 +116,73 @@
     return {segments,totalMs,now:totalMs};
   }
 
+  // The same artwork goes through palette() and onto the label. Small
+  // editions share a print, with a different cut and paper for each single.
+  const editions = [
+    ['151515','adadad','ededed'], ['b32616','f68327','36150e'],
+    ['183d36','60aa8c','ede8be'], ['d09732','fbdc7a','672a14'],
+    ['3c111c','ad3348','f8ac86'], ['102827','357d80','88b4a1'],
+    ['171411','df863d','eed8a8'], ['722d16','e85d32','f5bc7b']
+  ];
+  function editionArt(id, size) {
+    const rand = random(17 + id*3731);
+    const art = document.createElement('canvas');
+    art.width = art.height = size;
+    const c = art.getContext('2d',{willReadFrequently:true});
+    const inks = editions[id < 8 ? id : Math.floor(rand()*8)].map(hex => '#'+hex);
+    if (id > 7) {
+      const hue = 340 + Math.round(92*rand());
+      inks[1] = 'hsl('+hue+' '+Math.round(30+rand()*55)+'% '+Math.round(28+rand()*50)+'%)';
+      if (rand() > .5) inks.reverse();
+    }
+    c.scale(size,size);
+    c.fillStyle = inks[0];
+    c.fillRect(0,0,1,1);
+    c.fillStyle = inks[2];
+    c.beginPath();
+    c.arc(.35+.3*rand(),.32+.18*rand(),.235+.07*rand(),0,Math.PI*2);
+    c.fill();
+    c.fillStyle = inks[1];
+    c.beginPath();
+    c.moveTo(0,.35+rand()*.32);
+    c.bezierCurveTo(.47,.35+rand()*.38,.67,.91,1,.46+rand()*.21);
+    c.lineTo(1,1);
+    c.lineTo(0,1);
+    c.fill();
+    c.fillStyle = inks[0];
+    for (let i=0; i<10; i++) c.fillRect(0,.72+i*.022,1,.002+i*.0018);
+    if (size>100) {
+      const img = c.getImageData(0,0,size,size);
+      for (let i=0; i<img.data.length; i+=4) {
+        const grit = 15*(rand()-.5);
+        for (let j=0; j<3; j++) img.data[i+j] += grit;
+      }
+      c.putImageData(img,0,0);
+    }
+    return art;
+  }
+
+  const sampled = new Map();
+  function collection(hours, taste) {
+    if (taste === 'original') return {...week(hours),label:hours ? cover() : null};
+    const segments = [], totalMs = Math.round(hours*hour);
+    let at = 0, id = 0;
+    const rand = random(1337);
+    // Keep the 300 songs in a 15-hour edition irregular. Equal durations
+    // would line up changes of colour at the same angle on every turn.
+    const weights = Array.from({length:Math.round(hours*20)}, () => 1+rand()*1.5);
+    const unit = totalMs / weights.reduce((sum,w) => sum+w,0);
+    for (let index = 0; index < weights.length; index++) {
+      const ms = index === weights.length-1 ? totalMs-at : Math.round(weights[index]*unit);
+      if (taste === 'eight') id = Math.floor(index/9)%8;
+      if (taste === 'many') id = (index*137)%300;
+      if (!sampled.has(id)) sampled.set(id,TessRecord3D.palette(editionArt(id,48)));
+      segments.push({start:at,ms,colors:sampled.get(id),id:taste==='many' ? id : id*12+index%9});
+      at += ms;
+    }
+    return {segments,totalMs,now:totalMs,label:totalMs ? editionArt(id,512) : null};
+  }
+
   function mount(parent, kind, size, data, dpr = devicePixelRatio) {
     const canvas = document.createElement('canvas');
     parent.append(canvas);
@@ -129,18 +205,30 @@
     const hero = mount(byId('hero'),'week',530,data).record;
     const lp = mount(byId('black'),'vinyl',480,{label:cover(1)}).record;
     const sleeve = mount(byId('jacket'),'sleeve',188,{label}).record;
-    mount(byId('medium'),'week',220,{ ...week(17,30), label:cover(3), now:null });
-    mount(byId('small'),'week',64,data);
-    mount(byId('tiny'),'vinyl',40,{label});
+    const previews = [hero, ...[['medium',220],['small',64],['tiny',40]].map(([id,size]) =>
+      mount(byId(id),'week',size,data).record)];
     const slide = () => sleeve.out(byId('amount').value/100);
     byId('amount').oninput = slide;
     slide();
     byId('play').onclick = () => { hero.spin(true); lp.spin(true); };
-    const active = id => byId(id).getAttribute('aria-pressed') === 'true';
-    for (const id of ['day','long','empty']) byId(id).onclick = () => {
-      byId(id).setAttribute('aria-pressed',!active(id));
-      if (id !== 'day') hero.set(week(active('empty') ? 0 : active('long') ? 120 : 11.36));
-      hero.highlight(active('day') ? (active('long') ? [30*hour,52*hour] : [3*hour,5.25*hour]) : null);
+    const day = byId('day'), hours = byId('hours'), taste = byId('taste');
+    function focus() {
+      const ms = +hours.value*hour;
+      const range = day.getAttribute('aria-pressed') === 'true' ? [ms*.26,ms*.46] : null;
+      previews.forEach(r => r.highlight(range));
+    }
+    day.onclick = () => {
+      day.setAttribute('aria-pressed',day.getAttribute('aria-pressed') !== 'true');
+      focus();
+    };
+    hours.onchange = () => {
+      const data = collection(+hours.value,taste.value);
+      previews.forEach(r => r.set(data));
+      focus();
+    };
+    taste.onchange = () => {
+      hours.value = taste.value === 'original' ? '11.36' : '15';
+      hours.onchange();
     };
   }
   demo();
