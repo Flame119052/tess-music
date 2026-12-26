@@ -179,7 +179,7 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 			if old.Mode&unix.S_IFMT != unix.S_IFDIR {
 				return errors.New("invalid old Spotify folder")
 			}
-			if e = moveExclusive(s.fd, oldName, appsName); e != nil {
+			if e = moveNoReplace(s.fd, oldName, appsName); e != nil {
 				return e
 			}
 			live, err = s.lstat(appsName)
@@ -252,7 +252,7 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 		return unix.Fsync(s.fd)
 	}
 	if missing {
-		if err := moveExclusive(s.fd, newName, appsName); err != nil {
+		if err := moveNoReplace(s.fd, newName, appsName); err != nil {
 			return err
 		}
 		cleanup = false
@@ -272,7 +272,7 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.ENOSYS) {
 		// Some external drives lack directory exchange. Only that explicit failure
 		// permits the old recoverable sequence. A denied write is always final.
-		if err := unix.Renameat(s.fd, appsName, s.fd, oldName); err != nil {
+		if err := moveOriginal(s.fd, appsName, s.fd, oldName); err != nil {
 			return err
 		}
 		if err = s.sameFolder(); err == nil {
@@ -318,6 +318,8 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 
 // Tests can inject a filesystem error or stop a child immediately after the syscall.
 var exchange = exchangeAt
+var moveNoReplace = moveExclusive
+var moveOriginal = unix.Renameat
 
 func (s *appsSwap) names(fd int, name string) bool {
 	var held unix.Stat_t
