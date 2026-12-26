@@ -55,7 +55,7 @@ uninstaller). An order's header is `tess-rescue 2`, a serial, an expiry, an opti
 is stopped at its limit, and the stop and the limit go in the log. An action runs in a process group of its own, so the
 limit stops the action and every process it started (the patcher, `ditto`, `curl`), not just the shell that started them;
 the group's id and the time it started are written to `Tess/rescue/order.pid` while it runs, which is how `tess rescue off` stops a mistake that
-already started (a number that no longer leads a group of Tess's own processes, or whose start time has changed, is ignored, then removed). `rescue off` writes `off` to the order's stop file before the signal, so the log and the report name it;
+already started (a number that no longer leads a group of Tess's own processes, whose start time has changed, or whose remaining members are older than any order can run, is ignored, then removed). `rescue off` writes `off` to the order's stop file before the signal, so the log and the report name it;
 nothing of the order is still running when the line is logged. The report sent afterwards covers only the lines that
 order wrote (the log's size is noted before it starts) and passes through the same privacy filter as every other report.
 Rescue lines installed from this release on download nothing from `main`; `repair` runs the installer
