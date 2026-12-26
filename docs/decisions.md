@@ -1281,3 +1281,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   asked for. The bar sits inside the page column and moves lesser controls into a "More" menu by its own width. All of it
   is CSS and `data-tess-*` marks: Spotify's elements are not moved and its saved panel sizes are not written. Real
   refraction (adapted from archisvaze/liquid-glass, MIT) is for floating controls only. Look awaiting the owner.
+- **D-134 · 26 Dec 2026 · Owner** — Quiet, dark and neutral (#268). The owner rejected the first look. No invented colour:
+  the window takes the cover's own hue at 25% saturation or less, or none. Controls have fixed sizes and spacing. Glass
+  is for the bar, search, open menus and the floating queue only. Side panels are capped only when the page would drop
+  under 640 points. *Replaces* D-133's fixed caps and refraction on all floating controls, and the drifting aurora.
+  The time-of-day setting now only dims the window after 8 pm.
