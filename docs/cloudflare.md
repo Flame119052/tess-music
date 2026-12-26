@@ -22,13 +22,21 @@ request logs.
 
 Do this after the hosting change is merged and you are ready to enable uploads.
 
-1. In GitHub, open **Settings → Environments**, create `update-mirror`, and under **Deployment branches** allow only
-   `main`. In Cloudflare, find the account ID and create an account-scoped API token with **Workers Scripts → Edit**
-   for that account. Save it as a secret of that environment, named `TESS_CLOUDFLARE_API_TOKEN`, not as a repository
-   secret. Cloudflare cannot limit this token to one Worker: it can also change `tess-inbox`, so give it an expiry
-   date and keep it nowhere else. [Find your account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/) and [Workers token setup](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/).
+1. Create the project once, signed in to Cloudflare on your own Mac, from an up-to-date `main`:
+
+   ```sh
+   git fetch origin dev beta stable
+   node hosting/stage.mjs hosting/assets
+   npx wrangler@4.177.0 deploy --config hosting/wrangler.toml
+   ```
+
+   It has no public address yet. Then, in **Manage Account → Account API Tokens**, create a token with the scope
+   **Specified Workers**, only `tess-parts` selected, and the role **Editor**. That token can update this project and
+   nothing else, so it cannot reach `tess-inbox`. [Roles and scopes](https://developers.cloudflare.com/workers/authorization/).
+   In GitHub, open **Settings → Environments**, create `update-mirror`, and allow only the `main` branch. Save the token
+   there as the secret `TESS_CLOUDFLARE_API_TOKEN`, not as a repository secret.
 2. In GitHub **Settings → Secrets and variables → Actions → Variables**, set
-   `TESS_CLOUDFLARE_ACCOUNT_ID` to the account ID and `TESS_CLOUDFLARE_UPLOAD` to `true`.
+   `TESS_CLOUDFLARE_ACCOUNT_ID` to the [account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/) and `TESS_CLOUDFLARE_UPLOAD` to `true`.
 3. Let the next normal release run on `main`. Under **Actions → release**, look for the green
    **Upload update mirror** job. The job copies the published files from GitHub. A failed upload can be retried
    with **Re-run failed jobs**.

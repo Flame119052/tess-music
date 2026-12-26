@@ -141,7 +141,7 @@ jobs:
        needs.declare.result == 'success' ||
        needs.promote.result == 'success')
     runs-on: ubuntu-latest
-    # The Cloudflare token can change every Worker in the account, so only this job on main may read it.
+    # Keeps the Cloudflare token out of every other job and branch.
     environment: update-mirror
     timeout-minutes: 10
     permissions: { contents: read }
