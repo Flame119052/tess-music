@@ -186,7 +186,18 @@ case "$url" in
   *) exit 22 ;;
 esac
 `);
-  shim('launchctl', '#!/bin/sh\necho "$@" >> "$TESS_LAUNCH_LOG"\nexit 0\n');
+  const loaded = join(box, 'loaded');
+  mkdirSync(loaded, { recursive: true });
+  shim('launchctl', `#!/bin/sh
+echo "$@" >> "$TESS_LAUNCH_LOG"
+label=\${2##*/}
+case "$1" in
+  print) [ -f "$TESS_LOADED_DIR/$label" ] || exit 113 ;;
+  bootout) rm -f "$TESS_LOADED_DIR/$label" ;;
+  bootstrap) l=\${3##*/}; : > "$TESS_LOADED_DIR/\${l%.plist}" ;;
+esac
+exit 0
+`);
   shim('pgrep', '#!/bin/sh\nexit 1\n');
   shim('pmset', '#!/bin/sh\nexit 0\n');
   shim('osascript', '#!/bin/sh\nexit 0\n');
@@ -203,6 +214,7 @@ esac
     TESS_TEST: '1',
     TESS_CURL_LOG: join(box, 'curl.log'),
     TESS_LAUNCH_LOG: join(box, 'launchctl.log'),
+    TESS_LOADED_DIR: loaded,
     ...extra,
   };
 }
