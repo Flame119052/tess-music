@@ -90,6 +90,8 @@
     listeners: {},
     historyListeners: new Set(),
     libEvents: new Map(),
+    playlistEvents: new Map(),
+    playerEvents: new Map(),
     history: [initialPath],
     emptyPlaylists: new Set(scenario === 'empty-playlist' ? ['new1'] : []),
     pendingLibrary: new Set(),
@@ -129,9 +131,20 @@
     setPaused(p) { state.paused = !!p; dispatch('onplaypause'); },
     setPath(p) { Platform.History.push(p); },
     emitLibEvent(name, data) { (state.libEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
+    emitPlaylistEvent(name, data) { (state.playlistEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
+    emitPlayerEvent(name, data) { (state.playerEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
     save(name) {
       libItems.push({ uri: 'spotify:album:' + name, name, type: 'album', images: [], lastPlayedAt: new Date().toISOString(), pinned: true });
-      window.__fake.emitLibEvent('update');
+      window.__fake.emitLibEvent('update', { list: 'albums' });
+    },
+    saveItem(item, list = 'albums', { event = true } = {}) {
+      if (!libItems.some((i) => i.uri === item.uri)) libItems.unshift({ ...item, lastPlayedAt: new Date().toISOString(), pinned: !!item.pinned });
+      if (event) window.__fake.emitLibEvent('update', { list });
+    },
+    removeItem(uri, list = 'albums') {
+      const i = libItems.findIndex((x) => x.uri === uri);
+      if (i >= 0) libItems.splice(i, 1);
+      window.__fake.emitLibEvent('update', { list });
     },
     pin(uri, isPinned) {
       const it = libItems.find((i) => i.uri === uri);
@@ -139,6 +152,119 @@
       window.__fake.emitLibEvent('update_pin', { uri, isPinned: !!isPinned });
     },
     emitRootEvent(name, data) { (rootEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data })); },
+    findRootItem(id) {
+      const uri = 'spotify:playlist:' + id;
+      const walk = (list) => {
+        for (const it of list || []) {
+          if (it.uri === uri) return it;
+          if (it.items) { const found = walk(it.items); if (found) return found; }
+        }
+        return null;
+      };
+      return walk(rootItems);
+    },
+    renamePlaylist(id, name, { event = 'root' } = {}) {
+      const uri = 'spotify:playlist:' + id;
+      state.names.set(uri, name);
+      const r = window.__fake.findRootItem(id);
+      if (r) r.name = name;
+      const l = libItems.find((i) => i.uri === uri);
+      if (l) l.name = name;
+      if (event === 'root') window.__fake.emitRootEvent('operation_complete', { operation: 'rename', items: [{ ...(r || { uri, type: 'playlist' }), name }] });
+      else if (event === 'library') window.__fake.emitLibEvent('update', { list: 'playlists' });
+    },
+    setPlaylistCover(id, url, { event = 'root' } = {}) {
+      const uri = 'spotify:playlist:' + id;
+      const r = window.__fake.findRootItem(id);
+      if (r) r.images = [{ url }];
+      const l = libItems.find((i) => i.uri === uri);
+      if (l) l.images = [{ url }];
+      if (event === 'root') window.__fake.emitRootEvent('operation_complete', { operation: 'update', items: [{ ...(r || { uri, type: 'playlist' }), images: [{ url }] }] });
+      else if (event === 'playlist') window.__fake.emitPlaylistEvent('update', { uri });
+    },
+    movePlaylist(id, folderId) {
+      const uri = 'spotify:playlist:' + id;
+      let item = null;
+      const pull = (list) => {
+        const i = (list || []).findIndex((x) => x.uri === uri);
+        if (i >= 0) return list.splice(i, 1)[0];
+        for (const it of list || []) if (it.items) { const got = pull(it.items); if (got) return got; }
+        return null;
+      };
+      item = pull(rootItems);
+      if (!item) return;
+      if (folderId == null) {
+        rootItems.unshift(item);
+        window.__fake.emitRootEvent('operation_complete', { operation: 'move', items: [{ ...item, folderUri: null }] });
+        return;
+      }
+      let folder = rootItems.find((x) => x.uri === 'spotify:folder:' + folderId);
+      if (!folder) {
+        folder = { uri: 'spotify:folder:' + folderId, name: 'Folder ' + folderId, type: 'folder', items: [] };
+        rootItems.push(folder);
+      }
+      folder.items = folder.items || [];
+      folder.items.push(item);
+      window.__fake.emitRootEvent('operation_complete', { operation: 'move', items: [{ ...item, folderUri: folder.uri }] });
+    },
+    playlistAddSilent(id, track) {
+      const uri = 'spotify:playlist:' + id;
+      const list = playlistData.get(uri) || [];
+      list.push(track);
+      playlistData.set(uri, list);
+    },
+    playlistAdd(id, track) {
+      const uri = 'spotify:playlist:' + id;
+      const list = playlistData.get(uri) || [];
+      list.push(track);
+      playlistData.set(uri, list);
+      window.__fake.emitPlaylistEvent('operation_complete', { uri, operation: 'add', items: [{ uri: track.uri }] });
+      window.__fake.emitPlaylistEvent('update', { uri });
+    },
+    playlistRemove(id, match) {
+      const uri = 'spotify:playlist:' + id;
+      const list = playlistData.get(uri) || [];
+      const i = typeof match === 'number' ? match : list.findIndex((t) => t.uri === match);
+      if (i >= 0) list.splice(i, 1);
+      playlistData.set(uri, list);
+      window.__fake.emitPlaylistEvent('operation_complete', { uri, operation: 'remove', items: [{ uri: typeof match === 'string' ? match : '' }] });
+      window.__fake.emitPlaylistEvent('update', { uri });
+    },
+    playlistReorder(id, from, to) {
+      const uri = 'spotify:playlist:' + id;
+      const list = playlistData.get(uri) || [];
+      const [t] = list.splice(from, 1);
+      if (t) list.splice(to, 0, t);
+      playlistData.set(uri, list);
+      window.__fake.emitPlaylistEvent('operation_complete', { uri, operation: 'move', items: [{ uri: t?.uri || '' }] });
+      window.__fake.emitPlaylistEvent('update', { uri });
+    },
+    setQueue(tracks) {
+      Queue.nextTracks = tracks;
+      window.__fake.emitPlayerEvent('queue_update', {});
+    },
+    remoteState(patch = {}) {
+      if ('item' in patch) {
+        state.item = patch.item;
+        state.duration = patch.item?.duration?.milliseconds || 0;
+        state.position = patch.position ?? 0;
+        state.timestamp = Date.now();
+      }
+      if ('position' in patch) { state.position = patch.position; state.timestamp = Date.now(); }
+      if ('paused' in patch) state.paused = !!patch.paused;
+      if ('shuffle' in patch) state.shuffle = !!patch.shuffle;
+      if ('repeat' in patch) state.repeat = patch.repeat;
+      if ('volume' in patch) Platform.PlaybackAPI._volume = patch.volume;
+      if ('context' in patch) state.context = patch.context;
+      Player.data = { item: state.item, context: state.context };
+      if ('item' in patch) syncNpv();
+      window.__fake.emitPlayerEvent('update', { data: Player.data });
+    },
+    setLiked(on) {
+      if (state.item?.metadata) state.item.metadata['collection.in_collection'] = on ? 'true' : 'false';
+      document.querySelector('.save-btn')?.classList.toggle('bright-accent', !!on);
+      window.__fake.emitLibEvent('update', { list: 'tracks' });
+    },
     rootOnlyPlaylist(id, name) {
       const uri = 'spotify:playlist:' + id;
       state.names.set(uri, name);
@@ -164,6 +290,14 @@
     addCover() {
       const box = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-imageContainer');
       if (box) box.innerHTML = `<img class="main-entityHeader-image" src="${art('pl1')}">`;
+      const id = (state.path.match(/^\/playlist\/([^/]+)/) || [])[1];
+      if (id) window.__fake.emitPlaylistEvent('update', { uri: 'spotify:playlist:' + id });
+    },
+    removeCover() {
+      const box = document.querySelector('[data-testid="playlist-page"] .main-entityHeader-imageContainer');
+      if (box) box.innerHTML = '<div class="main-entityHeader-imagePlaceholder"></div>';
+      const id = (state.path.match(/^\/playlist\/([^/]+)/) || [])[1];
+      if (id) window.__fake.emitPlaylistEvent('update', { uri: 'spotify:playlist:' + id });
     },
     createPlaylist(id = 'new1', name = 'My Playlist #1', { event = true, inLibrary = true } = {}) {
       const uri = 'spotify:playlist:' + id;
@@ -211,6 +345,8 @@
       list.push(t);
       playlistData.set(puri, list);
       log('playlistAdd', puri, t.uri);
+      window.__fake.emitPlaylistEvent('operation_complete', { uri: puri, operation: 'add', items: [{ uri: t.uri }] });
+      window.__fake.emitPlaylistEvent('update', { uri: puri });
       if (state.pendingLibrary.has(puri)) {
         state.pendingLibrary.delete(puri);
         libItems.unshift({ uri: puri, name: state.names.get(puri) || 'Fresh Mix', type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [], lastPlayedAt: null, pinned: false });
@@ -322,6 +458,18 @@
   ];
   if (scenario === 'late-graphql') libItems[2].images = []; // its cover arrives with GraphQL
   const rootItems = libItems.filter((i) => !(scenario === 'partial-rootlist' && i.uri === 'spotify:playlist:pl1')).map((i) => ({ ...i }));
+  if (scenario === 'big-library') {
+    for (let i = 0; i < 1000; i++) {
+      const id = 'big' + String(i).padStart(4, '0');
+      const item = {
+        uri: 'spotify:playlist:' + id, name: 'Big Playlist ' + i, type: 'playlist', isOwnedBySelf: true,
+        owner: { name: 'Alex Test' }, images: [{ url: art('pl1') }],
+        lastPlayedAt: new Date(Date.now() - (i + 10) * 60000).toISOString(), pinned: false,
+      };
+      libItems.push(item);
+      rootItems.push({ ...item });
+    }
+  }
   const rootEvents = new Map();
   const likedTracks = [
     { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
@@ -373,7 +521,9 @@
       if (scenario === 'library-hangs') return new Promise(() => {});
       log('LibraryAPI.getContents', offset);
       if (scenario === 'empty-library' || scenario === 'empty-library-both') return { items: [], totalLength: 0 };
-      return { items: libItems.slice(offset, offset + limit), totalLength: libItems.length };
+      const snapshot = { items: libItems.slice(offset, offset + limit).map((x) => ({ ...x })), totalLength: libItems.length };
+      if (offset === 0 && window.__fake.holdLib) { window.__fake.holdLib--; return hold(snapshot); }
+      return snapshot;
     },
     async getTracks({ limit = 500, offset = 0 } = {}) {
       maybeFail('LibraryAPI');
@@ -388,15 +538,37 @@
       };
     },
   };
+  const makeEmitter = (store, logName = '') => ({
+    addListener(name, fn) {
+      if (logName) log(logName + '.addListener');
+      if (!store.has(name)) store.set(name, []);
+      store.get(name).push(fn);
+    },
+    removeListener(name, fn) {
+      const a = store.get(name);
+      if (!a) return;
+      const i = a.indexOf(fn);
+      if (i >= 0) a.splice(i, 1);
+    },
+  });
+  const playlistEventsEmitter = makeEmitter(state.playlistEvents, 'PlaylistAPI');
+  const playerEventsEmitter = makeEmitter(state.playerEvents, 'PlayerAPI');
   const PlaylistAPI = {
     async getContents(uri, { limit = 500, offset = 0 } = {}) {
       maybeFail('PlaylistAPI');
       if (scenario === 'suggested-long' || (uri === 'spotify:playlist:new1' && scenario === 'empty-playlist')) return { items: [], totalLength: 0 };
+      log('PlaylistAPI.getContents', uri, offset);
       const all = playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
-      return { items: all.slice(offset, offset + limit), totalLength: all.length };
+      const snapshot = { items: all.slice(offset, offset + limit), totalLength: all.length };
+      if (offset === 0 && window.__fake.holdPlaylist) { window.__fake.holdPlaylist--; return hold(snapshot); }
+      return snapshot;
     },
+    getEvents() { return playlistEventsEmitter; },
   };
   const PlayerAPI = {
+    _events: playerEventsEmitter,
+    _queue: { _events: playerEventsEmitter },
+    getEvents() { return playerEventsEmitter; },
     getState() {
       return {
         previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
@@ -538,8 +710,8 @@
   };
   const Queue = {
     nextTracks: [
-      { contextTrack: { metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: art('2') } } },
-      { contextTrack: { metadata: { title: 'Another Queued', artist_name: 'Other Artist', image_url: art('3') } } },
+      { contextTrack: { uri: 'spotify:track:q1', uid: 'q1', metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: art('2') } } },
+      { contextTrack: { uri: 'spotify:track:q2', uid: 'q2', metadata: { title: 'Another Queued', artist_name: 'Other Artist', image_url: art('3') } } },
     ],
   };
   class MenuItem {
