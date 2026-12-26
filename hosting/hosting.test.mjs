@@ -21,7 +21,6 @@ const makeDist = (channel, file) => Buffer.from({
   'components.txt': [
     'updater ' + sha(updater) + ' ' + updaterURL + ' src',
     'patcher ' + sha(patcher) + ' ' + patcherURL + ' src',
-    'record ' + hash + ' https://example.invalid/rejected src',
     'version 0.2.1',
     'rev 1',
   ].join('\n'),
@@ -49,6 +48,27 @@ test('a snapshot publishes only hash-addressed files from every channel', async 
       assert.deepEqual(await readFile(join(destination, channel, 'parts', sha(updater), 'tess-updater.sh')), updater);
       assert.deepEqual(await readFile(join(destination, channel, 'parts', sha(patcher), 'tess-patcher-macos-universal.tar.gz')), patcher);
     }
+  });
+});
+
+test('support-only parts in a channel list are skipped', async () => {
+  await withDirectory(async (destination) => {
+    const supportParts = [
+      ['invite', 'tess-invite'],
+      ['record', 'tess-record'],
+      ['support-kit', 'tess-support-kit.tar.gz'],
+      ['support-install', 'tess-support-install.sh'],
+    ];
+    const withSupport = (channel, file) => file === 'components.txt'
+      ? Buffer.from([
+        makeDist(channel, file).toString(),
+        ...supportParts.map(([part, name]) => `${part} ${hash} ${github}v0.2.1/${name} source`),
+      ].join('\n'))
+      : makeDist(channel, file);
+    await stageSnapshot(destination, withSupport, async (url) => {
+      assert.ok(assets.has(url), 'no support file is requested: ' + url);
+      return assets.get(url);
+    });
   });
 });
 

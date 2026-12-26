@@ -4,7 +4,6 @@ export const macFiles = {
   command: 'tess-command.sh',
   doctor: 'tess-doctor.sh',
   installer: 'tess-installer.sh',
-  invite: 'tess-invite',
   mini: 'tess-mini.zip',
   patcher: 'tess-patcher-macos-universal.tar.gz',
   theme: 'tess-theme.tar.gz',

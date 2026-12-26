@@ -1,26 +1,26 @@
 # Cloudflare for Tess Music
 
-GitHub builds Tess and publishes every release. Cloudflare can serve the larger update files from
-`updates.janus.ing`. Your Mac can keep running the dev build and your other computers can stay off.
-All of the download work happens on Cloudflare and GitHub.
+GitHub builds Tess and publishes every release. The optional update mirror is off by default. Once
+you enable it, Cloudflare can serve update files from `updates.janus.ing`. GitHub and Cloudflare handle
+the downloads, so your own computers can stay off.
 
 ## What Tess uses
 
 | In Cloudflare | What it's for | Where to look | Cost |
 | --- | --- | --- | --- |
-| Static Assets project `tess-parts` | Serves public Tess update files at `updates.janus.ing`. Files are published together as a snapshot of dev, beta, and stable. | **Workers & Pages → tess-parts → Deployments** shows upload history. | $0 for file storage and downloads. Each upload can have up to 20,000 files, each at most 25 MiB. [Static Assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) and [file limits](https://developers.cloudflare.com/workers/platform/limits/). |
+| Static Assets project `tess-parts` | Can serve public update files for dev, beta, and stable once you set it up. | After the first upload, **Workers & Pages → tess-parts → Deployments** shows its history. | $0 for file storage and downloads. Each upload can have up to 20,000 files, each at most 25 MiB. [Static Assets billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) and [file limits](https://developers.cloudflare.com/workers/platform/limits/). |
 | Worker `tess-inbox` | Receives health reports and support messages and serves the signed emergency rescue instructions. Its public address is `tess-music-player.janus.ing`. | **Workers & Pages → tess-inbox → Metrics**. | $0 on Workers Free within the account's 100,000 Worker requests a day, with 10 ms of CPU time per request. Cloudflare resets the quota at midnight UTC. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and [limits](https://developers.cloudflare.com/workers/platform/limits/). |
 | D1 database `tess-inbox` | Keeps health reports, the rescue wake number, and limits for reports and support. | **Storage & Databases → D1 → tess-inbox → Metrics**. | Free includes 5 million rows read and 100,000 rows written a day, with 5 GB total storage across the account. [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/). |
 | Workers KV bound as `RESCUE` | Holds the current emergency rescue instruction and signature. | **Workers & Pages → tess-inbox → Settings → Bindings** shows the linked store. | Free includes 100,000 reads, 1,000 writes, and 1,000 deletes a day, with 1 GB of storage. [KV pricing](https://developers.cloudflare.com/kv/platform/pricing/). |
-| R2 bucket `tess-support` | Holds support recordings briefly. Update downloads use Static Assets. | **Storage & Databases → R2 → tess-support**. | Standard storage includes 10 GB-month, 1 million write-class and 10 million read-class operations per month, and free internet downloads. R2 can bill for use above those amounts. [R2 pricing](https://developers.cloudflare.com/r2/pricing/). |
+| R2 bucket `tess-support` | Used for short-lived support recordings if that feature was set up. | **Storage & Databases → R2 → tess-support**, if the bucket exists. | Standard storage includes 10 GB-month, 1 million write-class and 10 million read-class operations per month, and free internet downloads. R2 can bill for use above those amounts. [R2 pricing](https://developers.cloudflare.com/r2/pricing/). |
 
 The mirror serves the files directly. It runs no Worker code and uses none of the Worker request allowance
 that the inbox needs for reports and rescue. It serves the same public files to everyone and has no Worker
-request logs. If the mirror is slow or missing, Macs fetch update files using the existing GitHub paths.
+request logs.
 
 ## Turn on the update mirror
 
-The update mirror is off by default. Do this after the hosting and client changes are merged.
+Do this after the hosting change is merged and you are ready to enable uploads.
 
 1. In Cloudflare, find the account ID and create an account-scoped API token with **Workers Scripts → Edit**
    for that account. Save the token in GitHub **Settings → Secrets and variables → Actions → Secrets**
@@ -44,10 +44,10 @@ The update mirror is off by default. Do this after the hosting and client change
 - **Pause uploads.** Set GitHub variable `TESS_CLOUDFLARE_UPLOAD` to `false`. The last uploaded files stay online.
   Set it to `true` and let the next release run to resume.
 - **Stop serving updates from Cloudflare.** Remove the custom domain from **tess-parts → Settings →
-  Domains & Routes**. Tess uses GitHub. Disable its security rule if you are retiring the mirror. Add the
+  Domains & Routes**. The Spotify loader uses GitHub. Disable its security rule if you are retiring the mirror. Add the
   domain and enable the rule again to resume.
 - **Undo a bad mirror upload.** Pause uploads, then select a prior working version in **tess-parts → Deployments**
-  and roll back. A Mac that has already installed newer files will ask GitHub for them. [Roll back a Worker](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/).
+  and roll back. The Spotify loader asks GitHub for any files missing from the older snapshot. [Roll back a Worker](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/).
 - **Turn off individual inbox features on a Mac.** Use `tess reports off` for health reports or
   `tess rescue off` for rescue. Use `tess reports on` or `tess rescue on` to turn them back on.
 - **Take the whole inbox offline.** Remove the custom domain in **tess-inbox → Settings → Domains & Routes**.
@@ -57,7 +57,10 @@ The update mirror is off by default. Do this after the hosting and client change
 ## How a Mac checks its files
 
 GitHub supplies the small signed list that says which release belongs to each channel. Tess checks the
-signature and turns down older releases. It asks the mirror for theme and Mac update files by the SHA-256
-fingerprint in that list, then checks the bytes before using them. GitHub still serves those files as a
-backup. If GitHub's channel list is unavailable, Spotify uses its last verified theme and the updater
-leaves the installed parts alone. The public install command still starts from GitHub.
+signature and turns down older releases. The Spotify loader change in [PR #260](https://github.com/Flame119052/tess-music/pull/260)
+lets Spotify ask the mirror for theme files by the SHA-256 fingerprint in that list. GitHub stays
+available as a backup. If GitHub's channel list is unavailable, Spotify can use its last verified theme.
+
+The installer, background updater, and public install command still use GitHub. The mirror can store
+Mac update files, but only the Spotify loader change is ready for review. Support-only files are outside
+the mirror's file list.
