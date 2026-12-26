@@ -298,3 +298,33 @@ test('a prepared theme never replaces a different player at the same path', () =
   assert.equal(text(join(s.apps, 'replacement')), 'newer\n');
   assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
 });
+
+test('doctor catches an installed verifier that was truncated in place', () => {
+  const s = sandbox({ realDoctor: true });
+  const validate = () => spawnSync('/bin/zsh', [join(s.tess, 'doctor.sh'), '--validate'], { env: s.env }).status;
+  s.run();
+  assert.equal(validate(), 0);
+  writeFileSync(join(s.tess, 'bin/patcher/tess-verify'), '');
+  assert.notEqual(validate(), 0);
+});
+
+test('the updater cannot use a truncated installed verifier', () => {
+  const s = sandbox();
+  writeFileSync(join(s.tess, 'bin/patcher/tess-verify'), '');
+  s.run();
+  assert.equal(text(join(s.tess, 'installer.sh')), 'old installed installer\n');
+  assert.ok(!existsSync(join(s.box, 'curl.log')));
+});
+
+test('repair cannot use a truncated installed verifier', () => {
+  const s = sandbox({ stock: true });
+  const dist = installDist(s);
+  writeFileSync(join(s.tess, 'bin/patcher/tess-verify'), '');
+  const r = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+    env: installerEnv(s, dist), encoding: 'utf8', timeout: 30000,
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /signature checker/);
+  stock(s);
+  assert.ok(!existsSync(join(s.state, 'version')));
+});
