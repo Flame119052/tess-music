@@ -1170,22 +1170,11 @@ async function supportChat(request, env, ctx) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
-    const chat = classifySupportChat(request);
-    if (chat === 'handle') return supportChat(request, env, ctx);
-    if (chat === 'refuse') {
-      const exact = rawPathAndQuery(request).path === '/v1/support/chat/completions' && !rawPathAndQuery(request).query;
-      if (exact && request.method !== 'POST') return chatJson(405, 'Only POST is accepted.', 'invalid_request_error', 'method_not_allowed');
-      return reply(404);
-    }
+  async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    // Old updaters clear invitations only on a successful reply. No bindings or request body are needed.
+    if (pathname === '/v1/support/invite/check') return inviteJson(200, { invited: false });
     if (request.method === 'POST' && pathname === '/v1/report') return report(request, env);
-    if (request.method === 'POST' && pathname === '/v1/support') return support(request, env);
-    if (request.method === 'PATCH' && /^\/v1\/support\/\d+$/.test(pathname)) return supportAmend(request, env, pathname.split('/').pop());
-    if (request.method === 'POST' && pathname === '/v1/support/invite/check') return supportInviteCheck(request, env);
-    if (request.method === 'POST' && pathname === '/v1/support/invite/claim') return supportInviteClaim(request, env);
-    if (request.method === 'GET' && pathname === '/v1/issues') return issueTitles(request, env);
-    if (request.method === 'PUT' && /^\/v1\/support\/recording\/\d+$/.test(pathname)) return recording(request, env, pathname.split('/').pop());
     if (request.method === 'GET' && (pathname === '/v1/rescue.txt' || pathname === '/v1/rescue.sig')) {
       const v = await env.RESCUE.get(pathname.slice(4));
       return v == null ? reply(404) : reply(200, v);
