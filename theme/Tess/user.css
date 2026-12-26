@@ -2361,6 +2361,9 @@ html.tess:not(.tess-artist) .before-scroll-node [data-testid="background-image"]
 }
 /* the sticky column header (# / Title / Album): nothing behind it at rest; once stuck, a floating piece of glass over
    the rows, not a bar from edge to edge, so songs under it are only colour (#182) */
+html.tess .main-trackList-trackListHeader [role="columnheader"] {
+  color: rgb(255 255 255 / 82%);
+}
 html.tess .main-trackList-trackListHeader {
   background: transparent;
 }
