@@ -172,9 +172,9 @@ async function runSeries(browser, slow) {
         })`);
         throw new Error(`run ${i + 1} (slow=${slow}x) did not boot: ${JSON.stringify(diag)}; errors=${page.errors.join('; ')}`);
       }
-      // Wait for the delayed Dial API refresh (400ms) and background update check (600ms) to settle.
+      // Wait for the delayed Dial API refresh (400ms) and background update check (manifest + files, 2 * 600ms) to settle.
       await page.until('window.__tessHome?.debug?.reads?.().dial === "done"', 2000);
-      await page.until('window.__loaderNet && window.__loaderNet.finishedAt > 0', 3000);
+      await page.until('(() => { try { return JSON.parse(localStorage.getItem("tess:bundle") || "null")?.rev === 6; } catch { return false; } })()', 3000);
       await new Promise((r) => setTimeout(r, 120));
 
       const { profile } = await page.send('Profiler.stop');
