@@ -852,8 +852,6 @@
   // One hue for the whole window, the cover's own, never more saturated than the cover and never past 25%. A cover
   // with almost no colour gives no tint. Flat fills, so there is nothing to animate or repaint.
   let songTint = null;
-  // the artist's photo while you're on their page; undefined means "not on an artist page"
-  let artistTint;
   function coverTint(img) {
     try {
       const d = pixels(img, 32);
@@ -899,7 +897,7 @@
     if (stale()) return;
     const hour = new Date().getHours();
     const dim = settings.circadian && (hour >= 20 || hour < 5) ? 0.82 : 1;
-    const tint = !settings.tintWindow ? null : artistTint !== undefined ? artistTint : songTint;
+    const tint = settings.tintWindow ? songTint : null;
     for (const name of Object.keys(SURFACES)) html.style.setProperty('--tess-' + name, surface(name, tint, dim));
   }
   every(60000, paintWindow); // the window dims after 8 pm
@@ -1296,6 +1294,11 @@
     const own = box.classList.contains('tess-marquee');
     const span = own ? box.firstElementChild : box.querySelector('[data-tess-marquee-text]');
     if (!span) return;
+    // the bar drops the format label before it makes its artist line scroll
+    if (box.matches('#tess-bar .tb-sub')) {
+      delete bar.dataset.noq;
+      if (span.scrollWidth - box.clientWidth > 4) bar.dataset.noq = '';
+    }
     const overflow = span.scrollWidth - box.clientWidth;
     if (box.dataset.txt !== span.textContent) {
       box.dataset.txt = span.textContent;
@@ -4045,10 +4048,7 @@
     document.querySelectorAll('.tess-hero-made').forEach((n) => n.remove());
     html.style.setProperty('--tess-scroll-p', '0');
     clearInterval(heroTimer);
-    if (!isArtist) {
-      if (artistTint !== undefined) { artistTint = undefined; paintWindow(); }
-      return;
-    }
+    if (!isArtist) return;
     setHeroHeight();
     // Start the video straight away, before Spotify has even drawn the header, into a video element that waits
     // offstage. The still picture is never hidden while it loads: it shows at once and the video fades in over it
@@ -4138,7 +4138,6 @@
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      if (fresh()) { artistTint = coverTint(img); paintWindow(); }
       const light = headerIsLight(img);
       if (light !== null && fresh()) html.classList.toggle('tess-hero-light', light);
     };

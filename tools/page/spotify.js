@@ -868,6 +868,7 @@
     [data-testid="playlist-page"] .main-entityHeader-container { min-height: 260px; display: flex; align-items: flex-end; }
     #main-view { min-height: 100%; }
     .filters { padding-top: 20px; }
+    [data-testid="artist-page"] :is(.main-entityHeader-container, [data-testid="action-bar"]) { position: relative; z-index: 1; }
     .tracks { padding: 8px 24px; }
     .tracks div { display: flex; gap: 16px; height: 48px; align-items: center; color: #b3b3b3; }
     [data-testid="home-page"] .filters { position: sticky; top: 0; }
@@ -883,8 +884,8 @@
     [data-encore-id="tabList"] { display: flex; gap: 6px; }
     [data-encore-id="tabItem"] { height: 48px; padding: 0 14px; }
     [data-testid="PanelHeader_CloseButton"] button, .jam-close { width: 32px; height: 32px; padding: 8px; }
-    .jam-close { width: 23px; margin-left: auto; display: block; }
-    #queue-panel [data-encore-id="buttonPrimary"] { height: 30px; padding: 0 16px; border-radius: 15px; background: #fff; color: #000; margin-left: 16px; }
+    .jam-close { margin: 0 8px 0 auto; display: block; }
+    :where(#queue-panel) [data-encore-id="buttonPrimary"] { height: 30px; padding: 0 16px; border-radius: 15px; background: #fff; color: #000; margin-left: 16px; }
     [data-testid="action-bar"] { padding: 20px; }
     [data-testid="action-bar-row"] { display: flex; gap: 20px; align-items: center; }
     [data-testid="action-bar-row"] button { padding: 12px 0; min-width: 32px; height: 56px; }

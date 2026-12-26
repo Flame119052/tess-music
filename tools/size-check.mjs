@@ -13,6 +13,7 @@ const TOP = {
   libSearch: '~#tess-timeline .tt-search', show: '~#tess-timeline .tt-filter',
   tabQueue: '^.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(1)', tabRecent: '^.Root__right-sidebar [data-encore-id="tabItem"]:nth-of-type(2)',
   close: '^.Root__right-sidebar [data-testid="PanelHeader_CloseButton"] button',
+  jamClose: '?#queue-panel button[aria-label="Close"]', jam: '?#queue-panel [data-encore-id="buttonPrimary"]',
 };
 const BAR = {
   shuffle: '#tess-bar .tb-shuffle', prev: '#tess-bar .tb-prev', play: '#tess-bar .tb-play', next: '#tess-bar .tb-next', repeat: '#tess-bar .tb-repeat',
@@ -70,7 +71,7 @@ function measure(view, spec, region) {
   }
   const own = '#tess-bar .tb-now, .tt-search, form[role="search"]';
   const controls = [];
-  const exempt = 'input[type="range"], a:not([data-testid="user-widget-link"]), [role="row"], .tt-list, #queue-panel, #history-panel, .tn-lines, .tn-qlist, .tn-scrub';
+  const exempt = 'input[type="range"], a:not([data-testid="user-widget-link"]), [role="row"], .tt-list, .tn-lines, .tn-qlist, .tn-scrub';
   const all = new Set();
   for (const root of document.querySelectorAll(region)) {
     for (const e of [root, ...root.querySelectorAll('button, input, [role="button"], [role="tab"], .tt-search, form[role="search"]')]) {
@@ -146,6 +147,7 @@ export function judge(m) {
     if (N.show) check(near(m.lib.r - N.show.r, 16), `library Show right margin: ${n(m.lib.r - N.show.r)} (want 16)`);
     if (N.tabQueue && !m.floating) check(near(N.tabQueue.x - m.side.x, 16), `queue tabs left margin: ${n(N.tabQueue.x - m.side.x)} (want 16)`);
     if (N.close?.glyph && !m.floating) check(near(m.side.r - N.close.glyph.r, 16), `panel close glyph right margin: ${n(m.side.r - N.close.glyph.r)} (want 16)`);
+    if (N.jamClose?.glyph && !m.floating) check(near(m.side.r - N.jamClose.glyph.r, 16), `Jam close glyph right margin: ${n(m.side.r - N.jamClose.glyph.r)} (want 16)`);
   }
   if (m.view === 'full' && N.cover) {
     for (const k of ['title', 'progress']) if (N[k]) check(near(N[k].x, N.cover.x), `${k} left edge: ${n(N[k].x)} (cover ${n(N.cover.x)})`);
