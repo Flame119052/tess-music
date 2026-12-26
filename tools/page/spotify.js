@@ -715,6 +715,11 @@
 
   // ---------- CosmosAsync ----------
   const lyricsFor = (id) => {
+    if (scenario === 'lyrics-words') return { lyrics: { syncType: 'SYLLABLE_SYNCED', lines: [
+      { startTimeMs: '0', words: 'One two, three', syllables: [{ startTimeMs: '0', words: 'One' }, { startTimeMs: '1200', words: 'two,' }, { startTimeMs: '4000', words: 'three' }] },
+      { startTimeMs: '6000', words: 'Four five six', syllables: [{ startTimeMs: '7000', words: 'Four' }, { startTimeMs: '6000', words: 'Incomplete' }] },
+      { startTimeMs: '12000', words: '♪' },
+    ] } };
     if (scenario === 'lyrics-none') return { lyrics: { syncType: 'NONE', lines: [] } };
     if (scenario === 'lyrics-unsynced') return { lyrics: { syncType: 'UNSYNCED', lines: [{ startTimeMs: '0', words: 'Line one' }, { startTimeMs: '0', words: 'Line two' }] } };
     return { lyrics: { syncType: 'LINE_SYNCED', lines: [

@@ -2408,8 +2408,12 @@
       const raw = res?.lyrics?.lines || [];
       let lines = raw.map((l, i) => ({
         start: Number(l.startTimeMs),
-        end: Number(raw[i + 1]?.startTimeMs ?? P.getDuration()),
+        end: Number(raw[i + 1]?.startTimeMs ?? duration()),
         text: (l.words || '').trim(),
+        // Spotify sends word/syllable timings on some tracks; keep them so the highlight can move word by word
+        syllables: Array.isArray(l.syllables) && l.syllables.length
+          ? l.syllables.map((s) => ({ start: Number(s?.startTimeMs ?? NaN), text: String(s?.words || '') }))
+          : null,
       }));
       let source = 'spotify';
       if (!lines.length) {
@@ -2453,10 +2457,37 @@
     </div>`);
   onDispose(() => side.remove());
   const views = [
-    { lines: linesEl, last: -2, active: () => npOpen && np.classList.contains('mode-lyrics') },
-    { lines: q(side, '.tsl-lines'), last: -2, active: () => side.isConnected && !npOpen },
+    { lines: linesEl, last: -2, wordK: -1, wordLine: -1, active: () => npOpen && np.classList.contains('mode-lyrics') },
+    { lines: q(side, '.tsl-lines'), last: -2, wordK: -1, wordLine: -1, active: () => side.isConnected && !npOpen },
   ];
   q(side, '.tsl-open').onclick = () => openNP('lyrics');
+
+  // Some responses split syllables at spaces, others omit the spaces entirely. Keep the line's own
+  // punctuation and spacing. A partial or out-of-order timing list must never change the words.
+  function linePieces(l) {
+    const sy = l.syllables;
+    if (sy?.length > 1) {
+      let pos = 0, last = l.start;
+      const pieces = [];
+      for (const { start, text } of sy) {
+        const word = text.trim(), at = l.text.indexOf(word, pos);
+        if (!word || at < 0 || !Number.isFinite(start) || start < last || start >= l.end || l.text.slice(pos, at).trim()) break;
+        pieces.push({ text: l.text.slice(pos, at + word.length), start });
+        last = start;
+        pos = at + word.length;
+      }
+      if (pieces.length === sy.length && pos === l.text.length) return pieces;
+    }
+    const words = l.text.match(/\S+\s*/g) || [];
+    const span = Math.max(1, l.end - l.start);
+    return words.map((text, i) => ({ text, start: l.start + (span * i) / words.length }));
+  }
+
+  // The side panel normally wakes once a second. Only a visible, playing line needs an earlier wake-up.
+  let wordTimer = 0;
+  const stopWordTimer = () => { clearTimeout(wordTimer); wordTimer = 0; };
+  onDispose(stopWordTimer);
+  listen(document, 'visibilitychange', () => { if (document.hidden) stopWordTimer(); });
 
   function renderLyrics() {
     np.classList.toggle('unsynced', lyrics.sync === 'UNSYNCED');
@@ -2472,11 +2503,26 @@
       v.lines.innerHTML = '';
       v.lines.style.transform = '';
       v.last = -2;
+      v.wordK = -1;
+      v.wordLine = -1;
       for (let li = 0; li < lyrics.lines.length; li++) {
         const l = lyrics.lines[li];
         const isGap = !l.text || /^♪+$/.test(l.text.replace(/\s/g, ''));
         const line = el(`<div class="tn-line${isGap ? ' gap' : ''}"></div>`);
-        line.textContent = isGap ? '• • •' : l.text;
+        if (isGap || lyrics.sync === 'UNSYNCED') {
+          line.textContent = isGap ? '• • •' : l.text;
+        } else {
+          // one span per timed syllable/word; line-synced lines spread their words evenly over the line instead
+          for (const piece of linePieces(l)) {
+            const w = document.createElement('span');
+            w.className = 'tn-word';
+            w.textContent = piece.text;
+            line.appendChild(w);
+            (line._words ||= []).push(w);
+            (line._starts ||= []).push(piece.start);
+          }
+          if (line._words) line.style.whiteSpace = 'pre-wrap';
+        }
         if (lyrics.sync !== 'UNSYNCED') line.onclick = () => { P.seek(l.start + 1); afterSeek(); };
         // fallback lyrics are the user's to fix: double-click edits the words and lets the timing be nudged
         if (lyrics.editable && !isGap) {
@@ -2488,6 +2534,7 @@
     }
     lastLine = -2;
     renderRibbon();
+    updateLyrics(progress());
   }
 
   // Inline fix for one line: words on the left, a timing nudge on the right; saved fixes land in
@@ -2520,6 +2567,7 @@
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') save(e); if (e.key === 'Escape') renderLyrics(); };
     row.onclick = (e) => e.stopPropagation();
     lineEl.textContent = '';
+    lineEl._starts = null;
     lineEl.appendChild(row);
     lineEl.onclick = null;
     input.focus();
@@ -2640,6 +2688,7 @@
     syncLabel();
   }, { passive: false });
   function updateLyrics(ms) {
+    if (wordTimer) stopWordTimer();
     ms += syncOffset() * 1000;
     if (!lyrics.lines.length || lyrics.sync === 'UNSYNCED') return;
     if (lastLine === -2) views.forEach((v) => (v.last = -2));
@@ -2679,10 +2728,32 @@
         }
       }
       if (i >= 0) {
-        const l = lyrics.lines[i];
-        const span = Math.max(400, l.end - l.start);
-        const p = Math.min(1, Math.max(0, (t - l.start) / Math.min(span, 400 + l.text.length * 130)));
-        nodes[i]?.style.setProperty('--p', (p * 100).toFixed(1) + '%');
+        const node = nodes[i];
+        const starts = node?._starts;
+        if (starts && starts.length) {
+          // highlight each word/syllable as its time passes; only touch the spans that changed
+          let k = 0;
+          while (k < starts.length && starts[k] <= t) k++;
+          const next = starts[k] ?? lyrics.lines[i + 1]?.start;
+          if (!npOpen && !document.hidden && next > t && next - t < 1000 && isPlaying()) {
+            wordTimer = later(Math.max(16, Math.ceil(next - t)), () => {
+              wordTimer = 0;
+              if (!document.hidden && !npOpen && side.isConnected && isPlaying()) updateLyrics(progress());
+            });
+          }
+          if (v.wordLine !== i || v.wordK !== k) {
+            const ws = node._words;
+            if (v.wordLine !== i) {
+              for (let w = 0; w < ws.length; w++) ws[w].classList.toggle('sung', w < k);
+            } else if (k > v.wordK) {
+              for (let w = Math.max(0, v.wordK); w < k; w++) ws[w].classList.add('sung');
+            } else {
+              for (let w = k; w < v.wordK; w++) ws[w].classList.remove('sung');
+            }
+            v.wordLine = i;
+            v.wordK = k;
+          }
+        }
       }
     }
   }
@@ -3253,8 +3324,8 @@
       q(np, '.tn-scrub i').style.width = pct;
       q(np, '.tn-cur').textContent = fmt(ms);
       q(np, '.tn-rem').textContent = '-' + fmt(Math.max(0, duration() - ms));
-      updateLyrics(ms);
     }
+    updateLyrics(ms);
   }
 
   let alive = true;
