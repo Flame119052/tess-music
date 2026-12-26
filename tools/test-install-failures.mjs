@@ -104,6 +104,7 @@ test('a patcher archive missing the verifier cannot strand future updates', () =
 
 test('an empty stylesheet fails the same health check as a missing one', () => {
   const s = sandbox({ realDoctor: true });
+  s.run(); // Install the two helper plists before testing a healthy doctor.
   const validate = () => spawnSync('/bin/zsh', [join(s.tess, 'doctor.sh'), '--validate'], { env: s.env }).status;
   assert.equal(validate(), 0);
   writeFileSync(join(s.apps, 'xpui/user.css'), '');

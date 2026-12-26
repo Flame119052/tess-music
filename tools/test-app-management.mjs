@@ -322,6 +322,7 @@ try {
   assert.equal(treeDigest(b.apps), stock, 'the simulated update put stock files back');
   let aclCode = 0;
   const aclTried = [];
+  const me = execFileSync('/usr/bin/id', ['-un'], { encoding: 'utf8' }).trim();
   for (const spec of [`${me} deny add_file,add_subdirectory,delete_child`, `${me} deny write_data,append_data,delete_child`]) {
     try {
       execFileSync('/bin/chmod', ['+a', spec, b.apps]);
@@ -488,7 +489,6 @@ try {
   console.log('App Management simulation passed (#28): ask once, no loop, untouched while blocked (immutable, read-only and ACL), installer refuses cleanly and repairs a missing Apps folder, doctor reports the block, applies when allowed, survives updates');
 } catch (error) {
   failed = true;
-  console.error(error?.stack || error);
   for (const box of boxes) {
     const files = ['guard.log', 'prompts.log', 'permissions.log', 'patcher.log', 'osascript.log', 'doctor.log', 'installer-blocked.log', 'installer-allowed.log', 'installer-repair.log', 'open.log'];
     for (const file of files) {
@@ -502,6 +502,7 @@ try {
     const config = join(box, 'config', 'config-xpui.ini');
     if (existsSync(config)) console.error(`--- ${config} ---\n${readFileSync(config, 'utf8')}`);
   }
+  console.error(error?.stack || error);
   console.error(`scratch boxes kept for inspection: ${boxes.join(', ')}`);
 } finally {
   // An immutable folder cannot be removed until the flag is cleared; never leave a scratch box behind on a pass.
