@@ -114,6 +114,38 @@ try {
     assert.ok(db.limits.get('all'), 'the daily total is counted');
   }
 
+  // #112. Exercise every field as it is bound for storage, even with an older client.
+  {
+    const db = database();
+    const numbers = '1763452800 123456789012 2026111801 1.3.9.2055 ' + 'c0'.repeat(32);
+    const cases = [
+      'file://local.test/Users/hidden/Music', '%2FUsers%2Fhidden%2Fx', '%252FUsers%252Fhidden%252Fx',
+      'file%3A%2F%2F%2FUsers%2Fhidden%2Fx', '/uSErs///Two Words Hídden/x', '/home/hidden/x',
+      '/Use\u200brs/hidden/x', '/Users/Hídden Name and the remaining line', '~hidden/Documents',
+      'hidden%40example.org', 'hidden@example.org', '%2GUsers%2Fhidden', '%ffhidden',
+      '%25252525252FUsers%25252525252Fhidden', '%2FUsers%2FHidden%20Name%2Fx', '%7Ehidden/private',
+    ];
+    const body = [...cases, numbers, 'safe%20text'].join('\n');
+    const res = await post({ ...report(), tess: cases[0], spotify: cases[2], macos: cases[9], status: body, body }, { env: makeEnv(db) });
+    assert.equal(res.status, 204);
+    const row = db.reports[0];
+    for (const field of ['tess', 'spotify', 'macos', 'status', 'body']) {
+      assert.doesNotMatch(row[field], /h[ií]dden|local\.test|remaining line|two words|%2G|%ff/i, field);
+    }
+    assert.equal(row.install, 'a'.repeat(32));
+    for (const field of ['body', 'status']) assert.ok(row[field].endsWith(numbers + '\nsafe%20text'));
+  }
+  {
+    const db = database();
+    for (const pattern of ['%25', '/Users/', 'a', '///', '%ZZ']) {
+      const room = 32768 - Buffer.byteLength(JSON.stringify({ ...report(), body: '' }));
+      const body = pattern.repeat(Math.ceil(room / pattern.length)).slice(0, room);
+      const start = performance.now();
+      assert.equal((await post({ ...report(), body }, { env: makeEnv(db) })).status, 204);
+      assert.ok(performance.now() - start < 1000, 'bounded work for a full report of ' + pattern);
+    }
+  }
+
   // #220: absence is distinct from false, and an old database still takes reports without the field.
   {
     const db = database({ blankPlayerColumn: false });

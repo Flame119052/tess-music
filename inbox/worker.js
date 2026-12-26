@@ -10,7 +10,7 @@
 // are refused by Cloudflare's rate limiter before any database work; past the daily total only one row is read per
 // request; at most DAILY_CAP reports are stored a day (~6 rows written each), kept 30 days, 24 KB each at most.
 import { clean as cleanText } from '../support/bot/skills/tess-support/scripts/privacy.mjs';
-import { stripInvisible } from '../shared/report-text.mjs';
+import { cleanHealth } from '../shared/report-text.mjs';
 
 const MAX_BODY = 32 * 1024;
 // A support report carries the person's words, the bot's diagnosis and the finished write-up, so it is allowed more
@@ -64,8 +64,8 @@ const clean = (v) => cleanText(String(v));
 const short = (v, n) => (typeof v === 'string' ? cut(clean(v), n) : null);
 // A health report was already filtered on the Mac by installer/redact.sh, and its status and body are machine lines whose
 // numbers matter: epoch seconds, byte counts, rescue serials. The phone rule would turn each of those into "(number)", so
-// a health report only loses what a terminal would hide. A person's own words (a support report) get the full clean.
-const shortHealth = (v, n) => (typeof v === 'string' ? cut(stripInvisible(v), n) : null);
+// a health report gets a second path and email check. A person's own words (a support report) get the full clean.
+const shortHealth = (v, n) => (typeof v === 'string' ? cut(cleanHealth(v), n) : null);
 
 // One statement, not a read and then a write: two requests that arrive together both used to see the same count, both
 // pass, and the counter finished one past the cap. The increment is the check here — a row is only touched while its
