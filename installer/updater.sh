@@ -511,8 +511,18 @@ copy_folder() {
   rm -rf "$2.new" && ditto "$1" "$2.new" && switch_folder "$2"
 }
 recover_folder "$HOME_TESS/bin/patcher" || exit 1
-recover_folder "$CONF/Themes/Tess" || exit 1
-if [ -z "$TESS_TEST" ]; then recover_folder "$HOME/Applications/Tess Mini.app" || exit 1; fi
+# Leave linked or unrecoverable optional folders alone. They must not
+# strand the updater, doctor or other independent parts on an old build.
+skip_theme=""; skip_mini=""
+if ! recover_folder "$CONF/Themes/Tess"; then
+  skip_theme=1
+  log "theme: skipped because the theme folder is linked or could not be recovered"
+fi
+mini_dir="$HOME/Applications/Tess Mini.app"
+if [ -L "$mini_dir" ] || [ -L "$mini_dir.old" ] || { [ -z "$TESS_TEST" ] && ! recover_folder "$mini_dir"; }; then
+  skip_mini=1
+  log "mini: skipped because the Mini folder is linked or could not be recovered"
+fi
 mkdir -p "$STATE"
 if [ -f "$STATE/.restart-pending" ]; then restart_spotify_when_idle || true; fi
 # Tidy-ups for older installs. This script updates itself, so a change to how Tess is set up on a Mac goes here.
@@ -725,6 +735,7 @@ spotify_build() {
 player_id() { stat -L -f '%d:%i' "$APPS" 2>/dev/null; }
 reapply() {
   require_update_lock
+  [ -z "$skip_theme" ] || return 0
   [ -f "$APPS/xpui.spa" ] || return 0
   usable_executable "$PATCHER" || return 0
   local build original_player spv
@@ -911,6 +922,8 @@ while read -r name sha url _src; do
     command|doctor|updater|installer|uninstall|wake|patcher|mini|invite|theme) ;;
     *) continue ;;
   esac
+  [ "$name" = theme ] && [ -n "$skip_theme" ] && continue
+  [ "$name" = mini ] && [ -n "$skip_mini" ] && continue
   [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ] && continue
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   f="$TMP/$name.dl"
