@@ -52,6 +52,8 @@ jobs:
         run: |
           node tools/test-inbox.mjs
           node tools/test-redact.mjs
+      - name: Update mirror staging tests (no Cloudflare account)
+        run: node --test hosting/hosting.test.mjs
       - name: Theme tests (songs on a slow start; the built theme with parts of Spotify missing, failing or late)
         run: |
           node tools/test-live-player.mjs
