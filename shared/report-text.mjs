@@ -10,16 +10,19 @@ export function cleanHealth(text) {
     const words = line.split(/(\s+)/u);
     const owner = [];
     const scan = words.map((word, i) => {
+      // "91%" is a disk reading. Only an entire numeric token can use
+      // this exception, so a malformed escape in a path is still withheld.
+      const percent = /^\d+(?:\.\d+)?%$/.test(word);
       let value = word;
       try {
-        for (let round = 0; round < 3 && value.includes('%'); round++) {
+        for (let round = 0; round < 3 && !percent && value.includes('%'); round++) {
           value = stripInvisible(decodeURIComponent(value));
         }
       } catch {
         value = '%';
       }
       // A damaged or deeply encoded token could still contain a home or email.
-      if (value.includes('%') || value.includes('@') || /file:\/\/|~[^/\s]/i.test(value)) words[i] = '(withheld)';
+      if ((!percent && value.includes('%')) || value.includes('@') || /file:\/\/|~[^/\s]/i.test(value)) words[i] = '(withheld)';
       for (let j = 0; j < value.length; j++) owner.push(i);
       return value;
     }).join('').replaceAll('\\', '/');

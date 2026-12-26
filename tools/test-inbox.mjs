@@ -106,7 +106,7 @@ try {
   // count read as a phone number would make the report useless
   {
     const db = database();
-    const status = 'ok since 1763452800, free 123456789012 bytes, rescue serial 2026111801';
+    const status = 'ok since 1763452800, free 123456789012 bytes, rescue serial 2026111801, disk 91% free 8.5%';
     const res = await post({ ...report(), status, body: status }, { env: makeEnv(db) });
     assert.equal(res.status, 204);
     assert.equal(db.reports[0].status, status, 'a health status keeps its numbers');
