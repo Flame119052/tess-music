@@ -287,6 +287,18 @@ test('uninstall', { concurrency: 6 }, async (t) => {
         assert.equal(readFileSync(join(s.tess, '.installing'), 'utf8'), line, 'its lock is left alone');
       } finally { owner.kill('SIGKILL'); }
     }),
+    it('an older three-field marker is respected while its owner is alive and does not wedge after', async (s) => {
+      const owner = spawn('/bin/sleep', ['15'], { stdio: 'ignore' });
+      try {
+        const line = `updater:${owner.pid}:abc123\n`;
+        writeFileSync(join(s.tess, '.installing'), line);
+        s.busy = true;
+        kept(s, await uninstall(s), /still installing, updating or removing/);
+        assert.equal(readFileSync(join(s.tess, '.installing'), 'utf8'), line, 'its lock is left alone');
+      } finally { owner.kill('SIGKILL'); }
+      // the same marker now names a dead process: the next removal is not wedged
+      removed(s, await uninstall(s));
+    }),
   ]);
 });
 
