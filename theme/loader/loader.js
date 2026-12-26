@@ -1,8 +1,8 @@
 // Tess Music loader — the only Tess code written into Spotify, by the installer or, when the loader itself changes, by
 // the background updater through `tess-patcher swap-apps` (D-86), which swaps in a complete, checked copy of the folder.
-// On every Spotify start it fetches the newest Tess for its channel, checks the release is signed by Tess's key,
-// runs it and remembers it. If the network or the check fails it runs the last good copy, and if there is none,
-// the copy that came with the installer (appended below as TESS_BASELINE).
+// On every Spotify start it verifies any cached copy for its channel and runs it at once so Tess appears with Spotify,
+// while checking for a newer signed release in the background for the next start. On a first-ever start, channel switch
+// or invalid cache it fetches synchronously (up to 3 s), falling back to the last good copy or TESS_BASELINE.
 (async function tessLoader() {
   window.__tessLoader = 2; // the theme uses this to tell a current install from an old 0.1.0 one
   const PUBLIC_KEY = '__TESS_PUBLIC_KEY__'; // raw Ed25519 public key, base64
@@ -11,10 +11,10 @@
   // The GitHub contents API is read live (raw.githubusercontent and CDNs cache a branch for minutes to hours, which
   // is what made updates arrive late). jsDelivr is only a fallback on the channel branch; it is not commit-pinned.
   const API = `https://api.github.com/repos/${REPO}/contents/dist/`;
-  const raw = (path) => fetch(`${API}${path}?ref=${channel}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw' } })
+  const text = (url, options) => fetch(url, options)
     .then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); });
-  const cdn = (path) => fetch(`https://cdn.jsdelivr.net/gh/${REPO}@${channel}/dist/${path}`, { cache: 'no-store' })
-    .then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); });
+  const raw = (path, signal) => text(`${API}${path}?ref=${channel}`, { signal, cache: 'no-store', headers: { Accept: 'application/vnd.github.raw' } });
+  const cdn = (path, signal) => text(`https://cdn.jsdelivr.net/gh/${REPO}@${channel}/dist/${path}`, { signal, cache: 'no-store' });
   const SOURCES = [raw, cdn];
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const enc = new TextEncoder();
@@ -25,94 +25,263 @@
   const floorKey = `tess:rev:${channel}`;
   const floor = () => { const n = Number(ls(floorKey)); return Number.isFinite(n) && n > 0 ? n : 0; };
 
-  async function verify(text, sig) {
+  let keyPromise;
+  const pubKey = () => (keyPromise ||= crypto.subtle.importKey('raw', b64(PUBLIC_KEY), { name: 'Ed25519' }, false, ['verify']));
+  async function verifyBytes(bytes, sig) {
     try {
-      const key = await crypto.subtle.importKey('raw', b64(PUBLIC_KEY), { name: 'Ed25519' }, false, ['verify']);
-      return await crypto.subtle.verify({ name: 'Ed25519' }, key, b64(sig), enc.encode(text));
+      return await crypto.subtle.verify({ name: 'Ed25519' }, await pubKey(), b64(sig), bytes);
     } catch { return false; }
   }
+  const verify = (text, sig) => verifyBytes(enc.encode(text), sig);
   // The envelope covers what the loader acts on, including the file contents. `channel` is deliberately not in it: a
   // promote changes only that field, and the signing key must not travel to the promote job.
-  const hex = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hexBytes = async (bytes) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const envelope = (m) => JSON.stringify({ version: m.version, js: m.js, css: m.css, jsSha: m.jsSha, cssSha: m.cssSha, rev: Number(m.rev) });
+  // Reuse UTF-8 bytes encoded during verification when creating Blob URLs so run() never re-encodes ~430 KB (#200).
+  const verifiedBytes = new WeakMap();
+  const realBlob = (() => { try { return new Blob([new Uint8Array(1)]).size === 1; } catch { return false; } })();
   async function verified(b) {
     if (!b || typeof b.js !== 'string' || typeof b.css !== 'string' || typeof b.sigJs !== 'string' || typeof b.sigCss !== 'string') return false;
     if (b.channel !== channel) return false;
     // Stored copies obey the same forward-only rule as downloads.
     const r = Number(b.rev) || 0;
     if (r < floor() || (floor() > 0 && !b.env)) return false;
-    if (!(await verify(b.js, b.sigJs)) || !(await verify(b.css, b.sigCss))) return false;
     if (b.env) {
-      if (!(await verify(b.env, b.sigEnv))) return false;
+      if (typeof b.sigEnv !== 'string') return false;
       let e;
       try { e = JSON.parse(b.env); } catch { return false; }
-      if (e.version !== b.version || Number(e.rev) !== Number(b.rev)) return false;
-      if ((await hex(b.js)) !== e.jsSha || (await hex(b.css)) !== e.cssSha) return false;
-    } else if ((Number(b.rev) || 0) > 0) {
+      if (!e || e.version !== b.version || Number(e.rev) !== Number(b.rev)) return false;
+      const jsBytes = enc.encode(b.js);
+      const cssBytes = enc.encode(b.css);
+      const [okJs, okCss, okEnv, jsSha, cssSha] = await Promise.all([
+        verifyBytes(jsBytes, b.sigJs),
+        verifyBytes(cssBytes, b.sigCss),
+        verifyBytes(enc.encode(b.env), b.sigEnv),
+        hexBytes(jsBytes),
+        hexBytes(cssBytes),
+      ]);
+      const ok = okJs && okCss && okEnv && jsSha === e.jsSha && cssSha === e.cssSha;
+      if (ok && realBlob) verifiedBytes.set(b, { jsBytes, cssBytes });
+      return ok;
+    }
+    if (r > 0) {
       // A rev-tagged cache must carry the envelope that binds its version, rev and contents.
       return false;
     }
-    return true;
+    const jsBytes = enc.encode(b.js);
+    const cssBytes = enc.encode(b.css);
+    const [okJs, okCss] = await Promise.all([verifyBytes(jsBytes, b.sigJs), verifyBytes(cssBytes, b.sigCss)]);
+    const ok = okJs && okCss;
+    if (ok && realBlob) verifiedBytes.set(b, { jsBytes, cssBytes });
+    return ok;
   }
-  async function fetchRelease() {
+
+  async function readBundle(m, signed, get) {
+    const [js, css] = await Promise.all([get(m.js, m.jsSha), get(m.css, m.cssSha)]);
+    const rev = signed ? Number(m.rev) : 0;
+    const jsBytes = enc.encode(js);
+    const cssBytes = enc.encode(css);
+    const [okJs, okCss, jsSha, cssSha] = await Promise.all([
+      verifyBytes(jsBytes, m.sig.js),
+      verifyBytes(cssBytes, m.sig.css),
+      signed ? hexBytes(jsBytes) : Promise.resolve(null),
+      signed ? hexBytes(cssBytes) : Promise.resolve(null),
+    ]);
+    if (!okJs || !okCss) throw new Error('Invalid theme signature');
+    // The signatures prove each file, the envelope proves which files this rev is allowed to use.
+    if (signed && (jsSha !== m.jsSha || cssSha !== m.cssSha)) throw new Error('Invalid theme hash');
+    const bundle = { version: m.version, channel, rev, js, css, sigJs: m.sig.js, sigCss: m.sig.css, env: signed ? envelope(m) : null, sigEnv: signed ? m.sig.envelope : null };
+    if (realBlob) verifiedBytes.set(bundle, { jsBytes, cssBytes });
+    return bundle;
+  }
+
+  async function fetchGitHub(signal, startMirror) {
     for (const get of SOURCES) {
+      if (signal.aborted) break;
       try {
-        const m = JSON.parse(await get('manifest.json'));
+        const m = JSON.parse(await get('manifest.json', signal));
         const signed = !!(m.sig && typeof m.sig.envelope === 'string');
         const rev = signed ? Number(m.rev) : 0;
         // Once this Mac has run a release with a rev, an older, pre-rev manifest is a downgrade too.
         if (!signed && floor() > 0) continue;
         if (signed) {
           if (!Number.isInteger(rev) || rev < 1) continue;
+          if (![m.jsSha, m.cssSha].every((hash) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))) continue;
           if (!(await verify(envelope(m), m.sig.envelope))) continue;
           if (rev < floor()) continue;
         }
         const cached = ls('tess:bundle');
-        if (cached && cached.version === m.version && cached.channel === channel && (Number(cached.rev) || 0) === rev && (await verified(cached))) return cached;
+        if (cached && cached.version === m.version && cached.channel === channel && (Number(cached.rev) || 0) === rev && (await verified(cached))) {
+          return { bundle: cached, cached: true };
+        }
         // The manifest names a file inside dist/ and nothing else. A `../` or a second path segment would be fetched
         // and, if those bytes were ever signed, run. One segment, no slash, no query.
         const partFile = (name) => typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name);
         if (!partFile(m.js) || !partFile(m.css)) continue;
-        const [js, css] = await Promise.all([get(m.js), get(m.css)]);
-        if (!(await verify(js, m.sig.js)) || !(await verify(css, m.sig.css))) continue;
-        // The signatures prove each file, the envelope proves which files this rev is allowed to use.
-        if (signed && ((await hex(js)) !== m.jsSha || (await hex(css)) !== m.cssSha)) continue;
-        const bundle = { version: m.version, channel, rev, js, css, sigJs: m.sig.js, sigCss: m.sig.css, env: signed ? envelope(m) : null, sigEnv: signed ? m.sig.envelope : null };
-        put('tess:bundle', bundle);
-        return bundle;
+        const download = readBundle(m, signed, (name) => get(name, signal));
+        // Only the GitHub channel list can select a release. Its signature does not bind the channel name.
+        if (signed) startMirror(m);
+        return { bundle: await download };
       } catch {}
     }
     return null;
   }
 
+  async function fetchRelease(background = false) {
+    const github = new AbortController();
+    const mirror = new AbortController();
+    let pendingMirror;
+    let mirrorRev = 0;
+    const startMirror = (m, resolve) => {
+      if (pendingMirror || !['dev', 'beta', 'stable'].includes(channel) || m.js !== 'theme.js' || m.css !== 'user.css') return;
+      mirrorRev = Number(m.rev);
+      const timeout = setTimeout(() => mirror.abort(), 750);
+      const get = (name, hash) => text(`https://updates.janus.ing/${channel}/parts/${hash}/${name}`, {
+        credentials: 'omit', redirect: 'error', signal: mirror.signal,
+      });
+      pendingMirror = readBundle(m, true, get).then((bundle) => ({ bundle }), () => null).finally(() => {
+        clearTimeout(timeout);
+        mirror.abort();
+      });
+      pendingMirror.then((result) => { if (result) resolve(result); });
+    };
+    // Keep the existing GitHub and CDN attempts running while the mirror responds.
+    const result = await new Promise((resolve) => {
+      fetchGitHub(github.signal, (m) => startMirror(m, resolve))
+        .then(async (fromGitHub) => {
+          // A stale CDN can answer before the files named by the newer GitHub manifest arrive.
+          if (fromGitHub && fromGitHub.bundle.rev >= mirrorRev) resolve(fromGitHub);
+          else resolve(await pendingMirror || fromGitHub);
+        });
+    });
+    github.abort();
+    mirror.abort();
+    if (result && !result.cached) {
+      // Let the first paint finish before serializing a background update. A previous run may have
+      // raised the floor while either download was still in flight.
+      if (background) await new Promise((r) => setTimeout(r, 15));
+      if (result.bundle.rev < floor()) return null;
+      put('tess:bundle', result.bundle);
+    }
+    return result?.bundle || null;
+  }
+
   // A release that fails to start (it never reports ready) is remembered as bad and skipped from then on; Tess runs
   // the last copy that did start instead. So one broken release can never leave anyone with a broken Spotify.
-  const fresh = await Promise.race([fetchRelease(), new Promise((r) => setTimeout(() => r(null), 3000))]);
-  const good = ls('tess:good');
-  const goodHere = good && good.channel === channel;
+  // Read tess:good lazily so a normal cached start avoids parsing a second ~430 KB JSON blob before first paint (#200).
+  let goodLoaded = false;
+  let goodCache = null;
+  const readGood = () => {
+    if (!goodLoaded) { goodLoaded = true; goodCache = ls('tess:good'); }
+    return goodCache;
+  };
+  const goodHere = () => { const g = readGood(); return g && g.channel === channel ? g : null; };
   const bad = ls('tess:bad');
-  let bundle = fresh;
-  // The cache is only ever a copy the loader verified itself; a value someone else wrote is not run.
-  if (!bundle) { const cached = ls('tess:bundle'); if (await verified(cached)) bundle = cached; }
-  if (bundle && bad && bundle.version === bad) bundle = goodHere && good.version !== bad && (await verified(good)) ? good : null;
+  const cached = ls('tess:bundle');
+  const starting = ls('tess:starting');
+  const isStarting = (v) => !!(starting && starting.version === v && starting.channel === channel);
+  const sameBundle = (a, b) => !!a && !!b && a.version === b.version && a.channel === b.channel
+    && (Number(a.rev) || 0) === (Number(b.rev) || 0)
+    && a.sigJs === b.sigJs && a.sigCss === b.sigCss && a.sigEnv === b.sigEnv
+    && a.env === b.env && a.js === b.js && a.css === b.css;
 
+  // Crash/freeze lock-in guard (#200): if a previous cached start died or hung the main thread before reporting
+  // ready and settling its background check, tess:starting still names that version. Do not run it at once:
+  // fetch first (3 s limit), then prefer a verified tess:good of another version, and only then retry the cached copy.
+  // Never mark a version bad from tess:starting alone — an early quit only costs one slower fetch-first start.
+  const interrupted = !!(cached && isStarting(cached.version));
+
+  // The cache is only ever a copy the loader verified itself; a value someone else wrote is not run.
+  let bundle = null;
+  let bgFetch = null;
+  if (cached && !interrupted) {
+    if (bad && cached.version === bad) {
+      const g = goodHere();
+      if (g && g.version !== bad && !isStarting(g.version) && (await verified(g))) bundle = g;
+    } else if (await verified(cached)) {
+      bundle = cached;
+    }
+  }
+  if (!bundle) {
+    const fresh = await Promise.race([fetchRelease(false), new Promise((r) => setTimeout(() => r(null), 3000))]);
+    if (interrupted) {
+      const g = goodHere();
+      const otherGood = g && g.version !== cached.version && (!bad || g.version !== bad) && (await verified(g)) ? g : null;
+      if (fresh && fresh.version !== cached.version && (!bad || fresh.version !== bad)) bundle = fresh;
+      else if (otherGood) bundle = otherGood;
+      else if (fresh && (!bad || fresh.version !== bad)) bundle = fresh;
+      else if ((!bad || cached.version !== bad) && (await verified(cached))) bundle = cached;
+    } else {
+      bundle = fresh;
+      if (!bundle && cached && (await verified(cached))) bundle = cached;
+      if (bundle && bad && bundle.version === bad) {
+        const g = goodHere();
+        bundle = g && g.version !== bad && (await verified(g)) ? g : null;
+      }
+      if (!bundle) {
+        const g = goodHere();
+        if (g && (!bad || g.version !== bad) && (await verified(g))) bundle = g;
+      }
+    }
+  } else {
+    // Verified cache runs immediately; stage any newer signed release in the background for the next start.
+    bgFetch = new Promise((r) => setTimeout(r, 0)).then(() => fetchRelease(true)).catch(() => null);
+  }
+
+  // Record tess:starting before executing code that belongs to tess:bundle so a freeze/crash on the main thread
+  // cannot lock itself in. When falling back to a different tess:good while tess:bundle still holds the interrupted
+  // version, keep the existing tess:starting marker intact so the next online start still fetches first.
+  const keepInterruptedMarker = interrupted && bundle && cached && bundle.version !== cached.version && ls('tess:bundle')?.version === cached.version;
+  if (bundle && !keepInterruptedMarker) put('tess:starting', { version: bundle.version, channel });
+
+  let runId = 0;
   const run = (b) => {
+    const myRun = ++runId;
     window.__tessReady = false;
     window.__tessVersion = b?.version || 'baseline';
-    document.getElementById('tess-css')?.remove();
+    const oldCss = document.getElementById('tess-css');
+    if (oldCss) {
+      if (oldCss.href && oldCss.href.startsWith('blob:') && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(oldCss.href); } catch {}
+      }
+      oldCss.remove();
+    }
     if (!b) { document.querySelectorAll('link.userCSS').forEach((l) => { l.disabled = false; }); if (typeof TESS_BASELINE === 'function') TESS_BASELINE(); return; }
-    // the newer CSS replaces the installed stylesheet
-    document.querySelectorAll('link.userCSS').forEach((l) => { if (/user\.css/.test(l.href)) l.disabled = true; });
-    const style = document.createElement('style');
-    style.id = 'tess-css';
-    style.textContent = b.css;
-    document.head.appendChild(style);
+    // Load the script first (default async) so V8 executes it without waiting for the stylesheet blob, while
+    // link.userCSS stays active until the verified stylesheet blob finishes loading (zero unstyled flash, #200).
+    // If the blob <link> fails to load, fall back to an inline <style> with the exact same verified CSS.
+    const bytes = verifiedBytes.get(b);
     const s = document.createElement('script');
-    s.src = URL.createObjectURL(new Blob([b.js], { type: 'text/javascript' }));
+    s.src = URL.createObjectURL(new Blob([bytes ? bytes.jsBytes : b.js], { type: 'text/javascript' }));
     document.head.appendChild(s);
+    const disableStockCss = () => {
+      if (myRun !== runId) return;
+      document.querySelectorAll('link.userCSS').forEach((l) => { if (/user\.css/.test(l.href)) l.disabled = true; });
+    };
+    const cssUrl = URL.createObjectURL(new Blob([bytes ? bytes.cssBytes : b.css], { type: 'text/css' }));
+    const link = document.createElement('link');
+    link.id = 'tess-css';
+    link.rel = 'stylesheet';
+    link.href = cssUrl;
+    link.onload = disableStockCss;
+    link.onerror = () => {
+      if (myRun !== runId) return;
+      if (typeof URL.revokeObjectURL === 'function') { try { URL.revokeObjectURL(cssUrl); } catch {} }
+      link.remove?.();
+      disableStockCss();
+      const style = document.createElement('style');
+      style.id = 'tess-css';
+      style.textContent = b.css;
+      document.head.appendChild(style);
+    };
+    document.head.appendChild(link);
   };
   run(bundle);
-  if (!bundle || !bundle.js.includes('__tessReady')) return; // the baseline, or a release from before this check
+  if (!bundle || !bundle.js.includes('__tessReady')) {
+    if (bgFetch) await bgFetch;
+    if (!keepInterruptedMarker) put('tess:starting', null);
+    return; // the baseline, or a release from before this check
+  }
 
   // Spotify itself can take a while to be ready; only then does the release get 20 seconds to start.
   // Player.data is not required: it only exists once a track is loaded, so a fresh start would wait the
@@ -121,13 +290,18 @@
   for (let i = 0; i < 120 && !spotifyUp() && !window.__tessReady; i++) await new Promise((r) => setTimeout(r, 500));
   for (let i = 0; i < 40 && !window.__tessReady; i++) await new Promise((r) => setTimeout(r, 500));
   if (window.__tessReady) {
-    put('tess:good', bundle);
-    if (bundle.rev) put(floorKey, Math.max(bundle.rev, floor()));
+    if (!sameBundle(readGood(), bundle)) put('tess:good', bundle);
+    if (bundle.rev && bundle.rev > floor()) put(floorKey, bundle.rev);
     if (bad === bundle.version) put('tess:bad', null);
+    if (bgFetch) await bgFetch;
+    if (!keepInterruptedMarker) put('tess:starting', null);
     return;
   }
   put('tess:bad', bundle.version);
   window.__tess?.dispose?.();
-  const fallback = goodHere && good.version !== bundle.version && (await verified(good)) ? good : null;
+  const g = goodHere();
+  const fallback = g && g.version !== bundle.version && (await verified(g)) ? g : null;
   run(fallback);
+  if (bgFetch) await bgFetch;
+  if (!keepInterruptedMarker) put('tess:starting', null);
 })();
