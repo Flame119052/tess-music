@@ -1433,7 +1433,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   D-143's coloured cards and the part of D-138 that put names over the artist image. The artist photo or video
   scrolls with the header. The playlist collage has its own column and the artist tiles have captions below.
   On the expanded shelf the playing title stays green against a neutral spine. In full screen the resting
-  marquee ends between words. The moving Dial uses its own width with enough room above for the pointer.
+  marquee ends between words. Its mask uses layout pixels even while the opening animation scales the text.
+  The moving Dial uses its own width with enough room above for the pointer.
   The optional snow from #262 stays out because it schedules frames even when playback is paused.
 - **D-177 · 26 Dec 2026 · Agent** — Word highlights preserve the original line (#2). Use Spotify's syllable
   times when they match the text and run in order. With only line timing, estimate word starts over the line.
