@@ -2111,7 +2111,16 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const inPlayer = await sample({ full: true, js: '({ fullTop: [innerWidth / 2, 90], fullCorner: [12, innerHeight - 12], fullMiddle: [innerWidth / 2, innerHeight / 2] })' });
         await page.run('document.querySelector("#tess-np .tn-close").click()');
         await wait(600);
-        for (const [where, rgb] of Object.entries({ ...inWindow, ...inPlayer })) {
+        // an artist page takes its tint from the song too, never from the artist's photo (a teal one here)
+        await page.run(`__fake.setPath('/artist/art1')`);
+        await wait(1500);
+        const onArtist = await sample({ js: `(() => {
+          const low = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left + 6, b.bottom - 24]; };
+          return { artistWindow: [3, innerHeight / 2], artistLibrary: low('.Root__nav-bar'), artistSide: low('.Root__right-sidebar') };
+        })()` });
+        await page.run(`__fake.setPath('/')`);
+        await wait(600);
+        for (const [where, rgb] of Object.entries({ ...inWindow, ...inPlayer, ...onArtist })) {
           const [r, g, b] = rgb, max = Math.max(r, g, b), chroma = max - Math.min(r, g, b);
           const hue = !chroma ? 0 : (60 * (max === r ? (g - b) / chroma : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4) + 360) % 360;
           report.push(`${name} ${where}: rgb(${rgb}) chroma ${chroma}${chroma ? ` hue ${Math.round(hue)}` : ''}`);

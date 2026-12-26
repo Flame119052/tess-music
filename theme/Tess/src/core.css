@@ -376,7 +376,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 #tess-bar .tb-tools > button[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.13);
 }
-.tb-quality:empty { display: none; }
+.tb-quality:empty,
+#tess-bar[data-noq] .tb-quality { display: none; }
 /* the bar gives up its lesser controls by its own width (core.js fitBar); each moves into "More" */
 #tess-bar .tb-more,
 #tess-bar:not([data-fit]) .tb-more,
@@ -1779,7 +1780,7 @@ html.tess #queue-panel [data-encore-id="buttonPrimary"] {
   background: #fff !important;
   color: #111 !important;
   border-radius: 999px !important;
-  min-block-size: 30px !important;
+  min-block-size: 28px !important;
   padding-block: 0 !important;
   font-size: 13px !important;
 }
