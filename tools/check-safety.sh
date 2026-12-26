@@ -23,6 +23,32 @@ if [ "${1:-}" = "--stable-notice" ]; then
   exit 0
 fi
 
+# The public install line is meant to stay untouched; pin its SHA-256 so no shell spelling can slip
+# past forwarder_problem. Updating installer/install.sh needs its own review and then a new pin.
+INSTALL_SH_SHA='13c4c8f50a5cfb254d667c65219c056bd1ccd872bd3e51cb6b084b50f069715b'
+check_install_pin() {
+  _f=$1
+  [ -n "$_f" ] && [ -f "$_f" ] && [ -r "$_f" ] || fail "the public install line ($_f) is missing or unreadable"
+  if command -v shasum >/dev/null 2>&1; then
+    _line=$(shasum -a 256 -- "$_f") || fail "couldn't hash $_f"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    _line=$(sha256sum -- "$_f") || fail "couldn't hash $_f"
+  else
+    fail "no SHA-256 tool (shasum or sha256sum) to verify $_f"
+  fi
+  _got=${_line%% *}
+  case "$_got" in ''|*[!0-9a-f]*) fail "couldn't read a valid SHA-256 digest for $_f" ;; esac
+  [ "${#_got}" = 64 ] || fail "couldn't read a valid SHA-256 digest for $_f"
+  [ "$_got" = "$INSTALL_SH_SHA" ] || fail "the public install line ($_f) changed; it needs its own review and then a new pin in tools/check-safety.sh"
+}
+
+if [ "${1:-}" = "--install-pin" ]; then
+  [ -n "${2:-}" ] || fail "--install-pin needs a file"
+  check_install_pin "$2"
+  echo "install-pin-ok"
+  exit 0
+fi
+
 # Quoted words are not commands: the install line's own messages mention a shell inside quotes.
 # A downloaded file may be run only as sh of the installer, and only after a tess-verify of that
 # same file whose failure exits. Any fetch from main is refused. The one exception is the pinned
@@ -231,6 +257,7 @@ if grep -nE 'curl[^|]*\|[[:space:]]*([^[:space:]]+[[:space:]]+)*(sh|zsh)([[:spac
 fi
 # A channel without a signed installer refuses. The public line's only shell of a downloaded file is
 # the installer tess-verify accepted. A main fallback under any name fails the gate.
+check_install_pin installer/install.sh
 if out=$(forwarder_problem installer/install.sh) && [ -n "$out" ]; then
   echo "$out"
   fail "installer/install.sh runs a download tess-verify did not accept, or fetches an installer from main"
