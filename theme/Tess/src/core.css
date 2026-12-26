@@ -696,11 +696,13 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   height: calc(100% - 64px);
   align-self: start;
   overflow: hidden;
+  /* the blur on unsung lines spills left of the text; the clipped box starts this far out so it is not cut flat */
+  margin-left: -16px;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 56px), transparent);
 }
 .tn-lines {
   position: absolute;
-  left: 0;
+  left: 16px;
   right: 0;
   top: 36%;
   transition: transform 0.85s var(--tess-spring);
@@ -791,7 +793,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-note {
   position: absolute;
   top: 46%;
-  left: 0;
+  left: 16px;
   font-size: 22px;
   font-weight: 700;
   color: var(--tess-dim);

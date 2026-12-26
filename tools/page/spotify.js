@@ -855,6 +855,7 @@
     .Root__nav-bar { grid-area: left-sidebar; width: calc(var(--left-sidebar-width) * 1px); min-width: 0; }
     #Desktop_LeftSidebar_Id.Root__nav-bar { position: relative; width: calc(var(--left-sidebar-width) * 1px); height: 100%; }
     .main-yourLibraryX-header { padding: 16px 16px 8px; }
+    .main-yourLibraryX-header h1 { margin: 0; font: inherit; }
     .main-yourLibraryX-headerContent { display: flex; gap: 8px; align-items: center; }
     .main-yourLibraryX-headerContent button { width: 35px; height: 35px; border-radius: 50%; padding: 0; }
     .main-yourLibraryX-headerContent button:first-child { width: auto; height: 26px; margin-right: auto; }
@@ -937,7 +938,7 @@
           <div class="main-globalNav-contentRight"><div class="main-topBar-topbarContentRight"><div class="main-actionButtons">${btn("What's New")}${btn('Listening activity')}</div><button data-testid="user-widget-link" data-encore-id="buttonTertiary" class="main-userWidget-box" aria-label="Alex Test"><figure><img src="${art('user')}"></figure></button></div></div>
         </div>
         <div class="Root__nav-bar" id="Desktop_LeftSidebar_Id" style="--left-sidebar-width: 288;">
-          <nav aria-label="Main"><div><header class="main-yourLibraryX-header"><div class="main-yourLibraryX-headerContent"><button aria-label="Collapse Your Library">Your Library</button>${btn('Create')}${btn('Expand Your Library')}</div></header></div>
+          <nav aria-label="Main"><div><header class="main-yourLibraryX-header"><div class="main-yourLibraryX-headerContent"><button aria-label="Collapse Your Library"><h1>Your Library</h1></button>${btn('Create')}${btn('Expand Your Library')}</div></header></div>
           <div class="lib-list"><div data-encore-id="listRow"><span id="listrow-title-spotify:playlist:pl1">Test Playlist</span></div></div><div class="rail-covers">${['1', '2', '3', 'alb1', 'artist1'].map((a) => `<img src="${art(a)}">`).join('')}</div></nav>
         </div>
         <div class="Root__main-view" id="main-view"><div class="main-view-container"><div class="before-scroll-node"></div><div class="main-view-container__scroll-node" style="overflow:auto"><div class="main-view-container__scroll-node-child"></div></div></div></div>
