@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
@@ -328,3 +328,89 @@ test('repair cannot use a truncated installed verifier', () => {
   stock(s);
   assert.ok(!existsSync(join(s.state, 'version')));
 });
+
+for (const kind of ['dead', 'empty', 'live', 'legacy live']) {
+  test('doctor with a damaged updater and a ' + kind + ' marker', () => {
+    const s = sandbox({ realDoctor: true });
+    const file = join(s.tess, 'updater.sh');
+    const lock = join(s.tess, '.installing');
+    const start = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(process.pid)], {
+      env: { ...s.env, TZ: 'UTC0', LC_ALL: 'C' }, encoding: 'utf8',
+    }).trim().replace(/[ :]/g, '');
+    const exited = spawnSync('/usr/bin/true');
+    assert.equal(exited.status, 0);
+    const marker = {
+      empty: '', dead: 'updater:' + exited.pid + ':' + start + ':abcd\n',
+      live: 'installer:' + process.pid + ':' + start + ':abcd\n',
+      'legacy live': 'installer:' + process.pid + ':abcd\n',
+    }[kind];
+    const good = readFileSync(file);
+    const sha = createHash('sha256').update(good).digest('hex');
+    writeFileSync(s.env.TESS_ASSET, good);
+    writeFileSync(s.env.TESS_COMPONENTS, 'updater ' + sha + ' test://installer src\nrev 12\n');
+    writeFileSync(lock, marker);
+    writeFileSync(file, 'if then\n');
+    const r = spawnSync('/bin/zsh', [join(s.tess, 'doctor.sh'), 'check'], {
+      env: s.env, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /the updater is damaged/);
+    if (kind.endsWith('live')) {
+      assert.equal(text(lock), marker);
+      assert.equal(text(file), 'if then\n');
+    } else {
+      assert.match(r.stdout, /downloaded the updater again/);
+      assert.deepEqual(readFileSync(file), good);
+      assert.ok(!existsSync(lock));
+    }
+  });
+}
+
+for (const part of ['theme', 'mini']) {
+  test('a linked ' + part + ' folder leaves other updates working', () => {
+    const s = sandbox({ stock: part === 'theme' });
+    const dir = part === 'theme' ? join(s.config, 'Themes') : join(s.env.HOME, 'Applications');
+    const link = join(dir, part === 'theme' ? 'Tess' : 'Tess Mini.app');
+    const target = join(s.box, 'outside');
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(target);
+    writeFileSync(join(target, 'marker'), 'unchanged');
+    symlinkSync(target, link, 'dir');
+    writeFileSync(s.env.TESS_COMPONENTS, part + ' ' + s.assetSha + ' test://installer src\n' + text(s.env.TESS_COMPONENTS));
+    s.run();
+    assert.equal(text(join(s.tess, 'installer.sh')), s.asset);
+    assert.ok(!existsSync(join(s.state, part)));
+    assert.equal(text(join(link, 'marker')), 'unchanged');
+    assert.match(text(join(s.tess, 'guard.log')), new RegExp(part + ': .*skipp', 'i'));
+    if (part === 'theme') noApply(s);
+  });
+}
+
+for (const pause of [true, false]) {
+  test('an interactive install ' + (pause ? 'continues after pausing' : 'times out without touching Spotify'), () => {
+    const s = sandbox({ stock: true });
+    const dist = installDist(s);
+    stub(s, 'pmset', 'if [ ! -f "$TESS_HOME/paused" ]; then echo "pid 42(Spotify): playing audio"; fi');
+    stub(s, 'sleep', 'echo "$1" >> "$TESS_HOME/waits"\n' + (pause ? 'touch "$TESS_HOME/paused"' : 'exit 0'));
+    // A real pseudo-terminal exercises the same stdout check as the public install line.
+    const r = spawnSync('/usr/bin/script', ['-q', '/dev/null', '/bin/sh', join(s.box, 'install.sh')], {
+      env: installerEnv(s, dist, { TESS_TEST_SPOTIFY_RUNNING: '1' }),
+      encoding: 'utf8', timeout: 30000, cwd: s.box,
+    });
+    assert.ok(!r.error, r.error?.message);
+    assert.match(r.stdout, /pause Spotify/i);
+    assert.equal(r.stdout.match(/pause Spotify/gi).length, 1, 'ask just once');
+    const seconds = text(join(s.tess, 'waits')).trim().split('\n').map(Number).reduce((a, b) => a + b, 0);
+    if (pause) {
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.ok(seconds > 0 && seconds <= 15);
+      assert.match(text(join(s.apps, 'xpui/index.html')), /spicetifyWrapper/);
+      assert.ok(existsSync(join(s.state, 'version')));
+    } else {
+      assert.ok(seconds >= 120 && seconds <= 300, 'wait a few minutes before stopping');
+      assert.match(r.stdout, /still playing/i);
+      noApply(s);
+      assert.ok(!existsSync(join(s.state, 'version')));
+    }
+  });
+}
