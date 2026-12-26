@@ -201,3 +201,27 @@ for (const fault of ['missing verifier', 'failed copy', 'old revision', 'another
     }
   });
 }
+
+test('an executable bit does not make an empty verifier usable', () => {
+  const s = sandbox();
+  const file = join(s.tess, 'bin/patcher/tess-verify');
+  const before = text(file);
+  const incoming = join(s.fixtures, 'patcher');
+  mkdirSync(incoming);
+  writeFileSync(join(incoming, 'tess-patcher'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(incoming, 'tess-verify'), '', { mode: 0o755 });
+  offer(s, 'patcher', incoming, '.');
+  assert.equal(text(file), before);
+});
+
+test('a refresh returning success with old files is never committed', () => {
+  const s = sandbox();
+  const incoming = join(s.fixtures, 'Tess');
+  mkdirSync(incoming);
+  writeFileSync(join(incoming, 'theme.js'), 'TESS_BASELINE new');
+  writeFileSync(join(incoming, 'user.css'), 'body { color: red; }');
+  s.env.TESS_SKIP_REFRESH = '1';
+  offer(s, 'theme', s.fixtures, 'Tess');
+  assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
+  assert.equal(text(join(s.apps, 'xpui/user.css')), 'old css\n');
+});
