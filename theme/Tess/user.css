@@ -11,7 +11,7 @@
   --tess-text: #fff;
   --tess-dim: rgba(255, 255, 255, 0.74);
   /* floating glass: one fill and one rim */
-  --tess-glass-fill: rgba(30, 30, 32, 0.6);
+  --tess-glass-fill: rgba(30, 30, 32, 0.9);
   /* one height for controls that sit in a row, one for the bar */
   --tess-ctl: 32px;
   --tess-bar-h: 52px;
@@ -2868,15 +2868,15 @@ html.tess #global-nav-bar form[role="search"] input::placeholder {
 /* For floating controls only (bar, search, Home, round buttons, pills, menus). The script's filter does the whole
    optics on the page behind: soften, bend at the bezel, enrich, light the rim. CSS adds a tint and lift. */
 html.tess .tess-liquid {
-  -webkit-backdrop-filter: var(--tess-lens, blur(14px) saturate(1.2)) !important;
-  backdrop-filter: var(--tess-lens, blur(14px) saturate(1.2)) !important;
+  -webkit-backdrop-filter: var(--tess-lens, blur(14px)) !important;
+  backdrop-filter: var(--tess-lens, blur(14px)) !important;
   background: var(--tess-glass-fill) !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11), 0 12px 32px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.16) !important;
   border: 0 !important;
 }
 /* menus hold small text, so they are denser */
 html.tess :is(#tess-more, #tess-menu).tess-liquid {
-  --tess-glass-fill: rgba(16, 16, 18, 0.68);
+  --tess-glass-fill: rgba(22, 22, 24, 0.92);
 }
 /* text and icons on clear glass need a soft shadow to stay legible over any picture */
 html.tess .tess-liquid:not(.ts-panel) > :is(svg, span, b, small, input, a),
@@ -4632,9 +4632,9 @@ html.tess[data-tess-layout="float"] .Root__right-sidebar .Root__right-sidebar-pe
   width: 100% !important;
   max-width: none;
   border-radius: 22px !important;
-  background: rgba(30, 30, 32, 0.74) !important;
-  -webkit-backdrop-filter: blur(36px) saturate(1.2);
-  backdrop-filter: blur(36px) saturate(1.2);
+  background: rgba(30, 30, 32, 0.9) !important;
+  -webkit-backdrop-filter: blur(36px);
+  backdrop-filter: blur(36px);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 30px 70px rgba(0, 0, 0, 0.5);
 }
 html.tess[data-tess-layout="float"] .Root__right-sidebar aside {
@@ -5217,7 +5217,7 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
 
 /* DNA */
 #tess-dna {
-  margin: 4px var(--content-spacing, 32px) 28px;
+  margin: 4px var(--tess-margin, 24px) 28px;
   padding: 20px 22px 18px;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.045);

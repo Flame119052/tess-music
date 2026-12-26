@@ -1969,7 +1969,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      const onPage = `[document.documentElement.className, ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
+      const onPage = `[document.documentElement.className, document.documentElement.style.getPropertyValue('--tess-window'), document.documentElement.style.getPropertyValue('--tess-panel'), document.documentElement.getAttribute('data-tess-narrow') ?? '', ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
       await page.run('__fake.setPath("/preferences")');
       await wait(200);
       const left = await page.run(`(async () => {
@@ -2000,12 +2000,23 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         failed.push(...fails.map((f) => `${view}${note}: ${f}`));
         assert.ok(lines.length > 10, `${view} has controls to measure`);
       };
+      assert.ok(await page.until('document.querySelector("#tess-sup-btn")?.checkVisibility()', 6000), 'the support button is there to be measured');
       await check('home');
       // the support button is leaving (#256): the right group has to space the same with and without it
       await page.run(`document.getElementById('tess-sup-btn')?.style.setProperty('display', 'none', 'important')`);
       await check('home', ' without support');
       await page.run('__fake.setPath("/playlist/pl1")');
+      assert.ok(await page.until('document.getElementById("tess-dna")', 6000), 'the playlist card is there to be measured');
       await check('playlist');
+      if (width < 1000) {
+        // too narrow to dock the queue: open its floating sheet and measure that as well
+        await page.run('__fake.setPath("/"); document.querySelector("#tess-bar .tb-queue").click()');
+        await wait(700);
+        assert.equal(await page.run('document.documentElement.dataset.tessSheet'), 'open');
+        await check('home', ' with the queue floating');
+        await page.run('document.querySelector("#tess-bar .tb-queue").click()');
+        await wait(600);
+      }
       await page.run('__fake.setPath("/artist/art1")');
       await check('artist');
       await page.run('document.querySelector("#tess-bar .tb-art").click()');
@@ -2028,6 +2039,34 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(r2 < 420 && m2 >= 640, `the dragged one stops where the page reaches 640 (side ${r2}, page ${m2})`);
       const [, , m3] = await at(lib(460));
       assert.ok(m3 >= 640, `a library dragged past 440 is still not the expanded view (page ${m3})`);
+    }),
+    it('the glass bar keeps its own colour over bright green and white content', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await settle(page, 1500);
+      for (const colour of ['#1ed760', '#ffffff']) {
+        const spot = await page.run(`(() => {
+          let block = document.getElementById('under');
+          if (!block) { block = document.createElement('div'); block.id = 'under'; document.getElementById('main-view').appendChild(block); }
+          const bar = document.getElementById('tess-bar').getBoundingClientRect();
+          Object.assign(block.style, { position: 'fixed', left: bar.left - 40 + 'px', top: bar.top - 40 + 'px', width: bar.width + 80 + 'px', height: bar.height + 60 + 'px', background: '${colour}' });
+          return [Math.round(bar.left + 30), Math.round(bar.top + 6)];
+        })()`);
+        await settle(page, 600);
+        const shot = (await page.screenshot()).toString('base64');
+        if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `glass-over-${colour.slice(1)}.png`), Buffer.from(shot, 'base64'));
+        const [r, g, b] = await page.run(`(async () => {
+          const i = new Image(); i.src = 'data:image/png;base64,${shot}'; await i.decode();
+          const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+          const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+          return [...x.getImageData(${spot[0]}, ${spot[1]}, 1, 1).data].slice(0, 3);
+        })()`);
+        const lum = (rgb) => rgb.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+        // the bar's secondary text is white at 74% over whatever the glass turns out to be
+        const contrast = (lum([r, g, b].map((v) => 0.74 * 255 + 0.26 * v)) + 0.05) / (lum([r, g, b]) + 0.05);
+        if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `glass over ${colour}: rgb(${r},${g},${b}), secondary text ${contrast.toFixed(1)}:1\n`);
+        assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 14, `glass over ${colour} stays nearly neutral, got rgb(${r},${g},${b})`);
+        assert.ok(contrast >= 4.5, `text on glass over ${colour} reads, ${contrast.toFixed(1)}:1`);
+      }
     }),
     // ---------- colour (#268): the window takes the cover's own hue or none ----------
     it('grey, white and black covers give a neutral window; coloured ones keep their own hue', 'layout', async (page) => {
