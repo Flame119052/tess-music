@@ -557,7 +557,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   inset: 0;
   overflow: hidden;
 }
-.tn-glow {
+.tn-glow, .tn-previous {
   /* painted at 128x72 by the script and stretched: the stretch itself is the blur */
   position: absolute;
   inset: 0;
@@ -616,10 +616,9 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   justify-self: center;
   /* never so tall that it reaches under the top pills */
   width: min(600px, 100%, 56vh, 100vh - 330px);
-  transition: width 0.6s var(--tess-spring);
 }
 #tess-np.mode-none .tn-stage { grid-template-columns: 1fr; }
-#tess-np.mode-none .tn-player { width: min(680px, 64vh); }
+#tess-np.mode-none .tn-player { width: min(680px, 64vh, 70vw, 100vh - 298px); }
 #tess-np.mode-none .tn-lyrics,
 #tess-np.mode-queue .tn-lyrics { display: none; }
 
@@ -826,16 +825,9 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-nolyr svg { width: 14px; height: 14px; opacity: 0.7; }
 #tess-np.mode-lyrics.no-lyrics .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-lyrics.no-lyrics .tn-lyrics { display: none; }
-#tess-np.mode-lyrics.no-lyrics .tn-player { width: min(820px, 74vh, 70vw); }
-/* artwork: gently alive while it plays */
-#tess-np.mode-lyrics.no-lyrics:not(.vinyl):not(.paused):not(.has-canvas) .tn-cover {
-  animation: tn-breathe 7s ease-in-out infinite;
-}
-@keyframes tn-breathe {
-  50% { transform: scale(1.025); }
-}
+#tess-np.mode-lyrics.no-lyrics .tn-player { width: min(820px, 74vh, 70vw, 100vh - 298px); }
 /* a Canvas video plays full height, the way it's made (tall) */
-#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-player { width: min(46vh, 60vw); }
+#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-player { width: min(46vh, 60vw, (100vh - 298px) * .5625); }
 #tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { aspect-ratio: 9 / 16; border-radius: 18px; }
 @media (prefers-reduced-motion: reduce) {
   #tess-np.mode-lyrics.no-lyrics .tn-cover { animation: none !important; }
@@ -1851,21 +1843,15 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
   opacity: 1;
 }
 
-/* the same look control floats over the panel cover, glass because it has no pill around it here */
+/* Keep the look switch clear of the picture and the arm. */
 .tess-cover-wrap .tess-side-look {
   position: absolute;
   left: 50%;
-  bottom: 28px;
+  top: 16px;
   z-index: 2;
   transform: translateX(-50%);
   white-space: nowrap;
-  background: rgba(20, 20, 24, 0.48);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 8px 24px rgba(0, 0, 0, 0.32);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
+  background: var(--tess-pill);
 }
 .tess-side-look button {
   all: unset;
@@ -2274,10 +2260,6 @@ html.tess #tess-timeline[hidden] {
 /* the slow zoom is only for still photos; a playing video already moves */
 html.tess.tess-artist .tess-hero-bg.video-ready {
   animation: none;
-}
-/* the closed full-screen player costs nothing */
-#tess-np:not(.open) .tn-glow {
-  display: none;
 }
 html.tess #queue-panel [data-tess-jam-btn-host] {
   background: none !important;
@@ -2915,18 +2897,6 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 .tn-cover {
   z-index: 2;
 }
-/* A still cover is shown as it is, with nothing drawn over it. The rim and sheen stay on the moving looks: video, and
-   the record (below). */
-#tess-np:is(.has-canvas, .vinyl) .tn-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.22), transparent 28%, transparent 70%, rgba(255, 255, 255, 0.06));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-}
 /* ---- the queue (#173): every song side by side, played to the left of the one playing, coming to the right ---- */
 .tn-flow {
   --tn-card: min(440px, 30vw, 46vh);
@@ -3032,93 +3002,102 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 /* Spotify's "the DJ doesn't have a queue", only while its songs are shown in the queue */
 html.tess [data-tess-dj-card] { display: none !important; }
 
-/* vinyl: the cover becomes the label of a spinning record, a tonearm swings on while it plays */
-#tess-np .tn-arm,
-.tess-cover-wrap .tn-arm {
-  display: none;
+/* A single coordinate system for all three record sizes. Only the paper and
+   the run-out move. The light, the spindle and the contact shadow stay put. */
+.tn-disc, .tess-disc { position: relative; }
+.tn-wax, .tn-runout, .tn-rotor, .tn-pin, .tn-arm {
   position: absolute;
-}
-#tess-np.vinyl .tn-cover {
-  border-radius: 50%;
-  background:
-    radial-gradient(circle, transparent 29%, rgba(255, 255, 255, 0.04) 29.5%, transparent 30.5%),
-    repeating-radial-gradient(circle, #0d0d10 0 1.6px, #1a1a1c 1.6px 3.2px);
-  box-shadow: 0 40px 90px rgba(0, 0, 0, 0.55), inset 0 0 0 2px rgba(255, 255, 255, 0.06);
-  animation: tn-spin 3.4s linear infinite;
-}
-#tess-np.vinyl.paused .tn-cover {
-  animation-play-state: paused;
-  transform: none;
-}
-#tess-np.vinyl .tn-cover img {
-  inset: 30%;
-  width: 40%;
-  height: 40%;
-  border-radius: 50%;
-  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.5);
-}
-#tess-np.vinyl .tn-cover video {
   display: none;
+  pointer-events: none;
 }
-#tess-np.vinyl .tn-cover::after {
+.tn-wax, .tn-rotor { inset: 0; }
+.tn-wax canvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+.tn-wax::before {
+  content: "";
+  position: absolute;
+  inset: 4.5%;
   border-radius: 50%;
-  background: conic-gradient(from 20deg, transparent, rgba(255, 255, 255, 0.12), transparent 22%, transparent 50%, rgba(255, 255, 255, 0.08), transparent 72%);
+  box-shadow: 0 18px 32px -8px #0009, 0 4px 10px #0006;
+}
+:not(.pressed) > .tn-wax::before {
+  background: conic-gradient(from -42deg, #fff4, transparent 12%, transparent 40%, #fff2 50%, transparent 60%, transparent 90%, #fff4),
+    repeating-radial-gradient(circle, #161619 0 1px, #0d0d10 1.5px 3px);
+}
+:is(#tess-np.vinyl, .tess-cover-wrap.vinyl, .td-turntable) :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin) { display: block; }
+.tn-runout {
+  inset: 32.7%;
+  width: 34.6%;
+  height: 34.6%;
+  border-radius: 50%;
+}
+.tn-rotor, .tess-cover-wrap.vinyl .tess-side-cover, .td-record {
+  animation: tn-spin 8s linear infinite paused;
+}
+.turning > .tn-rotor, .tess-cover-wrap.vinyl .turning > .tess-side-cover, .turning > .td-record {
+  animation-play-state: running;
+}
+@keyframes tn-spin { to { transform: rotate(360deg); } }
+.tn-rotor img, .tess-cover-wrap.vinyl .tess-side-cover img, .td-record i {
+  position: absolute;
+  inset: 34.8%;
+  width: 30.4%;
+  height: 30.4%;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #222 center / cover;
+}
+.tn-pin {
+  inset: 49%;
+  z-index: 3;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 23%, #fafafa, #a4a4a5 35%, #49494b 65%, #151517);
+  box-shadow: 0 1px 2px 1px #0009;
+}
+#tess-np.vinyl .tn-cover { opacity: 0; pointer-events: none; }
+.tess-cover-wrap.vinyl .tess-side-cover {
+  border-radius: 50%;
+  background: transparent;
   box-shadow: none;
+  overflow: visible;
 }
-.tn-spindle {
-  display: none;
-}
-#tess-np.vinyl .tn-spindle {
+.tess-cover-wrap.vinyl .tess-side-cover video { display: none; }
+.tess-cover-wrap.vinyl .tess-side-look { left: calc(50% - 5px); }
+/* The shadow is cast by the same outline. It travels farther from the
+   cartridge and softens as the listener lifts the arm. */
+:is(#tess-np.vinyl, .tess-cover-wrap.vinyl, #tess-dial.live) .tn-arm {
   display: block;
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 3.4%;
-  height: 3.4%;
-  margin: -1.7%;
+  left: 81%;
+  top: 2.5%;
+  width: 18%;
+  height: 75%;
   z-index: 4;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #f4f4f6, #9a9aa2);
-}
-/* the record's own square box: the arm anchors to this, never the stage, so it tracks the vinyl
-   wherever the stage puts it — and it does not shrink when a paused cover scales down */
-.tn-disc,
-.tess-disc { position: relative; }
-#tess-np.vinyl .tn-arm,
-.tess-cover-wrap.vinyl .tn-arm {
-  display: block !important;
-  position: absolute;
-  right: -4%;
-  top: -5%;
-  width: 21%;
-  z-index: 5;
+  overflow: visible;
+  pointer-events: auto;
   transform-origin: 50% 10%;
-  transform: rotate(-28deg);
-  transition: transform 0.45s var(--tess-ease-out);
-  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.5));
   cursor: grab;
   touch-action: none;
+  outline-offset: 3px;
 }
-.tess-cover-wrap.vinyl .tn-arm {
-  right: 0;
+.tn-arm .tn-shade {
+  filter: brightness(0) blur(2px);
+  opacity: .8;
+  transform: translate(2px, 3px);
+  transition: transform 160ms var(--tess-ease-out), opacity 160ms;
 }
-.tess-cover-wrap.vinyl .tess-side-look {
-  left: calc(50% - 5px);
+.tn-wand {
+  transform-origin: 30px 25px;
+  transition: transform 160ms var(--tess-spring);
 }
-#tess-np.vinyl .tn-arm.held,
-.tess-cover-wrap.vinyl .tn-arm.held {
-  cursor: grabbing;
-  transition: none;
-}
-@keyframes tn-spin {
-  to { transform: rotate(360deg); }
-}
-#tess-np .tn-style { color: var(--tess-dim); }
-#tess-np.vinyl .tn-style { color: #fff; }
-
-@media (prefers-reduced-motion: reduce) {
-  #tess-np.vinyl .tn-cover { animation: none; }
-}
+.tn-arm.held { cursor: grabbing; }
+.tn-arm.held .tn-wand { transform: scale(1.035, .982); }
+.tn-arm.held .tn-shade { transform: translate(5px, 9px); opacity: .48; }
+.tn-arm:focus-visible { outline: 2px solid #fff; border-radius: 8px; }
+.tn-arm.parking:not(.held) { transition: transform 480ms var(--tess-ease-out); }
 
 /* Spotify 1.3.9 paints the now-playing panel (via a ::before layer) and the top bar solid; Tess keeps them clear */
 html.tess #Desktop_PanelContainer_Id::before,
@@ -3864,7 +3843,7 @@ html.tess ::-webkit-scrollbar-track {
   opacity: 1 !important;
   border-radius: 999px;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.78), #fff) !important;
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.45);
+  box-shadow: none;
   position: absolute;
 }
 /* a small glass knob at the playhead, shown on hover */
@@ -3965,35 +3944,6 @@ html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
 /* while you've scrolled away, the pill says "Back to now" and stands out a little */
 #tess-np.lyr-manual .tn-sync .tn-sync-now { background: rgba(255, 255, 255, 0.92); color: #1d1d1f; }
 
-/* Vinyl in the Now Playing panel too */
-.tess-cover-wrap.vinyl .tess-side-cover {
-  border-radius: 50%;
-  background: repeating-radial-gradient(circle, #0d0d10 0 1.6px, #1a1a1c 1.6px 3.2px);
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.5);
-  /* one calm turn every 8 s, smooth instead of stepped */
-  animation: tn-spin 8s linear infinite;
-  animation-play-state: paused;
-}
-html.tess-playing .tess-cover-wrap.vinyl .tess-side-cover { animation-play-state: running; }
-.tess-cover-wrap.vinyl .tess-side-cover img {
-  inset: 30%; width: 40%; height: 40%; border-radius: 50%; box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.5);
-}
-.tess-cover-wrap.vinyl .tess-side-cover video { display: none; }
-.tess-cover-wrap.vinyl .tess-side-cover::after {
-  content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-  background: conic-gradient(from 20deg, transparent, rgba(255, 255, 255, 0.12), transparent 22%, transparent 50%, rgba(255, 255, 255, 0.08), transparent 72%);
-}
-
-/* Video mode with no video anywhere: the cover drifts and breathes instead of sitting still */
-@keyframes tess-cover-drift {
-  0% { transform: scale(1.04) translate(0, 0); }
-  50% { transform: scale(1.12) translate(-2.5%, -2%); }
-  100% { transform: scale(1.06) translate(2%, 1.5%); }
-}
-#tess-np.look-canvas:not(.has-canvas):not(.vinyl) .tn-cover img,
-.tess-cover-wrap.look-canvas .tess-side-cover:not(.has-canvas) img {
-  animation: tess-cover-drift 26s ease-in-out infinite alternate;
-}
 html.tess [data-testid="settings-page"] [role="radiogroup"] *:not(input):not([class*="indicator"]) {
   background-color: transparent !important;
 }
@@ -4736,44 +4686,23 @@ html.tess [data-testid="home-ads-container"] {
   box-shadow: 0 10px 10px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.85);
   z-index: 2;
 }
-/* the record in the middle: grooves, the chosen cover as its label, a moving sheen; spins only while music plays */
-.td-record {
+/* The shared turntable sits clear of the ring. The centre catches
+   hover above the ring while drags still bubble to the wheel. */
+.td-turntable {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 46%;
-  aspect-ratio: 1;
-  margin: -23%;
-  border-radius: 50%;
-  background: repeating-radial-gradient(circle, #121214 0 1.5px, #1c1c20 1.5px 3.5px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  /* 30 steps a second: looks the same on a turning record, half the redraws of 60 */
-  animation: td-spin 5.5s steps(165) infinite;
-  animation-play-state: paused;
+  inset: 27%;
 }
-/* While music plays the record spins. A fully hidden window draws no frames, so a covered or hidden Spotify
-   costs nothing anyway. */
-html.tess-playing .td-record {
-  animation-play-state: running;
-}
-.td-record i {
-  z-index: 1;
-  position: absolute;
-  inset: 29%;
-  border-radius: 50%;
-  background: #333 center / cover;
-  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.6);
-  transition: background-image 0.3s;
-}
-.td-record::after {
+.td-turntable::after {
   content: "";
+  position: absolute;
+  inset: 5%;
+  border-radius: 50%;
+  z-index: 2;
+}
+.td-record {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: conic-gradient(from 30deg, transparent, rgba(255, 255, 255, 0.13), transparent 25%, transparent 50%, rgba(255, 255, 255, 0.09), transparent 75%);
-}
-@keyframes td-spin {
-  to { transform: rotate(360deg); }
 }
 .td-marker {
   position: absolute;
@@ -4788,7 +4717,7 @@ html.tess-playing .td-record {
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 #tess-dial.pulse .td-record {
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.22), 0 24px 60px rgba(0, 0, 0, 0.65);
+  scale: 1.025;
 }
 @media (prefers-reduced-motion: reduce) {
   .td-ring, .td-cover { transition: none; }
@@ -5019,9 +4948,6 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   transition: font-size 0.18s ease-out, opacity 0.15s, max-height 0.18s, margin 0.18s !important;
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25);
 }
-
-/* the record rests while the Dial is scrolled out of view (home.js) */
-#tess-dial.offscreen .td-record,
 
 /* ================= playlist pages ================= */
 /* Keep the moving collage in its own column. The title and primary cover always have a solid surface. */

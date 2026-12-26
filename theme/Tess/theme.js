@@ -1383,7 +1383,7 @@
 //
 // TessRecord3D.supported() reports GL availability. Calling it before the
 // first draw requests a synchronous probe and selects the local GL path.
-// create(canvas, {kind: 'week' | 'vinyl' | 'sleeve', size, dpr, reducedMotion})
+// create(canvas, {kind: 'week' | 'vinyl' | 'sleeve', size, dpr, reducedMotion, onDraw})
 // needs no probe. It waits for visibility and idle time, prefers one worker
 // for all GL work, uses local GL if workers are blocked and falls back to 2D.
 // size is the CSS height. A sleeve reserves 1.65 × size including the slide.
@@ -1397,6 +1397,7 @@
 //   pointer coordinates in [-1,1], +y down. out(0..1) slides the LP from its sleeve.
 //   highlight([start,end] | null) isolates a stretch. hit(x,y) takes local CSS px,
 //   returns {ms,index} or null. snapshot() copies the last frame to a new canvas.
+//   Optional onDraw() runs after a frame reaches the target (GL or flat).
 //   Dispose with dispose() when removing a canvas. Recreate on size or DPR change.
 (function () {
   'use strict';
@@ -2014,6 +2015,7 @@
     s.matrix = matrix;
     s.displayAngle = angle;
     s.flat = false;
+    s.onDraw?.();
   }
 
   function labelFor(s) {
@@ -2034,7 +2036,9 @@
       s.flat = s.drawn = true;
       s.matrix = matrix;
       s.displayAngle = s.angle;
-      return drawFlat(s);
+      drawFlat(s);
+      s.onDraw?.();
+      return;
     }
     const { id, width, height, sleeve, size, angle, pitch, rows, day } = s;
     const d = { id, width, height, sleeve, size, matrix, angle, pitch, rows, day,
@@ -2332,7 +2336,7 @@
     wake();
   }
 
-  function create(target, {kind = 'week', size = 220, dpr = devicePixelRatio,
+  function create(target, {kind = 'week', size = 220, dpr = devicePixelRatio, onDraw,
                            reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches} = {}) {
     if (records.has(target)) throw new Error('Dispose the previous record first');
     const sleeve = kind === 'sleeve';
@@ -2341,7 +2345,7 @@
     target.height = height;
     target.style.width = (sleeve ? 1.65 : 1)*size+'px';
     target.style.height = size+'px';
-    const s = { id: ++id, target, ctx: target.getContext('2d'), sleeve, size, width, height,
+    const s = { id: ++id, target, onDraw, ctx: target.getContext('2d'), sleeve, size, width, height,
       x: spring(), y: spring(), slide: spring(), angle: 0, total: 0, list: [],
       rows: 0, dirty: 0, capacity: 0, pending: 0, pitch: 1, now: null };
     if (!observer) {
@@ -2406,7 +2410,7 @@
         observer.unobserve(s.target);
         release(s);
         shrink();
-        s.ctx = s.target = s.ink = s.label = s.list = null;
+        s.onDraw = s.ctx = s.target = s.ink = s.label = s.list = null;
         if (!pending.size) pause();
         else wake();
         if (!records.size) {
@@ -3547,7 +3551,48 @@
   ensureSpicetifyAnchors();
 
   // ---------------- full-screen now playing ----------------
-  const ARM_SVG = '<svg class="tn-arm" viewBox="0 0 60 220" aria-hidden="true"><circle cx="30" cy="22" r="18" fill="rgba(255,255,255,.18)" stroke="rgba(255,255,255,.5)"/><circle cx="30" cy="22" r="6" fill="#ddd"/><path d="M30 22 L30 170 L44 200" stroke="#e8e8ea" stroke-width="5" fill="none" stroke-linecap="round"/><rect x="36" y="194" width="16" height="22" rx="3" fill="#cfcfd4"/></svg>';
+  // Distances are fractions of the record canvas. The bearing is (30,25) and the tip
+  // (30,233) in a 60 × 250 viewBox. The same triangle works during a zoom or resize.
+  const armMarkup = (id) => `
+    <svg class="tn-arm" viewBox="0 0 60 250" role="slider" tabindex="0" aria-label="Seek with tonearm"
+         aria-valuemin="0" aria-valuemax="100">
+      <defs>
+        <linearGradient id="${id}-steel">
+          <stop stop-color="#303135"/><stop offset=".14" stop-color="#999a9d"/>
+          <stop offset=".34" stop-color="#fafafa"/><stop offset=".54" stop-color="#b9bbbf"/>
+          <stop offset=".74" stop-color="#66676a"/><stop offset=".88" stop-color="#404145"/><stop offset="1" stop-color="#a8a9ac"/>
+        </linearGradient>
+        <linearGradient id="${id}-joint" x2=".42" y2="1">
+          <stop stop-color="#f8f8fa"/><stop offset=".31" stop-color="#9d9ea0"/>
+          <stop offset=".54" stop-color="#404145"/><stop offset=".78" stop-color="#1b1b1e"/><stop offset="1" stop-color="#737478"/>
+        </linearGradient>
+        <g id="${id}-wand">
+          <path d="M30 7V185Q30 192 26 198L22 205" stroke="#18181a" stroke-width="8" fill="none"/>
+          <rect x="26.6" y="6" width="6.8" height="180" fill="url(#${id}-steel)"/>
+          <path d="M30 184Q30 192 26 198L22 205" stroke="url(#${id}-steel)" stroke-width="6.8" fill="none"/>
+          <rect x="16" y="1" width="28" height="15" rx="3" fill="url(#${id}-steel)" stroke="#141417"/>
+          <path d="M17 5H43M17 8H43M17 11H43" stroke="#0007"/>
+          <circle cx="30" cy="25" r="13" fill="url(#${id}-joint)" stroke="#18181a"/>
+          <circle cx="30" cy="25" r="9" fill="#262629" stroke="#000"/>
+          <circle cx="30" cy="25" r="5.6" fill="url(#${id}-steel)"/>
+          <path d="M27 25H33" stroke="#38383b" stroke-width="1.5"/>
+          <rect x="25.6" y="40" width="8.8" height="9" rx="1" fill="url(#${id}-steel)" stroke="#161619"/>
+          <g transform="rotate(-16 30 233)">
+            <path d="M30 233L27 226H33Z" fill="#eee"/>
+            <rect x="24" y="215" width="12" height="13" rx="1.5" fill="#98999c" stroke="#161619"/>
+            <path d="M30 212L50 221H55" stroke="#bcbec0" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+            <path d="M27 201H33L39 212V224H21V212Z" fill="url(#${id}-joint)" stroke="#111"/>
+            <path d="M28 202H32L37 212V222H23V212Z" fill="#232326"/>
+            <path d="M28 207V214M32 207V214" stroke="#090909" stroke-width="2"/>
+            <circle cx="26" cy="218" r="1.6" fill="#bebec0"/><circle cx="34" cy="218" r="1.6" fill="#bebec0"/>
+          </g>
+        </g>
+      </defs>
+      <circle cx="30" cy="25" r="19" fill="#101012" stroke="url(#${id}-joint)" stroke-width="3"/>
+      <use class="tn-shade" href="#${id}-wand"/>
+      <use class="tn-wand" href="#${id}-wand"/>
+      <path d="M30 12V225" stroke="transparent" stroke-width="54"/>
+    </svg>`;
   const np = mount(el(`
     <div id="tess-np" class="mode-lyrics" aria-hidden="true">
       <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas></div>
@@ -3565,7 +3610,7 @@
       <div class="tn-stage">
         <div class="tn-player">
           <div class="tn-flow"><div class="tn-track" aria-label="Queue: every song, in running order"></div><button class="tn-flow-now" hidden>Back to now</button></div>
-          <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video><i class="tn-spindle"></i></div>${ARM_SVG}</div>
+          <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video></div><div class="tn-rotor"><img alt=""></div>${armMarkup('tn-full')}</div>
           <div class="tn-meta">
             <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
             <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
@@ -3596,22 +3641,26 @@
   // Closed, the full-screen player sleeps: once its closing animation has finished it leaves rendering entirely
   // (display: none), so its record, lyrics, video and glass cost nothing while you use the rest of the app.
   let npSleep = 0;
-  let npArm = null, sideArm = null;
+  let npArm = null, sideArm = null, dialArm = null;
   function openNP(mode) {
     if (stale()) return;
     clearTimeout(npSleep);
-    if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; npArm?.reset(); }
+    if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; }
     npOpen = true;
     setMode(mode || 'lyrics');
     np.classList.add('open');
     np.setAttribute('aria-hidden', 'false');
-    if (npArt) paintGlow(q(np, '.tn-glow'), npArt, performance.now() / 1000);
+    setBackdrop(npArt, false);
     requestAnimationFrame(fitMarquees);
     if (filmShows()) q(np, '.tn-cover video').play().catch(() => {});
-    loop();
+    syncProgress();
+    runClock();
   }
   function closeNP() {
+    npArm.cancelDrag();
     npOpen = false;
+    runClock();
+    refreshRecords();
     np.classList.remove('open');
     q(np, '.tn-cover video').pause();
     np.setAttribute('aria-hidden', 'true');
@@ -3626,8 +3675,9 @@
     q(np, '.tn-lyr').classList.toggle('on', m === 'lyrics');
     q(np, '.tn-q').classList.toggle('on', m === 'queue');
     // the queue takes the record's place, and a video nobody can see is stopped
-    if (m === 'queue') { q(np, '.tn-cover video').pause(); openFlow(); }
+    if (m === 'queue') { npArm.cancelDrag(); q(np, '.tn-cover video').pause(); openFlow(); }
     else if (npOpen && filmShows()) q(np, '.tn-cover video').play().catch(() => {});
+    refreshRecords();
     lastLine = -2;
     requestAnimationFrame(fitMarquees);
   }
@@ -3640,10 +3690,10 @@
     np.classList.toggle('vinyl', look === 'vinyl');
     np.classList.toggle('look-canvas', look === 'canvas');
     document.querySelector('.tess-cover-wrap')?.classList.toggle('look-canvas', look === 'canvas');
-    npArm?.reset();
-    sideArm?.reset();
+    if (look !== 'vinyl') { npArm?.cancelDrag(); sideArm?.cancelDrag(); }
     document.querySelector('.tess-cover-wrap')?.classList.toggle('vinyl', look === 'vinyl');
     document.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look)));
+    if (npArm) { npArm.place(progress()); refreshRecords(); }
     placeSideArm();
   };
   const setNpLook = (look, inPanel = false) => {
@@ -3662,168 +3712,210 @@
   // Vinyl tonearm: its angle is the track position (outer groove at the start, inner groove at the end), it rests
   // off the record while paused, and you can pick it up: drop it on the record to play from that spot, or lift it
   // off to pause. The same arm works on the full-screen record and the small one in the Now Playing panel.
-  function createArm(host, disc, armEl, isVinyl, restGap = 26, bounds = null) {
-    let REST = -28, START = 2, END = 24;
-    let measured = false;
-    let drag = null;
-    // The stylus moves inward at an even pace, like a real groove: its distance from the record's centre goes from the
-    // outer edge (song start) to the label's edge (song end) in step with the song. The arm's angle is worked out from
-    // that distance; an angle moving evenly with time would leave the stylus nearly still near the label for the last
-    // part of the song, because near the end of the arm's swing turning it barely changes the distance.
-    // table: [angle, distance] from the outer groove to the label, distance always falling.
-    let table = [[2, 1], [24, 0]];
-    const angleForDist = (r) => {
-      const t = table;
-      if (r >= t[0][1]) return t[0][0];
-      for (let i = 1; i < t.length; i++) {
-        if (r >= t[i][1]) { const [a0, d0] = t[i - 1], [a1, d1] = t[i]; return a0 + (a1 - a0) * (d0 - r) / ((d0 - d1) || 1); }
-      }
-      return t[t.length - 1][0];
-    };
-    const distForAngle = (a) => {
-      const t = table;
-      if (a <= t[0][0]) return t[0][1];
-      for (let i = 1; i < t.length; i++) {
-        if (a <= t[i][0]) { const [a0, d0] = t[i - 1], [a1, d1] = t[i]; return d0 + (d1 - d0) * (a - a0) / ((a1 - a0) || 1); }
-      }
-      return t[t.length - 1][1];
-    };
-    // the pivot from the arm's unrotated box (its rotated bounding box moves as it turns)
-    const pivot = () => {
-      const p = armEl.parentElement.getBoundingClientRect();
-      const w = armEl.clientWidth || armEl.getBBox?.().width || 0;
-      const h = armEl.clientHeight || 0;
-      const left = parseFloat(getComputedStyle(armEl).left) || (p.width - w);
-      const top = parseFloat(getComputedStyle(armEl).top) || 0;
-      return [p.left + left + w / 2, p.top + top + h * 0.1];
-    };
-    const armBox = (angle) => {
-      const [px, py] = pivot();
-      const w = armEl.clientWidth || armEl.getBBox?.().width || 0;
-      const h = armEl.clientHeight || 0;
-      const a = angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-      for (const [x, y] of [[-w / 2, -h * 0.1], [w / 2, -h * 0.1], [w / 2, h * 0.9], [-w / 2, h * 0.9]]) {
-        const rx = px + x * c - y * s, ry = py + x * s + y * c;
-        if (rx < left) left = rx;
-        if (rx > right) right = rx;
-        if (ry < top) top = ry;
-        if (ry > bottom) bottom = ry;
-      }
-      return { left, right, top, bottom };
-    };
-    const fitRest = () => {
-      REST = START - restGap;
-      if (!bounds) return;
-      const b = bounds();
-      if (!b) return;
-      const inside = (a) => {
-        const box = armBox(a);
-        return box.left >= b.left && box.right <= b.right && box.top >= b.top && box.bottom <= b.bottom;
-      };
-      if (inside(REST)) return;
-      for (let a = REST; a <= START; a += 0.25) { if (inside(a)) { REST = a; return; } }
-      REST = START;
-    };
-    function measure() {
-      // rects are honest only once the player's opening scale has landed — transforms do not fire
-      // ResizeObserver, so measuring mid-animation built an angle table that stayed wrong for good.
-      if (getComputedStyle(host).transform !== 'none') { measured = false; return; }
-      // measured on the disc box rather than the cover: the cover scales itself down while paused, and
-      // a table built against that smaller record left the stylus hanging off the vinyl afterwards
-      const rec = disc.getBoundingClientRect();
-      if (!rec.width) { measured = false; return; }
-      const [px, py] = pivot();
-      const sc = (armEl.clientWidth || 96) / 60;
-      const tx = (44 - 30) * sc, ty = (205 - 22) * sc;
-      const cx = rec.left + rec.width / 2, cy = rec.top + rec.height / 2;
-      const dist = (deg) => { const a = deg * Math.PI / 180; const x = px + tx * Math.cos(a) - ty * Math.sin(a); const y = py + tx * Math.sin(a) + ty * Math.cos(a); return Math.hypot(x - cx, y - cy); };
-      // the arm swings inward as its angle grows; only the part of the swing where the distance keeps falling counts
-      let dMin = -40, minD = Infinity;
-      for (let d = -40; d <= 80; d += 0.25) { const r = dist(d); if (r < minD) { minD = r; dMin = d; } }
-      const rOuter = rec.width / 2 * 0.95;
-      const rInner = Math.max(rec.width * 0.205, minD + 2);   // the label's edge, or as close to it as the arm reaches
-      const next = [];
-      for (let d = -40; d <= dMin; d += 0.25) { const r = dist(d); if (r <= rOuter + 2 && r >= rInner - 0.01) next.push([d, r]); }
-      if (next.length < 2) { measured = false; return; }
-      table = next;
-      START = angleForDist(rOuter); END = angleForDist(rInner); REST = START - restGap;
-      table = [[START, rOuter], ...next.filter(([d]) => d > START && d < END), [END, rInner]];
-      fitRest();
-      measured = true;
+  function createArm(disc, armEl, isVinyl, rest = -2) {
+    // Solve the pivot–centre–stylus triangle both ways. Matching the renderer's
+    // radii keeps the tip on the groove even at the last second of a song.
+    const outer = .455 * .956, inner = .455 * .399;
+    const bearing = Math.hypot(.4, .4), length = 208 * .003, deg = 180 / Math.PI;
+    const angleAt = r => 45 - deg * Math.acos((bearing ** 2 + length ** 2 - r ** 2) / (2 * bearing * length));
+    const radiusAt = a => Math.sqrt(bearing ** 2 + length ** 2 - 2 * bearing * length * Math.cos((45 - a) / deg));
+    const start = angleAt(outer), end = angleAt(inner);
+    const clamp = f => Math.max(0, Math.min(1, f));
+    let drag = null, angle = rest;
+    function turn(a) {
+      armEl.classList.toggle('parking', angle === rest || a === rest || Math.abs(angle - a) > 1);
+      angle = a;
+      armEl.style.transform = `rotate(${a}deg)`;
     }
-    // song position → stylus distance (even pace from the outer groove to the label) → arm angle
-    const frac = (ms) => Math.max(0, Math.min(1, ms / (P.getDuration() || 1)));
-    const angleFor = (ms) => {
-      const t = table, rOut = t[0][1], rIn = t[t.length - 1][1];
-      return angleForDist(rOut - (rOut - rIn) * frac(ms));
-    };
     function place(ms) {
       if (drag || !isVinyl()) return;
-      if (!measured) measure();
-      armEl.style.transform = `rotate(${isPlaying() ? angleFor(ms) : REST}deg)`;
+      const f = clamp(ms / (duration() || 1));
+      const next = isPlaying() ? angleAt(outer - (outer - inner) * f) : rest;
+      if (angle !== next || !armEl.style.transform) turn(next);
+      const value = String(Math.round(f * 100));
+      if (armEl.getAttribute('aria-valuenow') !== value) armEl.setAttribute('aria-valuenow', value);
     }
-    const pointerAngle = (e) => { const [cx, cy] = pivot(); return Math.atan2(cx - e.clientX, e.clientY - cy) * 180 / Math.PI; };
-    const armAngleNow = () => parseFloat((armEl.style.transform.match(/-?[\d.]+/) || [REST])[0]);
-    const releaseCapture = (id) => { try { if (armEl.hasPointerCapture?.(id)) armEl.releasePointerCapture(id); } catch {} };
-    const letGo = () => {
-      if (!drag) return;
+    const pointerAngle = e => {
+      const r = disc.getBoundingClientRect();
+      return Math.atan2(r.left + .9 * r.width - e.clientX, e.clientY - r.top - .1 * r.height) * deg;
+    };
+    function letGo() {
       const id = drag.pointerId;
       drag = null;
       armEl.classList.remove('held');
-      releaseCapture(id);
-    };
-    const cancelDrag = () => {
+      if (armEl.hasPointerCapture?.(id)) armEl.releasePointerCapture(id);
+    }
+    function cancelDrag() {
       if (!drag) return;
       letGo();
       place(progress());
-    };
-    armEl.addEventListener('pointerdown', (e) => {
-      if (drag) return;
+    }
+    armEl.addEventListener('pointerdown', e => {
+      if (drag || e.button !== 0 || !isVinyl()) return;
+      e.stopPropagation();
       e.preventDefault();
       try { armEl.setPointerCapture(e.pointerId); } catch {}
-      drag = { pointerId: e.pointerId, offset: armAngleNow() - pointerAngle(e) };
+      drag = { pointerId: e.pointerId, offset: angle - pointerAngle(e) };
       armEl.classList.add('held');
     });
-    armEl.addEventListener('pointermove', (e) => {
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      const a = Math.max(REST, Math.min(END + 2, pointerAngle(e) + drag.offset));
-      drag.angle = a;
-      armEl.style.transform = `rotate(${a}deg)`;
+    armEl.addEventListener('pointermove', e => {
+      if (drag?.pointerId !== e.pointerId) return;
+      const a = pointerAngle(e) + drag.offset;
+      // Crossing the top of the bearing mustn't jump straight to the last groove.
+      turn(Math.max(rest, Math.min(end, a + 360 * Math.round((angle - a) / 360))));
     });
-    armEl.addEventListener('pointerup', (e) => {
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      const a = drag.angle ?? REST;
+    armEl.addEventListener('pointerup', e => {
+      if (drag?.pointerId !== e.pointerId) return;
       letGo();
-      if (a < START - 4 || (bounds && a <= REST + 0.5)) { if (isPlaying()) P.pause(); }
-      else {
-        const t = table, rOut = t[0][1], rIn = t[t.length - 1][1];
-        const f = Math.max(0, Math.min(1, (rOut - distForAngle(a)) / ((rOut - rIn) || 1)));
-        P.seek(Math.round(f * P.getDuration()));
-        afterSeek();
-        if (!isPlaying()) P.play();
+      if (angle < start - 1) {
+        if (isPlaying()) P.pause();
+        place(progress());
+        return;
       }
+      const f = clamp((outer - radiusAt(angle)) / (outer - inner));
+      P.seek(Math.round(f * duration()));
+      if (!isPlaying()) P.play();
+      afterSeek();
     });
-    armEl.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
-    armEl.addEventListener('lostpointercapture', (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
+    armEl.addEventListener('keydown', e => {
+      const delta = { ArrowLeft: -5000, ArrowDown: -5000, ArrowRight: 5000, ArrowUp: 5000, Home: -Infinity, End: Infinity }[e.key];
+      if (delta == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      P.seek(Math.max(0, Math.min(duration(), progress() + delta)));
+      afterSeek();
+    });
+    for (const event of ['pointercancel', 'lostpointercapture']) armEl.addEventListener(event, e => {
+      if (drag?.pointerId === e.pointerId) cancelDrag();
+    });
     listen(window, 'blur', cancelDrag);
     listen(document, 'visibilitychange', () => { if (document.hidden) cancelDrag(); });
     onDispose(cancelDrag);
-    // re-measure whenever the record changes size or the player is narrowed (queue open), not only on
-    // window resize — and only a completed measurement counts, so a transient bail retried next draw
-    const observer = new ResizeObserver(() => {
-      if (!isVinyl()) return;
-      measure();
-      if (bounds && !drag) place(progress());
-    });
-    observer.observe(disc); observer.observe(host);
-    onDispose(() => observer.disconnect());
-    return { place, reset: () => { measured = false; } };
+    return { place, cancelDrag };
   }
-  npArm = createArm(np, q(np, '.tn-disc'), q(np, '.tn-arm'), () => np.classList.contains('vinyl'));
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const decks = [];
+  let spinUntil = 0, spinRest = 0, spinSong, wasPlaying = false;
+  function refreshRecords() {
+    const playing = isPlaying(), song = item()?.uri;
+    if (playing && (!wasPlaying || song !== spinSong)) {
+      spinUntil = performance.now() + 12000;
+      clearTimeout(spinRest);
+      spinRest = later(12000, refreshRecords);
+    }
+    wasPlaying = playing;
+    spinSong = song;
+    for (const deck of decks) deck.update();
+  }
+  onDispose(() => clearTimeout(spinRest));
+  listen(document, 'visibilitychange', refreshRecords);
+  listen(reduced, 'change', refreshRecords);
+
+  function createRecord(disc, rotor, enabled, full = false) {
+    // In a head-on view of black vinyl the highlights and concentric grooves
+    // are fixed in the room. Only the spiral and paper turn. Composite that
+    // centre from one real draw instead of rerunning a full Retina shader at 60 Hz.
+    const face = el('<div class="tn-wax" aria-hidden="true"></div>');
+    const spiral = el('<canvas class="tn-runout" aria-hidden="true"></canvas>');
+    const pin = el('<i class="tn-pin" aria-hidden="true"></i>');
+    disc.prepend(face);
+    disc.append(pin);
+    rotor.prepend(spiral);
+    let size = 0, pixels = 0, visible = false, hovered = false, record = null, releaseTimer = 0;
+    let rate = 0, target = 0, ramp = 0;
+    function motor(on, stop) {
+      const next = on ? 1 : 0;
+      if (target === next && (!stop || !rate && !ramp)) return;
+      cancelAnimationFrame(ramp);
+      ramp = 0;
+      target = next;
+      const animation = rotor.getAnimations().find(a => a.animationName === 'tn-spin');
+      if (stop || !animation) {
+        rate = 0;
+        disc.classList.remove('turning');
+        return;
+      }
+      disc.classList.add('turning');
+      const from = rate, start = performance.now();
+      const accelerate = now => {
+        const f = Math.max(0, Math.min(1, (now - start) / (on ? 520 : 600)));
+        rate = from + (target - from) * f;
+        animation.updatePlaybackRate(rate);
+        if (f < 1) ramp = requestAnimationFrame(accelerate);
+        else { ramp = 0; if (!on) disc.classList.remove('turning'); }
+      };
+      accelerate(start);
+    }
+    function release() {
+      record?.dispose();
+      record = null;
+      pixels = 0;
+      face.replaceChildren();
+      spiral.width = spiral.height = 0;
+      disc.classList.remove('pressed');
+    }
+    function update() {
+      const active = enabled() && size > 0 && visible;
+      const showing = active && !document.hidden && full === npOpen;
+      const turn = showing && !reduced.matches && wasPlaying && (full || hovered || performance.now() < spinUntil);
+      if (full) motor(turn, !showing || reduced.matches);
+      else disc.classList.toggle('turning', turn);
+      if (!active) {
+        if (record && !releaseTimer) releaseTimer = later(600, () => { releaseTimer = 0; release(); });
+        return;
+      }
+      clearTimeout(releaseTimer);
+      releaseTimer = 0;
+      const dpr = devicePixelRatio;
+      if (!showing || pixels === Math.round(size * dpr) || !window.TessRecord3D) return;
+      pixels = Math.round(size * dpr);
+      record?.dispose();
+      // Keep the last good face until its replacement has actually drawn.
+      const sheet = document.createElement('canvas');
+      face.append(sheet);
+      while (face.childElementCount > 2) face.children[1].remove();
+      record = window.TessRecord3D.create(sheet, { kind: 'vinyl', size, dpr, onDraw() {
+        if (sheet.previousElementSibling) sheet.previousElementSibling.remove();
+        const n = Math.round(sheet.width * .346);
+        spiral.width = spiral.height = n;
+        const inset = (sheet.width - n) / 2;
+        spiral.getContext('2d').drawImage(sheet, inset, inset, n, n, 0, 0, n, n);
+        disc.classList.add('pressed');
+      } });
+    }
+    const resize = new ResizeObserver(([e]) => { size = e.contentRect.width; update(); });
+    const seen = new IntersectionObserver(([e]) => { visible = e.isIntersecting; update(); });
+    resize.observe(disc);
+    seen.observe(disc);
+    if (!full) {
+      disc.addEventListener('pointerenter', () => { hovered = true; update(); });
+      disc.addEventListener('pointerleave', () => { hovered = false; update(); });
+    }
+    decks.push({ update });
+    listen(window, 'resize', update);
+    onDispose(() => {
+      cancelAnimationFrame(ramp);
+      clearTimeout(releaseTimer);
+      resize.disconnect();
+      seen.disconnect();
+      release();
+    });
+  }
+  const npDisc = q(np, '.tn-disc');
+  const npVinyl = () => npOpen && np.classList.contains('vinyl') && !np.classList.contains('mode-queue');
+  npArm = createArm(npDisc, q(npDisc, '.tn-arm'), npVinyl, -6);
+  createRecord(npDisc, q(npDisc, '.tn-rotor'), npVinyl, true);
+  self.bindDialRecord = (disc) => {
+    disc.insertAdjacentHTML('beforeend', armMarkup('tn-dial'));
+    const live = () => !!disc.closest('.live');
+    dialArm = createArm(disc, q(disc, '.tn-arm'), live);
+    createRecord(disc, q(disc, '.td-record'), () => true);
+    dialArm.place(progress());
+  };
+  if (window.__tessHome?.record) self.bindDialRecord(window.__tessHome.record);
   function placeSideArm() {
-    if (!sideArm || !coverWrap?.isConnected) return;
-    sideArm.place(progress());
+    if (dialArm) dialArm.place(progress());
+    if (sideArm && coverWrap.isConnected) sideArm.place(progress());
   }
 
   // ---------------- the queue: every song, in running order (#173) ----------------
@@ -5238,7 +5330,7 @@
     <div class="tess-cover-wrap">
       <div class="tess-disc">
         <button class="tess-side-cover" aria-label="Open full screen player"><img alt=""><video class="tess-video" muted loop playsinline></video></button>
-        ${ARM_SVG}
+        ${armMarkup('tn-side')}
       </div>
       <div class="tn-look tess-side-look" role="radiogroup" aria-label="Now Playing panel look"><button data-look="cover">Artwork</button><button data-look="canvas">Video</button><button data-look="vinyl">Vinyl</button></div>
       <button class="tess-side-mini" aria-label="Spotify's miniplayer" title="Spotify's miniplayer" hidden>${I.mini}</button>
@@ -5249,15 +5341,10 @@
   const offerMini = () => { sideMini.hidden = !spotifyButton('[data-testid="pip-toggle-button"]'); };
   sideMini.onclick = () => spotifyButton('[data-testid="pip-toggle-button"]')?.click();
   coverWrap.addEventListener('pointerenter', offerMini);
-  const sideArmBounds = () => {
-    const panel = coverWrap.closest('.Root__right-sidebar-peek') || coverWrap.parentElement;
-    if (!panel) return null;
-    const r = panel.getBoundingClientRect();
-    if (!r.width) return null;
-    const m = 4;
-    return { left: r.left + m, right: r.right - m, top: r.top + m, bottom: r.bottom - m };
-  };
-  sideArm = createArm(coverWrap, q(coverWrap, '.tess-disc'), q(coverWrap, '.tn-arm'), () => coverWrap.classList.contains('vinyl'), 12, sideArmBounds);
+  const sideDisc = q(coverWrap, '.tess-disc');
+  const sideVinyl = () => coverWrap.classList.contains('vinyl');
+  sideArm = createArm(sideDisc, q(coverWrap, '.tn-arm'), sideVinyl);
+  createRecord(sideDisc, sideCover, sideVinyl);
   bindLookButtons(coverWrap);
   onDispose(() => coverWrap.remove());
   onDispose(() => document.querySelectorAll('.tess-npv-root, .tess-npv-col').forEach((n) => n.classList.remove('tess-npv-root', 'tess-npv-col')));
@@ -5265,6 +5352,7 @@
   function syncSideCover() {
     const syncId = ++sideCoverSync;
     offerMini();
+    setArt(q(sideCover, 'img'), artUrl());
     const uri = item()?.uri;
     const v = q(sideCover, 'video');
     sideCover.classList.remove('has-canvas');
@@ -5563,6 +5651,7 @@
     q(bar, '.tb-title span').textContent = title;
     q(bar, '.tb-sub span').textContent = sub;
     setArt(q(np, '.tn-cover img'), art);
+    setArt(q(np, '.tn-rotor img'), art);
     q(np, '.tn-text h2').textContent = title;
     q(np, '.tn-text p span').textContent = sub;
     const artCss = art ? `url("${art}")` : 'none';
@@ -5570,7 +5659,7 @@
     loadArt(art).then((img) => {
       if (stale() || artUrl() !== art) return;
       npArt = img;
-      if (npOpen) paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
+      if (npOpen) setBackdrop(img, true);
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
@@ -5603,7 +5692,10 @@
     setHTML(q(np, '.tn-play'), playing ? I.pause : I.play);
     np.classList.toggle('paused', !playing);
     html.classList.toggle('tess-playing', playing);
-    placeSideArm();
+    refreshRecords();
+    runClock();
+    if (npOpen) npArm.place(progress());
+    else placeSideArm();
     const shuffle = safe(() => P.getShuffle(), false);
     const repeat = safe(() => P.getRepeat(), 0);
     for (const b of [q(bar, '.tb-shuffle'), q(np, '.tn-shuffle')]) b.classList.toggle('active', !!shuffle);
@@ -5788,29 +5880,63 @@
   }
   const checkBarDrift = animateBarProgress;
 
+  const barFill = q(np, '.tn-scrub i'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
   function syncProgress() {
     const ms = progress();
-    const dur = duration() || 1;
-    const pct = Math.min(100, (ms / dur) * 100) + '%';
     if (npOpen) {
+      const dur = duration();
       npArm.place(ms);
       markRibbon(ms);
-      q(np, '.tn-scrub i').style.width = pct;
-      q(np, '.tn-cur').textContent = fmt(ms);
-      q(np, '.tn-rem').textContent = '-' + fmt(Math.max(0, duration() - ms));
+      barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
+      const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
+      if (elapsed.textContent !== cur) elapsed.textContent = cur;
+      if (remaining.textContent !== rem) remaining.textContent = rem;
     }
     updateLyrics(ms);
   }
 
-  let alive = true;
-  onDispose(() => { alive = false; });
-  let npArt = null;
-  let lastGlow = 0;
-  function loop(now = performance.now()) {
-    if (!npOpen || !alive) return;
-    if (isPlaying() && now - lastGlow > 42) { lastGlow = now; paintGlow(q(np, '.tn-glow'), npArt, now / 1000); }
-    syncProgress();
-    requestAnimationFrame(loop);
+  // The compositor turns the platter. Only the readout, words and needle
+  // need the player clock, and Spotify's seek events still update immediately.
+  let clockTimer = 0;
+  function runClock() {
+    if (npOpen && !document.hidden && isPlaying()) {
+      if (!clockTimer) clockTimer = later(80, () => {
+        clockTimer = 0;
+        if (!npOpen || document.hidden || !isPlaying()) return;
+        syncProgress();
+        runClock();
+      });
+    } else {
+      clearTimeout(clockTimer);
+      clockTimer = 0;
+    }
+  }
+  listen(document, 'visibilitychange', runClock);
+  onDispose(() => { clearTimeout(clockTimer); clearTimeout(npSleep); });
+
+  let npArt = null, paintedArt, fade;
+  const glow = q(np, '.tn-glow'), previousGlow = glow.cloneNode();
+  previousGlow.className = 'tn-previous';
+  previousGlow.hidden = true;
+  glow.after(previousGlow);
+  function setBackdrop(img, blend) {
+    if (img === paintedArt) return;
+    if (blend && paintedArt && !reduced.matches && !document.hidden) {
+      // On another skip, start at the colour on screen, even halfway through a fade.
+      const ctx = previousGlow.getContext('2d');
+      ctx.globalAlpha = fade ? 1 - Number(getComputedStyle(previousGlow).opacity) : 1;
+      ctx.drawImage(glow, 0, 0);
+      fade?.cancel();
+      previousGlow.hidden = false;
+      fade = previousGlow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)' });
+      fade.onfinish = () => { previousGlow.hidden = true; fade = null; };
+    } else {
+      fade?.cancel();
+      previousGlow.hidden = true;
+      fade = null;
+    }
+    paintedArt = img;
+    paintGlow(glow, img, 0);
   }
 
   // Spotify briefly clears the player between songs. Confirm an empty player once,
@@ -8445,11 +8571,13 @@
       </div>
       <div class="td-wheel">
         <div class="td-ring"></div>
-        <div class="td-record"><i></i></div>
+        <div class="td-turntable"><div class="td-record"><i></i></div></div>
         <div class="td-marker"></div>
       </div>
     </section>`);
   onDispose(() => { masthead.remove(); dial.remove(); });
+  self.record = dial.querySelector('.td-turntable');
+  window.__tess?.bindDialRecord?.(self.record);
   const ring = dial.querySelector('.td-ring');
   const wheel = dial.querySelector('.td-wheel');
   let items = [];
@@ -8684,7 +8812,7 @@
     dial.querySelector('.td-sub').textContent = [it.reason || reasonFor(it), it.subtitle].filter(Boolean).join(' · ');
     const live = isCurrent(it);
     const song = P.data?.item;
-    const songArt = imageOf(song?.metadata?.image_large_url || song?.metadata?.image_url || '');
+    const songArt = imageOf(song?.metadata?.image_xlarge_url || song?.metadata?.image_large_url || song?.metadata?.image_url || '');
     dial.querySelector('.td-record i').style.backgroundImage = `url("${live && songArt ? songArt : it.img}")`;
     dial.classList.toggle('live', live);
     if (live && song) {
