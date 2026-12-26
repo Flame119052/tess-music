@@ -11,8 +11,9 @@
   let gone = false;
   self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
+  // PlaylistAPI can arrive late; wait for it rather than give up and leave the page without its DNA.
   const playlistT0 = Date.now();
-  while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 8000) await new Promise((r) => setTimeout(r, 300));
+  while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 38000) await new Promise((r) => setTimeout(r, 100));
   if (gone || window.__tessPlaylist !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Platform?.PlaylistAPI || !Spicetify.Platform.History) return;
 

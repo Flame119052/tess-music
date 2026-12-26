@@ -58,11 +58,16 @@ export async function openBrowser(chromePath) {
 
   let pages = 0;
   return {
-    async open(scenario) {
+    // first: a script that runs before the page's own; slow: CPU slowdown; reduced: the Mac asks for less motion
+    async open(scenario, { first = '', slow = 1, reduced = false } = {}) {
       const target = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();
       const page = await connect(target.webSocketDebuggerUrl);
       // a host name each, so pages open side by side do not share localStorage
       // Chrome may move the page to another process as it navigates, and never answers what was asked in between
+      if (first) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: first });
+      // always set, or the page follows whatever the Mac running the test prefers
+      await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
+      if (slow > 1) await page.send('Emulation.setCPUThrottlingRate', { rate: slow });
       const loaded = page.loaded();
       await page.send('Page.navigate', { url: `http://p${++pages}.localhost:${server.address().port}/?scenario=${scenario}` });
       await loaded;
@@ -116,8 +121,9 @@ async function connect(url) {
   return {
     send, run, errors, // errors holds uncaught ones and promises nobody handled
     loaded: () => new Promise((resolve) => { onLoad = resolve; }),
+    // GitHub's machines are several times slower; a longer limit costs nothing when the answer comes
     async until(expression, ms = 6000) {
-      const end = Date.now() + ms;
+      const end = Date.now() + ms * (process.env.CI || process.env.SLOW ? 4 : 1);
       for (;;) {
         if (await run(expression).catch(() => false)) return true;
         if (Date.now() > end) return false;
