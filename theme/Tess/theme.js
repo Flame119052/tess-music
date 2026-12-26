@@ -711,6 +711,1722 @@
   };
 })();
 
+// Tess Music — listening on this Mac. Plain script, no network or DOM.
+// note({ uri, name, artist, cover, album, context, durationMs, at, ms }) records an observed
+// interval [at, at + ms). Each call is one play unless the tracker continues it.
+// Dates are epoch milliseconds. Ranges are { start, end } (exclusive end).
+// Supply { account } for persistence and await store.ready before displaying
+// totals. Read results are live views. Treat them as read-only.
+(function () {
+  'use strict';
+
+  const DAY = 86400000;
+  const WORD = 4294967296;
+  const WIDTH = 6, ROWS = 256, LABELS = 32;
+  const owners = window[Symbol.for('TessListening.owners')] ??= new Map();
+  const tracker = Symbol.for('TessListening.tracker');
+  const control = Symbol.for('TessListening.control');
+  const safe = fn => { try { return fn(); } catch { return undefined; } };
+  const clean = s => typeof s === 'string' ? s : '';
+  const playable = uri => /^spotify:(track|local|episode):.+/.test(uri);
+
+  // Do calendar arithmetic on civil dates, then find each boundary in the
+  // requested zone. Adding 24 hours to local midnight misses both DST changes.
+  function calendar(timeZone) {
+    const locale = safe(() => new Intl.Locale(window.navigator.language));
+    const first = (safe(() => locale.getWeekInfo?.() || locale.weekInfo)?.firstDay || 1) % 7;
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    function civil(at) {
+      const fields = {};
+      for (const p of fmt.formatToParts(at)) fields[p.type] = +p.value;
+      return Date.UTC(fields.year, fields.month - 1, fields.day);
+    }
+    const dates = new Map();
+    function midnight(date) {
+      if (!dates.has(date)) {
+        let lo = date - DAY, hi = date + DAY;
+        while (hi - lo > 1) {
+          const mid = Math.floor((hi + lo) / 2);
+          if (civil(mid) < date) lo = mid;
+          else hi = mid;
+        }
+        dates.set(date, hi);
+      }
+      return dates.get(date);
+    }
+    function weekStart(at) {
+      const date = civil(at);
+      return date - ((new Date(date).getUTCDay() - first + 7) % 7) * DAY;
+    }
+    return { civil, midnight, weekStart };
+  }
+
+  // One transaction covers both new labels and the spans that reference them.
+  // The cursor yields between pages even with years of history. Negative keys
+  // hold the shared catalog, nonnegative keys hold time in playback order.
+  function open(factory, name, load) {
+    return new Promise((resolve, reject) => {
+      const req = factory.open(name, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('pages');
+      req.onerror = req.onblocked = () => reject();
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => db.close();
+        try {
+          const tx = db.transaction('pages');
+          tx.onabort = () => { db.close(); reject(); };
+          tx.oncomplete = () => resolve(db);
+          const cursor = tx.objectStore('pages').openCursor();
+          cursor.onsuccess = () => {
+            const row = cursor.result;
+            if (!row) return;
+            load(row.key, row.value);
+            row.continue();
+          };
+        } catch { db.close(); reject(); }
+      };
+    });
+  }
+
+  function write(db, batch, clear) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('pages', 'readwrite');
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      try {
+        const store = tx.objectStore('pages');
+        if (clear) store.clear();
+        for (const [key, value] of batch) store.put(value, key);
+      } catch (error) {
+        safe(() => tx.abort());
+        reject(error);
+      }
+    });
+  }
+
+  // IndexedDB commits asynchronously, but put() still clones on its caller's
+  // thread. Run it in a local worker where available. The read connection owns
+  // schema changes and is also the fallback if Spotify blocks blob workers.
+  function writerThread(writeBatch) {
+    let db;
+    self.onmessage = async ({ data: { name, batch } }) => {
+      try {
+        db ??= await new Promise((resolve, reject) => {
+          const req = indexedDB.open(name, 1);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = req.onblocked = () => reject();
+        });
+        await writeBatch(db, batch, false);
+        self.postMessage(true);
+      } catch { self.postMessage(false); }
+    };
+  }
+  function writer(name) {
+    const source = '(' + writerThread + ')(' + write + ')';
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    let worker;
+    try { worker = new Worker(url); }
+    finally { URL.revokeObjectURL(url); }
+    let failed = false, abort;
+    worker.onerror = () => { failed = true; abort?.(); abort = null; };
+    return {
+      close: () => worker.terminate(),
+      get failed() { return failed; },
+      save(batch) {
+        return new Promise((resolve, reject) => {
+          abort = reject;
+          worker.onmessage = e => { abort = null; e.data ? resolve() : reject(); };
+          // Only the snapshot buffers transfer. The live pages stay readable.
+          const buffers = batch.filter(([key]) => key >= 0).map(([, value]) => value.data.buffer);
+          worker.postMessage({ name, batch }, buffers);
+        });
+      },
+    };
+  }
+
+  function create({ storage = safe(() => window.indexedDB), account, now = Date.now, timeZone } = {}) {
+    // The host supplies the signed-in account. Never persist unidentified plays
+    // into a shared account when Spotify's user service is late.
+    const name = account && 'tess:listening:' + account;
+    const persistent = !!(storage && name);
+    const previous = persistent && owners.get(name)?.dispose();
+    const { civil, midnight, weekStart } = calendar(timeZone);
+    const listeners = new Set(), dirty = new Set(), pages = new Map(), labels = new Map(), ids = new Map();
+    const pending = [], records = new Map(), totals = new Map();
+    let record, album, previousPlay, inactiveWhileLoading, countedPlay, heard;
+    let db, worker, timer, closed, closing, loading = persistent, writing, generation = 0;
+    let lastPage = -1, nextLabel = 0, serial = 0, lastToken, last, active, cached;
+    const emit = type => { for (const fn of listeners) safe(() => fn({ type })); };
+    const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+
+    function remember(id, label) {
+      if (typeof label !== 'string' && !(label && playable(label.uri) &&
+        ['uri', 'name', 'artist', 'cover', 'album'].every(k => typeof label[k] === 'string'))) return;
+      const key = typeof label === 'string' ? label : label.uri;
+      labels.set(id, label);
+      ids.set((typeof label === 'string' ? 'c' : 't') + key, id);
+    }
+    function intern(value, context = false) {
+      const key = context ? 'c' + value : 't' + value.uri;
+      if (ids.has(key)) {
+        const id = ids.get(key);
+        if (!context) {
+          const label = labels.get(id);
+          for (const field of ['name', 'artist', 'cover', 'album']) {
+            if (label[field] || !clean(value[field])) continue;
+            label[field] = value[field];
+            dirty.add(-1 - Math.floor(id / LABELS));
+            cached = null;
+          }
+        }
+        return id;
+      }
+      const id = nextLabel++;
+      remember(id, context ? value : {
+        uri: value.uri, name: clean(value.name), artist: clean(value.artist),
+        cover: clean(value.cover), album: clean(value.album),
+        durationMs: value.durationMs > 0 && value.durationMs < 60000 ? value.durationMs : undefined,
+      });
+      dirty.add(-1 - Math.floor(id / LABELS));
+      return id;
+    }
+
+    // Award the play to the millisecond that crossed the threshold, so a
+    // pause, midnight or range boundary never awards a second play. Rebuild
+    // these offsets from the spans on load. They need no extra disk space.
+    function credit(page, i, track, play, at, ms) {
+      if (countedPlay !== play) { countedPlay = play; heard = 0; }
+      const threshold = track.durationMs > 0 ? Math.min(30000, Math.ceil(track.durationMs / 2)) : 30000;
+      const needed = threshold - heard;
+      heard += ms;
+      if (needed <= 0 || needed > ms) return -1;
+      page.counts[i / WIDTH] = page.data[i + 2] - ms + needed;
+      return at + needed - 1;
+    }
+
+    function load(key, record) {
+      if (!Number.isSafeInteger(key) || Math.abs(key) > 10000000) return;
+      // Leave holes for damaged or newer pages. Never recycle their IDs.
+      if (key < 0) nextLabel = Math.max(nextLabel, -key * LABELS);
+      else lastPage = Math.max(lastPage, key);
+      if (record?.v !== 1 && record?.v !== 2) return;
+      let { data } = record;
+      if (key < 0) {
+        if (typeof data === 'string') data = safe(() => JSON.parse(data));
+        if (Array.isArray(data) && data.length <= LABELS)
+          data.forEach((v, i) => remember((-1 - key) * LABELS + i, v));
+        return;
+      }
+      if (record.v === 1 && Array.isArray(data) && data.length <= ROWS * WIDTH &&
+          data.every(n => Number.isInteger(n) && n >= 0 && n < WORD)) data = Uint32Array.from(data);
+      if (!(data instanceof Uint32Array) || data.length > ROWS * WIDTH || data.length % WIDTH) return;
+      const page = { data, counts: new Uint16Array(data.length / WIDTH), used: data.length, min: Infinity, max: -Infinity };
+      for (let i = 0; i < data.length; i += WIDTH) {
+        const at = data[i] + data[i + 1] * WORD, ms = data[i + 2];
+        if (!ms || ms > DAY || at > 8640000000000000 - DAY || !labels.get(data[i + 3])?.uri ||
+            typeof labels.get(data[i + 4]) !== 'string' || !data[i + 5]) {
+          data[i + 2] = 0;
+          continue;
+        }
+        page.min = Math.min(page.min, at);
+        page.max = Math.max(page.max, at + ms);
+        serial = Math.max(serial, data[i + 5]);
+        const track = labels.get(data[i + 3]), play = data[i + 5];
+        index(track, labels.get(data[i + 4]), at, ms, play, credit(page, i, track, play, at, ms));
+      }
+      pages.set(key, page);
+    }
+
+    function snapshot(key) {
+      if (key < 0) {
+        const base = (-1 - key) * LABELS;
+        // One string avoids a structured clone of every field on every label.
+        const group = Array.from({ length: Math.min(LABELS, nextLabel - base) }, (_, i) => labels.get(base + i));
+        return { v: 2, data: JSON.stringify(group) };
+      }
+      const page = pages.get(key);
+      return { v: 2, data: page.data.slice(0, page.used) };
+    }
+    function schedule(since = now()) {
+      if (!db || closed || timer != null || !dirty.size) return;
+      // Leave half a second for an idle callback before the 15 s deadline.
+      const delay = Math.max(0, 15000 - Math.max(0, now() - since));
+      timer = window.setTimeout(() => {
+        if (window.requestIdleCallback) window.requestIdleCallback(flush, { timeout: 500 });
+        else flush();
+      }, window.requestIdleCallback ? Math.max(0, delay - 500) : delay);
+    }
+    function hide(event) {
+      if (event.type === 'visibilitychange' && !window.document?.hidden) return;
+      api[control].sample?.();
+      flush(event);
+    }
+    // Normally just one time page and, on a new song, one label page. If a
+    // quota failure left a backlog, yield between small transactions and save
+    // the catalog first so a crash cannot leave dangling track references.
+    async function drain(hiding) {
+      const epoch = generation;
+      while (dirty.size && epoch === generation) {
+        const backlog = [...dirty].sort((a, b) => a - b);
+        for (let i = 0; i < backlog.length && epoch === generation; i += 4) {
+          const keys = backlog.slice(i, i + 4);
+          for (const k of keys) dirty.delete(k);
+          try {
+            const batch = keys.map(k => [k, snapshot(k)]);
+            if (worker && !worker.failed && !hiding) await worker.save(batch);
+            else await write(db, batch, false);
+          }
+          catch {
+            if (epoch === generation) for (const k of keys) dirty.add(k);
+            if (worker?.failed) {
+              worker.close();
+              worker = null;
+              break;
+            }
+            return;
+          }
+        }
+      }
+    }
+    function flush(event) {
+      if (loading) return ready.then(() => flush(event));
+      window.clearTimeout(timer);
+      timer = null;
+      if (!db || writing || !dirty.size) return writing;
+      // On pagehide submit directly before the browser tears down workers.
+      writing = drain(event?.type === 'pagehide').finally(() => { writing = null; schedule(); });
+      return writing;
+    }
+
+    // One row per uninterrupted span, including the play number. A pause can
+    // split a play into two spans without making the same song count twice.
+    function append(play, token) {
+      const { at, ms } = play, context = clean(play.context);
+      const id = intern(play), source = intern(context, true);
+      const continued = token != null && token === lastToken && last?.id === id && last.source === source;
+      if (!continued) serial++;
+      let page = pages.get(lastPage);
+      if (continued && last.end === at && page.data[page.used - 4] + ms <= DAY) {
+        page.data[page.used - 4] += ms;
+      } else {
+        if (!page || page.used === page.data.length) {
+          page = { data: new Uint32Array(WIDTH * ROWS), counts: new Uint16Array(ROWS), used: 0, min: Infinity, max: -Infinity };
+          pages.set(++lastPage, page);
+        }
+        page.data.set([at, Math.floor(at / WORD), ms, id, source, serial], page.used);
+        page.used += WIDTH;
+      }
+      page.min = Math.min(page.min, at);
+      page.max = Math.max(page.max, at + ms);
+      dirty.add(lastPage);
+      lastToken = token;
+      const track = labels.get(id);
+      active = continued ? Object.assign(last.play, track) : { ...track, context, at, ms: 0 };
+      active.ms += ms;
+      last = { id, source, end: at + ms, play: active };
+      const countAt = credit(page, page.used - WIDTH, track, serial, at, ms);
+      if (cached) cached.add(track, context, at, ms, serial, countAt);
+      index(track, context, at, ms, serial, countAt);
+      schedule(at);
+    }
+    function note(play, token) {
+      if (closed || !play || typeof play.uri !== 'string' || !playable(play.uri) ||
+          !Number.isSafeInteger(play.at) || play.at < 0 || play.at > 8640000000000000 - DAY ||
+          !Number.isSafeInteger(play.ms) || play.ms <= 0 || play.ms > DAY) return;
+      if (loading) {
+        inactiveWhileLoading = false;
+        pending.push([{ ...play }, token]);
+      }
+      else append(play, token);
+      emit(token ? 'progress' : 'song');
+    }
+
+    function visit({ start = -Infinity, end = Infinity } = {}, fn) {
+      for (const { min, max, data, counts, used } of pages.values()) {
+        if (max <= start || min >= end) continue;
+        for (let i = 0; i < used; i += WIDTH) {
+          const at = data[i] + data[i + 1] * WORD;
+          const from = Math.max(start, at), to = Math.min(end, at + data[i + 2]);
+          if (to <= from) continue;
+          const countAt = at + counts[i / WIDTH] - 1;
+          fn(labels.get(data[i + 3]), labels.get(data[i + 4]), from, to - from, data[i + 5],
+            countAt >= from && countAt < to ? countAt : -1);
+        }
+      }
+    }
+    function summary(date, count) {
+      const start = midnight(date), end = midnight(date + count * DAY);
+      const days = Array.from({ length: count }, (_, i) => ({ start: midnight(date + i * DAY), ms: 0, songs: 0 }));
+      const podcasts = { totalMs: 0, episodes: 0, segments: [] };
+      const value = { start, end, totalMs: 0, songs: 0, segments: [], days, contexts: [], podcasts };
+      const sources = new Map();
+      let musicId, episodeId;
+      function add(track, context, at, ms, play, countAt) {
+        const to = Math.min(end, at + ms);
+        at = Math.max(start, at);
+        if (to <= at) return;
+        const qualifies = countAt >= at && countAt < to;
+        ms = to - at;
+        const spoken = track.uri.startsWith('spotify:episode:');
+        const group = spoken ? podcasts : value;
+        const fresh = play !== (spoken ? episodeId : musicId);
+        group.totalMs += ms;
+        if (fresh) group.segments.push({ ...track, context, at, ms });
+        else group.segments.at(-1).ms += ms;
+        if (spoken) {
+          if (qualifies) podcasts.episodes++;
+          episodeId = play;
+          return;
+        }
+        if (qualifies) value.songs++;
+        musicId = play;
+        if (context) {
+          if (!sources.has(context)) {
+            const row = { uri: context, ms: 0, plays: 0 };
+            sources.set(context, row);
+            value.contexts.push(row);
+          }
+          const row = sources.get(context);
+          row.ms += ms;
+          if (qualifies) row.plays++;
+        }
+        for (let i = 0; i < days.length; i++) {
+          const n = Math.min(to, days[i + 1]?.start ?? end) - Math.max(at, days[i].start);
+          if (n <= 0) continue;
+          days[i].ms += n;
+          if (qualifies && countAt >= days[i].start && countAt < (days[i + 1]?.start ?? end)) days[i].songs++;
+        }
+      }
+      visit(value, add);
+      return { value, add };
+    }
+    function week(offset = 0) {
+      const at = now();
+      if (!cached || at < cached.value.start || at >= cached.value.end) cached = summary(weekStart(at), 7);
+      return offset ? summary(weekStart(at) + offset * 7 * DAY, 7).value : cached.value;
+    }
+    function day(date = now()) {
+      const local = typeof date === 'string' ? Date.parse(date + 'T00:00Z') : civil(+date);
+      const { value } = summary(local, 1);
+      return { ...value, ms: value.totalMs };
+    }
+    // Build the library totals and album runs one cursor page at a time.
+    // Opening the sidebar must never walk five years of plays on one frame.
+    function index(track, context, at, ms, play, countAt) {
+      if (track.uri.startsWith('spotify:episode:')) return;
+      if (context) {
+        if (!totals.has(context)) totals.set(context, { uri: context, ms: 0, plays: 0 });
+        const row = totals.get(context);
+        row.ms += ms;
+        if (countAt >= 0) row.plays++;
+      }
+      while (ms > 0) {
+        if (!record || at < record.start || at >= record.end) {
+          const date = weekStart(at), start = midnight(date);
+          record = records.get(start) || { start, end: midnight(date + 7 * DAY), totalMs: 0, songs: 0, segments: [] };
+          records.set(start, record);
+          album = previousPlay = null;
+        }
+        const amount = Math.min(ms, record.end - at);
+        record.totalMs += amount;
+        if (countAt >= at && countAt < at + amount) record.songs++;
+        const key = track.album || track.cover || track.uri;
+        const tail = record.segments.at(-1);
+        if (key === album || play === previousPlay) {
+          tail.ms += amount;
+          if (!tail.cover) tail.cover = track.cover;
+        } else record.segments.push({ cover: track.cover, ms: amount });
+        album = key;
+        previousPlay = play;
+        at += amount;
+        ms -= amount;
+      }
+    }
+    function weeks() {
+      const before = week().start;
+      return [...records.values()].filter(w => w.end <= before).sort((a, b) => b.start - a.start);
+    }
+    function contexts(range) {
+      return range ? top(range, 'context', Infinity) : [...totals.values()].sort((a, b) => b.ms - a.ms);
+    }
+    function top(range, kind = 'track', n = 10) {
+      const rows = new Map();
+      visit(range || {}, (track, context, at, ms, play, countAt) => {
+        if (track.uri.startsWith('spotify:episode:') !== (kind === 'episode')) return;
+        const key = kind === 'context' ? context : kind === 'artist' ? track.artist : kind === 'album' ? track.album : track.uri;
+        if (!key) return;
+        if (!rows.has(key)) {
+          const row = { uri: key, ms: 0, plays: 0 };
+          if (kind === 'artist') { row.name = key; delete row.uri; }
+          if (kind === 'track' || kind === 'episode') Object.assign(row, track);
+          rows.set(key, row);
+        }
+        const row = rows.get(key);
+        row.ms += ms;
+        if (countAt >= 0) row.plays++;
+      });
+      return [...rows.values()].sort((a, b) => b.ms - a.ms).slice(0, n);
+    }
+
+    const ready = (async () => {
+      if (!persistent) return;
+      await previous;
+      try { db = await open(storage, name, load); } catch { db = null; }
+      if (db && storage === safe(() => window.indexedDB)) worker = safe(() => writer(name));
+      loading = false;
+      cached = null;
+      for (const [play, token] of pending.splice(0)) append(play, token);
+      if (inactiveWhileLoading) active = null;
+      week();
+      emit('load');
+    })();
+    async function erase() {
+      if (closed) return false;
+      pending.length = 0;
+      api[control].reset?.();
+      await ready;
+      generation++;
+      pages.clear();
+      labels.clear();
+      ids.clear();
+      dirty.clear();
+      lastPage = -1;
+      serial = nextLabel = 0;
+      totals.clear();
+      records.clear();
+      record = album = previousPlay = countedPlay = null;
+      cached = active = last = lastToken = null;
+      emit('erase');
+      if (!db) return !name;
+      await writing;
+      await write(db, [], true);
+      return true;
+    }
+    function dispose() {
+      if (closed) return closing;
+      closed = true;
+      api[control].stop?.();
+      listeners.clear();
+      window.removeEventListener?.('pagehide', hide);
+      window.document?.removeEventListener?.('visibilitychange', hide);
+      window.clearTimeout(timer);
+      closing = (async () => {
+        await ready;
+        await flush();
+        worker?.close();
+        db?.close();
+        db = null;
+        if (owners.get(name) === api) owners.delete(name);
+      })();
+      return closing;
+    }
+    const api = {
+      note, week, day, weeks, contexts, top,
+      current: () => active || null, subscribe, erase, dispose, ready,
+      [control]: {
+        now, flush,
+        signal(type) {
+          if (loading) inactiveWhileLoading = true;
+          active = null;
+          if (type) emit(type);
+        },
+      },
+    };
+    if (persistent) {
+      owners.set(name, api);
+      window.addEventListener?.('pagehide', hide);
+      window.document?.addEventListener?.('visibilitychange', hide);
+    }
+    return api;
+  }
+
+  function sourceOf(state, item) {
+    if (item.provider === 'queue' || item.metadata?.is_queued === 'true') return 'spotify:queue';
+    const uri = clean(state.context?.uri || state.context_uri);
+    if (/^spotify:(user:[^:]+:)?collection(:tracks)?$/.test(uri)) return 'spotify:collection:tracks';
+    return uri;
+  }
+
+  function details(item) {
+    const meta = item.metadata || {};
+    return {
+      uri: item.uri, name: item.name || meta.title,
+      artist: item.artists?.[0]?.name || meta.artist_name || item.artist,
+      album: item.album?.uri || meta.album_uri || item.album,
+      cover: meta.image_url || meta.image_large_url || meta.image_xlarge_url ||
+        item.album?.images?.[0]?.url || item.images?.[0]?.url || item.cover,
+    };
+  }
+
+  function remote(state, platform) {
+    const connect = platform?.ConnectAPI?.getState?.() || platform?.PlaybackAPI?._state;
+    const device = state.device || connect?.activeDevice;
+    const localId = connect?.localDevice?.id || connect?.localDeviceId;
+    return state.isRemote || state.isControlling || state.isPlayingLocally === false ||
+      state.isActiveDevice === false || state.isLocalDevice === false || device?.isLocal === false ||
+      connect?.isLocalDeviceActive === false || (localId && device?.id && device.id !== localId);
+  }
+
+  function track(store, sp) {
+    // Re-evaluating the whole script on hot reload must leave just one clock.
+    window[tracker]?.();
+    const host = store[control];
+    const types = ['songchange', 'onplaypause', 'onprogress'];
+    let player, updates, prev, token, stopped;
+    function reset() {
+      host.signal(prev?.audible ? 'idle' : null);
+      prev = token = null;
+    }
+    function detach() {
+      for (const type of types) safe(() => player?.removeEventListener(type, event));
+      safe(() => updates?.removeListener('update', event));
+      player = updates = null;
+      reset();
+    }
+    function bind() {
+      if (stopped) return;
+      const next = safe(() => sp.Player);
+      const bus = safe(() => next.origin._events);
+      if (next === player && bus === updates) return;
+      detach();
+      player = next;
+      updates = bus;
+      if (!player) return;
+      try {
+        for (const type of types) player.addEventListener(type, event);
+        // The wrapper emits songchange only for a URI change. Native updates
+        // also catch same-track repeats, seeks and short buffering transitions.
+        updates?.addListener?.('update', event);
+        event();
+      } catch { detach(); }
+    }
+    function sample(e, at, mono) {
+      const state = player.origin?._state || player.data;
+      const item = state?.item;
+      if (!item || !playable(item.uri) || item.type === 'ad' || item.provider === 'ad' ||
+          item.metadata?.is_advertisement === 'true') return null;
+      const pos = e?.type === 'onprogress' && Number.isFinite(e.data) ? e.data : player.getProgress();
+      if (!Number.isFinite(pos) || pos < 0) return null;
+      const context = sourceOf(state.context || state.context_uri ? state : player.data || state, item);
+      const paused = state.isPaused ?? !player.isPlaying();
+      const blocked = state.isBuffering || state.isSeeking || state.isMuted || state.isPlaying === false ||
+        player.getMute?.() || player.getVolume?.() === 0 || remote(state, sp.Platform);
+      // The bundled wrapper projects one millisecond per wall millisecond
+      // even at 2x. Other players may report actual media position instead.
+      const projected = Number.isFinite(state.timestamp) && Number.isFinite(state.positionAsOfTimestamp);
+      const speed = state.speed > 0 ? state.speed : 1;
+      const durationMs = state.duration || item.duration?.milliseconds;
+      const track = { ...details(item), context, durationMs };
+      const mediaPos = projected && !paused ? state.positionAsOfTimestamp + (pos - state.positionAsOfTimestamp) * speed : pos;
+      const remaining = durationMs > 0 ? Math.max(0, Math.floor((durationMs - mediaPos) / speed)) : Infinity;
+      return { at, mono, track, pos, remaining, scale: projected ? 1 : speed, repeat: state.repeat,
+        id: state.playbackId || item.uid, audible: !paused && !blocked };
+    }
+    function event(e) {
+      if (stopped) return;
+      try {
+        if (sp.Player !== player) return bind();
+        const at = host.now(), mono = Math.floor(window.performance?.now() ?? at);
+        const old = prev, elapsed = at - old?.at, steady = mono - old?.mono;
+        // Only fold the wrapper's 100 ms timer. State changes always settle
+        // the previous interval immediately, including while Spotify is hidden.
+        if (e?.type === 'onprogress' && elapsed >= 0 && elapsed < 1000 && Math.abs(elapsed - steady) <= 5) return;
+        const next = sample(e, at, mono);
+        const changed = !old || !next || old.track.uri !== next.track.uri ||
+          old.track.context !== next.track.context || old.id !== next.id ||
+          (next.repeat === 2 && next.pos < old.pos && next.pos < 1000 && old.remaining <= elapsed + 1000);
+
+        // A hidden Chromium page can go a minute between ticks while native
+        // audio continues. On macOS sleep stops the monotonic clock. Allow a
+        // little drift, but never bridge a sleep or a jump of the wall clock.
+        if (old?.audible && elapsed > 0 && Math.abs(elapsed - steady) <= Math.max(5, elapsed / 1000)) {
+          let ms = Math.min(elapsed, old.remaining);
+          if (e?.type === 'onprogress' && !changed && next.audible && next.scale === old.scale) {
+            // Native updates report the new position after a seek or resync.
+            // Only ordinary progress ticks can measure a partial stall.
+            const delta = next.pos - old.pos;
+            if (delta >= 0) ms = Math.min(ms, Math.floor(delta / old.scale));
+          }
+          if (ms > 0) store.note({ ...(changed ? old.track : next.track), at: old.at, ms }, token);
+        }
+        prev = next;
+        if (changed) token = next ? {} : null;
+        if (old && (changed || (old.audible && !next.audible))) host.flush();
+        if (next?.audible && (changed || !old.audible)) host.signal('song');
+        else if (old?.audible && !next?.audible) host.signal('idle');
+      } catch { reset(); }
+    }
+    // A replacement player may have a completely new event bus (#220). Only
+    // check identity here. This timer never samples progress or counts time.
+    const watch = window.setInterval(bind, 2000);
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      window.clearInterval(watch);
+      detach();
+      if (window[tracker] === stop) delete window[tracker];
+      delete host.stop;
+      delete host.reset;
+      delete host.sample;
+    }
+    window[tracker] = host.stop = stop;
+    host.reset = reset;
+    host.sample = event;
+    bind();
+    return stop;
+  }
+
+  window.TessListening = { create, track };
+})();
+
+// Tess Music · a listening week, a black LP and a sleeve. Plain script, no network.
+//
+// TessRecord3D.supported() reports GL availability. Calling it before the
+// first draw requests a synchronous probe and selects the local GL path.
+// create(canvas, {kind: 'week' | 'vinyl' | 'sleeve', size, dpr, reducedMotion})
+// needs no probe. It waits for visibility and idle time, prefers one worker
+// for all GL work, uses local GL if workers are blocked and falls back to 2D.
+// size is the CSS height. A sleeve reserves 1.65 × size including the slide.
+//   set({segments: [{start, ms, colors: [[r,g,b], ...], id}], totalMs, label, now})
+//   Times are listening milliseconds from zero, sorted, without wall-clock gaps.
+//   One to four RGB triplets per song, dominant first, and a decoded square
+//   CanvasImageSource or null. Treat entries and art as immutable. Pass a full
+//   list on append. Omit unchanged fields, e.g. set({now}).
+//   now: null hides the needle. palette(image) samples a cover or returns greys.
+//   spin(true) starts a 12 s turn sequence. spin(false) brakes. tilt(x,y) takes
+//   pointer coordinates in [-1,1], +y down. out(0..1) slides the LP from its sleeve.
+//   highlight([start,end] | null) isolates a stretch. hit(x,y) takes local CSS px,
+//   returns {ms,index} or null. snapshot() copies the last frame to a new canvas.
+//   Dispose with dispose() when removing a canvas. Recreate on size or DPR change.
+(function () {
+  'use strict';
+
+  const HOUR = 3600000, TAU = Math.PI * 2;
+  const OUTER = .956, INNER = .399, LABEL = .334, SCALE = .455, CAMERA = 6;
+  const SAMPLES = 508, PAD = 2, STRIDE = SAMPLES + 2 * PAD, WIDTH = 4 * STRIDE;
+  const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+  const canvas = (w, h = w) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  };
+  const neutral = () => [[99, 99, 99], [172, 172, 172], [65, 65, 65]];
+  const gray = neutral();
+
+  function palette(image) {
+    // Don't let one cross-origin image poison a canvas reused by other covers.
+    try {
+      const c = canvas(24).getContext('2d', { willReadFrequently: true });
+      c.drawImage(image, 0, 0, 24, 24);
+      const bytes = c.getImageData(0, 0, 24, 24).data;
+      const bins = new Map();
+      for (let i = 0; i < bytes.length; i += 4) {
+        if (bytes[i + 3] < 128) continue;
+        const r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
+        const key = (r >> 5) * 64 + (g >> 5) * 8 + (b >> 5);
+        if (!bins.has(key)) bins.set(key, [0, 0, 0, 0]);
+        const bin = bins.get(key);
+        bin[0] += r; bin[1] += g; bin[2] += b; bin[3]++;
+      }
+      const colors = [];
+      for (const [r, g, b, n] of [...bins.values()].sort((a, b) => b[3] - a[3])) {
+        const rgb = [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+        if (colors.every(v => Math.hypot(...v.map((x, i) => x - rgb[i])) > 55)) colors.push(rgb);
+        if (colors.length === 3) break;
+      }
+      if (colors.length) return colors;
+    } catch { /* An undecoded or tainted cover must never block the next one. */ }
+    return neutral();
+  }
+
+  // Four strips across each hour store the cover colours separately. Only
+  // crossfade for a few seconds at a song boundary. Overlapping the ends
+  // of adjacent rows lets linear filtering pass midnight without a seam.
+  function lanes(song) {
+    const [a, b = a, c, d] = song.colors?.length ? song.colors : gray;
+    return c ? [a, b, c, d || a] : [a, a, b, b];
+  }
+
+  function press(s, first, last) {
+    const list = s.list, data = s.ink;
+    for (let y = first; y < last; y++) {
+      let i = lookup(list, Math.max(0, (y - 1 - PAD / SAMPLES) * HOUR));
+      let from = lanes(list[i]), to = lanes(list[i+1] || list[i]);
+      for (let x = 0; x < STRIDE; x++) {
+        const ms = ((y - 1) + (x - PAD + .5) / SAMPLES) * HOUR;
+        while (i + 1 < list.length && list[i + 1].start <= ms) {
+          i++;
+          from = to;
+          to = lanes(list[i+1] || list[i]);
+        }
+        const song = list[i];
+        const fade = Math.max(1, Math.min(29000, song.ms * .17));
+        const f = clamp((ms - song.start - song.ms + fade) / fade);
+        const k = f*f*(3-2*f);
+        for (let n = 0, p = (y*WIDTH+x)*4; n < 4; n++, p += STRIDE*4) {
+          const a = from[n], b = to[n];
+          for (let j = 0; j < 3; j++) data[p+j] = a[j] + (b[j]-a[j])*k;
+          data[p+3] = 255;
+        }
+      }
+    }
+  }
+
+  function lookup(list, ms) {
+    let lo = 0, hi = list.length;
+    while (lo + 1 < hi) {
+      const m = (lo + hi) >> 1;
+      if (list[m].start <= ms) lo = m;
+      else hi = m;
+    }
+    return lo;
+  }
+
+  function sameSong(a, b) {
+    return a === b || (a.start === b.start && a.ms === b.ms && a.id === b.id &&
+      a.colors?.length === b.colors?.length && a.colors?.every((rgb, i) =>
+        rgb.every((value, j) => value === b.colors[i][j])));
+  }
+
+  function updateInk(s, list, total) {
+    let i = 0;
+    while (i < list.length && i < s.list.length && sameSong(list[i], s.list[i])) i++;
+    if (i !== list.length || i !== s.list.length || s.total !== total) {
+      // The preceding song fades into the new one. Repress from that seam.
+      const ms = list[Math.max(0, i - 1)]?.start || 0;
+      s.pending = Math.min(s.pending, Math.max(0, Math.floor(ms / HOUR - PAD / SAMPLES) + 1));
+      s.list = list.slice();
+      s.total = total;
+      // Leave space on the black pressing at the start of the week.
+      // After twelve hours, narrow the groove as new plays arrive.
+      s.pitch = (OUTER - INNER) / (Math.max(12, total / HOUR) + 1);
+      s.rows = list.length && total > 0 ? Math.ceil(total / HOUR) + 2 : 0;
+      if (s.rows && (!s.ink || s.rows * WIDTH * 4 > s.ink.length)) {
+        const data = new Uint8Array(WIDTH * 4 * (s.rows + 8));
+        if (s.ink) data.set(s.ink);
+        s.ink = data;
+      }
+      if (!s.rows) { s.ink = null; s.pending = 0; }
+      s.print = s.building = null;
+      return true;
+    }
+    return false;
+  }
+
+  // Inverse of Ry * Rx, column major. Intersect the eye ray with the face
+  // in object space. The shader does the same for the back and the jacket.
+  function view(x, y) {
+    const a = x * -.27, b = y * .27;
+    const c = Math.cos(a), d = Math.sin(a), e = Math.cos(b), f = Math.sin(b);
+    return [c, d*f, d*e, 0, e, -f, -d, c*f, c*e];
+  }
+
+  function hit(s, x, y) {
+    if (!s.rows || !s.drawn || !s.target) return null;
+    const u = (x / s.size - .5) / SCALE, v = (y / s.size - .5) / SCALE;
+    const m = s.matrix;
+    const t = CAMERA * m[8] / (CAMERA * m[8] - u * m[2] - v * m[5]);
+    const px = s.flat ? (u - m[1] * v / m[4]) / m[0] : t * u * m[0] + (1 - t) * CAMERA * m[6];
+    const py = s.flat ? v / m[4] : t * (u * m[1] + v * m[4]) + (1 - t) * CAMERA * m[7];
+    const angle = (Math.atan2(px, -py) - s.displayAngle) / TAU;
+    const depth = (OUTER - Math.hypot(px, py)) / s.pitch - .5;
+    const turns = angle + Math.round(depth - angle);
+    if (turns < -1e-8 || turns * HOUR > s.total + .01) return null;
+    const ms = Math.min(s.total, Math.round(turns * HOUR));
+    return { ms, index: lookup(s.list, ms) };
+  }
+
+  const vertex = `#version 300 es
+    void main() {
+      vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.);
+      gl_Position = vec4(p, 0., 1.);
+    }`;
+
+  const fragment = `#version 300 es
+    precision highp float;
+    uniform mat3 inv;
+    uniform vec2 size, spin, mark, day;
+    uniform float slide, hours, pitch, rows, dotSize;
+    uniform bool sleeve, hasArt;
+    uniform sampler2D labelArt, ink;
+    out vec4 color;
+    const float tau = 6.28318530718, labelR = ${LABEL}, outerR = ${OUTER}, innerR = ${INNER};
+    vec2 face(vec3 p, vec3 eye, float z) {
+      return (p.xy * (eye.z - z) + eye.xy * (z - p.z)) / (eye.z - p.z);
+    }
+    float mask(float d, float px) { return clamp(.5 - d / px, 0., 1.); }
+    float band(float r, float middle, float width, float px) {
+      return mask(r-middle-width,px) - mask(r-middle+width,px);
+    }
+    float box(vec2 p) {
+      vec2 q = abs(p) - .987;
+      return length(max(q,0.)) + min(max(q.x,q.y),0.) - .013;
+    }
+    float lobe(float v) { return exp2(-v*v); }
+    // A pixel integrates the groove normal over its footprint. Roll the
+    // harmonics out before Nyquist instead of snapping to a ring count.
+    float ripple(float r, float freq, float px) {
+      return cos(tau*r*freq) * (1.-smoothstep(.20,.49,px*freq));
+    }
+    vec3 artwork(vec2 uv, float radius) {
+      if (!hasArt) return vec3(.128,.127,.121);
+      float lod = log2(float(textureSize(labelArt,0).x)/(size.y*${2*SCALE}*radius));
+      return textureLod(labelArt,uv,max(0.,lod)).rgb;
+    }
+
+    float pressed(float t, float aa) {
+      float k = smoothstep(-aa,aa,t)*(1.-smoothstep(hours-aa,hours+aa,t));
+      if (day.x>=0.) k *= .095+.905*smoothstep(day.x-aa,day.x+aa,t)*(1.-smoothstep(day.y-aa,day.y+aa,t));
+      return k;
+    }
+    // When a strand is too narrow to resolve, keep the slow change of
+    // colour along it. A constant average would turn smoky vinyl flat grey.
+    vec3 distantInk(vec2 uv, float flow) {
+      vec3 mainInk = texture(ink,uv).rgb;
+      vec3 accent = mix(texture(ink,uv+vec2(.25,0.)).rgb,texture(ink,uv+vec2(.5,0.)).rgb,.45);
+      return mix(mainInk,accent,.354+.235*flow);
+    }
+    vec2 sampleAt(float t, float offset) {
+      return vec2((fract(t)*${SAMPLES}. + ${PAD}.)/${WIDTH}.,(floor(t)+1.5+offset)/rows);
+    }
+    vec4 wax(vec2 p, float r, float px) {
+      float a = atan(p.x,-p.y)/tau;
+      float depth = (outerR-r)/pitch - .5;
+      if (depth>hours+1.) return vec4(0.);
+      float t = floor(depth-a+.5)+a, u = depth-t;
+      float blur = px/pitch;
+      float detail = 1.-smoothstep(.10,.31,blur);
+      // The strands stretch along listening time. Vary their widths
+      // gradually and shear the join so the inks fold into one another.
+      float tide = sin(t*21.8+1.4*sin(11.9*t)+1.2*sin(7.*p.x));
+      float eddy = sin(48.*t+.9*tide);
+      float bend = .027*u*tide+.007*eddy*(1.-4.*u*u);
+      // Both sides of a turn share one sample at the boundary, even
+      // when the pixel straddles the last and first strands.
+      float core = detail*(1.-smoothstep(.32,.5,abs(u)));
+      float time = t + mix(.008*sin(12.*p.x+5.*p.y),bend,core);
+      float dy = .5*sign(u)*smoothstep(max(.0,.5-1.4*blur),.5,abs(u));
+      dy = mix(dy,u,smoothstep(.27,.57,blur));
+      vec2 uv = sampleAt(time,dy);
+      vec3 dye = vec3(0.);
+      if (core<1.) {
+        float flow = .59*sin(37.*r+4.*p.y+1.6*sin(5.*p.x))
+                   + .41*sin(73.*r+3.*p.x+1.3*sin(7.*p.y));
+        dye = distantInk(uv,flow);
+        // Average along the arc too when one pixel spans a short song.
+        float dt = .07*px/r;
+        if (blur>.3) {
+          vec3 sides = distantInk(sampleAt(time-dt,dy),flow)+distantInk(sampleAt(time+dt,dy),flow);
+          dye = mix(dye,(dye+sides)/3.,smoothstep(.3,.55,blur));
+        }
+        if (blur>1.) {
+          int n = min(8,int(ceil(blur*.72)));
+          vec3 sum = dye;
+          for (int i=1; i<=n; ++i) {
+            float x = i%2==1 ? dt : -dt;
+            float y = float(i)*blur*.68/float(n);
+            sum += distantInk(sampleAt(time+x,dy+y),flow) + distantInk(sampleAt(time-x,dy-y),flow);
+          }
+          dye = mix(dye,sum/float(n*2+1),smoothstep(1.,1.7,blur));
+        }
+      }
+      if (core>0.) {
+        float fold = sin(37.8*t+1.6*eddy);
+        float v = .5+u + (.058*fold+.033*sin(t*73.+u*5.))*(1.-4.*u*u);
+        float w = .057+.68*blur;
+        float lo = .36+.22*tide+.115*eddy;
+        float mid = .62+.175*sin(t*24.6+.7*tide)+.115*eddy;
+        float hi = .80+.145*sin(t*29.1-1.6*eddy);
+        float drift = .009*sin(25.*t+5.*u);
+        vec3 first = texture(ink,uv).rgb;
+        vec3 second = texture(ink,sampleAt(time+drift,dy)+vec2(.25,0.)).rgb;
+        vec3 third = texture(ink,sampleAt(time-.7*drift,dy)+vec2(.5,0.)).rgb;
+        vec3 last = texture(ink,uv+vec2(.75,0.)).rgb;
+        vec3 strand = mix(first,second,smoothstep(lo-w,lo+w,v));
+        strand = mix(strand,third,smoothstep(mid-w,mid+w,v));
+        strand = mix(strand,last,smoothstep(hi-w,hi+w,v));
+        float vein = .64+.23*sin(19.4*t+2.3*tide);
+        strand = mix(strand,second,.66*band(v,vein,.032,1.4*w));
+        strand = mix(strand,first,.73*band(v,lo+.19+.07*fold,.023,1.2*w));
+        dye = mix(dye,strand,core);
+      }
+      float aa = max(.005,px*.22);
+      float coverage = mix(pressed(t,aa),pressed(t+sign(dy),aa),abs(dy));
+      float edge = smoothstep(.30,.5,abs(u));
+      float gap = mask(abs(u)-.463,max(.053,blur));
+      float relief = gap*(.935-.22*edge-.064*cos(tau*(u*2.+tide*.13))*(1.-smoothstep(.13,.25,blur)));
+      float line = .09*cos(tau*u)*(1.-smoothstep(.26,.49,blur));
+      return vec4(dye,coverage*mix(.91+line,relief,detail));
+    }
+
+    vec3 vinyl(vec2 p, vec2 rotated, float r, float px) {
+      vec2 n = p / max(.001,r);
+      vec2 light = normalize(vec2(-.66,-.83) - inv[2].xy * 1.9);
+      float along = dot(n,light);
+      float crossLight = dot(n,vec2(light.y,-light.x));
+      float key = .6+.4*smoothstep(-1.,1.,along);
+      float fine = ripple(r+.00048*sin(r*175.),306.,px);
+      float mid = ripple(r+.001*sin(r*113.),137.,px);
+      float track = ripple(r+.002*sin(r*56.),61.,px);
+      float slope = .59*fine + .27*mid + .15*track;
+      float grain = ripple(r,222.,px)*.16 + ripple(r,81.,px)*.14 + ripple(r,37.,px)*.075;
+      float cuts = band(r,.505,.002,px) + band(r,.652,.003,px)
+                 + band(r,.736,.002,px) + band(r,.875,.0026,px);
+      float groove = mask(innerR-r,px)*mask(r-outerR,px)*(1.-.94*cuts);
+      float normal = crossLight + slope*.047 + .011*sin(23.*r) + .037*grain;
+      float strip = .18*lobe(normal*3.1) + .47*lobe((normal-.09)*6.)
+                  + .43*lobe((normal+.042)*15.);
+      float bounce = lobe((crossLight-.71)*7.)*.07 + lobe((crossLight+.87)*4.)*.055;
+      float sheen = (strip*key*.63 + bounce) * (.9 + .32*slope + .14*track + .2*grain);
+      float coat = .017 + .079*lobe((crossLight+.1)*2.5)*key + .018*along;
+      vec3 base = vec3(.024,.024,.027);
+      vec3 c = base*(1.+groove*(.11*slope + .059*grain)) +
+               (1.-base*.71)*(coat + groove*(.026 + sheen + slope*.038 + .028*grain));
+      if (hours>0. && r>innerR && r<outerR) {
+        vec4 dye = wax(rotated,r,px);
+        float relief = .88 + .31*slope + .21*grain + .097*track;
+        float glint = (.42*lobe((normal+.042)*17.) + .22*lobe((normal-.09)*8.)) * key;
+        vec3 pressedColor = dye.rgb*relief*(1.-.25*cuts);
+        pressedColor += (1.-pressedColor)*(.012+glint*groove*(.98+.26*slope));
+        c = mix(c,pressedColor,dye.a);
+      }
+      float lead = band(r,.966,.001,px)+band(r,.973,.001,px)+band(r,.383,.001,px);
+      float run = band(r,.363+atan(rotated.y,rotated.x)*.004,.00095,px);
+      c += (lead+run)*(.08+.18*strip);
+      c *= 1.-.68*band(r,.986,.006,px);
+      c += band(r,.981,.001,px)*(.07+.07*along);
+      c += band(r,.994,.003,px)*(.14+.24*along*along+.15*along);
+      c += band(r,.343,.002,px)*(.18-.15*along);
+      c *= 1.-.75*band(r,.339,.002,px);
+      return c;
+    }
+
+    void main() {
+      vec2 screen = vec2(gl_FragCoord.x,size.y-gl_FragCoord.y);
+      vec2 q = (screen-.5*size)/(size.y*${SCALE});
+      vec3 eye = inv[2]*${CAMERA}.;
+      vec3 ray = inv * vec3(q,0.);
+      vec2 center = sleeve ? vec2(slide-.684,0.) : vec2(0.);
+      vec2 p = face(ray,eye,0.) - center;
+      vec2 back = face(ray,eye,-.026) - center;
+      float r = length(p);
+      float px = max(.0001,length(vec2(dFdx(r),dFdy(r))));
+      float pixel = 1./(size.y*${SCALE});
+      vec2 cover = face(ray,eye,.046)+vec2(.684,0.);
+      float jacket = box(cover);
+      float seam = box(face(ray,eye,-.038)+vec2(.684,0.));
+      float shadow = length(back-vec2(.009,.028))-1.;
+      if (sleeve) shadow = min(shadow,box(cover-vec2(.012,.036)));
+      color = vec4(0.,0.,0.,.51*(1.-smoothstep(-.026,.061,shadow)));
+      float side = mask(length(back)-1.,pixel);
+      color = mix(color, vec4(vec3(.043+.102*abs(back.x)),1.),side);
+      vec2 local = mat2(spin.x,-spin.y,spin.y,spin.x)*p;
+      if (r < 1.+pixel) {
+        vec3 c = vinyl(p,local,r,px);
+        if (r < labelR+pixel) {
+          vec3 paper = artwork(.5+.5*local/labelR,labelR);
+          c = mix(c,paper,mask(r-labelR,px));
+          c = mix(c,vec3(.125+.10*p.y/.024),mask(r-.026,px));
+        }
+        if (mark.x<2.) {
+          float d = length(local-mark);
+          c *= 1.-.58*mask(d-1.6*dotSize,dotSize);
+          c = mix(c,vec3(1.),mask(d-dotSize,pixel));
+        }
+        color = mix(color,vec4(c,1.),mask(r-1.,px));
+        color *= 1.-mask(max(r,length(back))-.021,pixel);
+      }
+      if (sleeve) {
+        color.rgb *= .32+.68*smoothstep(-.018,.117,jacket);
+        color = mix(color,vec4(vec3(.24+.08*cover.x),1.),mask(seam,pixel));
+        color = mix(color,vec4(artwork(.5+.5*cover,1.),1.),mask(jacket,pixel));
+      }
+    }`;
+
+  // This is the entire GL backend. The same code runs locally if the host
+  // disallows blob workers or explicitly asks for a synchronous GL probe.
+  function device(surface, { vertex, fragment, WIDTH, SCALE }, notify) {
+    const gl = surface.getContext('webgl2', { alpha:true, antialias:false, depth:false, stencil:false });
+    if (!gl) return null;
+    const cache = new Map();
+    let program, parallel, linked, uniforms, blank;
+    surface.addEventListener('webglcontextlost', e => {
+      e.preventDefault();
+      cache.clear();
+      program = uniforms = blank = null;
+      notify('lost');
+    });
+    surface.addEventListener('webglcontextrestored', () => notify('restored'));
+
+    function texture(mip = false) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return tex;
+    }
+
+    // One idle callback per stage. Never force the browser to finish the
+    // compile in the same task as the link request.
+    function prepare() {
+      if (!program) {
+        parallel = gl.getExtension('KHR_parallel_shader_compile');
+        program = gl.createProgram();
+        linked = false;
+        for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, source);
+          gl.compileShader(shader);
+          gl.attachShader(program, shader);
+          gl.deleteShader(shader);
+        }
+        gl.linkProgram(program);
+        gl.flush();
+        return 'more';
+      }
+      if (!linked) {
+        if (parallel && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return 'more';
+        linked = gl.getProgramParameter(program, gl.LINK_STATUS);
+        if (!linked) {
+          console.warn('Tess record, using Canvas 2D', gl.getProgramInfoLog(program));
+          return 'fallback';
+        }
+        return 'more';
+      }
+      if (!uniforms) {
+        gl.useProgram(program);
+        uniforms = {};
+        for (const key of ['size','inv','spin','slide','sleeve','mark','day','dotSize','hours','pitch','rows','hasArt','ink']) {
+          uniforms[key] = gl.getUniformLocation(program, key);
+        }
+        gl.uniform1i(uniforms.ink, 1);
+        return 'more';
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      blank = texture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      return 'ready';
+    }
+
+    function upload(d) {
+      if (!cache.has(d.id)) cache.set(d.id, {});
+      const s = cache.get(d.id);
+      gl.activeTexture(gl.TEXTURE0);
+      if ('label' in d) {
+        if (s.art) gl.deleteTexture(s.art);
+        s.art = null;
+        if (d.label) {
+          s.art = texture(true);
+          try {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, d.label);
+            gl.generateMipmap(gl.TEXTURE_2D);
+          } catch {
+            gl.deleteTexture(s.art);
+            s.art = null;
+          }
+        }
+      }
+      gl.bindTexture(gl.TEXTURE_2D, s.art || blank);
+      gl.activeTexture(gl.TEXTURE1);
+      if (d.ink && s.capacity !== d.capacity) {
+        if (s.texture) gl.deleteTexture(s.texture);
+        s.texture = texture();
+        s.capacity = d.capacity;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WIDTH, s.capacity, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, s.texture || blank);
+      if (d.ink) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, d.dirty, WIDTH, d.rows-d.dirty, gl.RGBA, gl.UNSIGNED_BYTE, d.ink, 0);
+      }
+      return s;
+    }
+
+    function draw(d) {
+      const { width:w, height:h } = d;
+      if (surface.width < w) surface.width = w;
+      if (surface.height < h) surface.height = h;
+      gl.viewport(0, 0, w, h);
+      const s = upload(d), u = uniforms;
+      gl.uniform2f(u.size, w, h);
+      gl.uniformMatrix3fv(u.inv, false, d.matrix);
+      gl.uniform2f(u.spin, Math.cos(d.angle), Math.sin(d.angle));
+      gl.uniform1f(u.slide, d.slide * 1.33);
+      gl.uniform1i(u.sleeve, d.sleeve);
+      gl.uniform1i(u.hasArt, !!s.art);
+      gl.uniform1f(u.hours, d.hours);
+      gl.uniform1f(u.pitch, d.pitch);
+      gl.uniform1f(u.rows, s.capacity || 1);
+      gl.uniform2f(u.day, ...(d.day || [-1, -1]));
+      gl.uniform2f(u.mark, ...d.mark);
+      gl.uniform1f(u.dotSize, Math.max(.012, 1.62 / (SCALE * d.size)));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return surface;
+    }
+
+    function drop(id) {
+      const s = cache.get(id);
+      if (!s) return;
+      if (s.texture) gl.deleteTexture(s.texture);
+      if (s.art) gl.deleteTexture(s.art);
+      cache.delete(id);
+    }
+
+    return {
+      prepare, draw, drop,
+      shrink(w,h) {
+        if (surface.width > w) surface.width = w;
+        if (surface.height > h) surface.height = h;
+      },
+      reset() {
+        for (const id of cache.keys()) drop(id);
+        if (blank) gl.deleteTexture(blank);
+        if (program) { gl.useProgram(null); gl.deleteProgram(program); }
+        blank = uniforms = program = null;
+      }
+    };
+  }
+
+  function runWorker(device) {
+    let gpu, lost;
+    const notify = status => {
+      lost = status === 'lost';
+      self.postMessage({status});
+    };
+    self.onmessage = ({ data:d }) => {
+      if (d.init) {
+        gpu = device(new OffscreenCanvas(1,1), d.init, notify);
+        notify(gpu ? 'more' : 'fallback');
+      } else if (!gpu) return;
+      else if (d.prepare) {
+        if (!lost) notify(gpu.prepare());
+      } else if (d.drop) gpu.drop(d.drop);
+      else if (d.shrink) gpu.shrink(...d.shrink);
+      else {
+        if (!lost) {
+          const bitmap = gpu.draw(d).transferToImageBitmap();
+          self.postMessage({ token:d.token, bitmap }, [bitmap]);
+        }
+        d.label?.close();
+      }
+    };
+  }
+
+  const config = { vertex, fragment, WIDTH, SCALE };
+  // A bitmap can be as large as the biggest visible record. Also cap the
+  // total queue, even when a whole shelf comes into view at once.
+  const inflight = new Map(), maxFlights = 3;
+  let local, worker, noWorker = false, workerBusy = false, lost = false, ready = false, fallback = false;
+  let id = 0, token = 0;
+  function supported() {
+    if (!local && !worker && !fallback) {
+      local = device(canvas(1), config, statusChanged);
+      fallback = !local;
+    }
+    return !fallback && !lost;
+  }
+
+  function statusChanged(status) {
+    workerBusy = false;
+    ready = status === 'ready';
+    if (status === 'lost' || status === 'restored' || status === 'fallback') {
+      pause();
+      lost = status === 'lost';
+      fallback = status === 'fallback';
+      for (const s of records.values()) {
+        forget(s);
+        queue(s);
+      }
+    }
+    wake();
+  }
+
+  function receive({ data }) {
+    if (data.status) return statusChanged(data.status);
+    const s = inflight.get(data.token);
+    if (s) {
+      inflight.delete(data.token);
+      const { matrix, angle, moving } = s.flight;
+      s.flight = null;
+      if (s.visible && !document.hidden) {
+        blit(s, data.bitmap, matrix, angle);
+        if (moving) pending.add(s);
+      }
+    }
+    data.bitmap.close();
+    wake();
+  }
+
+  function start() {
+    // Even getContext alone can block for hundreds of milliseconds while
+    // Chromium brings up the GPU process. Keep that call off Spotify's UI.
+    if (!noWorker && window.Worker && window.OffscreenCanvas) {
+      const url = URL.createObjectURL(new Blob(['(',runWorker.toString(),')(',device.toString(),');'],
+        {type:'text/javascript'}));
+      try {
+        worker = new Worker(url);
+        worker.onmessage = receive;
+        worker.onerror = () => {
+          worker?.terminate();
+          worker = null;
+          // A restrictive worker policy still permits a local idle draw.
+          noWorker = true;
+          statusChanged('restored');
+        };
+        workerBusy = true;
+        worker.postMessage({init:config});
+        return;
+      } catch {
+        worker?.terminate();
+        worker = null;
+        workerBusy = false;
+      } finally { URL.revokeObjectURL(url); }
+    }
+    supported();
+    wake();
+  }
+
+  function forget(s) {
+    if (s.flight) inflight.delete(s.flight.token);
+    s.flight = null;
+    s.last = s.dirty = s.capacity = 0;
+    s.sentLabel = undefined;
+    s.print = s.building = null;
+  }
+
+  function release(s) {
+    if (s.last && worker && ready) worker.postMessage({drop:s.id});
+    local?.drop(s.id);
+    forget(s);
+  }
+
+  function point(s, ms) {
+    const t = ms / HOUR, r = OUTER - (t + .5) * s.pitch;
+    return [Math.sin(t * TAU) * r, -Math.cos(t * TAU) * r];
+  }
+
+  function blit(s, source, matrix, angle) {
+    const { width:w, height:h } = s;
+    s.ctx.globalCompositeOperation = 'copy';
+    s.ctx.drawImage(source, 0, source.height-h, w, h, 0, 0, w, h);
+    s.drawn = true;
+    s.matrix = matrix;
+    s.displayAngle = angle;
+    s.flat = false;
+  }
+
+  function labelFor(s) {
+    if (!s.label) return null;
+    const max = Math.ceil(s.height * (s.sleeve ? 1 : LABEL));
+    if (!worker && s.label.width <= max && s.label.height <= max) return s.label;
+    const n = Math.min(max, s.label.width || max);
+    const small = worker ? new OffscreenCanvas(n,n) : canvas(n);
+    try {
+      small.getContext('2d').drawImage(s.label,0,0,n,n);
+      return worker ? small.transferToImageBitmap() : small;
+    } catch { return null; }
+  }
+
+  function draw(s, moving) {
+    const matrix = view(s.x.value, s.y.value);
+    if (fallback || lost) {
+      s.flat = s.drawn = true;
+      s.matrix = matrix;
+      s.displayAngle = s.angle;
+      return drawFlat(s);
+    }
+    const { id, width, height, sleeve, size, angle, pitch, rows, day } = s;
+    const d = { id, width, height, sleeve, size, matrix, angle, pitch, rows, day,
+      slide:s.slide.value, hours:rows ? s.total/HOUR : 0,
+      mark:rows && s.now != null ? point(s,s.now) : [3,3] };
+    const transfers = [];
+    if (s.label !== s.sentLabel) {
+      d.label = labelFor(s);
+      if (worker && d.label) transfers.push(d.label);
+      s.sentLabel = s.label;
+    }
+    if (rows > s.capacity) {
+      s.capacity = s.ink.length / (4*WIDTH);
+      s.dirty = 0;
+    }
+    if (s.dirty < rows) {
+      d.dirty = s.dirty;
+      d.capacity = s.capacity;
+      d.ink = s.ink.subarray(s.dirty*WIDTH*4,rows*WIDTH*4);
+      if (worker) {
+        d.ink = d.ink.slice();
+        transfers.push(d.ink.buffer);
+      }
+      s.dirty = rows;
+    }
+    if (!worker) return blit(s,local.draw(d),matrix,angle);
+    // Backpressure keeps a slow GPU from accumulating superseded frames.
+    // Hit testing follows the last presented pose until the next arrives.
+    d.token = ++token;
+    s.flight = { token, matrix, angle, moving };
+    inflight.set(token,s);
+    try { worker.postMessage(d,transfers); }
+    catch {
+      // A tainted bitmap cannot cross into the worker.
+      d.label?.close();
+      d.label = null;
+      worker.postMessage(d);
+    }
+  }
+
+  // Cache the pigment in record space. Even without GL, turning a record
+  // only turns that print and the label under a stationary reflection.
+  function flatPrint(s) {
+    // Limit the software underprint and build it in slices. Thousands of
+    // individual arc strokes are slow and leave gaps between colour changes.
+    const n = Math.min(800, s.height);
+    if (!s.building) s.building = { pixels: new ImageData(n,n), row: 0 };
+    const b = s.building, out = b.pixels.data, radius = n * SCALE;
+    const blur = 1 / (radius*s.pitch), detail = clamp((.38-blur)/.27);
+    const end = Math.min(n, b.row + Math.max(12, Math.floor(25000/n)));
+    for (; b.row < end; b.row++) {
+      const y = (b.row+.5-n/2)/radius;
+      for (let j = 0; j < n; j++) {
+        const x = (j+.5-n/2)/radius, r = Math.sqrt(x*x+y*y);
+        if (r > OUTER || r < INNER) continue;
+        const a = Math.atan2(x,-y)/TAU, depth = (OUTER-r)/s.pitch-.5;
+        const t = a + Math.round(depth-a);
+        if (t < 0 || t*HOUR > s.total) continue;
+        const u = depth-t, tide = Math.sin(t*21.8+1.4*Math.sin(11.9*t)+1.2*Math.sin(7*x));
+        const eddy = Math.sin(42*t+.9*tide), time = t+detail*(.022*u*tide+.007*eddy*(1-4*u*u));
+        const row = Math.floor(time);
+        const p = ((row+1)*WIDTH + PAD + Math.floor((time-row)*SAMPLES))*4;
+        const q = (b.row*n+j)*4;
+        const v = .5+u, w = .10+blur;
+        const lo = clamp(.5+(v-.36-.22*tide-.115*eddy)/w);
+        const mid = clamp(.5+(v-.62-.16*Math.sin(t*24.6)-.115*eddy)/w);
+        const hi = clamp(.5+(v-.80-.14*Math.sin(t*29.1-1.6*eddy))/w);
+        for (let k=0; k<3; k++) {
+          const a = s.ink[p+k], b = s.ink[p+k+STRIDE*4];
+          const c = s.ink[p+k+STRIDE*8], d = s.ink[p+k+STRIDE*12];
+          const streak = ((a*(1-lo)+b*lo)*(1-mid)+c*mid)*(1-hi)+d*hi;
+          out[q+k] = detail*streak+(1-detail)*(.65*a+.2*b+.15*c);
+        }
+        const gap = clamp(.5+(.455-Math.abs(u))/blur);
+        out[q+3] = s.day && (t < s.day[0] || t > s.day[1]) ? 25 : 222 * (.9+detail*(gap-.9));
+      }
+    }
+    if (b.row < n) return false;
+    s.print = canvas(n);
+    s.print.getContext('2d').putImageData(b.pixels,0,0);
+    s.building = null;
+    return true;
+  }
+
+  function drawFlat(s) {
+    const c = s.ctx, radius = s.height * SCALE, m = s.matrix;
+    function circle(r, fill) {
+      c.beginPath();
+      c.arc(0, 0, r, 0, TAU);
+      if (fill) { c.fillStyle = fill; c.fill(); }
+    }
+    function cover(r) {
+      if (s.label) {
+        try { c.drawImage(s.label,-r,-r,r*2,r*2); } catch { /* Leave blank. */ }
+      }
+    }
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, s.width, s.height);
+    c.save();
+    c.translate(s.width/2, s.height/2);
+    c.transform(m[0]*radius,0,m[1]*radius,m[4]*radius,0,0);
+    c.save();
+    if (s.sleeve) c.translate(s.slide.value * 1.33 - .684, 0);
+    c.shadowBlur = .04 * radius;
+    c.shadowOffsetY = .025 * radius;
+    c.shadowColor = '#000a';
+    circle(1, '#101011');
+    c.shadowColor = 'transparent';
+    c.save();
+    c.rotate(s.angle);
+    if (s.rows) {
+      c.drawImage(s.print,-.5/SCALE,-.5/SCALE,1/SCALE,1/SCALE);
+    }
+    c.restore();
+    const g = c.createConicGradient(-2.2 + m[2], 0, 0);
+    for (const offset of [0,.5]) {
+      for (const [f,k] of [[0,.34],[.035,.13],[.1,0],[.4,0],[.48,.2],[.5,.34]]) g.addColorStop(offset+f,'rgba(255,255,255,'+k+')');
+    }
+    circle(.988,g);
+    c.strokeStyle = '#ffffff22';
+    c.lineWidth = .55/radius;
+    for (let r = INNER; r < OUTER; r += Math.max(.006, 3/radius)) { circle(r); c.stroke(); }
+    for (const r of [.995,.968,.38,.344]) { circle(r); c.stroke(); }
+    c.rotate(s.angle);
+    c.save();
+    circle(LABEL, '#222');
+    c.clip();
+    cover(LABEL);
+    c.restore();
+    c.globalCompositeOperation = 'destination-out';
+    circle(.022, '#000');
+    c.restore();
+    if (s.rows && s.now != null) {
+      c.save();
+      c.rotate(s.angle);
+      c.translate(...point(s,s.now));
+      circle(Math.max(.012,1.62/(SCALE*s.size)), '#fff');
+      c.restore();
+    }
+    if (s.sleeve) {
+      c.translate(-.684,0);
+      c.shadowColor = '#000a';
+      c.shadowBlur = .06 * radius;
+      c.shadowOffsetY = .022 * radius;
+      c.fillStyle = '#222';
+      c.fillRect(-1,-1,2,2);
+      c.shadowColor = 'transparent';
+      cover(1);
+    }
+    c.restore();
+  }
+
+  const records = new Map(), pending = new Set();
+  const idle = window.requestIdleCallback || (fn => setTimeout(fn, 0));
+  const cancelIdle = window.cancelIdleCallback || clearTimeout;
+  let observer, frame = 0, warming = 0, expiry = 0;
+
+  // A small spinning record must not keep a closed full-screen player's
+  // Retina buffer alive. Each visible canvas already has its own last frame.
+  function shrink() {
+    if (!worker && !local) return;
+    let width = 1, height = 1;
+    for (const s of records.values()) {
+      if (!s.visible || !s.last) continue;
+      width = Math.max(width, s.width);
+      height = Math.max(height, s.height);
+    }
+    if (worker && ready) worker.postMessage({shrink:[width,height]});
+    else local?.shrink(width,height);
+  }
+
+  function trim() {
+    expiry = 0;
+    let active = false;
+    const now = performance.now();
+    for (const s of records.values()) {
+      if (s.visible && !document.hidden && (s.flight || pending.has(s) || (s.last && now - s.last < 5000))) active = true;
+      else {
+        if (s.flight) pending.add(s);
+        release(s);
+      }
+    }
+    if (active) expiry = setTimeout(trim, 5000);
+    shrink();
+  }
+
+  function wake() {
+    if (frame || warming || workerBusy || document.hidden || !pending.size || inflight.size >= maxFlights) return;
+    if (ready || fallback || lost) frame = requestAnimationFrame(tick);
+    else warming = idle(() => {
+      warming = 0;
+      if (document.hidden || !pending.size) return;
+      if (worker) {
+        workerBusy = true;
+        worker.postMessage({prepare:true});
+      } else if (local) statusChanged(local.prepare());
+      else start();
+    }, { timeout: 250 });
+  }
+
+  function queue(s) {
+    if (s.visible && s.target) {
+      if (s.flight) { s.flight.moving = true; return; }
+      if (!pending.has(s)) s.previous = 0;
+      pending.add(s);
+      wake();
+    }
+  }
+
+  function pause() {
+    if (warming) cancelIdle(warming);
+    if (frame) cancelAnimationFrame(frame);
+    warming = frame = 0;
+  }
+
+  function visibility() {
+    if (document.hidden) {
+      pause();
+      clearTimeout(expiry);
+      trim();
+    } else wake();
+  }
+
+  function observe(entries) {
+    for (const e of entries) {
+      const s = records.get(e.target);
+      if (!s) continue;
+      s.visible = e.isIntersecting && e.intersectionRect.width > 0 && e.intersectionRect.height > 0;
+      if (s.visible) queue(s);
+      else {
+        pending.delete(s);
+        release(s);
+      }
+    }
+    shrink();
+    if (!pending.size) pause();
+    else wake();
+  }
+
+  // Closed-form critical damping is stable even if a frame was missed.
+  const spring = () => ({ value: 0, goal: 0, velocity: 0 });
+  function advance(a, dt) {
+    const delta = a.value - a.goal, k = a.velocity + 19 * delta;
+    const decay = Math.exp(-19*dt);
+    a.velocity = (a.velocity - k*19*dt)*decay;
+    a.value = a.goal + (delta+k*dt)*decay;
+    if (Math.abs(a.value-a.goal) + Math.abs(a.velocity)*.05 < .00025) {
+      a.value = a.goal;
+      a.velocity = 0;
+    }
+    return a.value !== a.goal || a.velocity !== 0;
+  }
+
+  function tick(now) {
+    frame = 0;
+    if (document.hidden) return;
+    const start = performance.now();
+    // Give each visible canvas a turn even when a previous draw stalled.
+    for (const s of [...pending]) {
+      if (inflight.size >= maxFlights) break;
+      pending.delete(s);
+      pending.add(s);
+      if (s.pending < s.rows) {
+        s.dirty = Math.min(s.dirty, s.pending);
+        const end = Math.min(s.pending + 8, s.rows);
+        press(s, s.pending, end);
+        s.pending = end;
+        if (end < s.rows) {
+          if (performance.now() - start > 4) break;
+          continue;
+        }
+      }
+      if (s.rows && (fallback || lost) && !s.print && !flatPrint(s)) {
+        if (performance.now() - start > 4) break;
+        continue;
+      }
+      const dt = s.previous ? Math.max(0, (now - s.previous)/1000) : 1/60;
+      s.previous = now;
+      s.last = performance.now();
+      if (s.spin) {
+        if (s.spin.start == null) s.spin.start = now;
+        const t = Math.min(s.spin.duration, (now-s.spin.start)/1000);
+        const brake = Math.max(0, t-s.spin.duration+.8);
+        s.angle = (s.spin.angle + (t - brake*brake/.8*.5)*s.spin.speed) % TAU;
+        s.spin.current = s.spin.speed * (1 - brake/.8);
+        if (t >= s.spin.duration) s.spin = null;
+      }
+      const x = advance(s.x,dt), y = advance(s.y,dt), slide = advance(s.slide,dt);
+      const moving = !!s.spin || x || y || slide;
+      draw(s, moving);
+      if (s.flight || !moving) pending.delete(s);
+      if (performance.now() - start > 4) break;
+    }
+    if (!expiry) expiry = setTimeout(trim, 5100);
+    wake();
+  }
+
+  function create(target, {kind = 'week', size = 220, dpr = devicePixelRatio,
+                           reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches} = {}) {
+    if (records.has(target)) throw new Error('Dispose the previous record first');
+    const sleeve = kind === 'sleeve';
+    const width = Math.round((sleeve ? 1.65 : 1)*size*dpr), height = Math.round(size*dpr);
+    target.width = width;
+    target.height = height;
+    target.style.width = (sleeve ? 1.65 : 1)*size+'px';
+    target.style.height = size+'px';
+    const s = { id: ++id, target, ctx: target.getContext('2d'), sleeve, size, width, height,
+      x: spring(), y: spring(), slide: spring(), angle: 0, total: 0, list: [],
+      rows: 0, dirty: 0, capacity: 0, pending: 0, pitch: 1, now: null };
+    if (!observer) {
+      observer = new IntersectionObserver(observe);
+      document.addEventListener('visibilitychange', visibility);
+    }
+    records.set(target, s);
+    observer.observe(target);
+    function move(a, goal) {
+      if (a.goal === goal) return;
+      a.goal = goal;
+      if (reducedMotion) a.value = goal;
+      queue(s);
+    }
+    return {
+      set(data) {
+        if (!s.target) return;
+        let changed = false;
+        if (kind === 'week' && ('segments' in data || 'totalMs' in data)) {
+          changed = updateInk(s, data.segments ?? s.list, data.totalMs ?? s.total);
+        }
+        if ('label' in data && s.label !== data.label) {
+          s.label = data.label;
+          changed = true;
+        }
+        const now = 'now' in data ? data.now : s.now;
+        const marker = now == null ? null : clamp(now,0,s.total);
+        if (marker !== s.now) { s.now = marker; changed = true; }
+        if (changed) queue(s);
+      },
+      tilt(x,y) {
+        if (reducedMotion) return;
+        move(s.x,clamp(x,-1,1));
+        move(s.y,clamp(y,-1,1));
+      },
+      spin(on) {
+        if (reducedMotion || (!on && !s.spin)) return;
+        if (!on && s.spin.duration === .8) return;
+        if (!on && !s.spin.current) { s.spin = null; return; }
+        s.spin = { angle: s.angle, duration: on ? 12 : .8, speed: on ? .8 : s.spin.current };
+        queue(s);
+      },
+      highlight(range) {
+        const day = range && [range[0]/HOUR,range[1]/HOUR];
+        if (day?.[0] === s.day?.[0] && day?.[1] === s.day?.[1]) return;
+        s.day = day;
+        s.print = s.building = null;
+        queue(s);
+      },
+      hit: (x,y) => hit(s,x,y),
+      out: amount => move(s.slide, clamp(amount)),
+      snapshot() {
+        if (!s.target) return null;
+        const copy = canvas(width,height);
+        copy.getContext('2d').drawImage(s.target,0,0);
+        return copy;
+      },
+      dispose() {
+        if (!s.target) return;
+        pending.delete(s);
+        records.delete(s.target);
+        observer.unobserve(s.target);
+        release(s);
+        shrink();
+        s.ctx = s.target = s.ink = s.label = s.list = null;
+        if (!pending.size) pause();
+        else wake();
+        if (!records.size) {
+          observer.disconnect();
+          observer = null;
+          document.removeEventListener('visibilitychange', visibility);
+          clearTimeout(expiry);
+          trim();
+          worker?.terminate();
+          worker = null;
+          workerBusy = ready = lost = false;
+          local?.reset();
+        }
+      }
+    };
+  }
+
+  window.TessRecord3D = { supported, create, palette };
+})();
+
 // Tess Music — Spicetify theme script.
 // Adds the floating playing bar, the full-screen Now Playing view with synced lyrics,
 // the window's panels, Tess settings, and the full-height artist header.
