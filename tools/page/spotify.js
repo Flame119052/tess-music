@@ -845,6 +845,7 @@
     .main-globalNav-searchSection > div { pointer-events: auto; display: flex; width: 546px; max-width: 46vw; }
     .main-globalNav-link-icon { margin-left: 8px; flex: none; }
     .main-globalNav-searchInputSection { flex: 1; padding: 0 8px; min-width: 0; }
+    .Root__globalNav form button { color: #6a6a6a; }
     .Root__globalNav form { display: flex; align-items: center; height: 40px; border-radius: 20px; background: #1f1f1f; }
     .Root__globalNav form input { flex: 1; min-width: 0; height: 38px; border: 0; background: none; color: #fff; }
     .main-globalNav-contentRight { display: flex; gap: 16px; position: relative; }
@@ -890,7 +891,10 @@
     .main-nowPlayingView-headerContainer { padding: 0 16px; height: 64px; }
     .main-nowPlayingView-headerWrapper { display: flex; justify-content: space-between; align-items: center; height: 64px; }
     [data-encore-id="tabList"] { display: flex; gap: 6px; }
-    [data-encore-id="tabItem"] { height: 48px; padding: 0 14px; }
+    /* Spotify: a 48px floor on every tab, a padded list, and a strip pulled out past the header's padding */
+    [data-encore-id="tabs"] { flex: 1; min-width: 0; margin-block: -4px; margin-inline: -12px -4px; }
+    [data-encore-id="tabList"] { padding: 4px; }
+    [data-encore-id="tabItem"] { min-block-size: 48px; padding: 0 14px; }
     [data-testid="PanelHeader_CloseButton"] button, .jam-close { width: 32px; height: 32px; padding: 8px; }
     .jam-close { margin: 0 8px 0 auto; display: block; }
     #queue-panel h2 { font-size: 14px; margin: 20px 16px 8px; }
@@ -934,7 +938,7 @@
       <div class="Root"><div class="Root__top-container">
         <div id="global-nav-bar" class="Root__globalNav">
           <div class="main-globalNav-historyButtonsContainer"><div class="main-globalNav-historyButtons">${btn('Go back')}${btn('Go forward')}</div></div>
-          <div class="main-globalNav-searchSection"><div>${btn('Home', 'class="main-globalNav-link-icon"')}<div class="main-globalNav-searchInputSection"><form role="search" onsubmit="return false">${btn('Search', 'type="button"')}<input placeholder="What do you want to play?" aria-label="Search">${btn('Browse', 'type="button"')}</form></div></div></div>
+          <div class="main-globalNav-searchSection"><div><button aria-label="Home" data-encore-id="buttonTertiary" class="main-globalNav-link-icon">${icon.replace(/<svg.*<\/svg>/, (s) => s + s)}</button><div class="main-globalNav-searchInputSection"><form role="search" onsubmit="return false">${btn('Search', 'type="button"')}<input placeholder="What do you want to play?" aria-label="Search">${btn('Browse', 'type="button"')}</form></div></div></div>
           <div class="main-globalNav-contentRight"><div class="main-topBar-topbarContentRight"><div class="main-actionButtons">${btn("What's New")}${btn('Listening activity')}</div><button data-testid="user-widget-link" data-encore-id="buttonTertiary" class="main-userWidget-box" aria-label="Alex Test"><figure><img src="${art('user')}"></figure></button></div></div>
         </div>
         <div class="Root__nav-bar" id="Desktop_LeftSidebar_Id" style="--left-sidebar-width: 288;">
