@@ -2091,9 +2091,6 @@ html.tess .main-trackList-trackListHeader:is(.main-trackList-trackListHeaderStuc
 }
 
 /* expanded library sits over the page: solid, and the covered page stops painting */
-html.tess.tess-lib-wide #Desktop_LeftSidebar_Id {
-  background: rgb(19, 19, 22) !important;
-}
 html.tess.tess-lib-wide #main-view {
   visibility: hidden;
 }

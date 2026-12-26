@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Listening record in the library, 26 Dec 2026
+
+The sidebar draft on `next/sidebar` (#181, #187, #189) shows this account’s week on this Mac, with a record you
+can explore by day, past weeks, and a separate sort on each library shelf. Settings can erase the record.
+Checks use generated art and listening on a stand-in page. Real Spotify, VoiceOver and Mac performance remain
+open. This draft has not shipped.
+
 ## Theme integration, 26 Dec 2026
 
 [Draft #287](https://github.com/Flame119052/tess-music/pull/287) combines the verified cached start, live Spotify
