@@ -100,8 +100,10 @@
     const github = new AbortController();
     const mirror = new AbortController();
     let pendingMirror;
+    let mirrorRev = 0;
     const startMirror = (m, resolve) => {
       if (pendingMirror || !['dev', 'beta', 'stable'].includes(channel) || m.js !== 'theme.js' || m.css !== 'user.css') return;
+      mirrorRev = Number(m.rev);
       const timeout = setTimeout(() => mirror.abort(), 750);
       const get = (name, hash) => text(`https://updates.janus.ing/${channel}/parts/${hash}/${name}`, {
         credentials: 'omit', redirect: 'error', signal: mirror.signal,
@@ -115,7 +117,11 @@
     // Keep the existing GitHub and CDN attempts running while the mirror responds.
     const result = await new Promise((resolve) => {
       fetchGitHub(github.signal, (m) => startMirror(m, resolve))
-        .then(async (fromGitHub) => resolve(fromGitHub || await pendingMirror || null));
+        .then(async (fromGitHub) => {
+          // A stale CDN can answer before the files named by the newer GitHub manifest arrive.
+          if (fromGitHub && fromGitHub.bundle.rev >= mirrorRev) resolve(fromGitHub);
+          else resolve(await pendingMirror || fromGitHub);
+        });
     });
     github.abort();
     mirror.abort();
