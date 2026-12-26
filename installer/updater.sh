@@ -574,7 +574,7 @@ asked=""
 blocked() {   # macOS's App Management protection stopped the patcher
   problem "Spotify $1: macOS App Management is blocking tess-patcher; Spotify left stock"
   [ -n "$asked" ] && return 0; asked=1
-  touch "$STATE/.asked-$1" "$STATE/.reapply-tried-$1"
+  touch "$STATE/.asked-$1" "$STATE/.reapply-tried-prefs-$1"
   if [ -n "$TESS_TEST" ] && [ "${TESS_TEST_PERMISSION_UI:-}" != 1 ]; then
     return 0
   fi
@@ -617,7 +617,18 @@ swap_apps() {
 reapply() {
   [ -f "$APPS/xpui.spa" ] && [ ! -d "$APPS/xpui" ] || return 0
   local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
-  local tried="$STATE/.reapply-tried-$spv"
+  # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
+  local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
+  if [ ! -f "$HOME/Library/Application Support/Spotify/prefs" ] && [ ! -f "$prefs" ]; then
+    log "Spotify $spv: waiting for Spotify preferences; open Spotify or reconnect its storage"
+    return 0
+  fi
+  local tried="$STATE/.reapply-tried-prefs-$spv"
+  # A pre-fix failure could have been caused by absent prefs. Give it one new attempt, but retain the original
+  # cooldown for Macs where we know App Management blocked the patcher.
+  if [ ! -f "$tried" ] && [ -f "$STATE/.asked-$spv" ] && [ -f "$STATE/.reapply-tried-$spv" ]; then
+    cp -p "$STATE/.reapply-tried-$spv" "$tried"
+  fi
   local cw=0 rechecked=""
   if [ -z "$1" ] && [ -f "$tried" ]; then
     # When an earlier attempt hit App Management, gently re-offer once on the prominent v2 card and then at most
