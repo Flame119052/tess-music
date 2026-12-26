@@ -1,0 +1,197 @@
+//go:build darwin || linux
+
+package cmd
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+func TestSwapRejectsChangedTree(t *testing.T) {
+	for _, fault := range []string{"short file", "missing file", "extra file", "replaced stage"} {
+		t.Run(fault, func(t *testing.T) {
+			apps, source := setupSpotify(t)
+			stage := apps + ".tess-new"
+			swapHook = func() {
+				f := filepath.Join(stage, "xpui", "extensions", "theme.js")
+				var err error
+				switch fault {
+				case "short file":
+					err = os.Truncate(f, 1)
+				case "missing file":
+					err = os.Remove(f)
+				case "extra file":
+					err = os.WriteFile(filepath.Join(stage, "unexpected"), []byte("x"), 0600)
+				case "replaced stage":
+					if err = os.Rename(stage, stage+"-moved"); err == nil {
+						err = os.Mkdir(stage, 0755)
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			defer func() { swapHook = nil }()
+			if SwapApps([]string{apps, source}) == 0 {
+				t.Error("accepted a damaged stage")
+			}
+			assertKept(t, apps)
+		})
+	}
+}
+
+func TestSwapRefusesNonFiles(t *testing.T) {
+	setupApps(t)
+	if err := swapApps(func(dir string) error { return os.Mkdir(filepath.Join(dir, "xpui.spa"), 0755) }); err == nil {
+		t.Error("a directory cannot stand in for the Spotify archive")
+	}
+	appsHas(t, "original")
+}
+
+func TestSwapWriteFailures(t *testing.T) {
+	for _, fault := range []error{syscall.ENOSPC, syscall.EROFS, syscall.EIO} {
+		t.Run(fault.Error(), func(t *testing.T) {
+			setupApps(t)
+			err := swapApps(func(dir string) error {
+				if err := good(dir); err != nil {
+					return err
+				}
+				return fault
+			})
+			if !errors.Is(err, fault) {
+				t.Fatal(err)
+			}
+			appsHas(t, "original")
+		})
+	}
+}
+
+func TestSwapExchangeErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{
+		{syscall.EPERM, 3}, {syscall.EACCES, 4}, {syscall.ENOSPC, 1}, {syscall.EIO, 1}, {syscall.EROFS, 1}, {syscall.ENOTSUP, 0},
+	} {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			exchange = func(int, string, string) error { return tc.err }
+			defer func() { exchange = exchangeAt }()
+			apps, stage := setupSpotify(t)
+			if code := SwapApps([]string{apps, stage}); code != tc.code {
+				t.Fatalf("exit %d, want %d", code, tc.code)
+			}
+			if tc.code != 0 {
+				assertKept(t, apps)
+			} else {
+				appsHas(t, "new")
+			}
+			setupApps(t)
+			err := swapApps(good)
+			if tc.code == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				appsHas(t, "new")
+			} else {
+				if !errors.Is(err, tc.err) {
+					t.Fatalf("got %v, want %v", err, tc.err)
+				}
+				appsHas(t, "original")
+			}
+		})
+	}
+}
+
+func TestSwapMissingAppsNeverOverwritesNewArrival(t *testing.T) {
+	setupApps(t)
+	if err := os.RemoveAll(appDestPath); err != nil {
+		t.Fatal(err)
+	}
+	err := swapApps(func(dir string) error {
+		if err := os.Mkdir(appDestPath, 0755); err != nil {
+			return err
+		}
+		return good(dir)
+	})
+	if err == nil {
+		t.Fatal("overwrote a newly created Apps")
+	}
+	if entries, err := os.ReadDir(appDestPath); err != nil || len(entries) > 0 {
+		t.Fatal("the new arrival changed")
+	}
+	if err := os.Remove(appDestPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := swapApps(good); err != nil {
+		t.Fatal(err)
+	}
+	appsHas(t, "new")
+}
+
+func TestSwapRejectsConcurrentPatcher(t *testing.T) {
+	apps, stage := setupSpotify(t)
+	appDestPath = apps
+	if err := swapApps(func(dir string) error {
+		if err := good(dir); err != nil {
+			return err
+		}
+		if SwapApps([]string{apps, stage}) == 0 {
+			t.Fatal("second patcher entered a live swap")
+		}
+		assertKept(t, apps)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appsHas(t, "new")
+}
+
+func TestSwapKilledAtExchange(t *testing.T) {
+	if mode := os.Getenv("TESS_SWAP_CHILD"); mode != "" {
+		appDestPath = os.Getenv("TESS_SWAP_APPS")
+		exchange = func(fd int, a, b string) error {
+			if mode == "after" {
+				if err := exchangeAt(fd, a, b); err != nil {
+					return err
+				}
+			}
+			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}
+		if os.Getenv("TESS_SWAP_PATH") == "local" {
+			t.Fatal(swapApps(good))
+		} else {
+			t.Fatal(SwapApps([]string{appDestPath, os.Getenv("TESS_SWAP_SRC")}))
+		}
+	}
+	for _, path := range []string{"local", "signed"} {
+		for _, mode := range []string{"before", "after"} {
+			t.Run(path+"-"+mode, func(t *testing.T) {
+				apps, stage := setupSpotify(t)
+				appDestPath = apps
+				cmd := exec.Command(os.Args[0], "-test.run=^TestSwapKilledAtExchange$")
+				cmd.Env = append(os.Environ(), "TESS_SWAP_CHILD="+mode, "TESS_SWAP_APPS="+apps, "TESS_SWAP_SRC="+stage, "TESS_SWAP_PATH="+path)
+				out, err := cmd.CombinedOutput()
+				if err == nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+					t.Fatalf("child did not reach exchange: %s (%v)", out, err)
+				}
+				if mode == "before" {
+					assertKept(t, apps)
+				} else {
+					appsHas(t, "new")
+					assertKept(t, apps+".tess-new")
+				}
+				if SwapApps([]string{apps, stage}) != 0 {
+					t.Fatal("next run failed")
+				}
+				appsHas(t, "new")
+				if _, err := os.Lstat(apps + ".tess-new"); !os.IsNotExist(err) {
+					t.Fatal("stale stage after recovery")
+				}
+			})
+		}
+	}
+}
