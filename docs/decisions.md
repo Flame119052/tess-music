@@ -1408,3 +1408,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   callers tell "unavailable, retry later" apart from a genuine empty answer) and never throws into Tess. Player state is
   honest: with no song loaded, `isPlaying()` is `false` and `getProgress()` is `0` instead of Spicetify's `true` and
   current clock time. Check: `node tools/test-link.mjs`.
+- **D-167 · 25 Dec 2026 · Agent** — Queue, GraphQL, and notifications use Spotify's own APIs first and Spicetify as a
+  backup (#259). On Spotify 1.3.14, Spicetify's late webpack step fails before setting `Spicetify.Queue`,
+  `Spicetify.GraphQL.Request`, or `Spicetify.showNotification`, silently emptying the queue, videos, search, and toasts.
+  `TessLink` now reads `Platform.PlayerAPI.getQueue()` (`queued` before `nextUp`, normalized to `{ uri, uid, title, artist,
+  image, queued }`), subscribes poll-free to `PlayerAPI.getEvents()` (`queue_update` and queue-changing `update`), runs
+  GraphQL through `Platform.GraphQLLoader`, and posts toasts through `Spicetify.Snackbar.enqueueSnackbar`. The stand-in
+  page (`tools/page/spotify.js`) defaults to this real 1.3.14 shape so regressions cannot hide behind Spicetify's old
+  wrapper globals. Check: `node tools/test-link.mjs` and `CHROME=/usr/bin/chromium node tools/test-page.mjs`.
