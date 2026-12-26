@@ -73,18 +73,18 @@ test('empty until heard, range clipping, repeat plays, unsubscribing and erase',
   const off = s.subscribe(() => changes++);
   for (const ms of [NaN, -1, 0, Infinity]) s.note({ ...song(), at: start, ms });
   assert.equal(s.week().songs, 0);
-  s.note({ ...song(), at: start - 5000, ms: 4000 });
+  s.note({ ...song(), at: start - 70000, ms: 40000 });
   assert.ok(changes);
   off();
   const before = changes;
-  s.note({ ...song(), at: start - 1000, ms: 1000 });
+  s.note({ ...song(), at: start - 30000, ms: 30000 });
   assert.equal(changes, before);
   const week = s.week();
   assert.equal(week.segments.length, 2);
   assert.equal(week.songs, 2);
   assert.equal(week.contexts[0].plays, 2);
   assert.equal(s.contexts({ start: start - 1500, end: start - 500 })[0].ms, 1000);
-  assert.equal(s.top(week, 'track', 1)[0].ms, 5000);
+  assert.equal(s.top(week, 'track', 1)[0].ms, 70000);
   assert.equal(s.top(week, 'artist', 1)[0].name, 'Singer');
   assert.equal(s.top(week, 'album', 1)[0].plays, 2);
   await s.erase();
@@ -99,12 +99,14 @@ test('locale, DST, local midnight and week boundary, exact day and compact archi
   assert.equal(s.week().days.length, 7);
   const boundary = s.week().start;
   s.note({ ...song(), at: boundary - 6000, ms: 2000 });
-  s.note({ ...song(2), at: boundary - 4000, ms: 5000 });
+  s.note({ ...song(2), at: boundary - 4000, ms: 5000, durationMs: 10000 });
   assert.equal(s.week().days[0].ms, 1000);
   assert.equal(s.week(-1).totalMs, 6000);
   assert.equal(s.day('2026-03-01').ms, 6000);
   assert.equal(s.day(new Date(boundary)).songs, 1);
   assert.equal(s.weeks().length, 1);
+  assert.equal(s.week(-1).songs, 0);
+  assert.equal(s.weeks()[0].songs, 0);
   assert.equal(s.weeks()[0].segments.length, 1);
   assert.equal(s.weeks()[0].segments[0].ms, 6000);
   e.advance(34 * 7 * dayMs);
@@ -126,31 +128,31 @@ test('pause, buffer, mute, remote playback, duplicate ticks, seek and resume', (
   tick(2000, 0);
   p.data.isPaused = false;
   p.emit('onplaypause');
-  tick(500);
-  tick(500, 30000);
-  tick(500, -25000);
-  tick(500, 0);
-  assert.equal(total(), 1800);
+  tick(1000);
+  tick(1000, 30000);
+  tick(1000, -25000);
+  tick(1000, 0);
+  assert.equal(total(), 4300);
   for (const flag of ['isBuffering', 'isMuted', 'isRemote', 'isSeeking']) {
     p.data[flag] = true;
-    p.emit();
-    tick(500);
+    p.emit('onplaypause');
+    tick(1000);
     p.data[flag] = false;
-    p.emit();
+    p.emit('onplaypause');
   }
-  tick(700);
-  assert.equal(total(), 2500);
-  assert.equal(store.week().songs, 1);
-  assert.equal(store.current().ms, 2500);
+  tick(1000);
+  assert.equal(total(), 5300);
+  assert.equal(store.week().songs, 0);
+  assert.equal(store.current().ms, 5300);
 });
 
 test('sleep, wall clock jumps both ways, ads, skip, local files, repeat-one and crossfade', () => {
   const { p, tick, total, store } = rig();
-  tick(500);
-  tick(60000);
+  tick(1000);
+  tick(0, 60000, 60000);
   tick(1000, 1000, 3601000);
   tick(1000, 1000, -3599000);
-  assert.equal(total(), 500);
+  assert.equal(total(), 1000);
   p.change({ uri: 'spotify:ad:a' });
   tick(500);
   p.change(song(2));
@@ -161,13 +163,14 @@ test('sleep, wall clock jumps both ways, ads, skip, local files, repeat-one and 
   p.data.repeat = 2;
   p.data.playbackId = 'new';
   p.pos = 0;
-  p.emit();
+  p.emit('songchange');
   tick(1000);
-  assert.equal(total(), 3500);
-  assert.equal(store.week().songs, 4);
+  assert.equal(total(), 4000);
+  assert.equal(store.week().songs, 0);
+  assert.equal(store.week().segments.length, 4);
   p.change({ uri: 'spotify:episode:e' });
   tick(1000);
-  assert.equal(total(), 3500);
+  assert.equal(total(), 4000);
   assert.equal(store.week().podcasts.totalMs, 1000);
   assert.equal(store.top(null, 'episode', 1)[0].ms, 1000);
 });
@@ -180,7 +183,7 @@ test('playlist, album, artist, DJ, liked songs and manual queue attribution', ()
     tick(100);
   }
   p.change({ ...song(2), provider: 'queue', metadata: { artist_name: 'Band', image_url: 'spotify:image:xyz' } });
-  tick(100);
+  tick(1000);
   const list = store.week().segments;
   assert.equal(list.map(x => x.context.slice(8)).join(), 'playlist:a,album:b,artist:c,dj,collection:tracks,queue');
   assert.equal(list.at(-1).artist, 'Band');
@@ -197,21 +200,21 @@ test('missing player and throwing getters recover, replacement and duplicate the
   p.emit('songchange');
   p.getProgress = () => p.pos;
   p.emit();
-  e.advance(500);
-  p.pos += 500;
+  e.advance(1000);
+  p.pos += 1000;
   p.emit();
   e.reload();
   const stop = e.w.TessListening.track(s, sp);
   old();
-  e.advance(500);
-  p.pos += 500;
+  e.advance(1000);
+  p.pos += 1000;
   p.emit();
   const q = sp.Player = player();
   e.advance(3000);
-  e.advance(500);
-  q.pos += 500;
+  e.advance(1000);
+  q.pos += 1000;
   q.emit();
-  assert.equal(s.week().totalMs, 1500);
+  assert.equal(s.week().totalMs, 3000);
   stop();
   q.emit();
   assert.equal(e.timers.size, 0);
@@ -229,6 +232,8 @@ test('random traces never count more than each interval, even with repeated noti
     if (action === 4) p.data.isBuffering = !p.data.isBuffering;
     tick(ms, action === 5 ? rand(60000) : action === 6 ? -p.pos : ms);
     wall += ms;
+    // The state event settles any progress still inside the one-second fold.
+    p.emit('onplaypause');
     const value = total();
     assert.ok(value >= counted && value - counted <= ms && value <= wall);
     p.emit('onplaypause');
@@ -307,7 +312,7 @@ test('deferred load, idle checkpoints, crash, hot reload, quota recovery, accoun
     e.advance(100);
   }
   assert.equal(storage.writes.length, 0);
-  e.advance(1000);
+  e.advance(13000);
   e.advance(10);
   await turn();
   assert.ok(storage.writes.length > 0 && storage.writes.length < 5);
@@ -408,6 +413,8 @@ test('five years at 16 hours/day, 3 minute songs, 12000 distinct tracks', async 
   const archive = r.weeks();
   assert.ok(archive.length >= 260);
   assert.equal(archive.reduce((n, w) => n + w.totalMs, r.week().totalMs), count * 180000);
+  assert.equal(archive.reduce((n, w) => n + w.songs, r.week().songs), count);
+  assert.equal(r.contexts().reduce((n, a) => n + a.plays, 0), count);
   console.log({ count, bytes, ingestMs: ingest, reloadMs: load, p99ReadMs: reads[9900], maxReadMs: reads.at(-1),
     pages: file.size, maxCloneMs: Math.max(...storage.writes) });
   assert.ok(bytes < 24 * 1024 * 1024);
@@ -453,12 +460,12 @@ test('the shipped wrapper, native updates, Connect transfer, podcast speed and s
   assert.equal(s.week().totalMs, 1000);
   sp.Platform.PlaybackAPI._state.activeDevice.id = 'here';
   update({ item: { uri: 'spotify:episode:test' }, speed: 2, timestamp: e.now(), duration: 60000 });
-  e.advance(500);
-  assert.equal(s.week().podcasts.totalMs, 500);
+  e.advance(1000);
+  assert.equal(s.week().podcasts.totalMs, 1000);
   sp.Player = { ...sp.Player };
   e.advance(100);
-  e.advance(500);
-  assert.equal(s.week().podcasts.totalMs, 1000);
+  e.advance(1000);
+  assert.equal(s.week().podcasts.totalMs, 2000);
   assert.equal(sp.Player.eventListeners.onprogress.length, 1);
   stop();
   assert.equal(handlers.size, 1);
@@ -471,11 +478,11 @@ test('erase mid-song drops the baseline, and only new playback comes back', asyn
   await store.erase();
   tick(500);
   assert.equal(total(), 0);
-  tick(500);
-  assert.equal(total(), 500);
+  tick(1000);
+  assert.equal(total(), 1000);
   await store.dispose();
-  tick(500);
-  assert.equal(total(), 500);
+  tick(1000);
+  assert.equal(total(), 1000);
 });
 
 test('late metadata is filled, and an unavailable database leaves a working memory store', async () => {
@@ -485,15 +492,15 @@ test('late metadata is filled, and an unavailable database leaves a working memo
   const p = player();
   p.data.item = { uri: song().uri };
   e.w.TessListening.track(s, { Player: p });
-  e.advance(100);
-  p.pos = 100;
+  e.advance(1000);
+  p.pos = 1000;
   p.emit();
   p.data.item = song();
-  e.advance(100);
-  p.pos = 200;
+  e.advance(1000);
+  p.pos = 2000;
   p.emit();
   assert.equal(s.week().segments[0].name, song().name);
-  assert.equal(s.week().totalMs, 200);
+  assert.equal(s.week().totalMs, 2000);
   assert.equal(await s.erase(), false);
   await s.dispose();
 });
@@ -537,7 +544,7 @@ test('worker checkpoints, blocked workers and an erase racing an in-flight batch
     const s = e.w.TessListening.create({ now: e.now, account: 'worker' });
     await s.ready;
     s.note({ ...song(), at: start, ms: 1000 });
-    e.advance(2500);
+    e.advance(15000);
     e.advance(5);
     assert.equal(posts, 1);
     await s.erase();
@@ -545,4 +552,269 @@ test('worker checkpoints, blocked workers and an erase racing an in-flight batch
     assert.equal(closed, 1);
     assert.equal([...storage.files.values()][0].size, 0);
   }
+});
+
+test('hidden minute ticks survive drift, sleep is excluded, and the last tick stops at the end', () => {
+  const { tick, total } = rig();
+  tick(60000, 60000, 60012);
+  assert.equal(total(), 60000);
+  tick(20, 20000, 60000);
+  assert.equal(total(), 60000);
+  tick(60000);
+  tick(60000);
+  assert.equal(total(), 160000);
+});
+
+test('quiet transitions close the previous song in the previous context, including its last seconds', () => {
+  const { p, advance, store, total } = rig();
+  advance(47000);
+  p.data.context = { uri: 'spotify:playlist:next' };
+  p.change(song(2), 170000);
+  advance(30000);
+  p.change(song(3));
+  assert.equal(total(), 57000);
+  const [a, b] = store.week().segments;
+  assert.equal(a.context, song().context);
+  assert.equal(a.name, song().name);
+  assert.equal(a.ms, 47000);
+  assert.equal(b.ms, 10000);
+  assert.equal(b.context, 'spotify:playlist:next');
+  for (const flag of ['isMuted', 'isRemote', 'isBuffering', 'isPaused']) {
+    advance(3000);
+    p.data[flag] = true;
+    p.emit('onplaypause');
+    advance(6000);
+    p.data[flag] = false;
+    p.emit('onplaypause');
+  }
+  assert.equal(total(), 69000);
+  advance(4000);
+  p.change({ uri: 'spotify:ad:break' });
+  assert.equal(total(), 73000);
+});
+
+test('forward and backward seek and resync retain the audible interval, stalls only credit movement', () => {
+  const { tick, total } = rig();
+  tick(1500, 1700);
+  tick(2000, 75000);
+  tick(4000, -60000);
+  assert.equal(total(), 7500);
+  tick(2000, 800);
+  tick(1500, 0);
+  assert.equal(total(), 8300);
+});
+
+test('typed notifications distinguish load, song, idle, progress and erase and fold ten ticks per second', async () => {
+  const e = setup(), storage = disk(), store = e.create({ storage, account: 'events' });
+  const events = [];
+  store.subscribe(event => events.push(event?.type));
+  await store.ready;
+  const p = player();
+  let notes = 0;
+  const note = store.note;
+  store.note = (...args) => { notes++; note(...args); };
+  e.w.TessListening.track(store, { Player: p });
+  for (let i = 0; i < 30; i++) { e.advance(100); p.pos += 100; p.emit(); }
+  assert.equal(notes, 3);
+  assert.equal(events.join(), 'load,song,progress,progress,progress');
+  e.advance(100);
+  p.data.isPaused = true;
+  p.emit('onplaypause');
+  assert.equal(store.week().totalMs, 3100);
+  assert.equal(events.at(-1), 'idle');
+  p.data.isPaused = false;
+  p.change(song(2));
+  assert.equal(events.at(-1), 'song');
+  await store.erase();
+  assert.equal(events.at(-1), 'erase');
+  await store.dispose();
+});
+
+test('15 second checkpoints, explicit song and pause saves, hide and pagehide flush pending progress', async () => {
+  const e = setup(), storage = disk(), p = player();
+  const doc = e.w.document = new EventTarget();
+  const store = e.create({ storage, account: 'save' });
+  await store.ready;
+  e.w.TessListening.track(store, { Player: p });
+  const seconds = async n => {
+    for (let i = 0; i < n; i++) {
+      e.advance(1000);
+      p.pos += 1000;
+      p.emit();
+      await turn();
+    }
+  };
+  await seconds(14);
+  assert.equal(storage.writes.length, 0);
+  await seconds(1);
+  e.advance(5);
+  await turn();
+  assert.ok(storage.writes.length);
+  async function saves(trigger) {
+    await seconds(2);
+    const before = storage.writes.length;
+    trigger();
+    await turn();
+    assert.ok(storage.writes.length > before);
+  }
+  await saves(() => p.change(song(2)));
+  await saves(() => { p.data.isPaused = true; p.emit('onplaypause'); });
+  p.data.isPaused = false;
+  p.emit('onplaypause');
+  await saves(() => { doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange')); });
+  await saves(() => { e.advance(250); p.pos += 250; e.w.dispatchEvent(new Event('pagehide')); });
+  const restored = setup().create({ storage, account: 'save' });
+  await restored.ready;
+  assert.equal(restored.week().totalMs, 23250);
+  await restored.dispose();
+  await store.dispose();
+});
+
+test('30 seconds or half a short song counts once in every view, even across a pause and reload', async () => {
+  const e = setup(), storage = disk(), opts = { storage, account: 'counts' };
+  const store = e.create(opts);
+  await store.ready;
+  const p = player();
+  e.w.TessListening.track(store, { Player: p });
+  function progress(ms) { e.advance(ms); p.pos += ms; p.emit(); }
+  progress(2000);
+  assert.equal(store.week().songs, 0);
+  p.change(song(2));
+  progress(17000);
+  p.data.isPaused = true;
+  p.emit('onplaypause');
+  e.advance(50000);
+  p.data.isPaused = false;
+  p.emit('onplaypause');
+  progress(12000);
+  assert.equal(store.week().songs, 0);
+  progress(1000);
+  progress(30000);
+  assert.equal(store.week().songs, 1);
+  p.data.duration = 40000;
+  p.change(song(3));
+  progress(19000);
+  assert.equal(store.week().songs, 1);
+  progress(1000);
+  function verify(s) {
+    assert.equal(s.week().songs, 2);
+    assert.equal(s.week().totalMs, 82000);
+    assert.equal(s.day().songs, 2);
+    assert.equal(s.week().days[2].songs, 2);
+    assert.equal(s.week().contexts[0].plays, 2);
+    assert.equal(s.contexts()[0].plays, 2);
+    assert.equal(s.contexts(s.week())[0].plays, 2);
+    assert.equal(s.top(null, 'artist')[0].plays, 2);
+    assert.equal(s.top(null, 'track').find(x => x.uri === song().uri).plays, 0);
+  }
+  verify(store);
+  await store.dispose();
+  const restored = e.create(opts);
+  await restored.ready;
+  verify(restored);
+  e.advance(7 * dayMs);
+  assert.equal(restored.weeks()[0].songs, 2);
+  await restored.dispose();
+});
+
+test('the same random state changes agree at 100 ms, 1 s and 60 s progress intervals', () => {
+  let seed = 7243;
+  const random = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n);
+  const plans = Array.from({ length: 60 }, () => Array.from({ length: 5 }, () =>
+    ({ ms: 100 + random(72000), action: random(5), seek: random(100000) })));
+  function replay(period) {
+    const { p, advance, store, total } = rig();
+    let wall = 0, expected = 0;
+    const songs = [];
+    p.data.duration = 900000;
+    for (const [i, plan] of plans.entries()) {
+      p.data.isPaused = p.data.isBuffering = p.data.isRemote = false;
+      p.change(song('random' + i));
+      const before = total(), expectedBefore = expected;
+      for (const { ms, action, seek } of plan) {
+        const audible = !p.data.isPaused && !p.data.isBuffering && !p.data.isRemote;
+        for (let left = ms; left > 0; left -= period) {
+          const step = Math.min(left, period);
+          advance(step);
+          wall += step;
+          if (audible) { p.pos += step; expected += step; }
+          if (left >= period) p.emit();
+          assert.ok(total() <= wall);
+        }
+        if (action < 3) {
+          const flag = ['isPaused', 'isBuffering', 'isRemote'][action];
+          p.data[flag] = !p.data[flag];
+        } else if (action === 3) p.pos = seek;
+        else p.pos += 230;
+        p.emit('onplaypause');
+      }
+      p.change({ uri: 'spotify:ad:break' });
+      assert.ok(total() <= wall);
+      songs.push(total() - before);
+      assert.ok(Math.abs(songs.at(-1) - (expected - expectedBefore)) <= 1000, 'audible time for song ' + i);
+    }
+    assert.ok(Math.abs(total() - expected) <= plans.length * 1000);
+    return songs;
+  }
+  const fast = replay(100);
+  for (const period of [1000, 60000]) {
+    const slow = replay(period);
+    const maxDifference = Math.max(...slow.map((value, i) => Math.abs(value - fast[i])));
+    console.log({ period, songs: plans.length, maxDifferenceMs: maxDifference });
+    assert.ok(maxDifference <= 1000);
+  }
+});
+
+test('context-only change and same-song repeat close the prior play without a progress tick', () => {
+  const { p, store, advance } = rig();
+  advance(35000);
+  p.data.context = { uri: 'spotify:album:other' };
+  p.pos = 35000;
+  p.emit('songchange');
+  advance(145000);
+  p.data.repeat = 2;
+  p.pos = 0;
+  p.emit('songchange');
+  advance(2000);
+  p.change(song(5));
+  const week = store.week();
+  assert.equal(week.segments.map(x => x.ms).join(), '35000,145000,2000');
+  assert.equal(week.songs, 2);
+  assert.equal(week.contexts[0].ms, 35000);
+  assert.equal(week.contexts[1].ms, 147000);
+});
+
+test('one count at the threshold across midnight, a second span and a database page boundary', async () => {
+  const e = setup(), storage = disk(), opts = { storage, account: 'range' };
+  const s = e.create(opts);
+  await s.ready;
+  for (let i = 0; i < 255; i++) s.note({ ...song(7), at: start - 255 + i, ms: 1 });
+  e.advance(12 * 3600000 - 20000);
+  const p = player();
+  e.w.TessListening.track(s, { Player: p });
+  e.advance(15000);
+  p.pos = 15000;
+  p.data.isPaused = true;
+  p.emit('onplaypause');
+  e.advance(6000);
+  p.data.isPaused = false;
+  p.emit('onplaypause');
+  e.advance(20000);
+  p.pos = 35000;
+  p.emit();
+  const threshold = e.now() - 5000;
+  const verify = store => {
+    assert.equal(store.day('2026-03-04').songs, 0);
+    assert.equal(store.day('2026-03-05').songs, 1);
+    assert.equal(store.week().songs, 1);
+    assert.equal(store.contexts({ end: threshold - 1 })[0].plays, 0);
+    assert.equal(store.contexts({ start: threshold - 1, end: threshold })[0].plays, 1);
+    assert.equal(store.contexts({ start: threshold })[0].plays, 0);
+  };
+  verify(s);
+  await s.dispose();
+  const r = e.create(opts);
+  await r.ready;
+  verify(r);
+  await r.dispose();
 });

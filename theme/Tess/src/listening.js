@@ -1,5 +1,5 @@
 // Tess Music — listening on this Mac. Plain script, no network or DOM.
-// note({ uri, name, artist, cover, album, context, at, ms }) records an observed
+// note({ uri, name, artist, cover, album, context, durationMs, at, ms }) records an observed
 // interval [at, at + ms). Each call is one play unless the tracker continues it.
 // Dates are epoch milliseconds. Ranges are { start, end } (exclusive end).
 // Supply { account } for persistence and await store.ready before displaying
@@ -140,10 +140,10 @@
     const { civil, midnight, weekStart } = calendar(timeZone);
     const listeners = new Set(), dirty = new Set(), pages = new Map(), labels = new Map(), ids = new Map();
     const pending = [], records = new Map(), totals = new Map();
-    let record, album, previousPlay, inactiveWhileLoading;
+    let record, album, previousPlay, inactiveWhileLoading, countedPlay, heard;
     let db, worker, timer, closed, closing, loading = persistent, writing, generation = 0;
     let lastPage = -1, nextLabel = 0, serial = 0, lastToken, last, active, cached;
-    const emit = () => { for (const fn of listeners) safe(fn); };
+    const emit = type => { for (const fn of listeners) safe(() => fn({ type })); };
     const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 
     function remember(id, label) {
@@ -172,9 +172,23 @@
       remember(id, context ? value : {
         uri: value.uri, name: clean(value.name), artist: clean(value.artist),
         cover: clean(value.cover), album: clean(value.album),
+        durationMs: value.durationMs > 0 && value.durationMs < 60000 ? value.durationMs : undefined,
       });
       dirty.add(-1 - Math.floor(id / LABELS));
       return id;
+    }
+
+    // Award the play to the millisecond that crossed the threshold, so a
+    // pause, midnight or range boundary never awards a second play. Rebuild
+    // these offsets from the spans on load. They need no extra disk space.
+    function credit(page, i, track, play, at, ms) {
+      if (countedPlay !== play) { countedPlay = play; heard = 0; }
+      const threshold = track.durationMs > 0 ? Math.min(30000, Math.ceil(track.durationMs / 2)) : 30000;
+      const needed = threshold - heard;
+      heard += ms;
+      if (needed <= 0 || needed > ms) return -1;
+      page.counts[i / WIDTH] = page.data[i + 2] - ms + needed;
+      return at + needed - 1;
     }
 
     function load(key, record) {
@@ -193,7 +207,7 @@
       if (record.v === 1 && Array.isArray(data) && data.length <= ROWS * WIDTH &&
           data.every(n => Number.isInteger(n) && n >= 0 && n < WORD)) data = Uint32Array.from(data);
       if (!(data instanceof Uint32Array) || data.length > ROWS * WIDTH || data.length % WIDTH) return;
-      const page = { data, used: data.length, min: Infinity, max: -Infinity };
+      const page = { data, counts: new Uint16Array(data.length / WIDTH), used: data.length, min: Infinity, max: -Infinity };
       for (let i = 0; i < data.length; i += WIDTH) {
         const at = data[i] + data[i + 1] * WORD, ms = data[i + 2];
         if (!ms || ms > DAY || at > 8640000000000000 - DAY || !labels.get(data[i + 3])?.uri ||
@@ -204,7 +218,8 @@
         page.min = Math.min(page.min, at);
         page.max = Math.max(page.max, at + ms);
         serial = Math.max(serial, data[i + 5]);
-        index(labels.get(data[i + 3]), labels.get(data[i + 4]), at, ms, data[i + 5]);
+        const track = labels.get(data[i + 3]), play = data[i + 5];
+        index(track, labels.get(data[i + 4]), at, ms, play, credit(page, i, track, play, at, ms));
       }
       pages.set(key, page);
     }
@@ -219,13 +234,19 @@
       const page = pages.get(key);
       return { v: 2, data: page.data.slice(0, page.used) };
     }
-    function schedule() {
+    function schedule(since = now()) {
       if (!db || closed || timer != null || !dirty.size) return;
+      // Leave half a second for an idle callback before the 15 s deadline.
+      const delay = Math.max(0, 15000 - Math.max(0, now() - since));
       timer = window.setTimeout(() => {
-        timer = null;
         if (window.requestIdleCallback) window.requestIdleCallback(flush, { timeout: 500 });
         else flush();
-      }, 2500);
+      }, window.requestIdleCallback ? Math.max(0, delay - 500) : delay);
+    }
+    function hide(event) {
+      if (event.type === 'visibilitychange' && !window.document?.hidden) return;
+      api[control].sample?.();
+      flush(event);
     }
     // Normally just one time page and, on a new song, one label page. If a
     // quota failure left a backlog, yield between small transactions and save
@@ -256,7 +277,9 @@
     }
     function flush(event) {
       if (loading) return ready.then(() => flush(event));
-      if (!db || writing) return writing;
+      window.clearTimeout(timer);
+      timer = null;
+      if (!db || writing || !dirty.size) return writing;
       // On pagehide submit directly before the browser tears down workers.
       writing = drain(event?.type === 'pagehide').finally(() => { writing = null; schedule(); });
       return writing;
@@ -274,7 +297,7 @@
         page.data[page.used - 4] += ms;
       } else {
         if (!page || page.used === page.data.length) {
-          page = { data: new Uint32Array(WIDTH * ROWS), used: 0, min: Infinity, max: -Infinity };
+          page = { data: new Uint32Array(WIDTH * ROWS), counts: new Uint16Array(ROWS), used: 0, min: Infinity, max: -Infinity };
           pages.set(++lastPage, page);
         }
         page.data.set([at, Math.floor(at / WORD), ms, id, source, serial], page.used);
@@ -288,9 +311,10 @@
       active = continued ? Object.assign(last.play, track) : { ...track, context, at, ms: 0 };
       active.ms += ms;
       last = { id, source, end: at + ms, play: active };
-      if (cached) cached.add(track, context, at, ms, serial);
-      index(track, context, at, ms, serial);
-      schedule();
+      const countAt = credit(page, page.used - WIDTH, track, serial, at, ms);
+      if (cached) cached.add(track, context, at, ms, serial, countAt);
+      index(track, context, at, ms, serial, countAt);
+      schedule(at);
     }
     function note(play, token) {
       if (closed || !play || typeof play.uri !== 'string' || !playable(play.uri) ||
@@ -301,16 +325,19 @@
         pending.push([{ ...play }, token]);
       }
       else append(play, token);
-      emit();
+      emit(token ? 'progress' : 'song');
     }
 
     function visit({ start = -Infinity, end = Infinity } = {}, fn) {
-      for (const { min, max, data, used } of pages.values()) {
+      for (const { min, max, data, counts, used } of pages.values()) {
         if (max <= start || min >= end) continue;
         for (let i = 0; i < used; i += WIDTH) {
           const at = data[i] + data[i + 1] * WORD;
           const from = Math.max(start, at), to = Math.min(end, at + data[i + 2]);
-          if (to > from) fn(labels.get(data[i + 3]), labels.get(data[i + 4]), from, to - from, data[i + 5]);
+          if (to <= from) continue;
+          const countAt = at + counts[i / WIDTH] - 1;
+          fn(labels.get(data[i + 3]), labels.get(data[i + 4]), from, to - from, data[i + 5],
+            countAt >= from && countAt < to ? countAt : -1);
         }
       }
     }
@@ -319,12 +346,13 @@
       const days = Array.from({ length: count }, (_, i) => ({ start: midnight(date + i * DAY), ms: 0, songs: 0 }));
       const podcasts = { totalMs: 0, episodes: 0, segments: [] };
       const value = { start, end, totalMs: 0, songs: 0, segments: [], days, contexts: [], podcasts };
-      const sources = new Map(), dayIds = [];
+      const sources = new Map();
       let musicId, episodeId;
-      function add(track, context, at, ms, play) {
+      function add(track, context, at, ms, play, countAt) {
         const to = Math.min(end, at + ms);
         at = Math.max(start, at);
         if (to <= at) return;
+        const qualifies = countAt >= at && countAt < to;
         ms = to - at;
         const spoken = track.uri.startsWith('spotify:episode:');
         const group = spoken ? podcasts : value;
@@ -333,11 +361,11 @@
         if (fresh) group.segments.push({ ...track, context, at, ms });
         else group.segments.at(-1).ms += ms;
         if (spoken) {
-          if (fresh) podcasts.episodes++;
+          if (qualifies) podcasts.episodes++;
           episodeId = play;
           return;
         }
-        if (fresh) value.songs++;
+        if (qualifies) value.songs++;
         musicId = play;
         if (context) {
           if (!sources.has(context)) {
@@ -347,14 +375,13 @@
           }
           const row = sources.get(context);
           row.ms += ms;
-          if (fresh) row.plays++;
+          if (qualifies) row.plays++;
         }
         for (let i = 0; i < days.length; i++) {
           const n = Math.min(to, days[i + 1]?.start ?? end) - Math.max(at, days[i].start);
           if (n <= 0) continue;
           days[i].ms += n;
-          if (dayIds[i] !== play) days[i].songs++;
-          dayIds[i] = play;
+          if (qualifies && countAt >= days[i].start && countAt < (days[i + 1]?.start ?? end)) days[i].songs++;
         }
       }
       visit(value, add);
@@ -372,13 +399,13 @@
     }
     // Build the library totals and album runs one cursor page at a time.
     // Opening the sidebar must never walk five years of plays on one frame.
-    function index(track, context, at, ms, play) {
+    function index(track, context, at, ms, play, countAt) {
       if (track.uri.startsWith('spotify:episode:')) return;
       if (context) {
         if (!totals.has(context)) totals.set(context, { uri: context, ms: 0, plays: 0 });
         const row = totals.get(context);
         row.ms += ms;
-        if (previousPlay !== play) row.plays++;
+        if (countAt >= 0) row.plays++;
       }
       while (ms > 0) {
         if (!record || at < record.start || at >= record.end) {
@@ -389,7 +416,7 @@
         }
         const amount = Math.min(ms, record.end - at);
         record.totalMs += amount;
-        if (previousPlay !== play) record.songs++;
+        if (countAt >= at && countAt < at + amount) record.songs++;
         const key = track.album || track.cover || track.uri;
         const tail = record.segments.at(-1);
         if (key === album || play === previousPlay) {
@@ -411,8 +438,7 @@
     }
     function top(range, kind = 'track', n = 10) {
       const rows = new Map();
-      let previous;
-      visit(range || {}, (track, context, at, ms, play) => {
+      visit(range || {}, (track, context, at, ms, play, countAt) => {
         if (track.uri.startsWith('spotify:episode:') !== (kind === 'episode')) return;
         const key = kind === 'context' ? context : kind === 'artist' ? track.artist : kind === 'album' ? track.album : track.uri;
         if (!key) return;
@@ -424,8 +450,7 @@
         }
         const row = rows.get(key);
         row.ms += ms;
-        if (previous !== play) row.plays++;
-        previous = play;
+        if (countAt >= 0) row.plays++;
       });
       return [...rows.values()].sort((a, b) => b.ms - a.ms).slice(0, n);
     }
@@ -440,7 +465,7 @@
       for (const [play, token] of pending.splice(0)) append(play, token);
       if (inactiveWhileLoading) active = null;
       week();
-      emit();
+      emit('load');
     })();
     async function erase() {
       if (closed) return false;
@@ -456,9 +481,9 @@
       serial = nextLabel = 0;
       totals.clear();
       records.clear();
-      record = album = previousPlay = null;
+      record = album = previousPlay = countedPlay = null;
       cached = active = last = lastToken = null;
-      emit();
+      emit('erase');
       if (!db) return !name;
       await writing;
       await write(db, [], true);
@@ -469,7 +494,8 @@
       closed = true;
       api[control].stop?.();
       listeners.clear();
-      window.removeEventListener?.('pagehide', flush);
+      window.removeEventListener?.('pagehide', hide);
+      window.document?.removeEventListener?.('visibilitychange', hide);
       window.clearTimeout(timer);
       closing = (async () => {
         await ready;
@@ -484,14 +510,19 @@
     const api = {
       note, week, day, weeks, contexts, top,
       current: () => active || null, subscribe, erase, dispose, ready,
-      [control]: { now, inactive() {
-        if (loading) inactiveWhileLoading = true;
-        if (active) { active = null; emit(); }
-      } },
+      [control]: {
+        now, flush,
+        signal(type) {
+          if (loading) inactiveWhileLoading = true;
+          active = null;
+          if (type) emit(type);
+        },
+      },
     };
     if (persistent) {
       owners.set(name, api);
-      window.addEventListener?.('pagehide', flush);
+      window.addEventListener?.('pagehide', hide);
+      window.document?.addEventListener?.('visibilitychange', hide);
     }
     return api;
   }
@@ -530,8 +561,8 @@
     const types = ['songchange', 'onplaypause', 'onprogress'];
     let player, updates, prev, token, stopped;
     function reset() {
+      host.signal(prev?.audible ? 'idle' : null);
       prev = token = null;
-      host.inactive();
     }
     function detach() {
       for (const type of types) safe(() => player?.removeEventListener(type, event));
@@ -556,49 +587,60 @@
         event();
       } catch { detach(); }
     }
+    function sample(e, at, mono) {
+      const state = player.origin?._state || player.data;
+      const item = state?.item;
+      if (!item || !playable(item.uri) || item.type === 'ad' || item.provider === 'ad' ||
+          item.metadata?.is_advertisement === 'true') return null;
+      const pos = e?.type === 'onprogress' && Number.isFinite(e.data) ? e.data : player.getProgress();
+      if (!Number.isFinite(pos) || pos < 0) return null;
+      const context = sourceOf(state.context || state.context_uri ? state : player.data || state, item);
+      const paused = state.isPaused ?? !player.isPlaying();
+      const blocked = state.isBuffering || state.isSeeking || state.isMuted || state.isPlaying === false ||
+        player.getMute?.() || player.getVolume?.() === 0 || remote(state, sp.Platform);
+      // The bundled wrapper projects one millisecond per wall millisecond
+      // even at 2x. Other players may report actual media position instead.
+      const projected = Number.isFinite(state.timestamp) && Number.isFinite(state.positionAsOfTimestamp);
+      const speed = state.speed > 0 ? state.speed : 1;
+      const durationMs = state.duration || item.duration?.milliseconds;
+      const track = { ...details(item), context, durationMs };
+      const mediaPos = projected && !paused ? state.positionAsOfTimestamp + (pos - state.positionAsOfTimestamp) * speed : pos;
+      const remaining = durationMs > 0 ? Math.max(0, Math.floor((durationMs - mediaPos) / speed)) : Infinity;
+      return { at, mono, track, pos, remaining, scale: projected ? 1 : speed, repeat: state.repeat,
+        id: state.playbackId || item.uid, audible: !paused && !blocked };
+    }
     function event(e) {
       if (stopped) return;
       try {
         if (sp.Player !== player) return bind();
-        const state = player.origin?._state || player.data;
-        const item = state?.item;
-        if (!item || !playable(item.uri) || item.type === 'ad' || item.provider === 'ad' ||
-            item.metadata?.is_advertisement === 'true') return reset();
         const at = host.now(), mono = Math.floor(window.performance?.now() ?? at);
-        const pos = e?.type === 'onprogress' && Number.isFinite(e.data) ? e.data : player.getProgress();
-        if (!Number.isFinite(pos) || pos < 0) return reset();
-        const context = sourceOf(state.context || state.context_uri ? state : player.data || state, item);
-        const paused = state.isPaused ?? !player.isPlaying();
-        const blocked = state.isBuffering || state.isSeeking || state.isMuted || state.isPlaying === false ||
-          player.getMute?.() || player.getVolume?.() === 0 || remote(state, sp.Platform);
-        // The bundled wrapper adds one wall millisecond per millisecond even
-        // at 2x. Other players may instead report actual media position.
-        const projected = Number.isFinite(state.timestamp) && Number.isFinite(state.positionAsOfTimestamp);
-        const speed = !projected && state.speed > 0 ? state.speed : 1;
-        const duration = state.duration || item.duration?.milliseconds;
-        const position = duration > 0 ? Math.min(duration, pos) : pos;
-        const old = prev;
-        prev = { at, mono, pos: position, context, speed, uri: item.uri, id: state.playbackId || item.uid, audible: !paused && !blocked };
-        const delta = position - old?.pos;
-        if (!old || old.uri !== item.uri || old.context !== context || old.id !== prev.id ||
-            (delta < 0 && state.repeat === 2 && pos < 1000 && old.pos >= state.duration - 1000)) {
-          token = {};
-          host.inactive();
-          return;
-        }
+        const old = prev, elapsed = at - old?.at, steady = mono - old?.mono;
+        // Only fold the wrapper's 100 ms timer. State changes always settle
+        // the previous interval immediately, including while Spotify is hidden.
+        if (e?.type === 'onprogress' && elapsed >= 0 && elapsed < 1000 && Math.abs(elapsed - steady) <= 5) return;
+        const next = sample(e, at, mono);
+        const changed = !old || !next || old.track.uri !== next.track.uri ||
+          old.track.context !== next.track.context || old.id !== next.id ||
+          (next.repeat === 2 && next.pos < old.pos && next.pos < 1000 && old.remaining <= elapsed + 1000);
 
-        // Spicetify's getProgress extrapolates from its last timestamp. Never
-        // credit a gap on a changed item, a stall, a clock jump or a seek.
-        // At a crossfade only the foreground item can spend this interval.
-        const elapsed = at - old.at, steady = mono - old.mono;
-        if (old.audible && !blocked && speed === old.speed && elapsed > 0 && elapsed <= 5000 &&
-            Math.abs(elapsed - steady) <= 5 && delta > 0 && pos - old.pos <= elapsed * speed + 5) {
-          // Date.now and performance.now round at different instants. Use the
-          // latter to detect jumps, not to shave a millisecond off every other tick.
-          const ms = Math.min(elapsed, Math.floor(delta / speed));
-          if (ms > 0) store.note({ ...details(item), at: at - ms, ms, context }, token);
+        // A hidden Chromium page can go a minute between ticks while native
+        // audio continues. On macOS sleep stops the monotonic clock. Allow a
+        // little drift, but never bridge a sleep or a jump of the wall clock.
+        if (old?.audible && elapsed > 0 && Math.abs(elapsed - steady) <= Math.max(5, elapsed / 1000)) {
+          let ms = Math.min(elapsed, old.remaining);
+          if (e?.type === 'onprogress' && !changed && next.audible && next.scale === old.scale) {
+            // Native updates report the new position after a seek or resync.
+            // Only ordinary progress ticks can measure a partial stall.
+            const delta = next.pos - old.pos;
+            if (delta >= 0) ms = Math.min(ms, Math.floor(delta / old.scale));
+          }
+          if (ms > 0) store.note({ ...(changed ? old.track : next.track), at: old.at, ms }, token);
         }
-        if (!prev.audible) host.inactive();
+        prev = next;
+        if (changed) token = next ? {} : null;
+        if (old && (changed || (old.audible && !next.audible))) host.flush();
+        if (next?.audible && (changed || !old.audible)) host.signal('song');
+        else if (old?.audible && !next?.audible) host.signal('idle');
       } catch { reset(); }
     }
     // A replacement player may have a completely new event bus (#220). Only
@@ -612,9 +654,11 @@
       if (window[tracker] === stop) delete window[tracker];
       delete host.stop;
       delete host.reset;
+      delete host.sample;
     }
     window[tracker] = host.stop = stop;
     host.reset = reset;
+    host.sample = event;
     bind();
     return stop;
   }
