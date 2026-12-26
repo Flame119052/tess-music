@@ -1441,3 +1441,4 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-178 · 26 Dec 2026 · Agent** — The Chrome checks close finished tabs so earlier pages cannot keep drawing
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
+  Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.

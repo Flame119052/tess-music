@@ -83,7 +83,7 @@
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
-  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings';
+  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
   const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
   const fullChange = () => ({ full: true, added: [], removed: [], changed: [], targets: [], attrs: new Map(), records: [] });
@@ -2022,6 +2022,8 @@
   //   DEALINGS IN THE SOFTWARE.
   const svgNS = 'http://www.w3.org/2000/svg';
   const glassDefs = document.createElementNS(svgNS, 'svg');
+  // Encodes can finish after a visibility change. Inserting a filter is not a Spotify layout change.
+  glassDefs.id = 'tess-glass-defs';
   glassDefs.setAttribute('width', '0');
   glassDefs.setAttribute('height', '0');
   glassDefs.style.position = 'absolute';
