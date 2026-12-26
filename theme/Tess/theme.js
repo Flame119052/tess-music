@@ -3610,20 +3610,22 @@
       <div class="tn-stage">
         <div class="tn-player">
           <div class="tn-flow"><div class="tn-track" aria-label="Queue: every song, in running order"></div><button class="tn-flow-now" hidden>Back to now</button></div>
-          <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video></div><div class="tn-rotor"><img alt=""></div>${armMarkup('tn-full')}</div>
-          <div class="tn-meta">
-            <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
-            <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
-            <button class="tn-round tn-more" aria-label="Go to album">${I.more}</button>
-          </div>
-          <div class="tn-scrub"><i></i><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
-          <div class="tn-times"><span class="tn-cur">0:00</span><span class="tn-quality"></span><span class="tn-rem">-0:00</span></div>
-          <div class="tn-btns">
-            <button class="tn-shuffle tn-sm" aria-label="Shuffle">${I.shuffle}</button>
-            <button class="tn-prev" aria-label="Previous">${I.prev}</button>
-            <button class="tn-play" aria-label="Play or pause">${I.pause}</button>
-            <button class="tn-next" aria-label="Next">${I.next}</button>
-            <button class="tn-repeat tn-sm" aria-label="Repeat">${I.repeat}</button>
+          <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video></div><div class="tn-platter"><div class="tn-rotor"><img alt=""></div></div>${armMarkup('tn-full')}</div>
+          <div class="tn-controls">
+            <div class="tn-meta">
+              <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
+              <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
+              <button class="tn-round tn-more" aria-label="Go to album">${I.more}</button>
+            </div>
+            <div class="tn-scrub"><i></i><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
+            <div class="tn-times"><span class="tn-cur">0:00</span><span class="tn-quality"></span><span class="tn-rem">-0:00</span></div>
+            <div class="tn-btns">
+              <button class="tn-shuffle tn-sm" aria-label="Shuffle">${I.shuffle}</button>
+              <button class="tn-prev" aria-label="Previous">${I.prev}</button>
+              <button class="tn-play" aria-label="Play or pause">${I.pause}</button>
+              <button class="tn-next" aria-label="Next">${I.next}</button>
+              <button class="tn-repeat tn-sm" aria-label="Repeat">${I.repeat}</button>
+            </div>
           </div>
         </div>
         <div class="tn-lyrics"><div class="tn-lines"></div><div class="tn-note"></div>
@@ -3642,47 +3644,107 @@
   // (display: none), so its record, lyrics, video and glass cost nothing while you use the rest of the app.
   let npSleep = 0;
   let npArm = null, sideArm = null, dialArm = null;
-  function openNP(mode) {
+  // Capture what is on screen *before* cancelling the last move. Changing
+  // modes halfway through a move starts at that exact position. No snapshots
+  // cover the controls, and only the two endpoints require layout.
+  const controls = q(np, '.tn-controls');
+  const travel = { duration: 520, easing: 'cubic-bezier(.22,.8,.24,1)' };
+  const moves = new Map();
+  let origin, openingFrame = 0, flowSleep = 0;
+  function travelTo(node, from, destination) {
+    if (!from?.width || reduced.matches) return;
+    moves.get(node)?.cancel();
+    const box = node.getBoundingClientRect();
+    if (!box.width) return;
+    const relative = r => {
+      const dx = r.left - box.left + (r.width - box.width) / 2;
+      const dy = r.top - box.top + (r.height - box.height) / 2;
+      return `translate(${dx}px,${dy}px) scale(${r.width / box.width},${r.height / box.height})`;
+    };
+    const animation = node.animate([{ transform: relative(from) }, { transform: relative(destination || box) }], travel);
+    moves.set(node, animation);
+    animation.onfinish = () => moves.delete(node);
+  }
+  function changeStage(change) {
+    if (!npOpen || openingFrame || reduced.matches) return change();
+    const media = npDisc.getBoundingClientRect(), buttons = controls.getBoundingClientRect();
+    change();
+    travelTo(npDisc, media);
+    travelTo(controls, buttons);
+  }
+  function openNP(mode, source = q(bar, '.tb-art')) {
     if (stale()) return;
     clearTimeout(npSleep);
-    if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; }
+    cancelAnimationFrame(openingFrame);
+    const asleep = np.classList.contains('asleep');
+    origin = source;
+    const from = (asleep ? origin : npDisc).getBoundingClientRect();
     npOpen = true;
-    setMode(mode || 'lyrics');
+    np.classList.remove('asleep');
     np.classList.add('open');
     np.setAttribute('aria-hidden', 'false');
-    setBackdrop(npArt, false);
-    requestAnimationFrame(fitMarquees);
-    if (filmShows()) q(np, '.tn-cover video').play().catch(() => {});
-    syncProgress();
-    runClock();
+    openingFrame = requestAnimationFrame(() => {
+      openingFrame = 0;
+      if (!npOpen || stale()) return;
+      travelTo(npDisc, from);
+      setBackdrop(npArt, false);
+      syncProgress();
+      runClock();
+    });
+    setMode(mode || 'lyrics');
   }
   function closeNP() {
+    if (!npOpen) return;
+    clearTimeout(flowSleep);
+    cancelAnimationFrame(openingFrame);
+    openingFrame = 0;
     npArm.cancelDrag();
+    endSwap();
+    levelCover();
+    const target = (origin?.isConnected ? origin : q(bar, '.tb-art')).getBoundingClientRect();
+    const media = flowShown() ? flowBox : npDisc;
+    if (target.width) travelTo(media, media.getBoundingClientRect(), target);
     npOpen = false;
     runClock();
     refreshRecords();
     np.classList.remove('open');
-    q(np, '.tn-cover video').pause();
+    syncFilms();
     np.setAttribute('aria-hidden', 'true');
     clearTimeout(npSleep);
     npSleep = later(600, () => {
       if (npOpen) return;
       np.classList.add('asleep');
       clearFlow();
+      fade?.cancel();
+      fade = null;
+      previousGlow.hidden = true;
     });
   }
+  onDispose(() => { cancelAnimationFrame(openingFrame); clearTimeout(flowSleep); });
   np.classList.add('asleep');
   const filmShows = () => np.classList.contains('has-canvas') && !np.classList.contains('mode-queue');
   function setMode(m) {
-    np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
-    np.classList.add('mode-' + m);
-    q(np, '.tn-lyr').classList.toggle('on', m === 'lyrics');
-    q(np, '.tn-q').classList.toggle('on', m === 'queue');
-    // the queue takes the record's place, and a video nobody can see is stopped
-    if (m === 'queue') { npArm.cancelDrag(); q(np, '.tn-cover video').pause(); openFlow(); }
-    else if (npOpen && filmShows()) q(np, '.tn-cover video').play().catch(() => {});
+    clearTimeout(flowSleep);
+    const queue = m === 'queue';
+    if (!queue && cards.length) flowSleep = later(550, clearFlow);
+    const old = npOpen && !openingFrame && queue && !reduced.matches && npDisc.getBoundingClientRect();
+    changeStage(() => {
+      np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
+      np.classList.add('mode-' + m);
+      q(np, '.tn-lyr').classList.toggle('on', m === 'lyrics');
+      q(np, '.tn-q').classList.toggle('on', queue);
+      if (queue) {
+        npArm.cancelDrag();
+        endSwap();
+        q(np, '.tn-cover video').pause();
+        openFlow();
+      }
+      syncFilms();
+    });
+    if (old) travelTo(nowCard() || cards[0] || npDisc, old);
     refreshRecords();
     lastLine = -2;
+    if (!openingFrame) syncProgress();
     requestAnimationFrame(fitMarquees);
   }
   q(np, '.tn-close').onclick = closeNP;
@@ -3706,7 +3768,9 @@
     // pressing Video on the panel's own cover means a video there, whatever Settings had it at
     if (inPanel && look === 'canvas') settings.panelVideo = true;
     saveSettings();
-    applyNpStyle();
+    levelCover();
+    endSwap();
+    changeStage(applyNpStyle);
     syncTrack();
   };
   const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look, root !== np); });
@@ -3727,12 +3791,13 @@
     const clamp = f => Math.max(0, Math.min(1, f));
     let drag = null, angle = rest;
     function turn(a) {
-      armEl.classList.toggle('parking', angle === rest || a === rest || Math.abs(angle - a) > 1);
+      armEl.classList.toggle('parking', !drag && (angle === rest || a === rest || Math.abs(angle - a) > 1));
       angle = a;
       armEl.style.transform = `rotate(${a}deg)`;
     }
     function place(ms) {
       if (drag || !isVinyl()) return;
+      if (disc !== npDisc && angle !== rest && isPlaying() && !disc.classList.contains('turning')) return;
       const f = clamp(ms / (duration() || 1));
       const next = isPlaying() ? angleAt(outer - (outer - inner) * f) : rest;
       if (angle !== next || !armEl.style.transform) turn(next);
@@ -3758,6 +3823,7 @@
       if (drag || e.button !== 0 || !isVinyl()) return;
       e.stopPropagation();
       e.preventDefault();
+      if (disc === npDisc) endSwap();
       try { armEl.setPointerCapture(e.pointerId); } catch {}
       drag = { pointerId: e.pointerId, offset: angle - pointerAngle(e) };
       armEl.classList.add('held');
@@ -3833,8 +3899,8 @@
       cancelAnimationFrame(ramp);
       ramp = 0;
       target = next;
-      const animation = rotor.getAnimations().find(a => a.animationName === 'tn-spin');
-      if (stop || !animation) {
+      const animation = !stop && rotor.getAnimations().find(a => a.animationName === 'tn-spin');
+      if (!animation) {
         rate = 0;
         disc.classList.remove('turning');
         return;
@@ -3892,7 +3958,7 @@
     resize.observe(disc);
     seen.observe(disc);
     if (!full) {
-      disc.addEventListener('pointerenter', () => { hovered = true; update(); });
+      disc.addEventListener('pointerenter', () => { hovered = true; update(); placeSideArm(); });
       disc.addEventListener('pointerleave', () => { hovered = false; update(); });
     }
     decks.push({ update });
@@ -3908,7 +3974,71 @@
   const npDisc = q(np, '.tn-disc');
   const npVinyl = () => npOpen && np.classList.contains('vinyl') && !np.classList.contains('mode-queue');
   npArm = createArm(npDisc, q(npDisc, '.tn-arm'), npVinyl, -6);
-  createRecord(npDisc, q(npDisc, '.tn-rotor'), npVinyl, true);
+  const platter = q(npDisc, '.tn-platter'), jacket = q(npDisc, '.tn-cover');
+  createRecord(platter, q(platter, '.tn-rotor'), npVinyl, true);
+  // Keep the old paper on the platter until it has lifted clear. Both labels
+  // share the motor, so a skip in either direction preserves angular velocity.
+  const label = q(platter, 'img');
+  let swap = [];
+  function endSwap() {
+    for (const a of swap) a.cancel();
+    swap = [];
+    q(platter, '.tn-old-label')?.remove();
+  }
+  function changeRecord(art, uri) {
+    if (uri === label.dataset.song && label.getAttribute('src') === (art || null)) return;
+    endSwap();
+    const replace = label.dataset.song && label.dataset.song !== uri && npVinyl() && !document.hidden && !reduced.matches;
+    label.dataset.song = uri || '';
+    if (replace) {
+      npArm.cancelDrag();
+      const last = label.cloneNode();
+      last.className = 'tn-old-label';
+      label.after(last);
+      const arm = q(npDisc, '.tn-arm');
+      const timing = { duration: 580, easing: 'linear' };
+      const ease = 'cubic-bezier(.27,.1,.28,1)';
+      const level = 'perspective(1200px) translateX(0) rotateY(0deg) scale(1)';
+      swap = [
+        last.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, easing: 'steps(1, end)', duration: 280, fill: 'forwards' }),
+        platter.animate([
+          { transform: level, opacity: 1, offset: .16, easing: ease },
+          { transform: 'perspective(1200px) translateX(-14%) rotateY(15deg) scale(.93)', opacity: 0, offset: .48 },
+          { transform: 'perspective(1200px) translateX(12%) rotateY(-12deg) scale(.94)', opacity: 0, offset: .49, easing: ease },
+          { transform: level, opacity: 1, offset: .87 },
+        ], timing),
+        arm.animate([
+          { transform: getComputedStyle(arm).transform, easing: ease },
+          { transform: 'rotate(-6deg)', offset: .23 },
+          { transform: 'rotate(-6deg)', offset: .67, easing: ease },
+          { offset: 1 },
+        ], timing),
+      ];
+      swap[1].onfinish = endSwap;
+    }
+    setArt(label, art);
+  }
+  onDispose(endSwap);
+
+  let tiltFrame = 0;
+  npDisc.addEventListener('pointermove', e => {
+    if (reduced.matches || npLook() !== 'cover' || tiltFrame || e.pointerType === 'touch') return;
+    tiltFrame = requestAnimationFrame(() => {
+      tiltFrame = 0;
+      if (!npOpen || stale() || npLook() !== 'cover') return;
+      const r = npDisc.getBoundingClientRect();
+      if (!r.width) return;
+      const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+      jacket.style.transform = `perspective(1400px) rotateX(${-y * 7}deg) rotateY(${x * 7}deg)`;
+    });
+  });
+  function levelCover() {
+    cancelAnimationFrame(tiltFrame);
+    tiltFrame = 0;
+    jacket.style.transform = '';
+  }
+  npDisc.addEventListener('pointerleave', levelCover);
+  onDispose(levelCover);
   self.bindDialRecord = (disc) => {
     disc.insertAdjacentHTML('beforeend', armMarkup('tn-dial'));
     const live = () => !!disc.closest('.live');
@@ -3968,6 +4098,7 @@
   let visibleCards = new Set(), entry = [];
   function finishEntry() {
     for (const a of entry) a.cancel();
+    for (const [node, a] of moves) if (node.classList.contains('tn-card')) { a.cancel(); moves.delete(node); }
     entry = [];
   }
   function layoutFlow(opening = false) {
@@ -3996,7 +4127,8 @@
       c.style.transform = pose;
       c.toggleAttribute('data-centre', i === focusIndex);
       c.style.zIndex = String(1000 - Math.round(distance * 100));
-      c.tabIndex = i === focusIndex ? 0 : -1;
+      const tab = i === focusIndex ? 0 : -1;
+      if (c.tabIndex !== tab) c.tabIndex = tab;
       if (opening && !reduced.matches && i !== focusIndex) {
         const behind = `translateX(${back}px) perspective(${lens}px) translate3d(0,0,${-size * .4}px) rotateY(0deg)`;
         entry.push(c.animate([{ transform: behind }, { transform: pose }], { duration: 540, easing: 'cubic-bezier(.2,.8,.2,1)' }));
@@ -4013,7 +4145,7 @@
   }
   const moveFlow = () => {
     if (!flowShown() || flowFrame) return;
-    flowFrame = requestAnimationFrame(() => { flowFrame = 0; layoutFlow(); });
+    flowFrame = requestAnimationFrame(function drawQueue() { flowFrame = 0; layoutFlow(); });
   };
 
   function renderFlow(fresh = false) {
@@ -4048,7 +4180,7 @@
       c.dataset.key = key;
       c.dataset.when = when;
       c.setAttribute('aria-current', String(when === 'now'));
-      const img = q(c, 'img'), src = imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
+      const img = q(c, 'img'), src = (when === 'now' && artUrl()) || imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
       if (img.dataset.src !== src) {
         img.dataset.src = src;
         if (src && visibleCards.has(c)) img.src = src;
@@ -4102,7 +4234,6 @@
   let pull = null;
   track.addEventListener('pointerdown', e => {
     if (e.button || !e.isPrimary || e.pointerType === 'touch') return;
-    finishEntry();
     track.scrollTo({ left: track.scrollLeft, behavior: 'instant' });
     pull = { id: e.pointerId, x: e.clientX, start: track.scrollLeft, time: e.timeStamp, speed: 0 };
   });
@@ -4111,6 +4242,7 @@
     const dx = pull.x - e.clientX;
     if (!track.hasPointerCapture(e.pointerId)) {
       if (Math.abs(dx) < 5) return;
+      finishEntry();
       track.setPointerCapture(e.pointerId);
     }
     const dt = Math.max(1, e.timeStamp - pull.time);
@@ -5043,7 +5175,7 @@
     }
     if (uri === lyrics.uri) return;
     const mine = lyrics = { uri, sync: 'LOADING', lines: [] };
-    np.classList.remove('no-lyrics');
+    // Keep the existing layout until the replacement lyrics resolve.
     q(np, '.tn-nolyr').hidden = true;
     linesEl.innerHTML = '';
     noteEl.textContent = '';
@@ -5150,7 +5282,7 @@
     side.hidden = !lyrics.lines.length;
     // no lyrics: a small note in the corner, and the record, artwork or video takes the whole stage instead
     const none = !lyrics.lines.length && lyrics.sync !== 'LOADING';
-    np.classList.toggle('no-lyrics', none);
+    if (none !== np.classList.contains('no-lyrics')) changeStage(() => np.classList.toggle('no-lyrics', none));
     q(np, '.tn-nolyr').hidden = !none;
     noteEl.textContent = '';
     syncLabel();
@@ -5425,6 +5557,16 @@
       <button class="tess-side-mini" aria-label="Spotify's miniplayer" title="Spotify's miniplayer" hidden>${I.mini}</button>
     </div>`);
   const sideCover = q(coverWrap, '.tess-side-cover');
+  const film = q(np, '.tn-cover video'), preview = q(sideCover, 'video');
+  function syncFilms() {
+    const playing = isPlaying() && !document.hidden;
+    for (const [video, shown] of [[film, npOpen && filmShows()], [preview, !npOpen && sideCover.isConnected && sideCover.classList.contains('has-canvas')]]) {
+      if (!video.dataset.fileId) continue;
+      if (playing && shown) { if (video.paused) video.play().catch(() => {}); }
+      else video.pause();
+    }
+  }
+  listen(document, 'visibilitychange', syncFilms);
   // Spotify offers its miniplayer on the cover this one replaces, and on the bar Tess hides (#174)
   const sideMini = q(coverWrap, '.tess-side-mini');
   const offerMini = () => { sideMini.hidden = !spotifyButton('[data-testid="pip-toggle-button"]'); };
@@ -5452,6 +5594,7 @@
       const markCanvas = (ok) => {
         if (stale() || syncId !== sideCoverSync || item()?.uri !== uri) return;
         sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId);
+        syncFilms();
       };
       playCanvas(v, fileId, markCanvas).then(markCanvas);
     });
@@ -5489,7 +5632,7 @@
     if (!(e.target instanceof Element) || !e.target.closest('.Root__right-sidebar-peek [data-testid="cover-art-slot"], .tess-side-cover')) return;
     e.preventDefault();
     e.stopPropagation();
-    openNP('lyrics');
+    openNP('lyrics', sideDisc);
   }, true);
 
   // Put the Tess lyrics card in place of Spotify's preview, and make the cover open the full-screen player.
@@ -5601,7 +5744,8 @@
         video.muted = true;
         video.playsInline = true;
         // the full-screen player's video plays only while the player is open (openNP starts it)
-        const wanted = !video.closest('#tess-np') || npOpen;
+        const wanted = video === film ? npOpen && !flowShown() && isPlaying() && !document.hidden
+          : video === preview ? !npOpen && isPlaying() && !document.hidden : true;
         video.autoplay = wanted;
         // don't wait on play(): it can sit unresolved while the window is in the background
         if (wanted) video.play().catch(() => {});
@@ -5740,11 +5884,14 @@
     q(bar, '.tb-title span').textContent = title;
     q(bar, '.tb-sub span').textContent = sub;
     setArt(q(np, '.tn-cover img'), art);
-    setArt(q(np, '.tn-rotor img'), art);
+    if (npOpen) changeRecord(art, item()?.uri);
+    else {
+      const paper = q(np, '.tn-rotor img');
+      paper.dataset.song = item()?.uri || '';
+      setArt(paper, art);
+    }
     q(np, '.tn-text h2').textContent = title;
     q(np, '.tn-text p span').textContent = sub;
-    const artCss = art ? `url("${art}")` : 'none';
-    np.style.setProperty('--art', artCss);
     loadArt(art).then((img) => {
       if (stale() || artUrl() !== art) return;
       npArt = img;
@@ -5752,15 +5899,18 @@
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
-    np.classList.remove('has-canvas');
+    if (npOpen && np.classList.contains('has-canvas')) changeStage(() => np.classList.remove('has-canvas'));
+    else np.classList.remove('has-canvas');
     const wantsCanvas = npLook() === 'canvas';
     const stillWanted = () => !stale() && item()?.uri === uri && wantsCanvas === (npLook() === 'canvas');
     (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
       if (!stillWanted()) return;
       const markCanvas = (ok) => {
         if (!stillWanted()) return;
-        np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl');
-        if (!ok || !npOpen || np.classList.contains('mode-queue')) video.pause();
+        const show = ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl';
+        if (npOpen && show !== np.classList.contains('has-canvas')) changeStage(() => np.classList.toggle('has-canvas', show));
+        else np.classList.toggle('has-canvas', show);
+        if (!ok || !npOpen || np.classList.contains('mode-queue') || document.hidden || !isPlaying()) video.pause();
       };
       playCanvas(video, fileId, markCanvas).then(markCanvas);
     });
@@ -5782,6 +5932,7 @@
     np.classList.toggle('paused', !playing);
     html.classList.toggle('tess-playing', playing);
     refreshRecords();
+    syncFilms();
     runClock();
     if (npOpen) npArm.place(progress());
     else placeSideArm();
@@ -6195,7 +6346,7 @@
     syncPlayerNow();
     watchSongDetails();
     markDjCard();
-    if (npOpen && filmShows()) q(np, '.tn-cover video').play().catch(() => {});
+    if (npOpen && filmShows() && isPlaying()) q(np, '.tn-cover video').play().catch(() => {});
   };
   listen(document, 'visibilitychange', () => { if (document.hidden) stopSongWatch(); else resyncPlayer(); });
   listen(window, 'online', resyncPlayer);

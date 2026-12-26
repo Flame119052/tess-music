@@ -55,7 +55,7 @@ try {
     const per = k => (after[k] - before[k]) * 1000 / frames;
     console.log(label, { fps: +(frames / (after.Timestamp - before.Timestamp)).toFixed(1), scriptMs: +per('ScriptDuration').toFixed(3),
       styleMs: +(per('RecalcStyleDuration') + per('LayoutDuration')).toFixed(3), taskMs: +per('TaskDuration').toFixed(3),
-      playerFrames: callbacks.loop || 0, rendererFrames: callbacks.tick || 0, queueFrames: callbacks.layoutFlow || 0 });
+      playerFrames: callbacks.loop || 0, rendererFrames: callbacks.tick || 0, queueFrames: callbacks.drawQueue || callbacks.layoutFlow || 0 });
     if (process.env.SHOTS) writeFileSync(process.env.SHOTS + '/' + label + '.png', await page.screenshot());
   };
   await measure('vinyl');
