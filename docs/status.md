@@ -1,6 +1,17 @@
 # Status
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
+
+## Theme integration, 26 Dec 2026
+
+[Draft #287](https://github.com/Flame119052/tess-music/pull/287) combines the verified cached start, live Spotify
+events and the neutral layout on `next/theme`. Full-screen queue browsing, word highlights, Video, artist pages,
+the miniplayer, sticky columns and the responsive Dial are in that draft. Playlist and artist pictures have their
+own space above or beside their labels. The expanded library centres its player on the shelf.
+
+Chrome checks use a stand-in Spotify page. Real macOS layout, event delivery and startup speed still need checking.
+The Linux startup and Dial performance budgets remain open. Nothing in this draft has been released.
+
 Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork and lyrics stay blank after a slow start) passes local tests. It has not run in the real Spotify app yet. Speed update, 24 Dec 2026. Tess no longer waits for Spotify's slower services before it appears, and does about a tenth of the work while scrolling on the stand-in page (#200, #58). Not yet measured in the real app. Layout update, 12 Dec 2026. A fix for #200 restores the library and page on four-row layouts in local tests. Confirmation on the affected Mac is pending. Other issue entries below are from 23 Nov 2026.
 
 ## Releases
