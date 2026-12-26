@@ -2071,7 +2071,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     // ---------- colour (#268): the window takes the cover's own hue or none ----------
     it('grey, white and black covers give a neutral window; coloured ones keep their own hue', 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-      await page.run(`(() => { const s = document.createElement('style'); s.textContent = '*, *::before, *::after { transition: none !important; }'; document.head.appendChild(s); })()`);
+      // no page content under the glass: what shows through it has its own test
+      await page.run(`(() => { const s = document.createElement('style'); s.textContent = '*, *::before, *::after { transition: none !important; } #main-view { visibility: hidden; }'; document.head.appendChild(s); })()`);
       const covers = {
         grey: [['#808080', 1]], white: [['#ffffff', 1]], black: [['#000000', 1]],
         red: [['#d21f1f', 1]], blue: [['#1f56d2', 1]], yellow: [['#f2d41b', 1]],
