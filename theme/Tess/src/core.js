@@ -744,6 +744,31 @@
   };
   onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#Desktop_LeftSidebar_Id header', '#tess-timeline'] });
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
+  // Related music videos (#192). The row is found by its video cards, which needs no language and no class names;
+  // the label only matters for a row that has none, and Spotify draws no block at all for that today.
+  const markVideoRows = () => {
+    const peek = document.querySelector('.Root__right-sidebar-peek');
+    if (!peek) return;
+    const grids = new Set([...peek.querySelectorAll('[data-video-preview-card]')].map((card) => card.closest('[role="grid"]')));
+    const labels = [safe(() => Spicetify.Locale.get('npv.related-videos.title')), 'Related music videos'];
+    for (const grid of peek.querySelectorAll('[role="grid"][aria-label]')) if (labels.includes(grid.getAttribute('aria-label')) || grid.hasAttribute('data-tess-video-row')) grids.add(grid);
+    for (const grid of grids) {
+      if (!grid) continue;
+      mark(grid, 'data-tess-video-row');
+      mark(grid.parentElement, 'data-tess-video-track');
+      let block = grid;
+      for (let up = 0; up < 5 && block.parentElement !== peek && !block.querySelector('h2'); up++) block = block.parentElement;
+      // only ever this one block: a single heading over a single row
+      if (block.querySelectorAll('h2').length !== 1) continue;
+      const empty = !grid.querySelector('[role="row"]');
+      // write only on a change: this runs on every draw
+      if (block.hasAttribute('data-tess-videos-empty') !== empty) block.toggleAttribute('data-tess-videos-empty', empty);
+    }
+  };
+  onDraw(markVideoRows, { roots: ['.Root__right-sidebar-peek'] });
+  onDispose(() => {
+    for (const attr of ['data-tess-video-row', 'data-tess-video-track', 'data-tess-videos-empty']) document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
+  });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
@@ -5011,6 +5036,7 @@
   if (stale()) return;
   markContainers();
   markPeek();
+  markVideoRows();
   markLibRows();
   markQueuePanels();
   markArtist();
