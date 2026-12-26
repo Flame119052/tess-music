@@ -213,3 +213,83 @@ func TestSwapRejectsLateDamage(t *testing.T) {
 		})
 	}
 }
+
+// Some volumes lack both forms of rename. Kill the real fallback after the
+// first rename and require recovery even when the next source is missing.
+func TestSwapFallbackRecovery(t *testing.T) {
+	unsupported := func(int, string, string) error { return syscall.ENOTSUP }
+	if app := os.Getenv("TESS_KILL_FALLBACK"); app != "" {
+		appDestPath = app
+		exchange, moveNoReplace = unsupported, unsupported
+		rename := moveOriginal
+		moveOriginal = func(fd int, from string, toFD int, to string) error {
+			if err := rename(fd, from, toFD, to); err != nil {
+				return err
+			}
+			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}
+		t.Fatal(swapApps(good))
+	}
+	exchange = unsupported
+	defer func() { exchange, moveNoReplace = exchangeAt, moveExclusive }()
+	for _, code := range []error{syscall.ENOTSUP, syscall.ENOSYS} {
+		t.Run(code.Error(), func(t *testing.T) {
+			moveNoReplace = func(int, string, string) error { return code }
+			apps, stage := setupSpotify(t)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestSwapFallbackRecovery$")
+			cmd.Env = append(os.Environ(), "TESS_KILL_FALLBACK="+apps)
+			out, err := cmd.CombinedOutput()
+			if err == nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("child did not reach the first fallback rename: %s (%v)", out, err)
+			}
+			if _, err := os.Stat(apps); !os.IsNotExist(err) {
+				t.Fatalf("Apps should be between renames: %v", err)
+			}
+			assertKept(t, apps+".tess-old")
+			if SwapApps([]string{apps, stage + "-missing"}) == 0 {
+				t.Fatal("missing source was accepted")
+			}
+			assertKept(t, apps)
+			if SwapApps([]string{apps, stage}) != 0 {
+				t.Fatal("retry failed")
+			}
+			appsHas(t, "new")
+		})
+		t.Run("missing-"+code.Error(), func(t *testing.T) {
+			moveNoReplace = func(int, string, string) error { return code }
+			appDestPath = filepath.Join(t.TempDir(), "Apps")
+			if err := swapApps(good); err != nil {
+				t.Fatal(err)
+			}
+			appsHas(t, "new")
+		})
+	}
+}
+
+func TestSwapFallbackRefusesOccupiedOrDeniedTarget(t *testing.T) {
+	defer func() { moveNoReplace = moveExclusive }()
+	for _, fault := range []error{syscall.ENOTSUP, syscall.EPERM, syscall.EACCES, syscall.ENOSPC, syscall.EROFS, syscall.EIO} {
+		t.Run(fault.Error(), func(t *testing.T) {
+			appDestPath = filepath.Join(t.TempDir(), "Apps")
+			moveNoReplace = func(int, string, string) error {
+				if fault == syscall.ENOTSUP {
+					if err := os.Mkdir(appDestPath, 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return fault
+			}
+			err := swapApps(good)
+			if err == nil {
+				t.Fatal("unexpected fallback")
+			}
+			if fault == syscall.ENOTSUP {
+				if entries, readErr := os.ReadDir(appDestPath); readErr != nil || len(entries) != 0 {
+					t.Fatal("overwrote a new arrival")
+				}
+			} else if !errors.Is(err, fault) {
+				t.Fatalf("got %v, want %v", err, fault)
+			}
+		})
+	}
+}
