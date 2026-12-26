@@ -2189,6 +2189,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           if (!b) { b = document.createElement('div'); b.id = 'over'; document.querySelector('.main-view-container').appendChild(b); }
           Object.assign(b.style, { position: 'absolute', inset: '0', zIndex: '1', background: '${colour}', pointerEvents: 'none' });
         })()`);
+        // an artist's photo is left untouched at the top; the edge and fade arrive once it has scrolled past
+        if (path.startsWith('/artist/')) {
+          check(await page.run(`getComputedStyle(document.querySelector('#main-view'), '::after').content === 'none'`), `${path} nothing drawn over the artist photo at the top`);
+          await page.run(`document.documentElement.classList.add('tess-hero-past')`);
+        }
         await block('#000');
         await settle(page, 300);
         const at = await sample(page, `(() => { const b = document.querySelector('#main-view').getBoundingClientRect();
@@ -2229,6 +2234,44 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         return { offset: span.getBoundingClientRect().left - p.parentElement.getBoundingClientRect().left, mask: getComputedStyle(p).maskImage || getComputedStyle(p).webkitMaskImage, rest: a.effect.getTiming().duration }; })()`);
       assert.ok(Math.abs(m.offset) <= 1, `after 2.5s it still rests on the column's edge (${m.offset})`);
       assert.match(m.mask, /^linear-gradient\(90deg, (transparent|rgba\(0, 0, 0, 0\)).*(transparent|rgba\(0, 0, 0, 0\))[^,]*\)$/, 'both edges fade');
+    }),
+    // ---------- artwork is shown as it is: nothing drawn over the still cover (#268, the owner's word) ----------
+    it('the bar, playlist header and full-screen covers show the source picture pixel for pixel', 'layout', async (page) => {
+      await size(page, 1440);
+      await settle(page, 1500);
+      // flat quarters in mid tones, so any sheen, tint, edge line or filter moves a number
+      await page.run(`(() => {
+        const c = document.createElement('canvas'); c.width = c.height = 600; const x = c.getContext('2d');
+        ['#c02828', '#28a050', '#2848c0', '#808080'].forEach((f, i) => { x.fillStyle = f; x.fillRect((i % 2) * 300, Math.floor(i / 2) * 300, 300, 300); });
+        window.__art = c.toDataURL();
+        const t = __fake.tracks.t1;
+        __fake.setTrack({ ...t, uri: 'spotify:track:art', metadata: { ...t.metadata, image_xlarge_url: __art }, album: { ...t.album, images: [{ url: __art }] } });
+      })()`);
+      const failed = [];
+      // inside the straight edges, away from the rounded corners: by each edge, in each quarter, and where a sheen falls
+      const spots = [[0.5, 0.03], [0.03, 0.5], [0.97, 0.5], [0.5, 0.97], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8], [0.3, 0.1], [0.1, 0.3]];
+      const compare = async (name, selector) => {
+        await settle(page, 700);
+        const box = await page.run(`(() => { const b = document.querySelector('${selector}').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()`);
+        const points = Object.fromEntries(spots.map(([u, v], i) => [i, [Math.floor(box[0] + u * box[2]), Math.floor(box[1] + v * box[3])]]));
+        const seen = await sample(page, JSON.stringify(points));
+        const want = await page.run(`(async () => { const i = new Image(); i.src = __art; await i.decode(); const c = document.createElement('canvas'); c.width = c.height = 600; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+          return ${JSON.stringify(spots)}.map(([u, v]) => [...x.getImageData(Math.min(599, u * 600), Math.min(599, v * 600), 1, 1).data].slice(0, 3)); })()`);
+        const off = spots.map((spot, i) => [spot, seen[i], want[i]]).filter(([, a, b]) => a.some((v, k) => Math.abs(v - b[k]) > 3));
+        if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `${off.length ? 'FAIL' : 'ok  '} ${name} artwork: ${spots.length - off.length} of ${spots.length} points match the source\n`);
+        if (off.length) failed.push(`${name}: ${off.map(([s, a, b]) => `at ${s} rgb(${a}), source rgb(${b})`).join('; ')}`);
+      };
+      await compare('bar', '#tess-bar .tb-art img');
+      await page.run('__fake.setPath("/playlist/pl1")');
+      await settle(page, 1500);
+      await page.run(`document.querySelector('#main-view .main-entityHeader-imageContainer img').src = __art`);
+      await compare('playlist header', '#main-view .main-entityHeader-imageContainer img');
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      await wait(1500);
+      await page.run(`document.querySelector('#tess-np [data-look="cover"]')?.click()`);
+      await wait(900);
+      await compare('full screen', '#tess-np .tn-cover');
+      assert.deepEqual(failed, []);
     }),
     it('the Play triangle is black on playlist and artist pages', 'layout', async (page) => {
       for (const path of ['/playlist/pl1', '/artist/art1']) {

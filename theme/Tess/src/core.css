@@ -1259,6 +1259,10 @@ html.tess #main-view::after {
 html.tess.tess-on-settings #main-view::after {
   background: none;
 }
+/* an artist's photo fills the panel: nothing is drawn over it until the page is scrolled */
+html.tess.tess-artist:not(.tess-hero-past) #main-view::after {
+  content: none;
+}
 
 /* one font across the app so Spotify's pages and Tess's surfaces match */
 html.tess body,
@@ -2692,8 +2696,9 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
 .tn-cover {
   z-index: 2;
 }
-/* liquid glass edge on the cover: a light rim and a soft sheen */
-.tn-cover::after {
+/* A still cover is shown as it is, with nothing drawn over it. The rim and sheen stay on the moving looks: video, and
+   the record (below). */
+#tess-np:is(.has-canvas, .vinyl) .tn-cover::after {
   content: "";
   position: absolute;
   inset: 0;
