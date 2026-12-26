@@ -129,11 +129,12 @@ LOCK="$HOME_TESS/.installing"
 # removal can never take over or delete a running update's lock. The start time tells a reused process number apart
 # from the owner. An older Tess wrote an empty marker, or a line of three fields (<kind>:<pid>:<nonce>); an empty one
 # names nobody and is left alone, because the process check above already proved nothing runs.
+# Terminal and launchd can have different locales, and the time zone can change during sleep.
 lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
   case $1 in *:*:*:*) ;; *) return 1 ;; esac
   _lo=${1#*:}; _lp=${_lo%%:*}; _lo=${_lo#*:}; _ls=${_lo%%:*}
   kill -0 "$_lp" 2>/dev/null || return 1
-  [ "$(ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
+  [ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
 }
 marker_held() {  # <marker line>: 0 while the run that wrote it could still be going
   case $1 in
@@ -221,7 +222,7 @@ wait_until_idle || stop "Tess is still updating or repairing itself." "Wait a fe
 if [ -d "$HOME_TESS" ]; then
   lock_line=$(cat "$LOCK" 2>/dev/null)
   if marker_held "$lock_line"; then stop "Tess is still installing, updating or removing itself." "Wait a few minutes, then run this again."; fi
-  lock_owner="uninstaller:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+  lock_owner="uninstaller:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   _cl=0; claim_lock "$lock_line" || _cl=$?
   case $_cl in
     0) ;;
