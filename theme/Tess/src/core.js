@@ -3709,7 +3709,7 @@
   }
   function setLibraryItems(all) {
     if (stale()) return;
-    if (libBare === !!all.length) { libBare = !all.length; placeTimeline(); }
+    if (libBare || !all.length) { libBare = !all.length; placeTimeline(); }
     const sig = libSigOf(all);
     if (sig === libSig) return;
     // Reuse the existing item objects for rows whose data did not change, so their row, group and path caches
@@ -4138,7 +4138,10 @@
     const listBlock = head?.nextElementSibling && head.nextElementSibling !== timeline ? head.nextElementSibling : timeline.nextElementSibling;
     if (!head) return;
     if (timeline.previousElementSibling !== head) { head.after(timeline); mark(timeline.parentElement, 'data-tess-clear-bg'); }
-    timeline.hidden = libBare;
+    // Keep Spotify's own empty state and creation controls below a blank
+    // pressing. A library that is still starting keeps the whole column.
+    timeline.classList.toggle('tt-bare', libBare);
+    timeline.hidden = libBare && !libLastSyncAt;
     head.querySelector('[role="listbox"]')?.closest('header ~ div, header + *')?.classList.toggle('tess-lib-hidden', !libBare);
     if (listBlock && listBlock !== timeline) listBlock.classList.toggle('tess-lib-hidden', !libBare);
     const sig = route() + '|' + (P.data?.context?.uri || '');
@@ -4228,7 +4231,13 @@
       return;
     }
     if (name !== 'update_pin' && !document.hidden) soon(syncState);
-    if (name === 'operation_complete' && applyLibOperation(d)) return;
+    if (name === 'operation_complete') {
+      const type = { save: 'save', unsave: 'unsave', remove: 'unsave' }[d?.operation];
+      if (type && window.TessTaste?.feedback) {
+        for (const uri of urisIn(d)) safe(() => window.TessTaste.feedback({ type, uri }));
+      }
+      if (applyLibOperation(d)) return;
+    }
     queueLibReload();
   };
   const LIB_EVENTS = ['update', 'update_pin', 'operation_complete'];
@@ -4337,6 +4346,7 @@
     listen, onEmitter, onDispose, stale, safe, within,
     switched() {
       libMe = null;
+      libLastSyncAt = 0;
       libLoadGen++;
       rootReadGen++;
       rootListSeen.clear();

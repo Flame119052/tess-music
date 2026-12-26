@@ -17,7 +17,15 @@ window.TessSidebar = (() => {
       const api = safe(() => Spicetify.Platform.UserAPI);
       if (api && service !== api) {
         service = api;
-        onEmitter(safe(() => api.getEvents?.() || api._events), ['update', 'user_changed', 'logout'], check);
+        onEmitter(safe(() => api.getEvents?.() || api._events), ['update', 'user_changed', 'logout'], name => {
+          if (service !== api || stale()) return;
+          if (name === 'logout') {
+            generation++;
+            leave();
+            switched();
+            window.dispatchEvent(new Event('tess:listening-ready'));
+          } else check();
+        });
       }
       let user;
       try { user = api ? await within(4000, api.getUser()) : null; }
@@ -189,7 +197,7 @@ window.TessSidebar = (() => {
     function pump() {
       while (busy < 4 && queue.length) {
         const job = queue.shift();
-        if (job.cancelled()) { job.finish(); continue; }
+        if (job.cancelled()) continue;
         busy++;
         loadArt(job.src).then(img => {
           job.finish(img);
@@ -211,9 +219,7 @@ window.TessSidebar = (() => {
           const segment = { start, ms, id: cover, colors: palettes.get(cover) };
           start += ms;
           segments.push(segment);
-          if (!segment.colors && cover) {
-            pending.set(cover, null);
-          }
+          if (!segment.colors && cover) pending.set(cover, null);
         }
         const totalMs = week?.totalMs || 0;
         record.set({ segments, totalMs, now: live && totalMs ? totalMs : null, label: null });
@@ -261,11 +267,11 @@ window.TessSidebar = (() => {
     const back = q(caption, 'button'), allDays = q(detail, 'button');
     const archive = q(board, '.tw-archive'), weeks = q(board, '.tw-weeks');
     const press = pressings({ imageUrl, loadArt });
-    const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-    const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
-    const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-    const range = week => date.formatRange(week.start, week.end - 1);
-    const songCount = n => n.toLocaleString() + (n === 1 ? ' song' : ' songs');
+    let date, weekday, clock;
+    const range = week => (date ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })).formatRange(week.start, week.end - 1);
+    const dayName = at => (weekday ??= new Intl.DateTimeFormat(undefined, { weekday: 'long' })).format(at);
+    const time = at => (clock ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })).format(at);
+    const songCount = n => n ? n.toLocaleString() + (n === 1 ? ' song' : ' songs') : '';
     let store, unsubscribe, loaded, current, selected, focused, pinned, days = [];
     let view, width, pixelRatio, historyKey, detailList, library = new Map();
     let wide, rail, dirty, spin, disposed, queued, lastProgress = -Infinity;
@@ -273,7 +279,7 @@ window.TessSidebar = (() => {
 
     function playItem(old, song) {
       const item = { uri: song.uri, name: song.name || song.artist || 'Track', image: imageUrl(song.cover) };
-      const row = sleeve(old, item, 0, 0, clock.format(song.at) + ' · ' + duration(song.ms));
+      const row = sleeve(old, item, 0, 0, time(song.at) + ' · ' + duration(song.ms));
       row.onclick = () => Spicetify.Player.playUri(song.uri);
       return row;
     }
@@ -293,7 +299,7 @@ window.TessSidebar = (() => {
       const day = days[focused];
       const music = current?.totalMs || 0, spoken = current?.podcasts.totalMs || 0;
       const ms = day ? day.ms : music || spoken;
-      const label = day ? weekday.format(day.start) : selected ? range(current) : 'this week';
+      const label = day ? dayName(day.start) : selected ? range(current) : 'this week';
       const text = ms ? duration(ms) : '';
       const hint = !loaded ? 'Loading your listening record…' : 'Play a song to start your record on this Mac.';
       const sub = ms ? (!music ? 'Podcasts · ' : '') + label : hint;
@@ -399,7 +405,7 @@ window.TessSidebar = (() => {
       archive.hidden = true;
     }
     function history() {
-      if (!wide || !loaded) return clearHistory();
+      if (!wide || !loaded) { if (historyKey != null) clearHistory(); return; }
       const past = store.weeks();
       const key = past.map(w => w.start + ':' + w.totalMs).join();
       if (key === historyKey) return;
@@ -422,7 +428,7 @@ window.TessSidebar = (() => {
       const meta = item?.metadata;
       const art = !selected && (meta?.image_url || meta?.image_large_url || meta?.image_xlarge_url || item?.album?.images?.[0]?.url);
       view?.paint(current, current?.totalMs ? art || current.segments.at(-1)?.cover : null, !selected);
-      if (view && spin && !selected) { view.record.spin(true); spin = false; }
+      if (view && spin && !selected && current?.totalMs) { view.record.spin(true); spin = false; }
       describe();
     }
     function refresh() {
@@ -452,8 +458,8 @@ window.TessSidebar = (() => {
         if (performance.now() - lastProgress < 60000) return;
         lastProgress = performance.now();
       }
-      if (type === 'song') spin = true;
-      if (type === 'erase') reset();
+      if (type === 'song') spin = !rail && !document.hidden && !selected;
+      if (type === 'erase') { reset(); }
       if (queued || !loaded) return;
       queued = true;
       queueMicrotask(() => { queued = false; refresh(); });
@@ -488,7 +494,7 @@ window.TessSidebar = (() => {
     function rebuild() {
       view?.dispose();
       view = null;
-      if (!width || rail || disposed) return;
+      if (!width || rail || disposed || !store) return;
       view = press.create(canvas, width);
       draw();
     }
@@ -524,6 +530,7 @@ window.TessSidebar = (() => {
       if (!wide) selected = null;
       if (wide && scrolled) timeline.scrollTop = 0;
       if (rail) {
+        spin = false;
         clearHistory();
         view?.dispose();
         view = null;
@@ -542,7 +549,7 @@ window.TessSidebar = (() => {
       if (!minutes) return unit(Math.max(1, Math.floor(ms / 1000)), 'second');
       return [hours && unit(hours, 'hour'), minutes % 60 && unit(minutes % 60, 'minute')].filter(Boolean).join(' ');
     }
-    let wide, rail, shown = [], all = [], times = new Map(), highest = 0;
+    let wide, rail, shown = [], times = new Map(), highest = 0;
     let compact, refreshPending, needle = '';
     const shelves = new Map();
     const groups = {
@@ -550,7 +557,7 @@ window.TessSidebar = (() => {
       blend: 'Blends', album: 'Albums', artist: 'Artists', show: 'Podcasts & books', audiobook: 'Podcasts & books', event: 'Events',
     };
     const labels = [...new Set(Object.values(groups))];
-    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    let collator;
     const sorts = safe(() => JSON.parse(localStorage.getItem('tess:shelfSort'))) || {};
     const template = el(`<button type="button" class="tt-item">
       <span class="tt-sleeve" aria-hidden="true"><span class="tt-disc"></span><span class="tt-art"></span></span>
@@ -631,7 +638,10 @@ window.TessSidebar = (() => {
     function paintShelf(state, reset) {
       const { section, items, rows } = state;
       const sort = q(section, 'select').value;
-      if (sort === 'name') items.sort((a, b) => collator.compare(a.name, b.name));
+      if (sort === 'name') {
+        collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+        items.sort((a, b) => collator.compare(a.name, b.name));
+      }
       else if (sort === 'played') items.sort((a, b) => (times.get(b.uri) || 0) - (times.get(a.uri) || 0) || byRecent(a, b));
       else items.sort(byRecent);
       q(section, 'small').textContent = items.length;
@@ -706,7 +716,6 @@ window.TessSidebar = (() => {
       const mode = expanded !== wide || collapsed !== rail;
       const reset = mode || needle !== filter.value;
       needle = filter.value;
-      all = items;
       shown = filtered;
       if (mode) {
         if (rail && !collapsed || wide && !expanded) refreshPending = true;
@@ -720,7 +729,7 @@ window.TessSidebar = (() => {
         compact = !wide && !rail ? viewport(list, false, update) : null;
       }
       rendering = true;
-      try { showWeek(all, wide, rail); } finally { rendering = false; }
+      try { showWeek(items, wide, rail); } finally { rendering = false; }
       renderRows(reset);
     }
     function markPlaying() {

@@ -4264,6 +4264,10 @@ html.tess:not(.tess-lib-rail) #Desktop_LeftSidebar_Id > nav {
   .shelves .tw-week:not(.tw-day) .tt-item { height: 52px; }
   .shelves .tw-week:not(.tw-day) .tt-sleeve { --art: 40px; }
 }
+#tess-timeline.tt-bare { flex: none; height: auto; }
+#tess-timeline.tt-bare :is(.tt-list,.tt-bar,.tw-jump) { display: none; }
+#tess-timeline.tt-bare .tw-day .tw-tracks { max-height: 28vh; }
+.ts-shelf { content-visibility: auto; contain-intrinsic-block-size: auto 222px; }
 
 /* ================= Home ("Listen Now") ================= */
 /* No backdrop blurs here on purpose: home sits on a plain dark panel, so a blur would cost GPU for no visible change. */
