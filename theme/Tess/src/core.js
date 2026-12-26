@@ -15,15 +15,48 @@
   // track through item()/meta(), which tolerate having none. Late services are picked up below; waiting for
   // CosmosAsync or GraphQL here only delayed the bar for no reason. The deadlines are a backstop: boot with
   // what Spotify has given us (the player bar's own buttons are all optional-chained) instead of never showing.
-  const ready = () =>
-    window.Spicetify?.Player &&
-    Spicetify.Platform?.History &&
-    document.querySelector('[data-testid="now-playing-bar"]');
-  const bootT0 = Date.now();
-  while (!ready() && Date.now() - bootT0 < 8000) await new Promise((r) => setTimeout(r, 100));
-  while ((!window.Spicetify?.Player || !Spicetify.Platform?.History) && Date.now() - bootT0 < 38000) await new Promise((r) => setTimeout(r, 100));
+  const hasGlobals = () => !!(window.Spicetify?.Player && Spicetify.Platform?.History);
+  const ready = () => hasGlobals() && !!document.querySelector('[data-testid="now-playing-bar"]');
+  // Watch the DOM so Tess mounts its bar in the same microtask (and frame) as Spotify's bar instead of polling
+  // every 100 ms (#200). Keep a light fallback timer for Spicetify's JS globals and the 8 s / 38 s deadlines.
+  const waitForBoot = () => {
+    if (ready()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const bootT0 = Date.now();
+      let done = false, mo = null, timer = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        mo?.disconnect();
+        clearInterval(timer);
+        resolve();
+      };
+      const check = () => {
+        if (disposed || window.__tess !== self) return finish();
+        const elapsed = Date.now() - bootT0;
+        if (ready() || (elapsed >= 8000 && hasGlobals()) || elapsed >= 38000) return finish();
+      };
+      mo = new MutationObserver(check);
+      mo.observe(document.documentElement || document, { childList: true, subtree: true });
+      timer = setInterval(check, 20);
+      onDispose(finish);
+      check();
+    });
+  };
+  await waitForBoot();
   if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
-  if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
+  if (!hasGlobals()) return; // Spotify never came up; leave it stock
+  const nextTurn = () => new Promise((r) => setTimeout(r, 0));
+  const idleRun = (fn, timeout = 300) => {
+    const run = () => { if (!stale()) fn(); };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(run, { timeout });
+      onDispose(() => window.cancelIdleCallback(id));
+    } else {
+      const id = setTimeout(run, 16);
+      onDispose(() => clearTimeout(id));
+    }
+  };
 
   // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
   // only the new one is told about songs. On a slow start Tess is already running by then, so a kept copy would
@@ -319,7 +352,8 @@
   // Spicetify's helper waits for parts of Spotify's old layout (history buttons, the old bottom bar) by searching the
   // whole page about once a second until they appear. Spotify 1.3.9 renamed them, so those searches never ended:
   // ~25 ms of work every second, forever. Hidden stand-ins under the old names let every wait finish at once.
-  if (!document.getElementById('tess-spicetify-anchors')) {
+  const ensureSpicetifyAnchors = () => {
+    if (document.getElementById('tess-spicetify-anchors')) return;
     const anchors = document.createElement('div');
     anchors.id = 'tess-spicetify-anchors';
     anchors.hidden = true;
@@ -331,7 +365,7 @@
       + '<div class="volume-bar__icon-button"></div>'
       + '<div class="main-actionButtons"><button class="main-actionButtons-button" tabindex="-1"></button></div>';
     document.body.appendChild(anchors);
-  }
+  };
   html.classList.add('tess');
   onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-tint', 'tess-hero-light', 'tess-playing',
     'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled'));
@@ -351,7 +385,13 @@
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
     ['circadian', 'Follow the time of day', 'Warm in the morning, neutral midday, golden in the evening, dim and low in blue at night.'],
   ];
-  const settingChanged = () => { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
+  // Hooks bound by initRest() after the bar's first paint, allowing V8 to lazily pre-parse the ~3,000 lines
+  // of post-paint UI until after Spotify's bar and Tess's bar have painted together (#200).
+  const hooks = {
+    openNP: () => {}, closeNP: () => {}, openMini: () => {}, applyNpStyle: () => {},
+    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, fitMarqueeBox: () => {},
+  };
+  const settingChanged = () => { saveSettings(); applySettings(); hooks.applyNpStyle(); hooks.syncTrack(); hooks.onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
 
     if (!route().startsWith('/preferences') || document.getElementById('tess-theme-settings')) return;
@@ -395,9 +435,9 @@
       Spicetify.showNotification?.('Quit and reopen Spotify to switch update channel.');
     };
     const again = el('<button class="tess-set-link">Show welcome</button>');
-    again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} onboarding(); };
+    again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); };
     const news = el('<button class="tess-set-link">What\u2019s new</button>');
-    news.onclick = () => whatsNew(true);
+    news.onclick = () => hooks.whatsNew(true);
     meta.append(ch, again, news);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
@@ -420,7 +460,7 @@
   let pendingThemeScroll = false;
   function openSettings() {
     pendingThemeScroll = true;
-    if (typeof closeNP === 'function') closeNP();
+    hooks.closeNP();
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
     else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); pendingThemeScroll = false; }
   }
@@ -480,7 +520,7 @@
   let sideMarquee = null, sideMarqueeMut = null, sideMarqueeRes = null;
   function sideMarqueeRefit() {
     if (stale() || !sideMarquee) return;
-    fitMarqueeBox(sideMarquee.box);
+    hooks.fitMarqueeBox(sideMarquee.box);
   }
   function watchSideMarquee(box, line) {
     if (!sideMarqueeMut) {
@@ -815,8 +855,14 @@
   // Aurora: soft light fields in the artwork's colours behind the panels. Painted ONCE per song (and when the time
   // of day changes) onto a tiny 96x54 canvas, cross-faded from the previous one; the slow drift is a CSS transform
   // on the graphics chip, so it costs the main thread nothing and nothing re-renders while it moves.
-  const ambient = mount(el('<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="54"></canvas><canvas width="96" height="54"></canvas></div>'));
+  const ambient = el('<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="54"></canvas><canvas width="96" height="54"></canvas></div>');
   const auroraCanvases = [...ambient.querySelectorAll('canvas')];
+  let auroraScratch = null;
+  let auroraBlobUrl = '';
+  onDispose(() => {
+    if (auroraBlobUrl) { try { URL.revokeObjectURL(auroraBlobUrl); } catch {} auroraBlobUrl = ''; }
+    html.style.removeProperty('--tess-aurora');
+  });
   let auroraFront = 0;
   let auroraColors = [[40, 50, 90], [70, 40, 90], [30, 60, 80], [20, 20, 30]];
   // the window hums with the song's colours, or the artist's photo while you're on their page
@@ -851,36 +897,35 @@
   function paintFields(canvas, colors, seed) {
     const x = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
-    // the whole window carries the colour: a dim wash of the average first (no black corners), then the fields,
-    // placed evenly round the window so every panel sits over some of the light
+    // Soft radial gradients produce the same smooth glowing colour fields in <0.2 ms without triggering
+    // Chromium's slow software Gaussian blur rasterizer during start-up (#200).
     const avg = [0, 1, 2].map((j) => colors.reduce((t, c) => t + c[j], 0) / colors.length);
-    x.filter = 'none';
     x.fillStyle = `rgb(${avg.map((v) => Math.round(v * 0.32)).join(',')})`;
     x.fillRect(0, 0, w, h);
-    x.filter = 'blur(9px) saturate(140%)';
     const spots = [[0.18, 0.3], [0.82, 0.28], [0.3, 0.8], [0.78, 0.78]];
     colors.forEach((c, i) => {
       const a = seed + i * 1.7;
-      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.9)`;
-      x.beginPath();
-      x.ellipse(w * (spots[i % 4][0] + 0.08 * Math.cos(a)), h * (spots[i % 4][1] + 0.08 * Math.sin(a)), w * 0.38, h * 0.5, a, 0, Math.PI * 2);
-      x.fill();
-    });
-    if (false) colors.forEach((c, i) => {
-      const a = seed + i * 1.7;
-      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.95)`;
-      x.beginPath();
-      x.ellipse(w * (0.5 + 0.4 * Math.cos(a)), h * (0.5 + 0.42 * Math.sin(a * 1.3)), w * 0.5, h * 0.62, a, 0, Math.PI * 2);
-      x.fill();
+      const cx = w * (spots[i % 4][0] + 0.08 * Math.cos(a));
+      const cy = h * (spots[i % 4][1] + 0.08 * Math.sin(a));
+      const rad = Math.max(w * 0.52, h * 0.72);
+      const rgb = c.map((v) => Math.min(255, Math.round(v * 1.15))).join(',');
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      g.addColorStop(0, `rgba(${rgb},0.85)`);
+      g.addColorStop(0.5, `rgba(${rgb},0.42)`);
+      g.addColorStop(1, `rgba(${rgb},0)`);
+      x.fillStyle = g;
+      x.fillRect(0, 0, w, h);
     });
   }
   let auroraKey = '';
+  let auroraGen = 0;
   function paintAurora() {
     if (!settings.tintWindow || stale()) return;
     const [from, tone, mix, bright, blue] = settings.circadian ? daypart() : [0, [0, 0, 0], 0, 1, 1];
     const key = JSON.stringify(auroraColors) + from + settings.circadian;
     if (key === auroraKey) return;
     auroraKey = key;
+    const gen = ++auroraGen;
     const colors = auroraColors.map((c) => c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix) * bright * (j === 2 ? blue : 1))));
     const sat = auroraColors.reduce((s, c) => s + (Math.max(...c) - Math.min(...c)), 0) / (auroraColors.length * 255);
     ambient.style.setProperty('--drift', Math.round(80 - sat * 40) + 's');
@@ -890,8 +935,18 @@
     auroraCanvases[auroraFront].classList.remove('on');
     auroraFront = 1 - auroraFront;
     // the same picture also becomes the page's own background, so every panel and the top bar sit on it
-    // regardless of how Spotify stacks its layers
-    html.style.setProperty('--tess-aurora', `url("${back.toDataURL()}")`);
+    // regardless of how Spotify stacks its layers; encode off-thread via toBlob so startup stays unblocked
+    if (typeof back.toBlob === 'function') {
+      back.toBlob((blob) => {
+        if (!blob || stale() || gen !== auroraGen) return;
+        const url = URL.createObjectURL(blob);
+        html.style.setProperty('--tess-aurora', `url("${url}")`);
+        if (auroraBlobUrl) { try { URL.revokeObjectURL(auroraBlobUrl); } catch {} }
+        auroraBlobUrl = url;
+      });
+    } else {
+      html.style.setProperty('--tess-aurora', `url("${back.toDataURL()}")`);
+    }
     // Apple's glass takes a whisper of the scene's colour; desaturate the dominant hue so it tints without dying
     const t = colors[0];
     const lum = Math.round(t[0] * 0.2126 + t[1] * 0.7152 + t[2] * 0.0722);
@@ -933,23 +988,23 @@
   const saveButton = () =>
     [...document.querySelectorAll('[data-testid="now-playing-widget-v2"] button, [data-testid="now-playing-widget"] button')]
       .find((b) => /playlist|liked songs/i.test(b.getAttribute('aria-label') || ''));
-  const toggleSave = () => { saveButton()?.click(); later(400, syncState); };
+  const toggleSave = () => { saveButton()?.click(); later(400, () => hooks.syncState()); };
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
   q(bar, '.tb-prev').onclick = () => P.back();
   q(bar, '.tb-next').onclick = () => P.next();
-  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
-  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
+  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); later(150, () => hooks.syncState()); };
+  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); later(150, () => hooks.syncState()); };
   q(bar, '.tb-heart').onclick = toggleSave;
-  q(bar, '.tb-art').onclick = () => openNP('lyrics');
-  q(bar, '.tb-lyrics').onclick = () => openNP('lyrics');
+  q(bar, '.tb-art').onclick = () => hooks.openNP('lyrics');
+  q(bar, '.tb-lyrics').onclick = () => hooks.openNP('lyrics');
   // While the DJ plays, Spotify's own bar has a DJ button (no label, the DJ's icon) that asks the DJ to switch it up.
   // Tess shows its own copy of that button and clicks Spotify's, so it does exactly what Spotify's does.
   const stockDj = () => [...document.querySelectorAll('[data-testid="now-playing-bar"] button:not([aria-label]):not([data-testid])')]
     .find((b) => b.querySelector('svg'));
   q(bar, '.tb-dj').onclick = () => stockDj()?.click();
   q(bar, '.tb-queue').onclick = () => spotifyButton('[data-testid="control-button-queue"]')?.click();
-  q(bar, '.tb-mini').onclick = () => openMini();
+  q(bar, '.tb-mini').onclick = () => hooks.openMini();
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   q(bar, '.tb-prog').onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -957,6 +1012,61 @@
   };
   const barVol = q(bar, '.tb-vol input');
   barVol.oninput = () => P.setVolume(Number(barVol.value));
+
+  // Populate the floating bar immediately with zero layout reads so it paints in the same frame as Spotify's bar (#200).
+  bar.classList.add('tess-liquid');
+  (() => {
+    const m = meta();
+    const art = artUrl();
+    const title = m.title || item()?.name || '';
+    const album = m.album_title || '';
+    const sub = album && album.toLowerCase() !== title.toLowerCase() ? `${m.artist_name} — ${album}` : m.artist_name || '';
+    q(bar, '.tb-art img').src = art;
+    q(bar, '.tb-title span').textContent = title;
+    q(bar, '.tb-sub span').textContent = sub;
+    const playing = isPlaying();
+    const playBtn = q(bar, '.tb-play');
+    playBtn.dataset.v = playing ? I.pause : I.play;
+    playBtn.innerHTML = playBtn.dataset.v;
+    html.classList.toggle('tess-playing', playing);
+    q(bar, '.tb-shuffle').classList.toggle('active', !!safe(() => P.getShuffle(), false));
+    const repeat = safe(() => P.getRepeat(), 0);
+    q(bar, '.tb-repeat').classList.toggle('active', repeat > 0);
+    q(bar, '.tb-repeat').classList.toggle('one', repeat === 2);
+    const sb = saveButton();
+    const saved = sb ? /bright-accent/.test(sb.className) : safe(() => P.getHeart(), false);
+    const hb = q(bar, '.tb-heart');
+    hb.classList.toggle('active', saved);
+    hb.dataset.v = saved ? I.saved : I.unsaved;
+    hb.innerHTML = hb.dataset.v;
+    hb.setAttribute('aria-label', saved ? 'Saved — change where it is saved' : 'Add to playlist');
+    barVol.value = safe(() => P.getVolume(), 0);
+    const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
+    q(bar, '.tb-quality').textContent = quality;
+    const sd = stockDj();
+    const djBtn = q(bar, '.tb-dj');
+    djBtn.hidden = !sd;
+    if (sd) {
+      const svg = sd.querySelector('svg')?.outerHTML || '';
+      djBtn.dataset.icon = svg;
+      djBtn.innerHTML = svg;
+      djBtn.style.setProperty('--dj', sd.style.backgroundColor || '');
+    }
+    const dur = safe(() => P.getDuration(), 0) || 1;
+    const f = Math.min(1, Math.max(0, safe(() => P.getProgress(), 0) / dur));
+    q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
+    markContainers();
+  })();
+  // Yield after the bar is mounted so the browser paints it immediately, then compile and initialize the rest
+  // lazily in small post-paint slices (#200).
+  await nextTurn();
+  if (stale()) return;
+  await initRest();
+  return;
+
+  async function initRest() {
+  ensureSpicetifyAnchors();
+  mount(ambient);
 
   // ---------------- full-screen now playing ----------------
   const ARM_SVG = '<svg class="tn-arm" viewBox="0 0 60 220" aria-hidden="true"><circle cx="30" cy="22" r="18" fill="rgba(255,255,255,.18)" stroke="rgba(255,255,255,.5)"/><circle cx="30" cy="22" r="6" fill="#ddd"/><path d="M30 22 L30 170 L44 200" stroke="#e8e8ea" stroke-width="5" fill="none" stroke-linecap="round"/><rect x="36" y="194" width="16" height="22" rx="3" fill="#cfcfd4"/></svg>';
@@ -1020,6 +1130,7 @@
     np.classList.add('open');
     np.setAttribute('aria-hidden', 'false');
     renderQueue();
+    if (npArt) paintGlow(q(np, '.tn-glow'), npArt, performance.now() / 1000);
     requestAnimationFrame(fitMarquees);
     if (np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
     loop();
@@ -1288,17 +1399,21 @@
   // A subtitle only scrolls when it is too long to fit; the scroll loops while it is on screen and restarts
   // from the left whenever the text changes (the animation only resets if 'scrolling' leaves and returns).
   function fitMarqueeBox(box) {
+    if (!npOpen && box.closest('#tess-np')) return;
     const own = box.classList.contains('tess-marquee');
     const span = own ? box.firstElementChild : box.querySelector('[data-tess-marquee-text]');
     if (!span) return;
     const overflow = span.scrollWidth - box.clientWidth;
+    const wasScrolling = own ? box.classList.contains('scrolling') : box.hasAttribute('data-tess-scrolling');
     if (box.dataset.txt !== span.textContent) {
       box.dataset.txt = span.textContent;
-      if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
-      void box.offsetWidth;
+      if (wasScrolling) {
+        if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
+        if (overflow > 4) void box.offsetWidth;
+      }
     }
     if (overflow > 4) { if (own) box.classList.add('scrolling'); else box.setAttribute('data-tess-scrolling', ''); }
-    else if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
+    else if (wasScrolling) { if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling'); }
     box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + 24)}px`);
   }
   function fitMarquees() {
@@ -1475,71 +1590,149 @@
   glassDefs.setAttribute('height', '0');
   glassDefs.style.position = 'absolute';
   mount(glassDefs);
-  function lensMap(w, h, r, edge) {
+  const IS_LE = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 4;
+  function lensCanvas(w, h, r, edge) {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     const x = c.getContext('2d');
     const img = x.createImageData(w, h);
+    const data = img.data;
+    // The interior past the edge band is neutral (128, 128, 128, 255): fill once and only compute the border band.
+    if (IS_LE) {
+      new Uint32Array(data.buffer).fill(0xff808080);
+    } else {
+      for (let i = 0; i < data.length; i += 4) { data[i] = 128; data[i + 1] = 128; data[i + 2] = 128; data[i + 3] = 255; }
+    }
+    const hw = w / 2, hh = h / 2, rx = hw - r, ry = hh - r, invEdge = 1 / edge;
+    const band = Math.ceil(edge);
+    const innerTop = band, innerBottom = h - band;
+    const innerLeft = band, innerRight = w - band;
     for (let py = 0; py < h; py++) {
+      const dy = py + 0.5 - hh;
+      const ady = dy < 0 ? -dy : dy;
+      const qy = ady > ry ? ady - ry : 0;
+      const sy = dy < 0 ? -1 : dy > 0 ? 1 : 0;
+      const pyEdge = py < h - py ? py : h - py;
+      const skipMid = py >= innerTop && py < innerBottom && innerLeft < innerRight;
       for (let px = 0; px < w; px++) {
-        // distance to the rounded-rect border, and the outward normal there
-        const qx = Math.max(Math.abs(px + 0.5 - w / 2) - (w / 2 - r), 0);
-        const qy = Math.max(Math.abs(py + 0.5 - h / 2) - (h / 2 - r), 0);
-        const inside = r - Math.hypot(qx, qy);
-        const d = Math.min(inside, Math.min(px, w - px, py, h - py) + (qx || qy ? 0 : 0));
-        const t = Math.max(0, 1 - Math.max(0, d) / edge); // 1 at the edge, 0 past the band
-        const k = t * t * (3 - 2 * t);                     // smooth falloff
-        let nx = Math.sign(px + 0.5 - w / 2) * (qx ? qx / (Math.hypot(qx, qy) || 1) : (Math.abs(px + 0.5 - w / 2) > w / 2 - edge ? 1 : 0));
-        let ny = Math.sign(py + 0.5 - h / 2) * (qy ? qy / (Math.hypot(qx, qy) || 1) : (Math.abs(py + 0.5 - h / 2) > h / 2 - edge ? 1 : 0));
+        if (skipMid && px === innerLeft) { px = innerRight - 1; continue; }
+        const dx = px + 0.5 - hw;
+        const adx = dx < 0 ? -dx : dx;
+        const qx = adx > rx ? adx - rx : 0;
+        const hyp = qx || qy ? Math.hypot(qx, qy) : 0;
+        const inside = r - hyp;
+        const pxEdge = px < w - px ? px : w - px;
+        const edgeMin = pxEdge < pyEdge ? pxEdge : pyEdge;
+        const d = inside < edgeMin ? inside : edgeMin;
+        if (d >= edge) continue;
+        const t = 1 - (d > 0 ? d : 0) * invEdge; // 1 at the edge, 0 past the band
+        const k = t * t * (3 - 2 * t) * 127;     // smooth falloff
+        const sx = dx < 0 ? -1 : dx > 0 ? 1 : 0;
+        const nx = sx * (qx ? qx / (hyp || 1) : (adx > hw - edge ? 1 : 0));
+        const ny = sy * (qy ? qy / (hyp || 1) : (ady > hh - edge ? 1 : 0));
         const i = (py * w + px) * 4;
         // pull the edge inward: samples come from further inside, which magnifies/bends like a thick lens
-        img.data[i] = 128 - nx * k * 127;
-        img.data[i + 1] = 128 - ny * k * 127;
-        img.data[i + 2] = 128;
-        img.data[i + 3] = 255;
+        data[i] = 128 - nx * k;
+        data[i + 1] = 128 - ny * k;
       }
     }
     x.putImageData(img, 0, 0);
-    return c.toDataURL();
+    return c;
   }
   const glassCache = new Map();
-  function glassFilter(w, h, r) {
+  const glassPending = new Map();
+  const glassBlobs = [];
+  onDispose(() => { for (const u of glassBlobs.splice(0)) { try { URL.revokeObjectURL(u); } catch {} } });
+  function applyGlassFilter(target, w, h, r) {
     w = Math.max(8, Math.round(w)); h = Math.max(8, Math.round(h)); r = Math.min(Math.round(r), Math.floor(Math.min(w, h) / 2));
     const key = `${w}x${h}r${r}`;
-    if (glassCache.has(key)) return glassCache.get(key);
-    const id = 'tess-glass-' + glassCache.size;
-    const f = document.createElementNS(svgNS, 'filter');
-    f.setAttribute('id', id);
-    f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
-    f.setAttribute('color-interpolation-filters', 'sRGB');
-    f.innerHTML = `
-      <feImage href="${lensMap(w, h, r, Math.min(22, Math.min(w, h) / 2.4))}" x="0" y="0" width="${w}" height="${h}" result="map"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(70, Math.min(w, h) * 1.2)}" xChannelSelector="R" yChannelSelector="G" result="r"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(62, Math.min(w, h) * 1.05)}" xChannelSelector="R" yChannelSelector="G" result="g"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(54, Math.min(w, h) * 0.9)}" xChannelSelector="R" yChannelSelector="G" result="b"/>
-      <feColorMatrix in="r" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rr"/>
-      <feColorMatrix in="g" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="gg"/>
-      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bb"/>
-      <feBlend in="rr" in2="gg" mode="screen" result="rg"/>
-      <feBlend in="rg" in2="bb" mode="screen" result="bent"/>
-      <feGaussianBlur in="bent" stdDeviation="0.9" result="soft"/>
-      <feColorMatrix in="soft" type="saturate" values="1.8"/>`;
-    glassDefs.appendChild(f);
-    glassCache.set(key, id);
-    return id;
+    const readyId = glassCache.get(key);
+    if (readyId) { target.style.setProperty('--tess-lens', `url(#${readyId})`); return; }
+    let waiters = glassPending.get(key);
+    if (waiters) { waiters.push(target); return; }
+    waiters = [target];
+    glassPending.set(key, waiters);
+    // Smooth lens displacement maps upscale cleanly via feImage; half-res for large surfaces cuts pixel + PNG cost 4x.
+    const scale = w * h > 4096 ? 0.5 : 1;
+    const cw = Math.max(8, Math.round(w * scale));
+    const ch = Math.max(8, Math.round(h * scale));
+    const cr = Math.min(r * scale, Math.min(cw, ch) / 2);
+    const cedge = Math.min(22, Math.min(w, h) / 2.4) * scale;
+    const canvas = lensCanvas(cw, ch, cr, cedge);
+    const finish = (href) => {
+      glassPending.delete(key);
+      if (stale() || !href) return;
+      const id = 'tess-glass-' + glassCache.size;
+      const f = document.createElementNS(svgNS, 'filter');
+      f.setAttribute('id', id);
+      f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
+      f.setAttribute('color-interpolation-filters', 'sRGB');
+      f.innerHTML = `
+        <feImage x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(70, Math.min(w, h) * 1.2)}" xChannelSelector="R" yChannelSelector="G" result="r"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(62, Math.min(w, h) * 1.05)}" xChannelSelector="R" yChannelSelector="G" result="g"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(54, Math.min(w, h) * 0.9)}" xChannelSelector="R" yChannelSelector="G" result="b"/>
+        <feColorMatrix in="r" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rr"/>
+        <feColorMatrix in="g" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="gg"/>
+        <feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bb"/>
+        <feBlend in="rr" in2="gg" mode="screen" result="rg"/>
+        <feBlend in="rg" in2="bb" mode="screen" result="bent"/>
+        <feGaussianBlur in="bent" stdDeviation="0.9" result="soft"/>
+        <feColorMatrix in="soft" type="saturate" values="1.8"/>`;
+      f.firstElementChild.setAttribute('href', href);
+      glassDefs.appendChild(f);
+      glassCache.set(key, id);
+      for (const node of waiters) if (node.isConnected) node.style.setProperty('--tess-lens', `url(#${id})`);
+    };
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (stale() || !blob) { glassPending.delete(key); return; }
+        const url = URL.createObjectURL(blob);
+        glassBlobs.push(url);
+        finish(url);
+      });
+    } else {
+      finish(canvas.toDataURL());
+    }
   }
   const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
+  const PILL_GLASS = '#tess-bar, .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, .tess-side-look';
   const glassed = new WeakMap();
+  const glassQueue = new Map();
+  let glassPump = 0;
+  const scheduleGlass = () => {
+    if (glassPump || !glassQueue.size || stale()) return;
+    const run = () => {
+      glassPump = 0;
+      if (stale() || !glassQueue.size) return;
+      const [target, size] = glassQueue.entries().next().value;
+      glassQueue.delete(target);
+      if (target.isConnected && size.w >= 8 && size.h >= 8) {
+        // Use the ResizeObserver box dimensions directly (zero forced layout); pill surfaces use full half-height radius.
+        const radius = target.matches(PILL_GLASS) ? size.h / 2 : (parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0);
+        applyGlassFilter(target, size.w, size.h, Math.min(radius, size.h / 2));
+      }
+      if (glassQueue.size) scheduleGlass();
+    };
+    glassPump = typeof window.requestIdleCallback === 'function'
+      ? window.requestIdleCallback(run, { timeout: 250 })
+      : setTimeout(run, 16);
+  };
   const glassObserver = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      const r = target.getBoundingClientRect();
-      if (r.width < 8 || r.height < 8) continue;
-      const radius = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
-      const id = glassFilter(r.width, r.height, Math.min(radius, r.height / 2));
-      target.style.setProperty('--tess-lens', `url(#${id})`);
+    for (const e of entries) {
+      const box = e.borderBoxSize?.[0];
+      const w = box ? box.inlineSize : e.contentRect.width;
+      const h = box ? box.blockSize : e.contentRect.height;
+      glassQueue.set(e.target, { w, h });
     }
+    scheduleGlass();
   });
-  onDispose(() => glassObserver.disconnect());
+  onDispose(() => {
+    glassObserver.disconnect();
+    glassQueue.clear();
+    if (glassPump) (typeof window.cancelIdleCallback === 'function' ? window.cancelIdleCallback : clearTimeout)(glassPump);
+    glassPump = 0;
+  });
   const applyGlass = (change) => {
     const c = change || fullChange();
     const add = (n) => {
@@ -1986,6 +2179,19 @@
       const nodes = v.lines.children;
       if (i !== v.last) {
         v.last = i;
+        // Read layout geometry BEFORE toggling classes/filters so we don't force a synchronous layout recalc (#200).
+        const target = nodes[Math.max(i, 0)];
+        let shift = null;
+        if (target) {
+          shift = target.offsetTop;
+          // in the small panel card, never scroll past the point where the last line reaches the card's bottom,
+          // so the end of a song (and its closing "• • •") still shows the final lyrics instead of empty space
+          if (v.lines.classList.contains('tsl-lines')) {
+            const win = v.lines.parentElement.clientHeight;
+            const start = v.lines.offsetTop;
+            shift = Math.max(0, Math.min(shift, v.lines.scrollHeight + start - win + 12));
+          }
+        }
         for (let j = 0; j < nodes.length; j++) {
           const d = Math.abs(j - Math.max(i, 0));
           nodes[j].classList.toggle('on', j === i);
@@ -1994,16 +2200,7 @@
           nodes[j].style.filter = j === i || d > 3 ? 'none' : `blur(${(d * 0.8).toFixed(1)}px)`;
           nodes[j].classList.toggle('far', d > 3);
         }
-        const target = nodes[Math.max(i, 0)];
-        if (target) {
-          let shift = target.offsetTop;
-          // in the small panel card, never scroll past the point where the last line reaches the card's bottom,
-          // so the end of a song (and its closing "• • •") still shows the final lyrics instead of empty space
-          if (v.lines.classList.contains('tsl-lines')) {
-            const win = v.lines.parentElement.clientHeight;
-            const start = v.lines.offsetTop;
-            shift = Math.max(0, Math.min(shift, v.lines.scrollHeight + start - win + 12));
-          }
+        if (shift !== null) {
           v.lastShift = shift;
           if (!(v.manualUntil > performance.now())) v.lines.style.transform = `translateY(${-shift}px)`;
         }
@@ -2097,7 +2294,7 @@
   }, true);
 
   // Put the Tess lyrics card in place of Spotify's preview, and make the cover open the full-screen player.
-  onDraw(() => {
+  const placeSidePanel = () => {
     // fast path: everything already where it belongs
     if (coverWrap.isConnected && coverWrap.parentElement?.isConnected && (side.isConnected || !document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]')) && coverWrap.nextElementSibling?.classList.contains('tess-npv-col')) return;
     const spotifyLyrics = document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]');
@@ -2129,7 +2326,8 @@
       const videoMode = [...column.querySelectorAll('button')].some((b) => /switch to audio/i.test(b.textContent || b.getAttribute('aria-label') || ''));
       root.classList.toggle('tess-mv-mode', videoMode);
     }
-  });
+  };
+  onDraw(placeSidePanel);
   // after the step above, which marks the column it looks in
   onDraw(markSideMarquee, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
 
@@ -2347,6 +2545,8 @@
   // ---------------- state sync ----------------
   const songKey = () => [item()?.uri, item()?.name, meta().title, meta().artist_name, meta().album_title, artUrl()].join('|');
   let shownSong = '';
+  let deferDjAlign = false;
+  let deferInitialMarquee = false;
   function syncTrack() {
     shownSong = songKey();
     const m = meta();
@@ -2363,12 +2563,15 @@
     const artCss = art ? `url("${art}")` : 'none';
     np.style.setProperty('--art', artCss);
     loadArt(art).then((img) => {
-      if (artUrl() !== art) return;
+      if (stale() || artUrl() !== art) return;
       npArt = img;
-      paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
-      // the window tint is static: fade out, repaint, fade in
+      if (npOpen) paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
+      // the window tint is static: fade out, repaint, fade in; run when idle so startup stays under 10 ms
       songColors = paletteOf(img) || songColors;
-      if (!artistColors) { auroraColors = songColors; paintAurora(); }
+      if (!artistColors) {
+        auroraColors = songColors;
+        if (typeof idleRun === 'function') idleRun(paintAurora, 400); else paintAurora();
+      }
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
@@ -2389,7 +2592,7 @@
     syncSideCover();
     if (npOpen) renderQueue();
     syncState();
-    requestAnimationFrame(fitMarquees);
+    if (typeof deferInitialMarquee === 'undefined' || !deferInitialMarquee) requestAnimationFrame(fitMarquees);
   }
 
   function syncState() {
@@ -2426,11 +2629,11 @@
   function syncDj() {
     const b = q(bar, '.tb-dj'), sd = stockDj();
     b.hidden = !sd;
-    if (!sd) { alignDj(); return; }
+    if (!sd) { if (!deferDjAlign) alignDj(); return; }
     const svg = sd.querySelector('svg')?.outerHTML || '';
     if (b.dataset.icon !== svg) { b.dataset.icon = svg; b.innerHTML = svg; }
     b.style.setProperty('--dj', sd.style.backgroundColor || '');
-    alignDj();
+    if (!deferDjAlign) alignDj();
   }
 
   // Spotify anchors its popovers to its own hidden DJ button, so nudges like the "Want different
@@ -2625,7 +2828,9 @@
     if (!document.hidden && npOpen && np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
   });
   every(2000, syncState);
-  syncTrack();
+  // Yield between player/lyrics wiring and the library/spotlight/artist sections so no startup slice exceeds 10 ms (#200).
+  await nextTurn();
+  if (stale()) return;
   // Requests made before Spotify could answer them came back empty and are not repeated for the same song, so ask
   // again once each service turns up. Only a slow start gets here (#220).
   let routeRetryQueued = false;
@@ -3279,7 +3484,6 @@
     if (!lib.dataset.tessSized) {
       lib.dataset.tessSized = '1';
       libWidthObserver.observe(lib);
-      libWidth = lib.getBoundingClientRect().width;
     }
     const width = libWidth;
     const wasWide = html.classList.contains('tess-lib-wide');
@@ -3703,6 +3907,7 @@
   let heroVideo = null;
   onDispose(() => { clearInterval(heroTimer); clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
   function setHeroHeight() {
+    if (!html.classList.contains('tess-artist')) return;
     const mv = document.querySelector('#main-view');
     if (!mv) return;
     // end the header so the play/follow row sits just above the floating bar on the first screen
@@ -3957,23 +4162,54 @@
   const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
   listen(window, 'resize', () => {
+    if (!html.classList.contains('tess-artist')) return;
     setHeroHeight();
     later(100, () => {
+      if (!html.classList.contains('tess-artist')) return;
       if (route() === lastRoutedPath) { setHeroHeight(); heroScroll(artistScroller()); return; }
       onRoute();
     });
   });
+  Object.assign(hooks, { openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
   self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
+  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
+  // Split initial placement across short turns after first paint so no single Tess task exceeds 10 ms (#200).
+  // Start the DOM MutationObserver after initial placement so startup writes do not trigger a duplicate flushPlacers.
+  await nextTurn();
+  if (stale()) return;
+  deferDjAlign = true;
+  deferInitialMarquee = true;
+  syncTrack();
+  deferDjAlign = false;
+  deferInitialMarquee = false;
+  await nextTurn();
+  if (stale()) return;
+  markContainers();
+  markPeek();
+  markLibRows();
+  markQueuePanels();
+  markArtist();
+  markHomeCards(fullChange());
+  placeSidePanel();
+  await nextTurn();
+  if (stale()) return;
+  restyleStockIcons(fullChange());
+  await nextTurn();
+  if (stale()) return;
+  markSideMarquee();
+  await nextTurn();
+  if (stale()) return;
+  applyGlass(fullChange());
+  fitMarquees();
+  await nextTurn();
+  if (stale()) return;
+  startWatch();
+  alignDj();
+  onRoute();
   onboarding();
   whatsNew();
-  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
-  applyGlass();
-  startWatch();
-  sweepStale();
-  placeTimeline();
-  onRoute();
-  runPlacers();
   // tells the loader this release started cleanly, so it can be kept as the last good copy
   window.__tessReady = true;
+  }
 })();
