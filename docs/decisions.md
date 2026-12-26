@@ -1280,7 +1280,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-153 · 25 Dec 2026 · Agent** — Wait for Spotify to create its preferences before attempting to put Tess back (#243). A fresh Spotify is stock and usable; consuming the retry before its first launch prevents recovery on the same version. Older failed attempts get one new attempt; known permission blocks keep their original cooldown. The doctor explains when Spotify or its preferences storage is missing.
 - **D-154 · 25 Dec 2026 · Agent** — Use the verified downloaded patcher to check Spotify write permissions before asking for ownership (#244). App Management denial is actionable in System Settings; only files owned by another account may enter the signed-bundle ownership path.
 
+- **D-155 · 25 Dec 2026 · Agent** — The health check looks for both stylesheets as well as the wrapper and loader (#228). Missing styles request a signed theme refresh. Stock xpui beside a patched xpui is reported as mixed and can be reapplied by the updater. Without a Spotify location the doctor records absence and does not attempt repairs.
+
 - **D-157 · 25 Dec 2026 · Agent** — The App Management advice names the terminal app first, then tess-patcher if it is listed (#244). macOS judges the program that asks, so the app the person ran is the one they must turn on; tess-patcher only appears on Macs that already allowed it. The install test again checks, read only, that the exact signing requirement Tess uses accepts the real /Applications/Spotify.app when one is installed.
+
+- **D-158 · 25 Dec 2026 · Agent** — `tess doctor` lets a mixed Spotify try again too (#228). Stock interface files beside Tess's own now clear the reapply marker for that Spotify version and check whether the patcher may write, exactly as a stock Spotify does, so the next update check really repairs it and App Management is named when it is in the way. Only the person's own `tess doctor` run does this; the runs the updater makes leave the marker alone. *Why:* a mixed Spotify was reported as a problem but nothing ever gave the helper a new attempt.
 
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
   `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using
