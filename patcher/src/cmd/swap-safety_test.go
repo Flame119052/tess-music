@@ -190,3 +190,26 @@ func TestSwapKilledAtExchange(t *testing.T) {
 		}
 	}
 }
+
+func TestSwapRejectsLateDamage(t *testing.T) {
+	for _, path := range []string{"exchange", "unsupported"} {
+		t.Run(path, func(t *testing.T) {
+			apps, stage := setupSpotify(t)
+			exchange = func(fd int, a, b string) error {
+				// Damage after the initial copy check, while the old directory is still available.
+				if err := os.Truncate(filepath.Join(apps+".tess-new", "xpui", "extensions", "theme.js"), 0); err != nil {
+					t.Fatal(err)
+				}
+				if path == "unsupported" {
+					return syscall.ENOTSUP
+				}
+				return exchangeAt(fd, a, b)
+			}
+			defer func() { exchange = exchangeAt }()
+			if code := SwapApps([]string{apps, stage}); code == 0 {
+				t.Fatal("late truncation discarded the original")
+			}
+			assertKept(t, apps)
+		})
+	}
+}
