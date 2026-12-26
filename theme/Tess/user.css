@@ -1144,23 +1144,24 @@ html.tess.tess-discography [data-testid="artist-page"] > div:first-child {
   --background-base: var(--tess-panel, #1c1c1e);
 }
 
-/* ================= artist pages =================
-   The header fills the whole view until you scroll, like Apple Music.
-   Text is white over dark video and dark over light video (the script adds .tess-hero-light). */
+/* ================= artist pages ================= */
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-container {
-  min-height: var(--tess-hero-h, 80vh);
+  height: var(--tess-hero-h, 80vh) !important;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   justify-content: flex-end;
-  background: none !important;
+  background: var(--tess-panel) !important;
 }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-contentWrapper {
-  justify-content: flex-end;
-  align-items: center;
+  flex: none;
+  justify-content: center;
   text-align: center;
-  padding-bottom: 20px;
-  background: none !important;
+  padding: 16px var(--tess-margin, 24px) 8px;
+  background: var(--tess-panel) !important;
 }
+html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText h1 { margin: 0; }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText {
   align-items: center;
   text-align: center;
@@ -1184,11 +1185,6 @@ html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText 
   text-shadow: 0 2px 22px rgba(0, 0, 0, 0.45);
   transition: color 0.6s, text-shadow 0.6s;
 }
-html.tess.tess-artist.tess-hero-light [data-testid="artist-page"] .main-entityHeader-headerText,
-html.tess.tess-artist.tess-hero-light [data-testid="artist-page"] .main-entityHeader-headerText * {
-  color: #111 !important;
-  text-shadow: 0 1px 18px rgba(255, 255, 255, 0.4);
-}
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar"] {
   background: none !important;
 }
@@ -1198,7 +1194,7 @@ html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"]
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"] button {
   color: #fff;
 }
-/* the buttons under the name carry their own dark glass, so they never depend on the picture behind them */
+/* Keep controls legible even if the Spotify button inherits the artist's palette. */
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"] button:not([aria-label="Play"]):not([aria-label="Pause"]) {
   --text-base: #fff;
   --text-subdued: #fff;
@@ -1209,7 +1205,7 @@ html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"]
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
 }
 
-/* the header background: full height, slow drift, Canvas video on top, fade into the page */
+/* Keep the still moving until Canvas has a frame to show. */
 html.tess.tess-artist .tess-hero-bg {
   overflow: hidden;
   background-size: cover !important;
@@ -1219,18 +1215,6 @@ html.tess.tess-artist .tess-hero-bg {
 @keyframes tess-kenburns {
   from { transform: scale(1); }
   to { transform: scale(1.08) translate(-1%, -1.5%); }
-}
-html.tess.tess-artist .tess-hero-bg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0) 16%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.5) 100%);
-  pointer-events: none;
-}
-html.tess.tess-artist.tess-hero-light .tess-hero-bg::after {
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0) 20%, rgba(0, 0, 0, 0) 100%);
 }
 .tess-hero-video {
   position: absolute;
@@ -1627,47 +1611,11 @@ html.tess.tess-artist:not(.tess-hero-past) .main-topBar-background {
   opacity: 0 !important;
 }
 
-/* Spotify lays its own artist colour over the picture as you scroll and under the play row; Tess keeps the video clean */
-html.tess.tess-artist .tess-hero-bg ~ * {
-  display: none !important;
-}
+html.tess.tess-artist [data-tess-hero-source] { visibility: hidden !important; }
 html.tess.tess-artist [data-testid="artist-page"] [style*="--background-base-70"],
 html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
   background: none !important;
 }
-/* Apple Music's artist scroll: the video stays put behind the page and melts into a soft, dim blur as you scroll */
-html.tess.tess-artist [data-tess-hero-host] {
-  overflow: hidden !important;
-}
-html.tess.tess-artist .tess-hero-bg {
-  inset: -60px !important;
-  width: auto !important;
-  filter:
-    blur(calc(var(--tess-scroll-p, 0) * 42px))
-    brightness(calc(1 - var(--tess-scroll-p, 0) * 0.6))
-    saturate(calc(1 + var(--tess-scroll-p, 0) * 0.25));
-  will-change: filter, transform;
-}
-html.tess.tess-artist .tess-hero-bg::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: rgb(16, 16, 19);
-  opacity: calc(var(--tess-scroll-p, 0) * 0.5);
-  pointer-events: none;
-}
-/* a dark picture needs less dimming: at full strength the lower page read as plain black (#184) */
-html.tess.tess-artist:not(.tess-hero-light) .tess-hero-bg {
-  filter:
-    blur(calc(var(--tess-scroll-p, 0) * 42px))
-    brightness(calc(1 - var(--tess-scroll-p, 0) * 0.38))
-    saturate(calc(1 + var(--tess-scroll-p, 0) * 0.25));
-}
-html.tess.tess-artist:not(.tess-hero-light) .tess-hero-bg::before {
-  opacity: calc(var(--tess-scroll-p, 0) * 0.28);
-}
-
 /* the strip and the page's name appear together (core.js bandTitle); artist pages have their own timing above */
 html.tess:not(.tess-artist) .main-topBar-background {
   transition: opacity 0.25s;
@@ -2878,10 +2826,10 @@ html.tess #main-view .main-view-container {
 
 /* artist header: Photo / Video, remembered per artist */
 .tess-hero-switch {
-  position: absolute;
-  top: 22px;
-  right: 24px;
-  z-index: 30;
+  position: relative;
+  align-self: center;
+  flex: none;
+  margin: 0 0 8px;
   display: flex;
   gap: 2px;
   padding: 3px;
@@ -2908,16 +2856,6 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
   background: rgba(255, 255, 255, 0.92) !important;
   color: #111;
 }
-/* artist picture/video always covers the whole page area, top to bottom, at any window size */
-html.tess.tess-artist [data-tess-hero-host] {
-  position: absolute !important;
-  inset: 0 !important;
-  height: auto !important;
-}
-html.tess.tess-artist .tess-hero-bg {
-  height: auto !important;
-}
-
 /* Inside the three panels Spotify's surface colours are glass, not paint: the page background is clear and its
    cards are a light frost over the window's colour. Menus, dialogs and tooltips live outside the panels and keep
    the solid palette above, so they stay readable. */
@@ -3022,7 +2960,7 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   border-radius: 14px;
   overflow: visible;
   background: #222228;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 16px 16px -16px rgba(0, 0, 0, 0.42);
 }
 .tn-flow.opening .tn-card { transition: transform 0.6s var(--tess-spring), opacity 0.45s var(--tess-ease-out); }
 .tn-card img {
@@ -3963,58 +3901,27 @@ html.tess [data-testid="settings-zoom"] *, html.tess #desktop\.settings\.zoom ~ 
   background: transparent !important;
 }
 
-/* artists without a header photo: their portrait, blurred and enlarged, fills the page; a crisp copy sits above the name */
+/* The frame clips the moving photo to its own row, including when a portrait is the only picture. */
 .tess-hero-made {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  box-shadow: 0 1px 0 var(--tess-hairline);
+}
+.tess-hero-light .tess-hero-made { box-shadow: none; }
+.tess-hero-made .tess-hero-bg {
   position: absolute;
   inset: 0;
-  overflow: hidden;
 }
-html.tess.tess-artist .tess-hero-bg.tess-hero-portrait {
-  position: absolute;
-  inset: -60px;
-  background-size: cover;
-  background-position: center 30%;
-  filter: blur(calc(28px + var(--tess-scroll-p, 0) * 30px)) saturate(1.2) brightness(calc(0.78 - var(--tess-scroll-p, 0) * 0.3)) !important;
-  transform: scale(1.15);
+html.tess.tess-artist-portrait .tess-hero-made .tess-hero-bg {
+  background-size: contain !important;
+  background-position: center !important;
   animation: none;
 }
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-container {
-  flex-direction: column !important;
-  align-items: center !important;
-}
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-imageContainer,
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-image {
-  position: static !important;
-  width: clamp(150px, 16vw, 230px) !important;
-  height: clamp(150px, 16vw, 230px) !important;
-  margin: 0 auto 18px !important;
-  border-radius: 50%;
-  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-headerText {
-  align-items: center;
-}
-/* Spotify paints a flat colour block over the header when an artist has no photo; the portrait hero replaces it */
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-container > div:not(.main-entityHeader-contentWrapper):not(.main-entityHeader-imageContainer):not(.tess-hero-switch),
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-container [style*="background-color"] {
-  background: transparent !important;
-}
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-container {
-  justify-content: flex-end !important;
-}
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-imageContainer {
-  margin: 0 auto 18px !important;
-}
-/* portrait mode: centre the portrait above the name */
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-container {
-  position: relative;
-}
-html.tess.tess-artist-portrait [data-testid="artist-page"] .main-entityHeader-imageContainer {
-  position: absolute !important;
-  left: 50% !important;
-  bottom: 236px !important;
-  transform: translateX(-50%);
-  margin: 0 !important;
+html.tess.tess-artist .tess-hero-made ~ .main-entityHeader-contentWrapper > :is(img, .main-entityHeader-imageContainer) {
+  display: none !important;
 }
 /* Spotify's artist-colour block behind the play row (and the page colour under it) stay clear over the hero */
 html.tess.tess-artist [data-testid="artist-page"] [style*="background-color"]:empty {
@@ -4473,6 +4380,10 @@ html.tess #main-view [data-testid="action-bar-row"] button:is([aria-label="Play"
   min-width: 40px;
   min-height: 40px;
   padding: 0;
+}
+html.tess #main-view [data-testid="action-bar-row"] button:is([aria-label="Play"], [aria-label^="Play "], [aria-label="Pause"], [aria-label^="Pause "]) > span {
+  color: #000 !important;
+  background: #fff !important;
 }
 html.tess #main-view [data-testid="action-bar-row"] button:is([aria-label="Play"], [aria-label^="Play "], [aria-label="Pause"], [aria-label^="Pause "]) svg {
   width: 18px;
@@ -5113,52 +5024,52 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 #tess-dial.offscreen .td-record,
 
 /* ================= playlist pages ================= */
-/* header: a tilted wall of the playlist's own covers drifting slowly behind the title (one moving layer) */
+/* Keep the moving collage in its own column. The title and primary cover always have a solid surface. */
 html.tess [data-testid="playlist-page"] .main-entityHeader-container.tp-header {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border-radius: 0 0 var(--tess-radius) var(--tess-radius);
+  --wall-width: 34%;
+  background: var(--tess-panel, #1c1c1e) !important;
+}
+html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-contentWrapper {
+  box-sizing: border-box;
+  width: calc(100% - var(--wall-width));
+  max-width: calc(100% - var(--wall-width));
+  gap: 16px;
+}
+.tp-header .main-entityHeader-headerText {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tp-wall {
   position: absolute;
-  inset: 0;
-  z-index: -1;
+  inset: 16px var(--tess-margin, 24px) 16px auto;
+  width: calc(var(--wall-width) - var(--tess-margin, 24px));
+  border-radius: 12px;
   overflow: hidden;
   perspective: 1100px;
   pointer-events: none;
 }
-.tp-wall::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background:
-    linear-gradient(90deg, rgba(10, 10, 14, 0.92) 0%, rgba(10, 10, 14, 0.7) 38%, rgba(10, 10, 14, 0.35) 100%),
-    linear-gradient(180deg, rgba(10, 10, 14, 0.2) 0%, rgba(10, 10, 14, 0.85) 100%);
-}
 .tp-wall-plane {
   position: absolute;
-  left: 30%;
-  top: -40%;
-  width: 95%;
+  left: -38%;
+  top: -12%;
+  width: 150%;
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 10px;
-  transform: rotateX(28deg) rotateZ(-14deg);
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
   transform-origin: 50% 0;
   animation: tp-drift 90s linear infinite;
-  will-change: transform;
 }
 .tp-wall-plane i {
   aspect-ratio: 1;
-  border-radius: 10px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.05) center / cover;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
 }
 @keyframes tp-drift {
-  from { transform: rotateX(28deg) rotateZ(-14deg) translateY(0); }
-  to { transform: rotateX(28deg) rotateZ(-14deg) translateY(-45%); }
+  from { transform: rotateX(18deg) rotateZ(-11deg) translateY(0); }
+  to { transform: rotateX(18deg) rotateZ(-11deg) translateY(-45%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .tp-wall-plane { animation: none; }
@@ -5169,16 +5080,6 @@ html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-overlay,
 html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"] {
   background: transparent !important;
 }
-/* the playlist's own colour still tints the wall a little, so every playlist keeps its identity */
-.tp-wall::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: var(--tp-tint, transparent);
-  opacity: 0.18;
-}
-
 /* DNA */
 #tess-dna {
   margin: 4px var(--tess-margin, 24px) 28px;
@@ -5216,39 +5117,30 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
 }
 .dna-ribbon {
   display: flex;
-  gap: 4px;
-  height: 92px;
-  border-radius: 14px;
-  overflow: hidden;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
 }
 .dna-seg {
-  position: relative;
-  flex: var(--w) 1 0;
-  min-width: 14px;
+  flex: var(--w) 0 116px;
+  min-width: 0;
+  max-width: 168px;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  padding: 10px 12px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.08) center / cover;
+  gap: 4px;
+  scroll-snap-align: start;
   color: #fff !important;
   text-decoration: none !important;
   cursor: pointer;
-  transition: flex-grow 0.55s var(--tess-spring), filter 0.3s;
 }
-.dna-seg::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.75));
+.dna-picture {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  margin-bottom: 4px;
+  background: rgba(255, 255, 255, 0.08) center / cover;
 }
-.dna-ribbon:hover .dna-seg {
-  filter: saturate(0.7) brightness(0.75);
-}
-.dna-ribbon .dna-seg:hover {
-  flex-grow: calc(var(--w) * 1.6 + 8);
-  filter: none;
-}
+.dna-seg:hover .dna-name { text-decoration: underline; }
 .dna-name,
 .dna-pct {
   position: relative;
@@ -5263,10 +5155,6 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
 .dna-pct {
   font-size: 11.5px;
   color: rgba(255, 255, 255, 0.75);
-}
-.dna-others {
-  cursor: default;
-  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0 8px, rgba(255, 255, 255, 0.03) 8px 16px);
 }
 .dna-years {
   margin-top: 18px;

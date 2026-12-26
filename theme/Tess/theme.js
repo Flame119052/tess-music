@@ -1444,7 +1444,7 @@
   };
   const markArtist = () => {
     for (const card of document.querySelectorAll('[data-testid="artist-page"] button[aria-label][style*="background-image"]')) markPhoto(card);
-    // the hero background can sit in .before-scroll-node, which Spotify sometimes places outside the artist page
+    // Some releases place the hero outside the page, under the scroll container.
     const hero = document.querySelector('.before-scroll-node > div > .tess-hero-bg');
     mark(hero?.parentElement, 'data-tess-hero-host');
     // artist page: Spotify's colour blocks around the play row and under the page stay clear over the hero
@@ -5090,8 +5090,10 @@
     const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
     shown.sort(byRecent);
     const kinds = shown.reduce((m, i) => { const k = kindOf(i); m[k] = (m[k] || 0) + 1; return m; }, {});
-    const blends = kinds.blend || 0;
-    q(timeline, '.tt-river-sub').textContent = `${shown.length} items · ${kinds.artist || 0} artists · ${shown.length - (kinds.artist || 0) - (kinds.album || 0) - blends - (kinds.event || 0)} playlists · ${kinds.album || 0} albums` + (blends ? ` · ${blends} blends` : '');
+    const count = (n, label) => `${n || 0} ${label}${n === 1 ? '' : 's'}`;
+    const summary = [count(shown.length, 'item'), count(kinds.artist, 'artist'), count((kinds.mine || 0) + (kinds.others || 0) + (kinds.spotify || 0), 'playlist'), count(kinds.album, 'album')];
+    if (kinds.blend) summary.push(count(kinds.blend, 'blend'));
+    q(timeline, '.tt-river-sub').textContent = summary.join(' · ');
     const keepShelves = new Set();
     const shelfSeq = [];
     for (const [label, test] of SHELVES) {
@@ -5694,42 +5696,16 @@
     return [...root.querySelectorAll('div')].find((d) => /url\(/.test(getComputedStyle(d).backgroundImage));
   }
 
-  // Light or dark name, picked from the part of the picture that is really behind it. The photo and the video both
-  // cover their box, cropping it, so the name's place on screen is mapped back into the picture.
-  const probe = document.createElement('canvas');
-  probe.width = 32;
-  probe.height = 12;
-  function headerIsLight(source, box = source) {
+  // The title has its own surface. Only a dark photo needs a hairline outside its edge.
+  function framePhoto(source) {
     try {
-      const ctx = probe.getContext('2d', { willReadFrequently: true });
-      const w = source.videoWidth || source.naturalWidth;
-      const h = source.videoHeight || source.naturalHeight;
-      const name = document.querySelector('[data-testid="artist-page"] .main-entityHeader-headerText h1');
-      const b = box.getBoundingClientRect();
-      if (!w || !h || !name || !b.width || !b.height) return null;
-      const words = document.createRange();
-      words.selectNodeContents(name);
-      const t = words.getBoundingClientRect();
-      const style = getComputedStyle(box);
-      const [px, py] = (box === source ? style.objectPosition : style.backgroundPosition).split(' ').map((v) => parseFloat(v) / 100);
-      const scale = Math.max(b.width / w, b.height / h);
-      const x = Math.min(w - 1, Math.max(0, (t.left - b.left - (b.width - w * scale) * px) / scale));
-      const y = Math.min(h - 1, Math.max(0, (t.top - b.top - (b.height - h * scale) * py) / scale));
-      ctx.drawImage(source, x, y, Math.max(1, Math.min(w - x, t.width / scale)), Math.max(1, Math.min(h - y, t.height / scale)), 0, 0, 32, 12);
-      const d = ctx.getImageData(0, 0, 32, 12).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += luma([d[i], d[i + 1], d[i + 2]]);
-      // a portrait standing in for a missing header photo is drawn dimmed
-      return (sum / (d.length / 4)) * (html.classList.contains('tess-artist-portrait') ? 0.78 : 1) > 150;
-    } catch {
-      return null;
-    }
+      const d = pixels(source, 1);
+      html.classList.toggle('tess-hero-light', luma(d) > 150);
+    } catch {}
   }
-
-  let heroTimer = 0;
   let heroStall = 0;
   let heroVideo = null;
-  onDispose(() => { clearInterval(heroTimer); clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
+  onDispose(() => { clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
   function setHeroHeight() {
     if (!html.classList.contains('tess-artist')) return;
     const mv = document.querySelector('#main-view');
@@ -5749,6 +5725,7 @@
   }
   onDispose(() => {
     html.style.removeProperty('--tess-hero-h');
+    document.querySelectorAll('[data-tess-hero-source]').forEach((n) => n.removeAttribute('data-tess-hero-source'));
     document.querySelectorAll('video.tess-hero-video').forEach((v) => releaseCanvas(v));
     document.querySelectorAll('.tess-hero-switch, .tess-hero-made, .tess-hero-video').forEach((n) => n.remove());
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
@@ -5800,8 +5777,7 @@
     html.classList.toggle('tess-on-settings', path.startsWith('/preferences'));
     html.classList.remove('tess-hero-light', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled');
     document.querySelectorAll('.tess-hero-made').forEach((n) => n.remove());
-    html.style.setProperty('--tess-scroll-p', '0');
-    clearInterval(heroTimer);
+    document.querySelectorAll('[data-tess-hero-source]').forEach((n) => n.removeAttribute('data-tess-hero-source'));
     if (!isArtist) return;
     setHeroHeight();
     // Start the video straight away, before Spotify has even drawn the header, into a video element that waits
@@ -5849,62 +5825,36 @@
       bg = findHeaderBackground();
       if (!bg) await new Promise((r) => setTimeout(r, tries < 20 ? 50 : 200));
     }
-    if (!bg && fresh()) {
-      // No header photo (smaller artists): build one from their portrait, softly blurred and enlarged, so the page
-      // still opens on a full-height picture; the portrait itself is centred above the name.
-      const hdr = document.querySelector('[data-testid="artist-page"] .main-entityHeader-container');
-      const portrait = hdr?.querySelector('img')?.src;
-      const holder = document.querySelector('.before-scroll-node');
-      if (hdr && portrait && holder) {
-        holder.querySelectorAll('.tess-hero-made').forEach((n) => n.remove());
-        const wrap = el('<div class="tess-hero-made"><div class="tess-hero-bg tess-hero-portrait"></div></div>');
-        wrap.firstElementChild.style.backgroundImage = `url("${portrait}")`;
-        holder.appendChild(wrap);
-        html.classList.add('tess-artist-portrait');
-        bg = wrap.firstElementChild;
-      }
+    if (!fresh()) return;
+    const hdr = lastArtistPage?.querySelector('.main-entityHeader-container');
+    const portrait = hdr?.querySelector('img')?.src;
+    const picture = bg && getComputedStyle(bg).backgroundImage.match(/url\("(?:[^"\\]|\\.)*"\)/)?.[0];
+    if (!hdr || (!picture && !portrait)) {
+      if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; }
+      return;
     }
-    if (!bg || !fresh()) return;
-    bg.classList.add('tess-hero-bg');
-    // the Photo / Video switch, top right of the header; shown only when this artist has a video
+    // Spotify keeps the source behind its scroll view. Put only its picture in the header so the
+    // name, controls and scrolling page never have to be drawn on top of it.
+    const wrap = el('<div class="tess-hero-made" aria-hidden="true"><div class="tess-hero-bg"></div></div>');
+    if (bg) mark(bg.closest('.before-scroll-node'), 'data-tess-hero-source');
+    bg = wrap.firstElementChild;
+    bg.style.backgroundImage = picture || `url("${portrait}")`;
+    if (!picture) html.classList.add('tess-artist-portrait');
+    hdr.prepend(wrap);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => { if (fresh()) framePhoto(img); };
+    img.src = picture ? picture.slice(5, -2) : portrait;
     document.querySelectorAll('.tess-hero-switch').forEach((n) => n.remove());
     const hasVideo = settings.artistVideo && !!(await artistCanvas(artistUri));
     if (!fresh()) return;
     if (hasVideo) {
       placeHeroSwitch(artistUri, bg.parentElement);
     }
-    const fitHero = () => {
-      setHeroHeight();
-      // the video stays behind the whole page, like Apple Music; scrolling blurs and dims it instead of cutting it off
-      const mv = document.querySelector('#main-view');
-      if (!mv || !bg.isConnected) return;
-      const h = Math.round(mv.getBoundingClientRect().bottom - bg.parentElement.getBoundingClientRect().top);
-      // the picture fills the whole page area (CSS); clear any fixed height an older version set
-      bg.style.removeProperty('height');
-      bg.parentElement.style.removeProperty('height');
-      void h;
-    };
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    // the name moves as the header settles, so it is read again after each fit
-    const inkName = () => {
-      if (!fresh() || !img.complete || bg.classList.contains('video-ready')) return;
-      const light = headerIsLight(img, bg);
-      if (light !== null) html.classList.toggle('tess-hero-light', light);
-    };
-    const settleHero = () => { fitHero(); inkName(); };
-    fitHero();
+    setHeroHeight();
     heroScroll(artistScroller());
-    later(400, settleHero);
-    later(1200, settleHero);
-
-    img.onload = () => {
-      inkName();
-    };
-    img.src = (getComputedStyle(bg).backgroundImage.match(/url\("?(.*?)"?\)/) || [])[1] || '';
-
-    bg.querySelectorAll('video.tess-hero-video').forEach((old) => { releaseCanvas(old); old.remove(); });
-    bg.classList.remove('video-ready');
+    // The follow row can grow once Spotify has loaded the artist's controls.
+    for (const delay of [400, 1200]) later(delay, () => { if (fresh()) setHeroHeight(); });
     if (!wantVideo) return;
     const v = await early;
     if (!fresh()) return;
@@ -5936,28 +5886,16 @@
       if (heroVideo === v) heroVideo = null;
       releaseCanvas(v);
     });
-    {
-      heroTimer = setInterval(() => {
-        if (!v.isConnected) return clearInterval(heroTimer);
-        // reading pixels back from the GPU isn't free: only while the title is over the video and the window is visible
-        if (document.hidden || heroP > 0.4 || !v.classList.contains('ready')) return;
-        const light = headerIsLight(v);
-        if (light !== null) html.classList.toggle('tess-hero-light', light);
-      }, 4000);
-    }
   }
-  // Scroll drives two things on artist pages: Spotify's top strip stays hidden while the hero fills the page,
-  // and --tess-scroll-p (0 at the top, 1 once the header is gone) blurs and dims the video behind.
-  let heroP = 0;
   function heroScroll(scroller) {
     if (!html.classList.contains('tess-artist') || !scroller?.contains(document.querySelector('[data-testid="artist-page"]'))) return;
     const hero = parseInt(getComputedStyle(html).getPropertyValue('--tess-hero-h')) || 600;
     html.classList.toggle('tess-hero-past', scroller.scrollTop > hero - 160);
-    heroP = Math.min(1, Math.max(0, scroller.scrollTop / (hero * 0.75)));
-    html.style.setProperty('--tess-scroll-p', heroP.toFixed(3));
-    // once the video is a soft blur there's no point decoding it
     const v = document.querySelector('video.tess-hero-video.ready');
-    if (v) { if (heroP > 0.97) { if (!v.paused) v.pause(); } else if (v.paused && !document.hidden) v.play().catch(() => {}); }
+    if (!v) return;
+    const offscreen = v.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top;
+    if (offscreen || document.hidden) { if (!v.paused) v.pause(); }
+    else if (v.paused) v.play().catch(() => {});
   }
   const artistScroller = () => {
     let e = document.querySelector('[data-testid="artist-page"]');
@@ -7421,7 +7359,7 @@
   }
 
   // ---------- header cover wall ----------
-  const WALL_CELLS = 8 * 7;
+  const WALL_CELLS = 4 * 14;
   function buildWall(covers) {
     const wall = el('<div class="tp-wall" aria-hidden="true"><div class="tp-wall-plane"></div></div>');
     const plane = wall.firstElementChild;
@@ -7432,7 +7370,7 @@
   function updateWallCells(wall, covers) {
     const cells = wall.querySelector('.tp-wall-plane')?.children || [];
     for (let i = 0; i < cells.length; i++) {
-      const bg = covers.length ? `url("${covers[(i * 7 + Math.floor(i / 8)) % covers.length]}")` : '';
+      const bg = covers.length ? `url("${covers[(i * 7 + Math.floor(i / 4)) % covers.length]}")` : '';
       if (cells[i].dataset.bg !== bg) {
         cells[i].dataset.bg = bg;
         cells[i].style.backgroundImage = bg;
@@ -7443,8 +7381,6 @@
     let wall = header.querySelector('.tp-wall');
     if (!wall) {
       wall = buildWall(a.covers);
-      const tint = header.querySelector('[class*="mixingBackground"]')?.style.getPropertyValue('--background-base-min-contrast');
-      if (tint) wall.style.setProperty('--tp-tint', tint.trim());
       header.prepend(wall);
     } else updateWallCells(wall, a.covers);
     header.classList.add('tp-header');
@@ -7486,15 +7422,16 @@
     for (const art of top) {
       let seg = ribbon.querySelector(`.dna-seg[data-tess-uri="${CSS.escape(art.uri)}"]`);
       if (!seg) {
-        seg = el('<a class="dna-seg" role="listitem" draggable="false"><span class="dna-name"></span><span class="dna-pct"></span></a>');
+        seg = el('<a class="dna-seg" role="listitem" draggable="false"><i class="dna-picture" aria-hidden="true"></i><span class="dna-name"></span><span class="dna-pct"></span></a>');
         seg.dataset.tessUri = art.uri;
+        seg.href = '/artist/' + art.uri.split(':')[2];
         seg.onclick = (e) => { e.preventDefault(); Spicetify.Platform.History.push('/artist/' + art.uri.split(':')[2]); };
       }
       keepSegs.add(seg);
       const w = String(art.n);
       if (seg.style.getPropertyValue('--w') !== w) seg.style.setProperty('--w', w);
       const bg = art.cover ? `url("${art.cover}")` : '';
-      if ((seg.dataset.bg || '') !== bg) { seg.dataset.bg = bg; if (bg) seg.style.backgroundImage = bg; else seg.style.removeProperty('background-image'); }
+      if ((seg.dataset.bg || '') !== bg) { seg.dataset.bg = bg; seg.querySelector('.dna-picture').style.backgroundImage = bg; }
       const nameEl = seg.querySelector('.dna-name'), pctEl = seg.querySelector('.dna-pct');
       if (nameEl.textContent !== art.name) nameEl.textContent = art.name;
       const pctText = `${pct(art.n)}% · ${Math.round(art.n)} song${Math.round(art.n) === 1 ? '' : 's'}`;
@@ -7678,6 +7615,7 @@
     }
     updatePlaylist(uri, tracks);
   }
+  onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header')));
   onDispose(() => document.querySelectorAll('#tess-dna, .tp-wall').forEach((n) => n.remove()));
   onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
   onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));
