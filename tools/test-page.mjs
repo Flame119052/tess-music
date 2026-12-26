@@ -2273,6 +2273,16 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await compare('full screen', '#tess-np .tn-cover');
       assert.deepEqual(failed, []);
     }),
+    it('blurred lyrics have room at the left, so their edge is not cut flat', 'layout', async (page) => {
+      await page.run('document.querySelector("#tess-bar .tb-art").click()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-line").length > 1', 6000));
+      for (const width of [1440, 800]) {
+        await size(page, width);
+        await settle(page, 900);
+        const room = await page.run(`document.querySelector('#tess-np .tn-line').getBoundingClientRect().left - document.querySelector('#tess-np .tn-lyrics').getBoundingClientRect().left`);
+        assert.ok(room >= 15.5, `${width}: ${room}px left of the lyric text inside its clipped box`);
+      }
+    }),
     it('the Play triangle is black on playlist and artist pages', 'layout', async (page) => {
       for (const path of ['/playlist/pl1', '/artist/art1']) {
         await page.run(`__fake.setPath('${path}')`);
