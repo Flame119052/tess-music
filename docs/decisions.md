@@ -1233,3 +1233,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
+- **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
+  `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using
+  `shasum -a 256` or `sha256sum`, failing closed on missing files or failed/malformed hash output) and refuses any
+  change with a message that the public install line needs its own review and then a new pin. *Why:* trying to catch
+  every shell wrapper or spelling in `forwarder_problem`'s awk parser cannot be finished (full paths, shell flags,
+  stdin redirects, `${D}`, `\sh`, backticks, `xargs`, etc.), while `installer/install.sh` is a small stub that rarely
+  changes. `main`'s `forwarder_problem` stays as a second check for `--forwarder-fixture` and deliberate pin updates.
+  The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
+  and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
+  `sh tools/check-safety.sh`.
