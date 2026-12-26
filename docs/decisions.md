@@ -1278,7 +1278,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   forks get no size label.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 
-- **D-157 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
+- **D-160 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
+
+- **D-161 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
 
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
   `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using
