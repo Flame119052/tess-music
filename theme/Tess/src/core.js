@@ -913,9 +913,10 @@
       <div class="tb-now">
         <button class="tb-art" aria-label="Open full screen player"><img alt=""></button>
         <div class="tb-meta">
-          <div class="tb-title"><span></span><button class="tb-heart" aria-label="Add to playlist">${I.unsaved}</button></div>
+          <div class="tb-title"><span></span></div>
           <div class="tb-sub tess-marquee"><span></span></div>
         </div>
+        <button class="tb-heart" aria-label="Add to playlist">${I.unsaved}</button>
         <div class="tb-prog"><i></i></div>
       </div>
       <div class="tb-tools">
@@ -1495,22 +1496,44 @@
     delete html.dataset.tessSheet;
     for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
   });
+  const LEAST = { lib: 250, side: 280 };
+  let lastAsk = { lib: 0, side: 0, w: 0 };
+  let mover = '';
+  // no cap while both fit beside a PAGE_MIN page; otherwise the mover gives way, or each gives up its share
+  function fitPanels(want, room, mover) {
+    const over = want.lib + want.side - room;
+    if (over <= 0) return { ...want };
+    const spare = (k) => Math.max(0, want[k] - LEAST[k]);
+    const out = { ...want };
+    if (mover && spare(mover) >= over) out[mover] -= over;
+    else {
+      const both = spare('lib') + spare('side') || 1;
+      for (const k of ['lib', 'side']) out[k] -= Math.min(spare(k), (over * spare(k)) / both);
+    }
+    return { lib: Math.floor(out.lib), side: Math.floor(out.side) };
+  }
   function fitLayout() {
     const nav = document.querySelector('.Root__nav-bar');
     const main = document.querySelector('.Root__main-view');
     if (!nav || !main) return;
     if (!watched.has(nav)) askWatch.observe(nav, { attributes: true, attributeFilter: ['style'] });
     for (const n of [nav, main, sidePanel()]) if (n && !watched.has(n)) { watched.add(n); columnWatch.observe(n); }
-    const clamp = (lo, v, hi) => Math.round(Math.min(hi, Math.max(lo, v)));
-    const caps = { lib: clamp(250, innerWidth * 0.21, 340), side: clamp(280, innerWidth * 0.22, 360) };
     // worked out from what Spotify asks for, not from what is on screen, so the two layouts cannot chase each other
     const asked = parseFloat(getComputedStyle(nav).getPropertyValue('--left-sidebar-width')) || nav.offsetWidth;
-    // Spotify's own panel stops at 420 when dragged; wider than that is its expanded view, which is never capped
-    const expanded = asked > 440;
-    setVar('--tess-lib-cap', expanded ? 'none' : caps.lib + 'px');
-    setVar('--tess-side-cap', caps.side + 'px');
-    const lib = asked > 90 ? Math.min(asked, caps.lib) : asked;
-    const float = !expanded && innerWidth - lib - caps.side - 32 < PAGE_MIN;
+    const askedSide = parseFloat(sidePanel()?.querySelector('.main-nowPlayingView-container')?.style.width) || (sideShown() ? LEAST.side : 0);
+    // its expanded view is the one state without an "Expand" button, and is never capped; a wide drag keeps the button
+    const expanded = asked > 440 && !nav.querySelector('button[aria-label="Expand Your Library"]');
+    const room = innerWidth - PAGE_MIN - 32;
+    const float = !expanded && Math.min(asked, LEAST.lib) + LEAST.side > room;
+    const want = { lib: asked, side: float ? 0 : askedSide };
+    // the panel he is dragging gives way, never the other one; a window resize takes from both
+    if (lastAsk.w !== innerWidth) mover = '';
+    else if (want.lib !== lastAsk.lib) mover = 'lib';
+    else if (want.side !== lastAsk.side) mover = 'side';
+    lastAsk = { ...want, w: innerWidth };
+    const caps = fitPanels(want, room, mover);
+    setVar('--tess-lib-cap', expanded || caps.lib >= want.lib ? 'none' : caps.lib + 'px');
+    setVar('--tess-side-cap', float || caps.side >= want.side ? 'none' : caps.side + 'px');
     if (float !== floating()) {
       html.dataset.tessLayout = float ? 'float' : 'dock';
       if (float) setSheet(false);
@@ -1522,6 +1545,7 @@
     if (float && shown && sideWas === false) setSheet(true);
     sideWas = shown;
     const r = main.getBoundingClientRect();
+    html.toggleAttribute('data-tess-narrow', r.width < 760);
     if (html.classList.contains('tess-lib-wide') || r.width < 360) {
       html.style.removeProperty('--tess-col-c');
       html.style.removeProperty('--tess-col-w');
@@ -1534,7 +1558,7 @@
   function fitBar() {
     const w = bar.offsetWidth;
     if (!w) return;
-    const fit = String(w >= 760 ? 0 : w >= 600 ? 1 : w >= 470 ? 2 : 3);
+    const fit = String(w >= 800 ? 0 : w >= 610 ? 1 : w >= 490 ? 2 : 3);
     if (bar.dataset.fit === fit) return;
     bar.dataset.fit = fit;
     closeMore();
@@ -1760,7 +1784,7 @@
     }
     return id;
   }
-  const GLASS = '#tess-bar, #tess-more, #tess-menu, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button:not(form button), .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
+  const GLASS = '#tess-bar, #tess-more, #tess-menu, #global-nav-bar form[role="search"], #tess-spot .ts-panel';
   const glassed = new WeakSet();
   const glassDue = new Set();
   let glassTimer = 0;

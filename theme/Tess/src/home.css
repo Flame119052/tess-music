@@ -329,9 +329,7 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   background: none !important;
 }
 /* the greeting lines up with the chips and cards below it */
-#tess-home-masthead {
-  padding-inline: 40px !important;
-}
+
 
 /* ================= On this day ================= */
 #tess-otd {
