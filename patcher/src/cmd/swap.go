@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -148,4 +149,46 @@ func xmlStringValue(b []byte, name string) (string, error) {
 		want = false
 	}
 	return "", errors.New(name + " is missing")
+}
+
+// A restore selects only the packed archives. Apply overlays a second tree
+// on the raw files, so verify each source before the next layer is added.
+func copyInterface(src, dst string, archives bool) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if archives && !strings.HasSuffix(e.Name(), ".spa") {
+			continue
+		}
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if info.IsDir() && !archives {
+			if err := os.MkdirAll(to, 0700); err != nil {
+				return err
+			}
+			if err := copyInterface(from, to, false); err != nil {
+				return err
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() || (archives && info.Size() == 0) {
+			return fmt.Errorf("invalid interface file %s", e.Name())
+		}
+		if err := utils.CopyFile(from, dst); err != nil {
+			return err
+		}
+		copied, err := os.Lstat(to)
+		if err != nil {
+			return err
+		}
+		if !copied.Mode().IsRegular() || copied.Size() != info.Size() {
+			return fmt.Errorf("short interface copy: %s", e.Name())
+		}
+	}
+	return nil
 }

@@ -3,7 +3,7 @@
 // Usage: node tools/test-swap-recovery.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +15,14 @@ const apps = join(box, 'Spotify.app', 'Contents', 'Resources', 'Apps');
 const staged = join(box, 'staged');
 const original = 'original Spotify interface\n';
 
+const config = join(box, 'config');
+const state = join(box, 'state');
+const env = { ...process.env, HOME: box, SPICETIFY_CONFIG: config, SPICETIFY_STATE: state,
+  TESS_TEST: '1', TESS_HOME: join(box, 'tess'), TESS_CONFIG: config, TESS_SPOTIFY: join(box, 'Spotify.app') };
+
 const runSwap = (src) => {
   try {
-    execFileSync(bin, ['swap-apps', apps, src], { stdio: 'pipe' });
+    execFileSync(bin, ['swap-apps', apps, src], { env, stdio: 'pipe' });
     return 0;
   } catch (e) {
     return e.status ?? 1;
@@ -39,7 +44,7 @@ try {
   // Apps still untouched — the same window a real crash or a full disk falls into.
   execFileSync('mkfifo', [join(staged, 'zz-fifo')]);
 
-  const child = spawn(bin, ['swap-apps', apps, staged], { stdio: 'ignore' });
+  const child = spawn(bin, ['swap-apps', apps, staged], { env, stdio: 'ignore' });
   const deadline = Date.now() + 10000;
   while (!existsSync(`${apps}.tess-new`) && Date.now() < deadline) {
     // spin: the copy has started once the new folder appears beside Apps
@@ -72,7 +77,45 @@ try {
   assert.equal(runSwap(staged), 0, 'the run after that swaps the good copy in');
   assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n');
 
-  console.log('swap recovery tests passed (real tess-patcher: SIGKILL during the copy, and a kill between the two renames)');
+  // The old Apply switched in the raw files first. A failed overlay then left
+  // an incomplete player live even though the command reported a failure.
+  const theme = join(config, 'Themes/Tess');
+  const raw = join(state, 'Raw/xpui');
+  const themed = join(state, 'Themed/xpui');
+  for (const dir of [theme, raw, themed]) mkdirSync(dir, { recursive: true });
+  cpSync(join(root, 'patcher/prebuilt/spicetify-2.46.4/jsHelper'), join(box, 'jsHelper'), { recursive: true });
+  writeFileSync(join(state, 'xpui.spa'), original);
+  writeFileSync(join(raw, 'index.html'), '<html><body>spicetifyWrapper</body></html>');
+  writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE sandbox');
+  writeFileSync(join(theme, 'user.css'), 'body { color: red; }');
+  writeFileSync(join(theme, 'color.ini'), '[base]\ntext=123456\n');
+  writeFileSync(join(box, 'prefs'), 'app.last-launched-version=1.3.9.2055\n');
+  writeFileSync(join(config, 'config-xpui.ini'), `[Setting]
+spotify_path=${join(apps, '..')}
+prefs_path=${join(box, 'prefs')}
+current_theme=Tess
+color_scheme=base
+inject_theme_js=1
+inject_css=1
+replace_colors=1
+check_spicetify_update=0
+[Backup]
+with=Dev
+version=1.3.9.2055
+`);
+  const patch = action => execFileSync(bin, [action, '--no-restart'], { env, stdio: 'pipe' });
+  const broken = join(themed, 'broken.js');
+  symlinkSync(join(box, 'no-such-file'), broken);
+  assert.throws(() => patch('apply'), 'the unreadable overlay must stop apply');
+  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n', 'failed apply kept the original');
+  rmSync(broken);
+  patch('apply');
+  assert.equal(readFileSync(join(apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE sandbox');
+  assert.equal(readFileSync(join(apps, 'xpui/user.css'), 'utf8'), 'body { color: red; }');
+  patch('restore');
+  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), original);
+  assert.ok(!existsSync(join(apps, 'xpui')));
+  console.log('swap recovery passed (kill during copy, legacy recovery, failed overlay, real apply and restore)');
 } finally {
   rmSync(box, { recursive: true, force: true });
 }

@@ -107,10 +107,7 @@ func TestSwapExchangeErrors(t *testing.T) {
 }
 
 func TestSwapMissingAppsNeverOverwritesNewArrival(t *testing.T) {
-	setupApps(t)
-	if err := os.RemoveAll(appDestPath); err != nil {
-		t.Fatal(err)
-	}
+	appDestPath = filepath.Join(t.TempDir(), "Apps")
 	err := swapApps(func(dir string) error {
 		if err := os.Mkdir(appDestPath, 0755); err != nil {
 			return err
@@ -123,9 +120,7 @@ func TestSwapMissingAppsNeverOverwritesNewArrival(t *testing.T) {
 	if entries, err := os.ReadDir(appDestPath); err != nil || len(entries) > 0 {
 		t.Fatal("the new arrival changed")
 	}
-	if err := os.Remove(appDestPath); err != nil {
-		t.Fatal(err)
-	}
+	appDestPath = filepath.Join(t.TempDir(), "Apps")
 	if err := swapApps(good); err != nil {
 		t.Fatal(err)
 	}
