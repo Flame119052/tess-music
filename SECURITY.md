@@ -38,6 +38,11 @@ How Tess protects users (details in [`docs/architecture.md`](docs/architecture.m
 - **The `rev` floor lives in Spotify's localStorage**, next to the cached theme. Code that can already write that storage
   can lower or delete the floor. The signed copies still have to verify, so this re-opens replay of an older signed
   release, not arbitrary code. Hardening this needs storage the page cannot rewrite; it is tracked separately.
+- **The `dev` build is signed by CI on every push to `main`.** The `release` job holds the release key, so anyone who can
+  push or merge to `main` can make CI sign a build. `declare` (beta) and `promote` (stable) run in the protected
+  `release` GitHub environment and wait for its required reviewer, so nothing reaches users without that approval.
+  Locking down `main` — branch protection, review rules and 2FA for every account that can merge — is part of the
+  boundary, not an optional extra.
 - **The trust root is the GitHub account.** The release key shows that this repository's CI built a release. It does
   not protect against that account, or a workflow that account runs, being taken over. Two-factor authentication and
   branch protection are GitHub settings, not files in this repository, and they guard the whole chain.
