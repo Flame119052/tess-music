@@ -3609,9 +3609,6 @@
   // ---------------- library: a timeline of what you've played ----------------
   await nextTurn();
   if (stale()) return;
-  // Your library as a listening history: Pinned first, then Today / Yesterday / This week / This month / Earlier,
-  // on a thread whose node lights up on what's playing. A multi-select filter chooses which kinds of items show.
-  // (The expanded and collapsed library modes stay Spotify's own.)
   const KINDS = [
     ['mine', 'Your playlists'], ['others', 'Saved playlists'], ['spotify', 'Made by Spotify'], ['blend', 'Blends'],
     ['album', 'Albums'], ['artist', 'Artists'], ['show', 'Podcasts'], ['audiobook', 'Audiobooks'],
@@ -3641,13 +3638,12 @@
 
   const timeline = el(`
     <section id="tess-timeline" aria-label="Your Library">
-      <header class="tt-river-head"><h2>Your Library</h2><p class="tt-river-sub"></p></header>
       <div class="tt-bar">
         <label class="tt-search"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input type="search" placeholder="Search" aria-label="Search your library"></label>
         <button class="tt-filter" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><path d="M1.5 3h13l-5 6v4.5l-3 1.5V9z"/></svg><span>Show</span><i></i></button>
+        <div class="tt-pop" hidden><div class="tt-chips"></div><div class="tt-pop-foot"><button class="tt-all">All</button><button class="tt-none">None</button></div></div>
       </div>
-      <div class="tt-pop" hidden><div class="tt-chips"></div><div class="tt-pop-foot"><button class="tt-all">All</button><button class="tt-none">None</button></div></div>
-      <div class="tt-list" role="list"></div>
+      <div class="tt-list"></div>
     </section>`);
   onDispose(() => timeline.remove());
   onDispose(() => document.querySelectorAll('.tess-lib-hidden').forEach((n) => n.classList.remove('tess-lib-hidden')));
@@ -3776,11 +3772,11 @@
     libDayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
     libTodayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   };
-  const forgetLibItem = (it) => { delete it._tessKind; delete it._tessRowSig; delete it._tessGroup; delete it._tessGroupDay; delete it._tessPlayed; delete it._tessLibSig; };
+  const forgetLibItem = (it) => { delete it._tessKind; delete it._tessGroup; delete it._tessGroupDay; delete it._tessPlayed; delete it._tessLibSig; };
   const groupOf = (it) => {
     if (it.pinned) return 'Pinned';
     // fallback items with no date anywhere are undated, not unplayed (#212): one neutral group, rootlist order
-    if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'Not played yet';
+    if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'More from your library';
     if (!libDayKey) startLibraryDay();
     if (it._tessGroupDay === libDayKey && it._tessGroup !== undefined) return it._tessGroup;
     const then = new Date(it.lastPlayedAt);
@@ -4037,15 +4033,14 @@
           // paint the current item, not the one captured when the batch started: a LibraryAPI
           // swap in between replaces libItems, and the stale objects would lose their covers
           // on the next render
-          const cur = libItems.find((x) => x.uri === it.uri) || it;
+          const cur = libItems.find((x) => x.uri === it.uri);
+          if (!cur) return;
           cur.images = [{ url }];
           forgetLibItem(cur);
-          const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"]`);
+          const row = ttList.querySelector(`.tt-item[data-uri="${CSS.escape(it.uri)}"]`);
           if (!row) return;
-          for (const n of row.querySelectorAll('.tt-art, .ts-cover, .ts-thumb, .ts-face')) n.style.backgroundImage = `url("${url}")`;
-          row.querySelector('.tt-art')?.classList.remove('tt-local');
-          row.classList.remove('ts-local');
-          if (row.classList.contains('ts-sleeve')) spineColor(url, (c) => row.style.setProperty('--spine', c.join(',')));
+          for (const n of row.querySelectorAll('.tt-art, .tt-disc')) n.style.backgroundImage = `url("${url}")`;
+          q(row, '.tt-art').classList.remove('tt-local');
         }));
       }
     } finally {
@@ -4102,379 +4097,16 @@
     return (i._tessPlayed = Number.isFinite(t) ? t : 0);
   };
   const byRecent = (a, b) => (b.pinned - a.pinned) || (playedAt(b) - playedAt(a));
-  const rowSig = (it) => [it.name, libImage(it), subOf(it), it.type, it.pinned ? 1 : 0].join('|');
-  const rowEls = new Map();
-  const groupEls = new Map();
-  const shelfRowEls = new Map();
-  let emptyEl = null;
-  let timelineMode = '';
-  let playingEl = null, hereEl = null, hereRoute = '';
-
-  function bindRow(row, uri) {
-    row.dataset.uri = uri;
-    row.onclick = () => Spicetify.Platform.History.push(libPath(uri));
-    row.ondblclick = () => Spicetify.Player.playUri(uri);
-    row.onkeydown = (e) => { if (e.key === 'Enter') row.onclick(); };
-  }
-  function createListRow(it) {
-    const row = el('<div class="tt-item" role="listitem" tabindex="0"><span class="tt-art"></span><span class="tt-text"><b></b><small></small></span></div>');
-    bindRow(row, it.uri);
-    updateListRow(row, it);
-    return row;
-  }
-  function updateListRow(row, it) {
-    const sig = it._tessRowSig || (it._tessRowSig = rowSig(it));
-    if (row._tessSig === sig) return;
-    row._tessSig = sig;
-    row.dataset.name = it.name;
-    row.title = it.name;
-    const art = q(row, '.tt-art');
-    const img = libImage(it);
-    if (img) { art.style.backgroundImage = `url("${img}")`; art.classList.remove('tt-local'); }
-    else { art.style.removeProperty('background-image'); art.classList.add('tt-local'); }
-    row.classList.toggle('round', it.type === 'artist');
-    q(row, 'b').textContent = it.name;
-    q(row, 'small').textContent = subOf(it);
-  }
-  // Move only the nodes that are out of order (the longest already-in-order run stays put). Moving a pinned row
-  // back into a 1,000-row list would otherwise shift every row after it one DOM call at a time.
-  function reconcileChildren(parent, desired) {
-    // Most updates (rename, cover, play state) do not change the order: check that first without building maps.
-    if (parent.childElementCount === desired.length) {
-      let i = 0, same = true;
-      for (const ch of parent.children) { if (ch !== desired[i++]) { same = false; break; } }
-      if (same) return;
-    }
-    const pos = new Map();
-    let n = 0;
-    for (const ch of parent.children) pos.set(ch, n++);
-    const seq = [], vals = [];
-    for (let i = 0; i < desired.length; i++) {
-      const p = pos.get(desired[i]);
-      if (p !== undefined) { seq.push(i); vals.push(p); }
-    }
-    const tails = [], prev = new Int32Array(seq.length).fill(-1);
-    for (let s = 0; s < seq.length; s++) {
-      const val = vals[s];
-      let lo = 0, hi = tails.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (vals[tails[mid]] < val) lo = mid + 1; else hi = mid; }
-      if (lo > 0) prev[s] = tails[lo - 1];
-      tails[lo] = s;
-    }
-    const stable = new Uint8Array(desired.length);
-    for (let s = tails.length ? tails[tails.length - 1] : -1; s >= 0; s = prev[s]) stable[seq[s]] = 1;
-    let anchor = null;
-    for (let i = desired.length - 1; i >= 0; i--) {
-      const node = desired[i];
-      if (!stable[i]) parent.insertBefore(node, anchor);
-      anchor = node;
-    }
-  }
-  function renderList(shown) {
-    const desired = [], wantedGroups = new Set();
-    let group = '', groupsShown = 0;
-    let moved = false;
-    for (const it of shown) {
-      const g = groupOf(it);
-      if (g !== group) {
-        group = g;
-        groupsShown++;
-        let h = groupEls.get(g);
-        if (!h) { h = el('<div class="tt-group" role="presentation"></div>'); h.textContent = g; groupEls.set(g, h); }
-        desired.push(h);
-        wantedGroups.add(g);
-      }
-      let row = rowEls.get(it.uri);
-      if (!row) { row = createListRow(it); rowEls.set(it.uri, row); hereRoute = ''; }
-      else if (row._tessSig !== (it._tessRowSig || (it._tessRowSig = rowSig(it)))) updateListRow(row, it);
-      desired.push(row);
-    }
-    // rowEls only holds unique URIs, so a size mismatch means at least one row left the list.
-    if (rowEls.size !== shown.length) {
-      const wanted = new Set(shown.map((i) => i.uri));
-      for (const [uri, row] of rowEls) {
-        if (!wanted.has(uri)) {
-          if (playingEl === row) playingEl = null;
-          if (hereEl === row) { hereEl = null; hereRoute = ''; }
-          row.remove(); rowEls.delete(uri);
-          moved = true;
-        }
-      }
-    }
-    if (groupEls.size !== groupsShown) {
-      for (const [g, h] of groupEls) if (!wantedGroups.has(g)) { h.remove(); groupEls.delete(g); moved = true; }
-    }
-    if (!shown.length) {
-      if (!emptyEl) { emptyEl = el('<div class="tt-empty"></div>'); }
-      emptyEl.textContent = libItems.length ? 'Nothing matches. Change what’s shown with the filter above.' : '';
-      desired.push(emptyEl);
-    } else if (emptyEl) { emptyEl.remove(); emptyEl = null; moved = true; }
-    reconcileChildren(ttList, desired);
-    if (ttList.childElementCount !== desired.length) {
-      const keep = new Set(desired);
-      for (const ch of [...ttList.children]) if (!keep.has(ch)) { ch.remove(); moved = true; }
-    }
-    markTimeline();
-    return moved;
-  }
+  const sidebar = window.TessSidebar.library({
+    timeline, el, q, listen, onDispose, kindOf, groupOf, subOf, libImage, libPath, byRecent, route, safe, imageUrl, loadArt,
+  });
+  const markTimeline = sidebar.markPlaying;
   function renderTimeline() {
     startLibraryDay();
     renderChips();
-    if (html.classList.contains('tess-lib-wide')) return renderShelves();
-    timeline.classList.remove('shelves', 'river');
-    let moved = false;
-    if (timelineMode !== 'list') {
-      timelineMode = 'list';
-      rowEls.clear(); groupEls.clear(); emptyEl = null; playingEl = null; hereEl = null; hereRoute = '';
-      ttList.replaceChildren();
-      moved = true;
-    }
     const needle = ttSearch.value.trim().toLowerCase();
-    const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
-    shown.sort(byRecent);
-    return renderList(shown) || moved;
-  }
-
-  // Cover Flow: in the river, covers turn toward you as they pass the middle (transforms only, once per frame
-  // while scrolling); the mouse wheel moves through time sideways.
-  let flowQueued = false;
-  function flow() {
-    flowQueued = false;
-    if (!timeline.classList.contains('river')) return;
-    // two rows of covers fill the height the river has
-    const cell = Math.max(130, Math.min(380, Math.floor((ttList.clientHeight - 170) / 2)));
-    ttList.style.setProperty('--cell', cell + 'px');
-    const box = ttList.getBoundingClientRect();
-    const mid = box.left + box.width / 2;
-    for (const c of ttList.querySelectorAll('.tt-item')) {
-      const r = c.getBoundingClientRect();
-      if (r.right < box.left - 200 || r.left > box.right + 200) continue;
-      const d = Math.max(-1, Math.min(1, (r.left + r.width / 2 - mid) / (box.width / 2)));
-      c.style.setProperty('--ry', (-d * 18).toFixed(1) + 'deg');
-      c.style.setProperty('--tz', (-Math.abs(d) * 60).toFixed(0) + 'px');
-    }
-    const ticks = timeline.querySelectorAll('.tt-tick');
-    const chapters = ttList.querySelectorAll('.tt-chapter');
-    let active = 0;
-    chapters.forEach((ch, i) => { if (ch.getBoundingClientRect().left < mid) active = i; });
-    ticks.forEach((t, i) => t.classList.toggle('on', i === active));
-  }
-  listen(ttList, 'scroll', () => { if (!flowQueued) { flowQueued = true; requestAnimationFrame(flow); } }, { passive: true });
-  listen(ttList, 'wheel', (e) => {
-    if (!timeline.classList.contains('river') || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-    e.preventDefault();
-    ttList.scrollLeft += e.deltaY * 1.4;
-  }, { passive: false });
-
-  // ---------------- full-size library: Glass Shelves ----------------
-  // One glass shelf per kind. Each record stands by its spine: a strip in the cover's own colour with the title
-  // running up it and a small cover at the foot, like a real sleeve on a shelf. Hover (or focus) slides the sleeve
-  // out to show the whole cover, with the record peeking from it. Artists stand as round portraits.
-  const spineColors = (() => { try { return JSON.parse(localStorage.getItem('tess:spines') || '{}'); } catch { return {}; } })();
-  let spineSaveTimer = 0;
-  function spineColor(url, apply) {
-    if (spineColors[url]) { apply(spineColors[url]); return; }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 6;
-        const x = c.getContext('2d'); x.drawImage(img, 0, 0, 6, 6);
-        const d = x.getImageData(0, 0, 6, 6).data;
-        // the most colourful of the cover's tones, not the muddy average
-        let best = [40, 40, 46], score = -1;
-        for (let i = 0; i < d.length; i += 4) {
-          const r = d[i], g = d[i + 1], b = d[i + 2];
-          const sat = Math.max(r, g, b) - Math.min(r, g, b), lum = (r + g + b) / 3;
-          const sc = sat * (1 - Math.abs(lum - 120) / 160);
-          if (sc > score) { score = sc; best = [r, g, b]; }
-        }
-        spineColors[url] = best;
-        clearTimeout(spineSaveTimer);
-        spineSaveTimer = setTimeout(() => { try { localStorage.setItem('tess:spines', JSON.stringify(spineColors)); } catch {} }, 1500);
-        apply(best);
-      } catch {}
-    };
-    img.src = url;
-  }
-  const SHELVES = [
-    ['Playlists', (k) => k === 'mine' || k === 'others' || k === 'spotify' || k === 'folder' || k === 'local'],
-    ['Blends', (k) => k === 'blend'],
-    ['Albums', (k) => k === 'album'],
-    ['Artists', (k) => k === 'artist'],
-    ['Podcasts & books', (k) => k === 'show' || k === 'audiobook'],
-    ['Events', (k) => k === 'event'],
-  ];
-  // Shelves read like a Mac dock: spines near the pointer swell and their titles grow, so names are easy to read
-  // without pulling every record out. Transforms only, once a frame.
-  let magQueued = false, magX = 0, magRow = null;
-  listen(ttList, 'mousemove', (e) => {
-    const row = e.target.closest?.('.ts-shelfrow');
-    if (!row) return;
-    magRow = row; magX = e.clientX;
-    if (!magQueued) { magQueued = true; requestAnimationFrame(magnify); }
-  }, { passive: true });
-  listen(ttList, 'mouseleave', () => { ttList.querySelectorAll('.ts-sleeve').forEach((s) => s.style.removeProperty('--mag')); });
-  function magnify() {
-    magQueued = false;
-    if (!magRow) return;
-    for (const s of magRow.querySelectorAll('.ts-sleeve')) {
-      const r = s.getBoundingClientRect();
-      const d = Math.abs(r.left + r.width / 2 - magX);
-      const m = Math.max(0, 1 - d / 170);
-      s.style.setProperty('--mag', (m * m * (3 - 2 * m)).toFixed(3));
-    }
-  }
-  // shelves deal in one after another on expand: each gets a beat (--shelf-i), and its records tip in behind it
-  function stagger() {
-    let i = 0;
-    ttList.querySelectorAll('.ts-shelf').forEach((shelf, s) => {
-      shelf.style.setProperty('--shelf-i', s);
-      shelf.querySelectorAll('.ts-sleeve, .ts-artist').forEach((rec, j) => {
-        if (i > 90) return;
-        rec.style.animationDelay = (s * 90 + j * 12) + 'ms';
-        rec.classList.add('ts-arrive');
-        i++;
-      });
-    });
-  }
-
-  const shelfEls = new Map();
-  function createShelfRec(it) {
-    const isArtist = it.type === 'artist';
-    const rec = el(isArtist
-      ? '<div class="tt-item ts-artist" tabindex="0"><span class="ts-face"></span><b></b></div>'
-      : '<div class="tt-item ts-sleeve" tabindex="0"><span class="ts-disc"></span><span class="ts-cover"></span><span class="ts-spine"><b></b><i class="ts-thumb"></i></span><span class="ts-name" aria-hidden="true"><b></b></span></div>');
-    rec.dataset.kind = isArtist ? 'artist' : 'sleeve';
-    bindRow(rec, it.uri);
-    updateShelfRec(rec, it);
-    return rec;
-  }
-  function updateShelfRec(rec, it) {
-    const sig = it._tessRowSig || (it._tessRowSig = rowSig(it));
-    if (rec._tessSig === sig) return;
-    rec._tessSig = sig;
-    rec.dataset.name = it.name;
-    rec.title = `${it.name} — ${subOf(it)}`;
-    const img = libImage(it);
-    if (it.type === 'artist') {
-      q(rec, 'b').textContent = it.name;
-      const face = q(rec, '.ts-face');
-      if (img) face.style.backgroundImage = `url("${img}")`; else face.style.removeProperty('background-image');
-    } else {
-      q(rec, '.ts-spine b').textContent = it.name;
-      q(rec, '.ts-name b').textContent = it.name;
-      if (img) {
-        q(rec, '.ts-cover').style.backgroundImage = `url("${img}")`;
-        q(rec, '.ts-thumb').style.backgroundImage = `url("${img}")`;
-        spineColor(img, (c) => rec.style.setProperty('--spine', c.join(',')));
-      } else {
-        q(rec, '.ts-cover').style.removeProperty('background-image');
-        q(rec, '.ts-thumb').style.removeProperty('background-image');
-      }
-      rec.classList.toggle('ts-local', !img);
-      rec.classList.toggle('ts-pinned', !!it.pinned);
-    }
-  }
-  function renderShelves() {
-    timeline.classList.remove('river');
-    timeline.classList.add('shelves');
-    const modeChanged = timelineMode !== 'shelves';
-    let moved = modeChanged;
-    if (modeChanged) {
-      timelineMode = 'shelves';
-      shelfEls.clear(); shelfRowEls.clear(); playingEl = null; hereEl = null; hereRoute = '';
-      ttList.replaceChildren();
-    }
-    // only a real expand lands the shelves; typing or a library change mid-session just updates them in place
-    let arrived = false;
-    if (libArrived || modeChanged) {
-      libArrived = false;
-      arrived = true;
-      timeline.classList.add('arriving');
-      setTimeout(() => timeline.classList.remove('arriving'), 1600);
-    }
-    q(timeline, '.tt-ruler')?.remove();
-    const needle = ttSearch.value.trim().toLowerCase();
-    const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
-    shown.sort(byRecent);
-    const kinds = shown.reduce((m, i) => { const k = kindOf(i); m[k] = (m[k] || 0) + 1; return m; }, {});
-    const count = (n, label) => `${n || 0} ${label}${n === 1 ? '' : 's'}`;
-    const summary = [count(shown.length, 'item'), count(kinds.artist, 'artist'), count((kinds.mine || 0) + (kinds.others || 0) + (kinds.spotify || 0), 'playlist'), count(kinds.album, 'album')];
-    if (kinds.blend) summary.push(count(kinds.blend, 'blend'));
-    q(timeline, '.tt-river-sub').textContent = summary.join(' · ');
-    const keepShelves = new Set();
-    const shelfSeq = [];
-    for (const [label, test] of SHELVES) {
-      const items = shown.filter((i) => test(kindOf(i)));
-      if (!items.length) continue;
-      keepShelves.add(label);
-      let st = shelfEls.get(label);
-      if (!st) {
-        const shelf = el('<section class="ts-shelf"><header><h3></h3><small></small></header><div class="ts-shelfrow"></div><i class="ts-plank"></i></section>');
-        q(shelf, 'h3').textContent = label;
-        st = { shelf, row: q(shelf, '.ts-shelfrow'), recs: new Map() };
-        shelfEls.set(label, st);
-      }
-      q(st.shelf, 'small').textContent = items.length;
-      const keep = new Set();
-      const recSeq = [];
-      for (const it of items) {
-        keep.add(it.uri);
-        let rec = st.recs.get(it.uri);
-        const kind = it.type === 'artist' ? 'artist' : 'sleeve';
-        if (rec && rec.dataset.kind !== kind) { rec.remove(); shelfRowEls.delete(it.uri); st.recs.delete(it.uri); rec = null; moved = true; hereRoute = ''; }
-        if (!rec) { rec = createShelfRec(it); st.recs.set(it.uri, rec); shelfRowEls.set(it.uri, rec); hereRoute = ''; }
-        else updateShelfRec(rec, it);
-        recSeq.push(rec);
-      }
-      for (const [uri, rec] of st.recs) {
-        if (!keep.has(uri)) {
-          if (playingEl === rec) playingEl = null;
-          if (hereEl === rec) { hereEl = null; hereRoute = ''; }
-          rec.remove(); st.recs.delete(uri); shelfRowEls.delete(uri); moved = true;
-        }
-      }
-      for (let i = 0; i < recSeq.length; i++) { const at = st.row.children[i]; if (at !== recSeq[i]) { st.row.insertBefore(recSeq[i], at || null); moved = true; } }
-      const recKeep = new Set(recSeq);
-      for (const ch of [...st.row.children]) if (!recKeep.has(ch)) { ch.remove(); moved = true; }
-      shelfSeq.push(st.shelf);
-    }
-    for (const [label, st] of shelfEls) {
-      if (!keepShelves.has(label)) {
-        for (const rec of st.recs.values()) { if (playingEl === rec) playingEl = null; if (hereEl === rec) { hereEl = null; hereRoute = ''; } shelfRowEls.delete(rec.dataset.uri); }
-        st.shelf.remove(); shelfEls.delete(label); moved = true;
-      }
-    }
-    for (let i = 0; i < shelfSeq.length; i++) { const at = ttList.children[i]; if (at !== shelfSeq[i]) { ttList.insertBefore(shelfSeq[i], at || null); moved = true; } }
-    const shelfKeep = new Set(shelfSeq);
-    for (const ch of [...ttList.children]) if (!shelfKeep.has(ch)) { ch.remove(); moved = true; }
-    markTimeline();
-    if (arrived) stagger();
-    return moved;
-  }
-
-  const findRow = (uri) => (timelineMode === 'shelves' ? shelfRowEls.get(uri) : rowEls.get(uri));
-  function markTimeline() {
-    const ctx = P.data?.context?.uri || P.data?.context_uri || '';
-    const playingUri = ctx && /local-files/.test(ctx) ? 'spotify:local-files' : ctx;
-    const wantPlaying = playingUri ? findRow(playingUri) : null;
-    if (playingEl && playingEl !== wantPlaying) playingEl.classList.remove('playing');
-    if (wantPlaying) wantPlaying.classList.add('playing');
-    playingEl = wantPlaying;
-    const here = route();
-    let wantHere = null;
-    if (here) {
-      if (here === hereRoute) wantHere = hereEl;
-      else {
-        const rows = timelineMode === 'shelves' ? shelfRowEls : rowEls;
-        for (const [u, row] of rows) if (libPath(u) === here) { wantHere = row; break; }
-        hereRoute = here;
-      }
-    } else hereRoute = '';
-    if (hereEl && hereEl !== wantHere) hereEl.classList.remove('here');
-    if (wantHere) wantHere.classList.add('here');
-    hereEl = wantHere;
+    const shown = libItems.filter(i => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
+    sidebar.render(libItems, shown, html.classList.contains('tess-lib-wide'), html.classList.contains('tess-lib-rail'));
   }
 
   // Put the timeline in place of Spotify's list (when the library is at its normal width).
@@ -4498,10 +4130,10 @@
       libWidthObserver.observe(lib);
     }
     const width = libWidth;
-    const wasWide = html.classList.contains('tess-lib-wide');
-    html.classList.toggle('tess-lib-wide', width > 640);
-    if (wasWide !== html.classList.contains('tess-lib-wide') && libItems.length) renderTimeline();
-    html.classList.toggle('tess-lib-rail', width < 160);
+    const wasWide = html.classList.contains('tess-lib-wide'), wasRail = html.classList.contains('tess-lib-rail');
+    const wide = html.classList.toggle('tess-lib-wide', width > 640);
+    const rail = html.classList.toggle('tess-lib-rail', width < 160);
+    if (wasWide !== wide || wasRail !== rail) renderTimeline();
     const head = lib.querySelector('header')?.parentElement;
     const listBlock = head?.nextElementSibling && head.nextElementSibling !== timeline ? head.nextElementSibling : timeline.nextElementSibling;
     if (!head) return;
@@ -4516,7 +4148,7 @@
   onDraw(placeTimeline);
   placeTimeline();
   // Expand / minimise / collapse the library as one morph (View Transitions) instead of a jump.
-  let libMorphing = false, libArrived = false;
+  let libMorphing = false;
   listen(document, 'click', (e) => {
     const btn = e.target instanceof Element && e.target.closest('#Desktop_LeftSidebar_Id button, #Desktop_LeftSidebar_Id ~ * button');
     const label = btn?.getAttribute('aria-label') || '';
@@ -4524,7 +4156,6 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     libMorphing = true;
-    libArrived = /^Expand/.test(label);
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     const before = lib?.getBoundingClientRect().width;
     const vt = document.startViewTransition(async () => {
@@ -5258,7 +4889,7 @@
   });
   Object.assign(hooks, { afterSeek: () => { syncProgress(); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
   // Split initial placement across short turns after first paint so no single Tess task exceeds 10 ms (#200).
   // Start the DOM MutationObserver after initial placement so startup writes do not trigger a duplicate flushPlacers.

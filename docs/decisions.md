@@ -1448,3 +1448,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   on window. Read the pair again on this event, including after sign-out when it is absent. Await `store.ready`
   before reading totals. Only this owner starts the tracker and disposes it on account changes or theme unload.
   Settings asks for confirmation before erasing the current account’s weeks on this Mac.
+- **D-180 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
+  record stays inside its own item. Keep just the visible rows and a short buffer mounted, with a spacer for
+  the rest of the scroll range. Search and sorting always operate on the full library.
