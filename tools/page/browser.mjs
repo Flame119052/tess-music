@@ -289,6 +289,10 @@ async function connect(url) {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
     },
     screenshot: async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'),
-    close: () => socket.close(),
+    // Closing just the debugger leaves every finished fixture animating until the whole suite ends.
+    close: () => {
+      send('Page.close').catch(() => {});
+      socket.close();
+    },
   };
 }
