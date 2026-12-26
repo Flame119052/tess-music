@@ -357,6 +357,11 @@ while :; do
   _i=$((_i + 1)); [ "$_i" -lt 5 ] || fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
 done
 
+usable_patcher() {
+  for _tool in "$1/tess-patcher" "$1/tess-verify"; do
+    [ -f "$_tool" ] && [ ! -L "$_tool" ] && [ -s "$_tool" ] && [ -x "$_tool" ] || return 1
+  done
+}
 # Tess-owned folders only. A kill between the two renames leaves the original
 # under .old. Recover it under the install lock, before even looking for the verifier.
 recover_folder() {
@@ -519,7 +524,7 @@ fi
 fetch() { curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 "$(part "$1" 3)" -o "$2" && [ "$(shasum -a 256 "$2" | cut -d' ' -f1)" = "$(part "$1" 2)" ]; }
 fetch patcher "$TMP/patcher.tgz" || fail "Download failed. Check your connection and try again."
 mkdir -p "$TMP/p" && tar -xzf "$TMP/patcher.tgz" -C "$TMP/p"
-[ -x "$TMP/p/tess-patcher" ] && [ -x "$TMP/p/tess-verify" ] || fail "The patcher download is incomplete. Spotify was left alone."
+usable_patcher "$TMP/p" || fail "The patcher download is incomplete. Spotify was left alone."
 # The parent can be writable while Apps itself is protected. A missing Apps folder is repaired below.
 cw=0
 for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
@@ -557,7 +562,7 @@ for n in installer uninstall wake command; do
   fetch "$n" "$TMP/$n.sh" && zsh -n "$TMP/$n.sh" || rm -f "$TMP/$n.sh"
 done
 mkdir -p "$TMP/theme" && tar -xzf "$TMP/theme.tgz" -C "$TMP/theme" && [ -s "$TMP/theme/Tess/theme.js" ] || fail "The theme download is incomplete. Spotify was left alone."
-zsh -n "$TMP/updater.sh" || fail "The updater download is incomplete. Spotify was left alone."
+[ -s "$TMP/updater.sh" ] && zsh -n "$TMP/updater.sh" || fail "The updater download is incomplete. Spotify was left alone."
 mkdir -p "$HOME_TESS/bin" "$CONF/Themes"
 copy_folder "$TMP/p" "$HOME_TESS/bin/patcher" || fail "Could not save the patcher. Check disk space and try again."
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"

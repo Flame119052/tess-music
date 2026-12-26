@@ -261,6 +261,11 @@ repair_helpers() {
   zsystem flock -t 0 -f repair_fd "$T/.installing.guard" 2>/dev/null || return 1
   [ ! -e "$T/.installing" ]
 }
+usable_patcher() {
+  for _tool in "$1/tess-patcher" "$1/tess-verify"; do
+    [ -f "$_tool" ] && [ ! -L "$_tool" ] && [ -s "$_tool" ] && [ -x "$_tool" ] || return 1
+  done
+}
 # Tess-owned folders only. A kill between the two renames leaves the original
 # under .old. Recover it under the install lock, before even looking for the verifier.
 recover_folder() {
@@ -316,7 +321,7 @@ else
   bad "the patcher is damaged"; st+=(patcher=bad)
   # tess-verify may be gone with it; the rescue order is the way back then
   if fetch_part patcher "$TMP/p.tgz" && mkdir -p "$TMP/p" && tar -xzf "$TMP/p.tgz" -C "$TMP/p" &&
-     [ -x "$TMP/p/tess-patcher" ] && [ -x "$TMP/p/tess-verify" ] &&
+     usable_patcher "$TMP/p" &&
      "$TMP/p/tess-patcher" -v >/dev/null 2>&1 && copy_folder "$TMP/p" "$T/bin/patcher"; then
     rm -f "$T/state/patcher"
     fix "downloaded the patcher again"
