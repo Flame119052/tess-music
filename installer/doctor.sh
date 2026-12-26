@@ -208,12 +208,28 @@ finish() {
   exit 0
 }
 
+# Resolve aliases before testing the location. A removable drive is fine, a mounted disk image is temporary.
+spotify_patchable() {
+  _physical=$(cd "$1" && pwd -P) || return 1
+  case "$_physical" in
+    */AppTranslocation/*) return 1 ;;
+    /Volumes/*)
+      _vol=${_physical#/Volumes/}
+      _disk=$(diskutil info -plist "/Volumes/${_vol%%/*}" 2>/dev/null) || return 1
+      _bus=$(printf '%s' "$_disk" | plutil -extract BusProtocol raw -o - - 2>/dev/null) || return 1
+      [ "$_bus" != "Disk Image" ] || return 1 ;;
+  esac
+  # A failed attribute read is not proof that the quarantine flag is absent.
+  _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
+  ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
+}
+
 # --- which Spotify ----------------------------------------------------------------------------------------------
 running=$(ps -axo comm= 2>/dev/null | sed -n 's|^\(.*/Spotify\.app\)/Contents/MacOS/Spotify$|\1|p' | head -1)
 if [ -z "$TESS_TEST" ] && { [ -z "$SPOTIFY" ] || [ ! -d "$SPOTIFY" ] || { [ -n "$running" ] && [ "$running" != "$SPOTIFY" ]; }; }; then
   new=""
   for p in "$running" "/Applications/Spotify.app" "$HOME/Applications/Spotify.app"; do
-    [ -n "$p" ] && { [ -f "$p/Contents/Resources/Apps/xpui.spa" ] || [ -d "$p/Contents/Resources/Apps/xpui" ]; } && { new="$p"; break; }
+    [ -n "$p" ] && spotify_patchable "$p" && { [ -f "$p/Contents/Resources/Apps/xpui.spa" ] || [ -d "$p/Contents/Resources/Apps/xpui" ]; } && { new="$p"; break; }
   done
   if [ -n "$new" ] && [ -z "$TESS_TEST" ]; then
     SPOTIFY="$new"; set_env "$T/updater.env" SPOTIFY "$new"
@@ -285,11 +301,14 @@ swap_apps() {
   return 1
 }
 # --- Spotify's interface -------------------------------------------------------------------------------------------
-if [ -d "$APPS/xpui" ] && [ -f "$APPS/xpui.spa" ]; then
+if [ -f "$APPS/xpui.spa" ] && ! spotify_patchable "$SPOTIFY"; then
+  st+=(spotify=stock)
+  say "  · Tess left Spotify alone. Install Spotify using Install Spotify.app, then open it once."
+elif [ -d "$APPS/xpui" ] && [ -f "$APPS/xpui.spa" ]; then
   bad "Spotify has stock interface files beside Tess's interface"; st+=(spotify=mixed)
   if [ "$MODE" = check ] || [ "$MODE" = --report ]; then
     # asked for by the user: let the helper try again now (it never retries on its own after a failure)
-    rm -f "$T/state/.reapply-tried-$SPV"
+    rm -f "$T/state/.reapply-tried-$SPV" "$T/state/.reapply-tried-prefs-$SPV"
     "$T/bin/patcher/tess-patcher" can-write "$APPS" >/dev/null 2>&1
     if [ $? -eq 3 ]; then
       bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher"
@@ -300,7 +319,7 @@ if [ -d "$APPS/xpui" ] && [ -f "$APPS/xpui.spa" ]; then
 elif [ -f "$APPS/xpui/index.html" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
   if ! grep -q TESS_BASELINE "$APPS/xpui/extensions/theme.js" 2>/dev/null; then
     bad "Spotify is modified but Tess's loader is missing"; st+=(spotify=noloader); rm -f "$T/state/theme"
-  elif [ ! -f "$APPS/xpui/user.css" ] || [ ! -f "$APPS/xpui/colors.css" ]; then
+  elif [ ! -s "$APPS/xpui/user.css" ] || [ ! -s "$APPS/xpui/colors.css" ]; then
     bad "Spotify is modified but Tess's stylesheets are missing"; st+=(spotify=nostyles); rm -f "$T/state/theme"
   else
     ok "Tess is in Spotify $SPV"; st+=(spotify=tess)
@@ -332,7 +351,7 @@ elif [ -f "$APPS/xpui.spa" ]; then
   fi
 else
   bad "Spotify's interface files are missing"; st+=(spotify=broken)
-  if [ -n "$SPV" ] && [ -f "$T/original-$SPV/xpui.spa" ]; then
+  if [ -n "$SPV" ] && [ -f "$T/original-$SPV/xpui.spa" ] && spotify_patchable "$SPOTIFY"; then
     swap_apps "$T/original-$SPV" && fix "put back Spotify's own files from Tess's safety copy of $SPV"
   else
     say "    Tess has no copy of Spotify $SPV's files. Only reinstalling Spotify fixes this: https://www.spotify.com/download/mac/"
