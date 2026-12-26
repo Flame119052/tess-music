@@ -122,6 +122,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       .observe(document, { childList: true, subtree: true });`;
   // One frame after the change, as the page draws it: placement runs in the animation frame the mutation schedules.
   const oneFrame = `(async () => { await Promise.resolve(); await new Promise((r) => requestAnimationFrame(r)); })()`;
+  // Sends an event / change and waits for the first frame where the check is true, reporting frames and ms.
+  const frameTime = (page, action, check, limit = 15) => page.run(`(async () => {
+    const t0 = performance.now();
+    ${action};
+    let frames = 0, ok = false;
+    while (frames < ${limit}) {
+      await new Promise((r) => requestAnimationFrame(r));
+      frames++;
+      try { ok = !!(${check}); } catch { ok = false; }
+      if (ok) break;
+    }
+    return { ok, frames, ms: performance.now() - t0 };
+  })()`);
+  const atRate = async (page, rate, action, check) => {
+    await page.send('Emulation.setCPUThrottlingRate', { rate });
+    return frameTime(page, action, check);
+  };
+  const expectNextFrame = (res, label, maxFrames = 2) => {
+    assert.ok(res.ok, `${label}: reached the screen (${res.frames} frames, ${res.ms.toFixed(1)} ms)`);
+    assert.ok(res.frames <= maxFrames, `${label}: next drawn frame (${res.frames} frames, ${res.ms.toFixed(1)} ms)`);
+    return res;
+  };
+  const track4 = JSON.stringify({ type: 'track', uri: 'spotify:track:t4', name: 'Fresh Song', duration: { milliseconds: 180000 }, artists: [{ name: 'Fresh Artist', uri: 'spotify:artist:art9' }], album: { uri: 'spotify:album:alb4', images: [{ url: '/art/4.svg' }] }, release: { isoString: '2024-01-01T00:00:00Z' } });
   // Does this change to the page schedule placement work? Asked before anything else on the page can run: observers answer
   // at the end of the current step, so other work Tess does meanwhile cannot be mistaken for it.
   const schedules = (change) => `(async () => {
@@ -1397,6 +1420,277 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const album = await page.run(styles);
       assert.deepEqual(album, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
     }),
+
+    // #279: every library change updates the sidebar on Spotify's own event, in the next drawn frame, without
+    // rebuilding rows; measured at normal and 4x slowed CPU.
+    it('library: playlist made, renamed, given a cover, pinned, moved and deleted update the sidebar in the next frame at normal and 4x CPU', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      const made = await atRate(page, 1, `__fake.addRootPlaylist('live1', 'Live Mix'); __fake.emitRootEvent('operation_complete', { operation: 'add', items: [{ ...__fake.findRootItem('live1') }] })`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"] b')?.textContent === 'Live Mix'`);
+      expectNextFrame(made, 'playlist made');
+      await page.run(`window.__liveRow = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"]')`);
+      const renamed = await atRate(page, 1, `__fake.renamePlaylist('live1', 'Live Renamed', { event: 'root' })`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"] b')?.textContent === 'Live Renamed'`);
+      expectNextFrame(renamed, 'playlist renamed');
+      assert.equal(await page.run(`document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"]') === window.__liveRow`), true, 'rename keeps the same row node');
+      const renamedSlow = await atRate(page, 4, `__fake.renamePlaylist('live1', 'Live Slow', { event: 'root' })`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"] b')?.textContent === 'Live Slow'`);
+      expectNextFrame(renamedSlow, 'playlist renamed at 4x CPU');
+      await page.run(`document.querySelector('#tess-timeline .tt-list').scrollTop = 30; window.__hoverRow = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:album:alb1"]')`);
+      const hov = await page.run(`(() => { const b = window.__hoverRow.getBoundingClientRect(); return { x: b.left + 20, y: b.top + b.height / 2, top: document.querySelector('#tess-timeline .tt-list').scrollTop }; })()`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hov.x, y: hov.y });
+      await settle(page, 100);
+      const cover = await atRate(page, 1, `__fake.setPlaylistCover('live1', location.origin + '/art/newcover.svg', { event: 'root' })`, `(document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"] .tt-art')?.style.backgroundImage || '').includes('/art/newcover.svg')`);
+      expectNextFrame(cover, 'new cover');
+      const afterCover = await page.run(`({ same: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:album:alb1"]') === window.__hoverRow, hover: window.__hoverRow.matches(':hover'), scroll: document.querySelector('#tess-timeline .tt-list').scrollTop })`);
+      assert.equal(afterCover.same, true, 'cover change keeps other row nodes');
+      assert.equal(afterCover.hover, true, 'cover change keeps hover on the row under the pointer');
+      assert.equal(afterCover.scroll, hov.top, 'cover change keeps scroll position');
+      const pinned = await atRate(page, 1, `__fake.pin('spotify:playlist:pl2', true)`, `(() => { const rows = [...document.querySelectorAll('#tess-timeline .tt-item')]; return rows[0]?.dataset.uri === 'spotify:playlist:pl1' && rows[1]?.dataset.uri === 'spotify:playlist:pl2'; })()`);
+      expectNextFrame(pinned, 'pinned');
+      const afterPin = await page.run(`({ same: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:album:alb1"]') === window.__hoverRow, scroll: document.querySelector('#tess-timeline .tt-list').scrollTop })`);
+      assert.equal(afterPin.same, true, 'pin keeps other row nodes');
+      assert.equal(afterPin.scroll, hov.top, 'pin keeps scroll position');
+      const unpinned = await atRate(page, 4, `__fake.pin('spotify:playlist:pl2', false)`, `(() => { const row = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl2"]'); let p = row?.previousElementSibling; while (p && !p.classList.contains('tt-group')) p = p.previousElementSibling; return !!row && p?.textContent !== 'Pinned'; })()`);
+      expectNextFrame(unpinned, 'unpinned at 4x CPU');
+      await page.run(`__fake.addRootFolder('f1', ['Nested One']); __fake.movePlaylist('live1', 'f1')`);
+      assert.ok(await page.until(`__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:live1')?.folder === 'spotify:folder:f1'`, 1500), 'moved into a folder');
+      await page.run(`__fake.movePlaylist('live1', null)`);
+      assert.ok(await page.until(`__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:live1')?.folder === null`, 1500), 'moved out of the folder');
+      await page.run(`__fake.deletePlaylist('live1', { event: false, navigate: false })`);
+      const deleted = await atRate(page, 1, `__fake.emitLibEvent('update', { list: 'playlists' })`, `!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:live1"]')`);
+      expectNextFrame(deleted, 'deleted');
+      assert.equal(await page.run(`__tess.debug.libItems().some(i => i.uri === 'spotify:playlist:live1')`), false, 'deleted playlist stays gone');
+    }),
+
+    it('library: saved albums, podcasts and followed artists appear and leave, and liked updates, in the next frame at normal and 4x CPU', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      const album = await atRate(page, 1, `__fake.saveItem({ uri: 'spotify:album:fresh1', name: 'Fresh Album', type: 'album', artists: [{ name: 'New Artist' }], images: [{ url: location.origin + '/art/alb1.svg' }] }, 'albums')`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:album:fresh1"] b')?.textContent === 'Fresh Album'`);
+      expectNextFrame(album, 'album saved');
+      const artist = await atRate(page, 4, `__fake.saveItem({ uri: 'spotify:artist:fresh2', name: 'Fresh Artist', type: 'artist', images: [{ url: location.origin + '/art/artist1.svg' }] }, 'artists')`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:artist:fresh2"] b')?.textContent === 'Fresh Artist'`);
+      expectNextFrame(artist, 'artist followed at 4x CPU');
+      const show = await atRate(page, 1, `__fake.saveItem({ uri: 'spotify:show:fresh3', name: 'Fresh Podcast', type: 'show', owner: { name: 'Pod Co' }, images: [{ url: location.origin + '/art/sh1.svg' }] }, 'podcasts')`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:show:fresh3"] b')?.textContent === 'Fresh Podcast'`);
+      expectNextFrame(show, 'podcast saved');
+      const removed = await atRate(page, 1, `__fake.removeItem('spotify:album:fresh1', 'albums')`, `!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:album:fresh1"]')`);
+      expectNextFrame(removed, 'album removed');
+      const unfollowed = await atRate(page, 4, `__fake.removeItem('spotify:artist:fresh2', 'artists')`, `!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:artist:fresh2"]')`);
+      expectNextFrame(unfollowed, 'artist unfollowed at 4x CPU');
+      const likedOn = await atRate(page, 1, `__fake.setLiked(true)`, `document.querySelector('#tess-bar .tb-heart')?.classList.contains('active')`);
+      expectNextFrame(likedOn, 'liked on');
+      const likedOff = await atRate(page, 4, `__fake.setLiked(false)`, `!document.querySelector('#tess-bar .tb-heart')?.classList.contains('active')`);
+      expectNextFrame(likedOff, 'liked off at 4x CPU');
+      await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }),
+
+    it('playlist page: songs added, removed and reordered update the DNA and cover wall in the next frame at normal and 4x CPU', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      await page.run(`window.__dna = document.getElementById('tess-dna'); window.__wall = document.querySelector('.tp-wall')`);
+      const added = await atRate(page, 1, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')`);
+      expectNextFrame(added, 'song added');
+      assert.equal(await page.run(`document.getElementById('tess-dna') === window.__dna && document.querySelector('.tp-wall') === window.__wall`), true, 'DNA and wall nodes are updated in place');
+      const removed = await atRate(page, 4, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('3 songs')`);
+      expectNextFrame(removed, 'song removed at 4x CPU');
+      const reads = await page.run(`__fake.logs.filter(l => l.startsWith('PlaylistAPI.getContents')).length`);
+      const reordered = await atRate(page, 1, `__fake.playlistReorder('pl1', 0, 2)`, `__fake.logs.filter(l => l.startsWith('PlaylistAPI.getContents')).length > ${reads}`);
+      expectNextFrame(reordered, 'playlist reordered');
+      assert.equal(await page.run(`document.getElementById('tess-dna') === window.__dna && document.querySelector('.tp-wall') === window.__wall`), true, 'reorder keeps the same nodes');
+      await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }),
+
+    it('playlist page: an older contents answer cannot overwrite a newer one', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      await page.run(`__fake.holdPlaylist = 1; __fake.playlistAdd('pl1', ${track4})`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the older answer is held');
+      await page.run(`__fake.playlistRemove('pl1', 'spotify:track:t4')`);
+      assert.ok(await page.until(`document.querySelector('#tess-dna .dna-stats')?.textContent.includes('3 songs')`, 2500), 'the newer answer shows');
+      const after = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => requestAnimationFrame(r)); return document.querySelector('#tess-dna .dna-stats').textContent; })()`);
+      assert.ok(after.includes('3 songs'), 'the older answer changes nothing');
+    }),
+
+    it('queue and player: remote song, pause, seek, shuffle, repeat, volume and queue changes update in the next frame at normal and 4x CPU', 'normal', async (page) => {
+      await openPlayer(page);
+      await page.run(`document.querySelector('#tess-np .tn-q').click()`);
+      assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-qrow').length === 2`, 2000));
+      await page.run(`window.__qrow = document.querySelector('#tess-np .tn-qrow')`);
+      const queue = await atRate(page, 1, `__fake.setQueue([{ contextTrack: { uri: 'spotify:track:q1', uid: 'q1', metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: location.origin + '/art/2.svg' } } }, { contextTrack: { uri: 'spotify:track:t3', uid: 't3', metadata: { title: 'Added Later', artist_name: 'Third Artist', image_url: location.origin + '/art/3.svg' } } }])`, `document.querySelectorAll('#tess-np .tn-qrow').length === 2 && document.getElementById('tess-np').textContent.includes('Added Later')`);
+      expectNextFrame(queue, 'queue changed');
+      assert.equal(await page.run(`document.querySelector('#tess-np .tn-qrow') === window.__qrow`), true, 'an unchanged queue row is kept');
+      const song = await atRate(page, 1, `__fake.remoteState({ item: __fake.tracks.t2 })`, `document.querySelector('#tess-bar .tb-title span')?.textContent === 'Paper Planes'`);
+      expectNextFrame(song, 'song changed on another device');
+      const paused = await atRate(page, 4, `__fake.remoteState({ paused: true })`, `document.getElementById('tess-np').classList.contains('paused')`);
+      expectNextFrame(paused, 'paused on another device at 4x CPU');
+      const seeked = await atRate(page, 1, `__fake.remoteState({ position: 120000 })`, `document.querySelector('#tess-np .tn-cur')?.textContent === '2:00'`);
+      expectNextFrame(seeked, 'seeked on another device');
+      const state = await atRate(page, 4, `__fake.remoteState({ shuffle: true, repeat: 2, volume: 0.35 })`, `document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active') && document.querySelector('#tess-bar .tb-repeat')?.classList.contains('one') && Math.abs(parseFloat(document.querySelector('#tess-bar .tb-vol input').value) - 0.35) < 0.01`);
+      expectNextFrame(state, 'shuffle, repeat and volume at 4x CPU');
+      await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }),
+
+    it('hidden window: events while hidden do no work, then catch up when shown', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      const before = await page.run(`(() => {
+        const desc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+        window.__hiddenDesc = desc;
+        let hidden = true;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+        window.__setHidden = (v) => { hidden = v; document.dispatchEvent(new Event('visibilitychange')); };
+        document.dispatchEvent(new Event('visibilitychange'));
+        __fake.logs.length = 0;
+        const old = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b').textContent;
+        __fake.renamePlaylist('pl1', 'Hidden Rename', { event: 'root' });
+        __fake.playlistAdd('pl1', ${track4});
+        return { old };
+      })()`);
+      await wait(350);
+      const whileHidden = await page.run(`({ row: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b').textContent, dna: document.querySelector('#tess-dna .dna-stats').textContent, reads: __fake.logs.filter(l => l.startsWith('LibraryAPI.getContents') || l === 'RootlistAPI.getContents' || l.startsWith('PlaylistAPI.getContents')).length })`);
+      assert.equal(whileHidden.row, before.old, 'a hidden library change waits');
+      assert.ok(whileHidden.dna.includes('3 songs'), 'a hidden playlist change waits');
+      assert.equal(whileHidden.reads, 0, 'no Spotify reads while hidden');
+      const shown = await page.run(`(async () => {
+        const t0 = performance.now();
+        __setHidden(false);
+        let ok = false, frames = 0;
+        while (frames < 15) {
+          await new Promise((r) => requestAnimationFrame(r));
+          frames++;
+          ok = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Hidden Rename' && document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs');
+          if (ok) break;
+        }
+        const d = window.__hiddenDesc;
+        if (d) Object.defineProperty(document, 'hidden', d); else delete document.hidden;
+        return { ok, frames, ms: performance.now() - t0 };
+      })()`);
+      expectNextFrame(shown, 'catch up when shown', 3);
+    }),
+
+    it('network back: online resyncs the sidebar, playlist page and player', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      const shown = await page.run(`(async () => {
+        __fake.renamePlaylist('pl1', 'Online Rename', { event: 'none' });
+        __fake.playlistAddSilent('pl1', ${track4});
+        __fake.state.shuffle = true;
+        Spicetify.Platform.PlaybackAPI._volume = 0.25;
+        const t0 = performance.now();
+        window.dispatchEvent(new Event('online'));
+        let ok = false, frames = 0;
+        while (frames < 15) {
+          await new Promise((r) => requestAnimationFrame(r));
+          frames++;
+          ok = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Online Rename'
+            && document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')
+            && Math.abs(parseFloat(document.querySelector('#tess-bar .tb-vol input').value) - 0.25) < 0.01
+            && document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active');
+          if (ok) break;
+        }
+        return { ok, frames, ms: performance.now() - t0 };
+      })()`);
+      expectNextFrame(shown, 'online catch up', 3);
+    }),
+
+    it('idle: nothing is read or redrawn while paused and nothing changes', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.setPaused(true); __fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      await settle(page, 250);
+      await page.run(`(() => {
+        __fake.logs.length = 0;
+        window.__idleReads = __fake.volumeReads || 0;
+        window.__idleMut = 0;
+        window.__mo = new MutationObserver((r) => { window.__idleMut += r.length; });
+        window.__mo.observe(document.getElementById('tess-timeline'), { childList: true, subtree: true, attributes: true });
+        window.__mo.observe(document.getElementById('tess-dna'), { childList: true, subtree: true, attributes: true });
+      })()`);
+      await wait(1300);
+      const after = await page.run(`(() => { window.__mo.disconnect(); return { logs: __fake.logs.filter(l => /LibraryAPI|RootlistAPI|PlaylistAPI|GraphQL/.test(l)), reads: (__fake.volumeReads || 0) - window.__idleReads, mutations: window.__idleMut }; })()`);
+      assert.deepEqual(after.logs, [], 'no Spotify reads while idle');
+      assert.equal(after.reads, 0, 'no volume reads while paused');
+      assert.equal(after.mutations, 0, 'no DOM churn while idle');
+    }),
+
+    it('1000 playlists: one change updates only its row, under 10 ms, and keeps the rest of the list', 'big-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 1000`, 15000), 'all 1000 playlists show');
+      await page.run(`document.querySelector('#tess-timeline .tt-list').scrollTop = 80; window.__bigRow = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0500"]'); window.__scroll = document.querySelector('#tess-timeline .tt-list').scrollTop; window.__applies = __tess.debug.libState().applies;`);
+      const renamed = await atRate(page, 1, `__fake.renamePlaylist('big0500', 'Big Renamed', { event: 'root' })`, `document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0500"] b')?.textContent === 'Big Renamed'`);
+      expectNextFrame(renamed, '1000-playlist rename');
+      const state = await page.run(`({ ms: __tess.debug.libState().lastApplyMs, applies: __tess.debug.libState().applies, same: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0500"]') === window.__bigRow, scroll: document.querySelector('#tess-timeline .tt-list').scrollTop, count: document.querySelectorAll('#tess-timeline .tt-item').length })`);
+      assert.equal(state.count, 1007, 'every row stays');
+      assert.equal(state.same, true, 'the changed row is updated in place');
+      assert.equal(state.scroll, await page.run('window.__scroll'), 'scroll position is kept');
+      assert.equal(state.applies, (await page.run('window.__applies')) + 1, 'one coalesced apply');
+      assert.ok(state.ms < 10, `update work stays under 10 ms (${state.ms.toFixed(2)} ms)`);
+      const pinned = await atRate(page, 4, `__fake.pin('spotify:playlist:big0501', true)`, `__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:big0501')?.pinned === true`);
+      expectNextFrame(pinned, '1000-playlist pin at 4x CPU');
+      await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }),
+
+    it('200 changes at once: coalesce to one update and appear together without rebuilding existing rows', 'big-library', async (page) => {
+      assert.ok(await page.until(`${rows} > 1000`, 15000), 'all 1000 playlists show');
+      await page.run(`window.__keep = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0100"]'); window.__applies = __tess.debug.libState().applies;`);
+      const action = `(() => {
+        const items = [];
+        for (let i = 0; i < 200; i++) {
+          const id = 'burst' + i;
+          __fake.addRootPlaylist(id, 'Burst ' + i);
+          items.push({ ...__fake.findRootItem(id) });
+        }
+        __fake.emitRootEvent('operation_complete', { operation: 'add', items });
+      })()`;
+      const burst = await atRate(page, 1, action, `document.querySelectorAll('#tess-timeline .tt-item[data-uri^="spotify:playlist:burst"]').length === 200`);
+      expectNextFrame(burst, '200 changes at once');
+      const state = await page.run(`({ applies: __tess.debug.libState().applies, same: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0100"]') === window.__keep, count: document.querySelectorAll('#tess-timeline .tt-item').length })`);
+      assert.equal(state.applies, (await page.run('window.__applies')) + 1, 'all 200 changes are one update');
+      assert.equal(state.same, true, 'unaffected rows keep their nodes');
+      assert.equal(state.count, 1207, 'all rows are present');
+    }),
+
+    it('missed events correct themselves from the slow backup', 'normal', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      await page.run(`__fake.renamePlaylist('pl1', 'Missed Rename', { event: 'none' })`);
+      assert.ok(await page.until(`document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Missed Rename'`, 3000), 'the library backup catches a missed rename');
+      await page.run(`__fake.playlistAddSilent('pl1', ${track4})`);
+      assert.ok(await page.until(`document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')`, 3000), 'the playlist backup catches a missed song');
+      await page.run(`__fake.state.shuffle = true; __fake.state.repeat = 2; __fake.state.timestamp = Date.now()`);
+      assert.ok(await page.until(`document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active') && document.querySelector('#tess-bar .tb-repeat')?.classList.contains('one')`, 3000), 'the player backup catches a missed state');
+    }, { first: `(() => { const real = window.setInterval; window.setInterval = (fn, ms, ...a) => real(fn, ms >= 30000 ? 250 : ms, ...a); })();` }),
+
+    it('late PlaylistAPI: playlist changes are followed once it arrives', 'late-playlistapi', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
+      const added = await atRate(page, 1, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')`);
+      expectNextFrame(added, 'late PlaylistAPI change');
+    }),
+
+    it('late PlayerAPI: remote state changes are followed once it arrives', 'late-playerapi', async (page) => {
+      await openPlayer(page);
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-flow .tn-card').length > 0`, 5000));
+      const song = await atRate(page, 1, `__fake.remoteState({ item: __fake.tracks.t2 })`, `document.querySelector('#tess-bar .tb-title span')?.textContent === 'Paper Planes'`);
+      expectNextFrame(song, 'late PlayerAPI change');
+    }),
+
+    it('events in the wrong order: an older library answer cannot bring a deleted playlist back', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      await page.run(`__fake.holdLib = 1; __fake.emitLibEvent('update', { list: 'playlists' })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the older library read is held');
+      await page.run(`__fake.deletePlaylist('pl1', { event: true, navigate: false })`);
+      assert.ok(await page.until(`!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]')`, 2500), 'the newer event removes the row');
+      const back = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => requestAnimationFrame(r)); return !!document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"]'); })()`);
+      assert.equal(back, false, 'the older answer changes nothing');
+    }),
+
+    it('Home: a library change refreshes the Dial when visible', 'normal', async (page) => {
+      assert.ok(await page.until(homeRead, 10000));
+      const before = await page.run('__tessHome.debug.reads().dialReads');
+      const refreshed = await atRate(page, 1, `__fake.saveItem({ uri: 'spotify:album:home1', name: 'Home Album', type: 'album', images: [{ url: location.origin + '/art/alb1.svg' }] }, 'albums')`, `__tessHome.debug.reads().dialReads > ${before}`);
+      expectNextFrame(refreshed, 'Home Dial refresh', 3);
+    }),
+
     it('an empty playlist header is marked for the placeholder and the mark goes when a cover arrives', 'empty-playlist', async (page) => {
       assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container[data-tess-empty-cover]\')', 3000), 'the placeholder header is marked');
       await page.run(`__fake.addCover()`);
