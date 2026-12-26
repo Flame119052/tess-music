@@ -389,19 +389,14 @@
   function paintDialBg(p) {
     const back = bgs[1 - bgFront];
     const x = back.getContext('2d');
-    // Soft radial gradients match the dial's glowing aurora fields in <0.2 ms without software blur CPU spikes (#200).
-    x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
+    x.filter = 'none'; x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
+    x.filter = 'blur(9px) saturate(150%)';
     p.forEach((c, i) => {
       const a = i * 1.7 + 0.6;
-      const cx = 96 * (0.5 + 0.38 * Math.cos(a));
-      const cy = 54 * (0.5 + 0.4 * Math.sin(a * 1.3));
-      const rgb = c.map((v) => Math.min(255, Math.round(v * 1.15))).join(',');
-      const g = x.createRadialGradient(cx, cy, 0, cx, cy, 52);
-      g.addColorStop(0, `rgba(${rgb},0.85)`);
-      g.addColorStop(0.5, `rgba(${rgb},0.42)`);
-      g.addColorStop(1, `rgba(${rgb},0)`);
-      x.fillStyle = g;
-      x.fillRect(0, 0, 96, 54);
+      x.fillStyle = `rgba(${c.join(',')},0.85)`;
+      x.beginPath();
+      x.ellipse(96 * (0.5 + 0.38 * Math.cos(a)), 54 * (0.5 + 0.4 * Math.sin(a * 1.3)), 40, 30, a, 0, Math.PI * 2);
+      x.fill();
     });
     back.classList.add('on');
     bgs[bgFront].classList.remove('on');

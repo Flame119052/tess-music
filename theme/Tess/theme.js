@@ -858,7 +858,6 @@
   // on the graphics chip, so it costs the main thread nothing and nothing re-renders while it moves.
   const ambient = el('<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="54"></canvas><canvas width="96" height="54"></canvas></div>');
   const auroraCanvases = [...ambient.querySelectorAll('canvas')];
-  let auroraScratch = null;
   let auroraBlobUrl = '';
   onDispose(() => {
     if (auroraBlobUrl) { try { URL.revokeObjectURL(auroraBlobUrl); } catch {} auroraBlobUrl = ''; }
@@ -898,24 +897,27 @@
   function paintFields(canvas, colors, seed) {
     const x = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
-    // Soft radial gradients produce the same smooth glowing colour fields in <0.2 ms without triggering
-    // Chromium's slow software Gaussian blur rasterizer during start-up (#200).
+    // the whole window carries the colour: a dim wash of the average first (no black corners), then the fields,
+    // placed evenly round the window so every panel sits over some of the light
     const avg = [0, 1, 2].map((j) => colors.reduce((t, c) => t + c[j], 0) / colors.length);
+    x.filter = 'none';
     x.fillStyle = `rgb(${avg.map((v) => Math.round(v * 0.32)).join(',')})`;
     x.fillRect(0, 0, w, h);
+    x.filter = 'blur(9px) saturate(140%)';
     const spots = [[0.18, 0.3], [0.82, 0.28], [0.3, 0.8], [0.78, 0.78]];
     colors.forEach((c, i) => {
       const a = seed + i * 1.7;
-      const cx = w * (spots[i % 4][0] + 0.08 * Math.cos(a));
-      const cy = h * (spots[i % 4][1] + 0.08 * Math.sin(a));
-      const rad = Math.max(w * 0.52, h * 0.72);
-      const rgb = c.map((v) => Math.min(255, Math.round(v * 1.15))).join(',');
-      const g = x.createRadialGradient(cx, cy, 0, cx, cy, rad);
-      g.addColorStop(0, `rgba(${rgb},0.85)`);
-      g.addColorStop(0.5, `rgba(${rgb},0.42)`);
-      g.addColorStop(1, `rgba(${rgb},0)`);
-      x.fillStyle = g;
-      x.fillRect(0, 0, w, h);
+      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.9)`;
+      x.beginPath();
+      x.ellipse(w * (spots[i % 4][0] + 0.08 * Math.cos(a)), h * (spots[i % 4][1] + 0.08 * Math.sin(a)), w * 0.38, h * 0.5, a, 0, Math.PI * 2);
+      x.fill();
+    });
+    if (false) colors.forEach((c, i) => {
+      const a = seed + i * 1.7;
+      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.95)`;
+      x.beginPath();
+      x.ellipse(w * (0.5 + 0.4 * Math.cos(a)), h * (0.5 + 0.42 * Math.sin(a * 1.3)), w * 0.5, h * 0.62, a, 0, Math.PI * 2);
+      x.fill();
     });
   }
   let auroraKey = '';
@@ -1653,13 +1655,9 @@
     if (waiters) { waiters.push(target); return; }
     waiters = [target];
     glassPending.set(key, waiters);
-    // Smooth lens displacement maps upscale cleanly via feImage; half-res for large surfaces cuts pixel + PNG cost 4x.
-    const scale = w * h > 4096 ? 0.5 : 1;
-    const cw = Math.max(8, Math.round(w * scale));
-    const ch = Math.max(8, Math.round(h * scale));
-    const cr = Math.min(r * scale, Math.min(cw, ch) / 2);
-    const cedge = Math.min(22, Math.min(w, h) / 2.4) * scale;
-    const canvas = lensCanvas(cw, ch, cr, cedge);
+    // Full-resolution lens displacement map matching main pixel-for-pixel; neutral interior is skipped losslessly
+    // in lensCanvas and PNG encoding runs off the main thread via toBlob (#200).
+    const canvas = lensCanvas(w, h, r, Math.min(22, Math.min(w, h) / 2.4));
     const finish = (href) => {
       glassPending.delete(key);
       if (stale() || !href) return;
@@ -1669,7 +1667,7 @@
       f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
       f.setAttribute('color-interpolation-filters', 'sRGB');
       f.innerHTML = `
-        <feImage x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/>
+        <feImage x="0" y="0" width="${w}" height="${h}" result="map"/>
         <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(70, Math.min(w, h) * 1.2)}" xChannelSelector="R" yChannelSelector="G" result="r"/>
         <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(62, Math.min(w, h) * 1.05)}" xChannelSelector="R" yChannelSelector="G" result="g"/>
         <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(54, Math.min(w, h) * 0.9)}" xChannelSelector="R" yChannelSelector="G" result="b"/>
@@ -5257,19 +5255,14 @@
   function paintDialBg(p) {
     const back = bgs[1 - bgFront];
     const x = back.getContext('2d');
-    // Soft radial gradients match the dial's glowing aurora fields in <0.2 ms without software blur CPU spikes (#200).
-    x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
+    x.filter = 'none'; x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
+    x.filter = 'blur(9px) saturate(150%)';
     p.forEach((c, i) => {
       const a = i * 1.7 + 0.6;
-      const cx = 96 * (0.5 + 0.38 * Math.cos(a));
-      const cy = 54 * (0.5 + 0.4 * Math.sin(a * 1.3));
-      const rgb = c.map((v) => Math.min(255, Math.round(v * 1.15))).join(',');
-      const g = x.createRadialGradient(cx, cy, 0, cx, cy, 52);
-      g.addColorStop(0, `rgba(${rgb},0.85)`);
-      g.addColorStop(0.5, `rgba(${rgb},0.42)`);
-      g.addColorStop(1, `rgba(${rgb},0)`);
-      x.fillStyle = g;
-      x.fillRect(0, 0, 96, 54);
+      x.fillStyle = `rgba(${c.join(',')},0.85)`;
+      x.beginPath();
+      x.ellipse(96 * (0.5 + 0.38 * Math.cos(a)), 54 * (0.5 + 0.4 * Math.sin(a * 1.3)), 40, 30, a, 0, Math.PI * 2);
+      x.fill();
     });
     back.classList.add('on');
     bgs[bgFront].classList.remove('on');
