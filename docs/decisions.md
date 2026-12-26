@@ -22,6 +22,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 
 ## Architecture
 
+- **D-161 · 25 Dec 2026 · Agent** — The Spotify loader races the update mirror against its existing file
+  downloads after checking the GitHub channel manifest (#248). The mirror has a 750 ms timeout.
+  *Why.* A slow or missing mirror adds no network wait to a working GitHub or CDN download. A verified
+  theme already in the cache needs no new file downloads.
+
 - **D-10 · Nov 2026 · Owner** — One repository (`Flame119052/tess-music`) for theme, patcher, installer, Tess Mini,
   companion and tools; `Flame119052/tess-releases` stays as a read-only mirror. *0.1.x installs read the mirror;
   archiving it would strand them.* Never archive it.
@@ -1276,6 +1281,21 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-133 · 25 Dec 2026 · Agent** — The page column wins (#268). The side panels are capped; when docking the queue /
+  now-playing panel would leave the page under 640 points it floats over the page as a glass sheet, tucked away until
+  asked for. The bar sits inside the page column and moves lesser controls into a "More" menu by its own width. All of it
+  is CSS and `data-tess-*` marks: Spotify's elements are not moved and its saved panel sizes are not written. Real
+  refraction (adapted from archisvaze/liquid-glass, MIT) is for floating controls only. Look awaiting the owner.
+- **D-134 · 26 Dec 2026 · Owner** — Quiet, dark and neutral (#268). The owner rejected the first look. No invented colour:
+  the window takes the cover's own hue at 25% saturation or less, or none. Controls have fixed sizes and spacing. Glass
+  is for the bar, search, open menus and the floating queue only. Side panels are capped only when the page would drop
+  under 640 points. *Replaces* D-133's fixed caps and refraction on all floating controls, and the drifting aurora.
+  The time-of-day setting now only dims the window after 8 pm.
+- **D-135 · 26 Dec 2026 · Agent** — Cover colour belongs to artwork only (#268). A 25% tint still turned the whole window
+  brown, navy or olive, so the window, panels, cards and the Dial's card are neutral for every cover and the "Tint the
+  window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
+  are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
+  *Replaces* D-134's tint.
 - **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
@@ -1288,3 +1308,152 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The Trust tests label in `.github/workflows/check.yml` was also updated to match the checks it runs. Channel signing
   and moving the loader rollback floor stay open on #92. Check: `node tools/test-forwarder-gate.mjs` and
   `sh tools/check-safety.sh`.
+- **D-170 · 26 Dec 2026 · Agent** — Cache-first verified loader, crash-start guard, and same-frame start-up (#200).
+  `theme/loader/loader.js` verifies the cached bundle (`tess:bundle`, or `tess:good` when the cached version is marked
+  bad) with every existing trust check (Ed25519 signatures on JS, CSS and signed envelope, SHA-256 hashes, channel
+  match, per-channel `rev` floor, and `tess:bad` skip) in parallel, runs it at once via blob `<script>` and blob
+  `<link rel="stylesheet">` (with an `onerror` fallback to an inline `<style>` holding the same verified CSS), and
+  fetches newer releases in the background for the next Spotify start instead of blocking startup up to 3 s. Before
+  running a cached copy, the loader writes a small `tess:starting` marker for that version and channel, and clears it
+  only once that copy reports ready AND the background check has settled (success, error or offline). If a cached copy
+  freezes or crashes the page so neither the watchdog nor the background fetch can finish, the next start sees the
+  marker, skips the fast path, fetches first (3 s limit), then prefers a verified `tess:good` of another version, and
+  only then retries the cached copy — without marking a version bad from the marker alone. *Trade-off:* quitting
+  Spotify before Tess finishes starting costs one slower fetch-first start on the next launch. A first-ever start,
+  invalid cache or channel switch still fetches synchronously (up to 3 s) and falls back to `TESS_BASELINE`. `core.js`
+  replaces its 100 ms boot poll with a `MutationObserver` on `[data-testid="now-playing-bar"]`, mounts and populates
+  `#tess-bar` with zero layout reads in the same frame as Spotify's bar, yields for first paint, and compiles/runs the
+  rest lazily in short post-paint slices (`initRest()`, full-res off-thread `toBlob` Liquid Glass lens filters,
+  idle-deferred aurora). `home.js` observes `[data-testid="home-page"]` immediately, draws the cached Dial in the same
+  frame as Home, fixes the initial `lastRefresh = 0` suppression, and refreshes the ring in place without reshuffling
+  surviving slots or jumping selection. Check: `node tools/test-loader.mjs`, `node tools/test-loader-crash.mjs`,
+  `node tools/test-loader-perf.mjs`, `node tools/test-startup.mjs`, and `node tools/test-page.mjs` (plus real-app
+  verification on macOS before shipping).
+- **D-169 · 26 Dec 2026 · Agent** — Every Tess part updates from Spotify's own events in the next drawn frame (#279).
+  The library sidebar, full-size shelves, playlist page, player, queue and Home follow the events Spotify already sends
+  (library, rootlist, playlist and player), change only the rows that changed and keep their nodes, scroll position,
+  hover, open shelf and running animations. While the window is hidden or offline nothing is read or drawn; showing the
+  window or coming back online catches up, and slow backups (60 s for library/rootlist, 60 s for a playlist page, 30 s
+  for the player) only catch an event Spotify did not send. A deleted playlist is remembered so an older answer cannot
+  bring it back, and only an explicit add clears that. A playlist moved into or out of a folder updates its folder
+  membership; the flat timeline looks the same because it sorts by pinned and recent, so the move is tracked in the
+  data. Tess does not listen to `LibraryAPI update_item` without a URI, because Spotify can then lose the account's
+  hearts. A loaded song whose title, artist or artwork is still empty is checked every 250 ms while it plays in a
+  visible window, for up to ten seconds; the 2 s backup takes over after that, and idle, paused and hidden windows do
+  not poll. *Trade-off:* the event names are from Spotify's stand-in and have not been tried against the real app yet.
+  Check: `node tools/test-page.mjs` (every event is measured at normal and 4× slowed CPU on the stand-in page, which
+  proves the logic and timings there, not the real app) and `node tools/test-live-player.mjs` (late song details and
+  hidden or paused windows).
+- **D-136 · 26 Dec 2026 · Agent** — Faults seen in the owner's app that the stand-in missed (#268). Spotify's controls
+  carry their own glyphs, 48px tab floors, subdued greys and a pulled-out tab strip; the stand-in now carries them too.
+  Tess hides every Spotify glyph in an icon-only button, not only the first. Dial records show their picture at full
+  strength, set apart by size, ring and marker instead of dimming. The queue's close button is 28, the tabs' height.
+- **D-171 · 26 Dec 2026 · Agent** — Nothing on the Dial is drawn across a cover (#268). The ring sits above the spinning
+  record, whose shadow had turned across the covers; the covers' own drop shadows reach only downwards, because twelve of
+  them sit a few points apart; the white pointer moved just above the selected cover, which had it on its picture. The
+  check reads every cover against its picture at two angles of the record, on a full ring of twelve. Tess also marks a
+  button whose glyph it replaced, so a fresh Spotify glyph (Home, on Home) stays hidden even while scripts are paused.
+- **D-172 · 25 Dec 2026 · Agent** — The full-screen queue is one row of covers holding every song Spotify hands over,
+  played to the left of the one playing and coming to the right; it scrolls, and a click plays that song (#173).
+  *Replaces* the fan of seven covers, where a click pressed Next or Previous once per step, and a written list that was
+  never visible. Spotify 1.3.14 has no `Spicetify.Queue`, so upcoming songs come from the player's `getQueue()` and
+  played ones from its state, both read in `queueNow()`. A song ahead is reached with `skipTo`; the player has no way
+  to skip backwards to a given song, so a played one starts the same list again from there, and one that was never part
+  of the list (added by hand, Autoplay, the DJ) plays on its own. With the DJ on, the row shows whatever it has lined
+  up and Spotify's "The DJ doesn't have a queue" card is hidden; with nothing lined up the card stays and the row says
+  so. Check: `node tools/test-page.mjs`. Clicking and the DJ have not been tried in the real app.
+- **D-173 · 25 Dec 2026 · Agent** — Pressing Video on the Now Playing panel's cover also turns "Animated artwork in the
+  Now Playing panel" back on, because the press would otherwise change nothing (#196). Spotify 1.3.14 also has no
+  `Spicetify.GraphQL.Request`, so song and artist video lookups go through a small `ask()` that falls back to
+  Spotify's own `Platform.GraphQLLoader`. That lookup is a commit of its own, to be dropped when #264's
+  `TessLink.graphql` lands. Check: `node tools/test-page.mjs`.
+- **D-150 · 25 Dec 2026 · Agent** — Related music videos in the side panel size to how many there are (#192): one fills
+  the panel, two share it, three or more show two with the next peeking in and scroll; a row with none is hidden.
+  Spotify gives every card a fixed 210 px, which left the hole. The row is found by its `data-video-preview-card`
+  cards, so it works in any language. *Replaces* PR #215, which matched the English label. Check:
+  `node tools/test-page.mjs` (on a copy of Spotify's markup and rules). Not tried in the real app.
+- **D-143 · 25 Dec 2026 · Agent** — An artist page is one surface down to the bottom (#184). Every block under the header
+  is the same dark glass card tinted from the header photo, instead of Spotify's shelves on black. The About the artist
+  card takes its colour from its own photo and shows six whole lines of the biography; the details sheet shows all of
+  it, keeps each photo uncropped over a soft copy of itself, and sets the figures out as tiles. Spotify 1.3.14 gives the
+  card and sheet no stable names, so they are found by their shape, read from the installed app; they still need a look
+  in the running app. A dark header is dimmed less on scroll, so the lower page does not read as black. The chosen
+  Photo/Video pill keeps its white fill against the older rule that clears radio groups for Spotify's zoom setting.
+  The artist video asks Spotify's own loader when Spicetify has no `GraphQL.Request` (#259). Check:
+  `node tools/test-page.mjs`.
+- **D-138 · 25 Dec 2026 · Agent** — With no song, the player is empty and says so (#246): "Nothing playing", a Play
+  button, a plain disc, nothing to save, and Tess asks Spotify nothing about it. Spicetify reports "playing" at a position
+  of decades in that state, so "playing" now also needs a song. Readable text is decided by rule, not button by button:
+  what Tess repaints dark gets light text (Spotify's light colour sets get dark values inside Tess's surfaces), buttons
+  over an artist picture carry their own dark glass, the artist's name is picked from the part of the picture really
+  behind it, and a pale playlist or album header turns its words dark. The settings-only radio rule had been wiping the
+  selected pill of the Photo/Video switch. Check: `node tools/test-page.mjs` measures contrast from screenshots. Spotify's
+  own save-check error could not be traced to Tess in the source and still needs a look in the real app.
+- **D-139 · 25 Dec 2026 · Agent** — The same rule for the shared surfaces (#246), kept in its own commit so the shared
+  redesign (#268) can take it or replace it: a wash colour lighter than 135 of 255 is scaled down keeping its hue, the
+  full-screen player's shade deepens for a pale cover, glass that carries words is dimmed, Home is centred beside the
+  search field, and the Dial keeps a gap between its words and its ring. Check: `node tools/test-page.mjs`.
+- **D-151 · 25 Dec 2026 · Agent** — Spotify's own miniplayer wears the same face as Tess's floating one (#174): art, the
+  line being sung, and the controls, as a tile or a strip. Spotify's miniplayer button opens Spotify's window again
+  instead of being sent to the floating one; Tess's own button still opens the floating one. The face sits over
+  Spotify's view in a shadow root, so neither side's styles reach the other, one press shows Spotify's own controls,
+  and a video or advert is left uncovered. Tess hides both places Spotify offers that window (its bar, and the cover in
+  the side panel), so the panel's cover carries the button again. *Why.* Spotify builds that window itself, so restyling its inside would mean
+  chasing hashed class names. Check: `node tools/test-page.mjs`. Not tried in the real app.
+- **D-144 · 25 Dec 2026 · Agent** — The column header over a song list has nothing behind it at rest, and once stuck is a
+  rounded piece of glass inset from the page edges, not a dark bar from edge to edge (#182). The songs under it are
+  blurred to colour, and the columns do not move. Check: `node tools/test-page.mjs`.
+- **D-174 · 25 Dec 2026 · Agent** — The Dial on Home lays itself out by its own width, not the window's (#266). With
+  both side panels open Home is narrow while the window is wide, so a window rule never fired and the ring covered Play.
+  Words and ring sit side by side while both fit; otherwise the ring goes underneath and the Dial grows taller. Check:
+  the four "points wide" cases in `node tools/test-page.mjs`.
+- **D-166 · 25 Dec 2026 · Agent** — All Spotify access moves behind one module, `theme/Tess/src/link.js` (`window.TessLink`),
+  bundled first into `theme/Tess/theme.js` (#247). Every function returns a defined fallback when Spotify is not ready or
+  throws (`false` for actions/booleans, `0` for numbers, `''` for paths, `[]` for queue lists, `null` for async reads so
+  callers tell "unavailable, retry later" apart from a genuine empty answer) and never throws into Tess. Player state is
+  honest: with no song loaded, `isPlaying()` is `false` and `getProgress()` is `0` instead of Spicetify's `true` and
+  current clock time. Check: `node tools/test-link.mjs`.
+- **D-167 · 25 Dec 2026 · Agent** — Queue, GraphQL, and notifications use Spotify's own APIs first and Spicetify as a
+  backup (#259). On Spotify 1.3.14, Spicetify's late webpack step fails before setting `Spicetify.Queue`,
+  `Spicetify.GraphQL.Request`, or `Spicetify.showNotification`, silently emptying the queue, videos, search, and toasts.
+  `TessLink` now reads `Platform.PlayerAPI.getQueue()` (`queued` before `nextUp`, normalized to `{ uri, uid, title, artist,
+  image, queued }`), subscribes poll-free to `PlayerAPI.getEvents()` (`queue_update` and queue-changing `update`), runs
+  GraphQL through `Platform.GraphQLLoader`, and posts toasts through `Spicetify.Snackbar.enqueueSnackbar`. The stand-in
+  page (`tools/page/spotify.js`) defaults to this real 1.3.14 shape so regressions cannot hide behind Spicetify's old
+  wrapper globals. Check: `node tools/test-link.mjs` and `CHROME=/usr/bin/chromium node tools/test-page.mjs`.
+
+- **D-175 · 26 Dec 2026 · Agent** — One startup and one player subscription for the integrated theme (#200, #279).
+  D-170's verified copy supplies the first bar, so there is no separate snapshot of the previous song (#218).
+  Keep the live wrapper lookup from #220 and use Spotify's update events to refresh the existing controls.
+  A second writer to the wrapper's song state (#221) could race the wrapper when it finishes loading.
+  The shared module from #247 replaces D-173's temporary query helper. Its queue snapshot keeps Spotify's
+  original items, including repeated track IDs, so a click can skip to the chosen occurrence. The player already
+  listens for queue changes. Adding another listener would read the queue twice.
+- **D-176 · 26 Dec 2026 · Agent** — The picture and the text each have their own space (#268). This supersedes
+  D-143's coloured cards and the part of D-138 that put names over the artist image. The artist photo or video
+  scrolls with the header. The playlist collage has its own column and the artist tiles have captions below.
+  On the expanded shelf the playing title stays green against a neutral spine. In full screen the resting
+  marquee ends between words. Its mask uses layout pixels even while the opening animation scales the text.
+  The moving Dial uses its own width with enough room above for the pointer.
+  The optional snow from #262 stays out because it schedules frames even when playback is paused.
+- **D-177 · 26 Dec 2026 · Agent** — Word highlights preserve the original line (#2). Use Spotify's syllable
+  times when they match the text and run in order. With only line timing, estimate word starts over the line.
+  Unsynced lyrics remain plain. The visible side panel can wake at the next word while a song plays.
+- **D-178 · 26 Dec 2026 · Agent** — The Chrome checks close finished tabs so earlier pages cannot keep drawing
+  during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
+  The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
+  Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
+- **D-179 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
+  After first paint it publishes `window.__tessListening = { store, account }` and emits `tess:listening-ready`
+  on window. Read the pair again on this event, including after sign-out when it is absent. Await `store.ready`
+  before reading totals. Only this owner starts the tracker and disposes it on account changes or theme unload.
+  Settings asks for confirmation before erasing the current account’s weeks on this Mac.
+- **D-180 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
+  record stays inside its own item. Keep just the visible rows and a short buffer mounted, with a spacer for
+  the rest of the scroll range. Search and sorting always operate on the full library.
+- **D-181 · 26 Dec 2026 · Agent** — The weekly record is the exception to the neutral chart rule (#181).
+  Only the grooves take colour from the songs’ covers. Missing colours fall back to grey. The current cover
+  is the label. Each turn represents an hour of music heard on this Mac. Podcasts keep their own time.
+  The list and the selected week use the same period so a sleeve always explains a part of that record.
+  The native collapsed rail remains available. The optional For you now group uses the account’s shared
+  TessTaste ranking. Background changes wait for the pointer to leave before changing the order.

@@ -1,0 +1,746 @@
+// The library starts after first paint. Keep one playback clock for every
+// surface, even while the sidebar is collapsed or the window is hidden.
+window.TessSidebar = (() => {
+  'use strict';
+
+  function connect({ listen, onEmitter, onDispose, stale, safe, within, switched }) {
+    let owner, service, generation = 0;
+    function leave() {
+      if (!owner) return;
+      if (window.__tessListening === owner) delete window.__tessListening;
+      owner.store.dispose();
+      owner = null;
+    }
+    async function check() {
+      if (stale()) return;
+      const ticket = ++generation;
+      const api = safe(() => Spicetify.Platform.UserAPI);
+      if (api && service !== api) {
+        service = api;
+        onEmitter(safe(() => api.getEvents?.() || api._events), ['update', 'user_changed', 'logout'], name => {
+          if (service !== api || stale()) return;
+          if (name === 'logout') {
+            generation++;
+            leave();
+            switched();
+            window.dispatchEvent(new Event('tess:listening-ready'));
+          } else check();
+        });
+      }
+      let user;
+      try { user = api ? await within(4000, api.getUser()) : null; }
+      catch { return; }
+      if (ticket !== generation || stale()) return;
+      const account = user?.username || user?.id || user?.uri?.match(/^spotify:user:(.+)$/)?.[1];
+      if (account && owner?.account === account) return;
+      if (owner) {
+        leave();
+        switched();
+      }
+      if (account) {
+        const store = window.TessListening.create({ account });
+        owner = window.__tessListening = { store, account };
+        window.TessListening.track(store, Spicetify);
+      }
+      window.dispatchEvent(new Event('tess:listening-ready'));
+    }
+    listen(window, 'focus', check);
+    listen(document, 'visibilitychange', () => { if (!document.hidden) check(); });
+    listen(Spicetify.Player, 'songchange', check);
+    onDispose(leave);
+    check();
+    return check;
+  }
+
+  function settings(section, el) {
+    const action = el('<button class="tess-set-link tw-erase">Erase my listening record</button>');
+    const confirm = el(`<dialog class="tw-confirm" aria-labelledby="tw-question">
+      <h3 id="tw-question">Erase my listening record?</h3>
+      <p>This permanently removes all weeks for this account on this Mac. New listening will start a fresh record.</p>
+      <form method="dialog"><button autofocus>Cancel</button><button value="erase">Erase</button></form>
+    </dialog>`);
+    const status = el('<span class="tw-status" role="status"></span>');
+    action.onclick = () => {
+      const current = window.__tessListening;
+      if (!current) { status.textContent = ' Sign in to manage your listening record.'; return; }
+      confirm.returnValue = '';
+      confirm.onclose = async () => {
+        if (confirm.returnValue !== 'erase' || window.__tessListening !== current) return;
+        action.disabled = true;
+        let erased = false;
+        try { erased = await current.store.erase(); } catch {}
+        action.disabled = false;
+        if (window.__tessListening === current) status.textContent = erased
+          ? ' Listening record erased.' : ' Couldn’t erase the saved record. Try again.';
+      };
+      confirm.showModal();
+    };
+    section.append(action, status, confirm);
+  }
+
+  // Only keep the visible items and a little on either side. The spacers
+  // preserve the full scroll range. A rename keeps the same focused node.
+  function viewport(host, horizontal, update) {
+    const axis = horizontal ? 'scrollLeft' : 'scrollTop';
+    const dimension = horizontal ? 'width' : 'height';
+    const pad = () => {
+      const node = document.createElement('div');
+      node.setAttribute('aria-hidden', 'true');
+      node.style.flex = 'none';
+      return node;
+    };
+    const before = pad(), after = pad();
+    host.replaceChildren(before, after);
+    let list = [], offsets = [0], nodes = new Map(), pos = 0, extent = horizontal ? 1440 : 960;
+    let last = -1, deferred;
+    // Keep the item under the pointer still when a play, pin or recommendation
+    // would move it. Explicit searches and sort changes apply immediately.
+    host.onpointerleave = () => {
+      if (deferred) set(deferred, false, true);
+    };
+    function draw(force = false) {
+      let lo = 0, hi = list.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (offsets[mid + 1] <= pos) lo = mid + 1;
+        else hi = mid;
+      }
+      const first = Math.max(0, lo - 4);
+      if (!force && last === first) return;
+      last = first;
+      let end = first;
+      while (end < list.length && offsets[end] < pos + extent + (horizontal ? 960 : 280)) end++;
+      const keep = new Map();
+      let anchor = before;
+      for (let i = first; i < end; i++) {
+        const item = list[i], key = item.key || item.uri;
+        const old = nodes.get(key);
+        const row = old && !force ? old : update(old, item, i);
+        keep.set(key, row);
+        if (row !== anchor.nextSibling) host.insertBefore(row, anchor.nextSibling);
+        anchor = row;
+      }
+      for (const [key, node] of nodes) if (!keep.has(key)) node.remove();
+      nodes = keep;
+      before.style[dimension] = offsets[first] + 'px';
+      after.style[dimension] = (offsets.at(-1) - offsets[end]) + 'px';
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry.contentRect[dimension]) return;
+      extent = entry.contentRect[dimension];
+      draw(true);
+    });
+    observer.observe(host);
+    host.onscroll = () => { pos = host[axis]; draw(); };
+    host.onkeydown = e => {
+      const from = e.target.closest('[data-uri]');
+      if (!from) return;
+      const next = horizontal ? 'ArrowRight' : 'ArrowDown';
+      const prev = horizontal ? 'ArrowLeft' : 'ArrowUp';
+      if (![next, prev, 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const direction = e.key === next || e.key === 'Home' ? 1 : -1;
+      let i = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1
+        : list.findIndex(item => nodes.get(item.key || item.uri)?.contains(from)) + direction;
+      while (list[i]?.group) i += direction;
+      const item = list[i];
+      if (!item) return;
+      if (offsets[i] < pos || offsets[i + 1] > pos + extent) {
+        pos = Math.max(0, Math.min(offsets[i], offsets.at(-1) - extent));
+        host[axis] = pos;
+        draw(true);
+      }
+      const to = nodes.get(item.key || item.uri);
+      (to?.querySelector('.tt-item') || to)?.focus({ preventScroll: true });
+    };
+    function set(items, reset, leaving) {
+      deferred = null;
+      if (!reset && !leaving && list.length && host.matches(':hover')) {
+        const key = item => item.key || item.uri;
+        if (items.length !== list.length || items.some((item, i) => key(item) !== key(list[i]))) {
+          deferred = items;
+          const byURI = new Map(items.map(item => item.pick?.item || item).map(item => [item.uri, item]));
+          items = list.map(old => {
+            if (old.group) return old;
+            if (!old.pick) return byURI.get(old.uri);
+            const item = byURI.get(old.pick.item.uri);
+            return item && { key: old.key, pick: { ...old.pick, item } };
+          }).filter(Boolean);
+        }
+      }
+      list = items;
+      offsets = [0];
+      for (const item of list) offsets.push(offsets.at(-1) + (horizontal ? 192 : item.group ? 36 : 56));
+      if (reset && pos) host[axis] = pos = 0;
+      pos = Math.min(pos, Math.max(0, offsets.at(-1) - extent));
+      draw(true);
+    }
+    return {
+      set,
+      dispose() {
+        observer.disconnect();
+        host.onscroll = host.onkeydown = host.onpointerleave = null;
+        host.replaceChildren();
+      },
+    };
+  }
+
+  // Load a few covers at a time. Keep only the sampled colours, never a
+  // second collection of decoded album pictures. Offscreen weeks cancel.
+  function pressings({ imageUrl, loadArt }) {
+    const palettes = new Map(), queue = [];
+    let busy = 0;
+    const url = raw => {
+      const src = imageUrl(raw);
+      return src && (src.startsWith(location.origin + '/') || /^https:\/\/[\w.-]+\.(scdn\.co|spotifycdn\.com)\//i.test(src)) ? src : '';
+    };
+    function pump() {
+      while (busy < 4 && queue.length) {
+        const job = queue.shift();
+        if (job.cancelled()) continue;
+        busy++;
+        loadArt(job.src).then(img => {
+          job.finish(img);
+          busy--;
+          pump();
+        });
+      }
+    }
+    function create(canvas, size, small = false) {
+      const record = window.TessRecord3D.create(canvas, { kind: 'week', size, dpr: small ? 2 : devicePixelRatio, reducedMotion: small || matchMedia('(prefers-reduced-motion: reduce)').matches });
+      let generation = 0;
+      function paint(week, art, live) {
+        const token = ++generation;
+        const cancelled = () => token !== generation;
+        const segments = [];
+        let start = 0;
+        const pending = new Map();
+        for (const { cover, ms } of week?.segments || []) {
+          const segment = { start, ms, id: cover, colors: palettes.get(cover) };
+          start += ms;
+          segments.push(segment);
+          if (!segment.colors && cover) pending.set(cover, null);
+        }
+        const totalMs = week?.totalMs || 0;
+        record.set({ segments, totalMs, now: live && totalMs ? totalMs : null, label: null });
+        if (url(art)) loadArt(url(art)).then(img => { if (!cancelled()) record.set({ label: img }); });
+        // The renderer compares old and new segments. Never mutate the
+        // objects already handed to it when more covers become available.
+        let left = pending.size;
+        for (const [cover] of pending) {
+          const finish = img => {
+            if (cancelled()) return;
+            const colors = window.TessRecord3D.palette(img);
+            palettes.set(cover, colors);
+            if (palettes.size > 1024) palettes.delete(palettes.keys().next().value);
+            pending.set(cover, colors);
+            if (--left === 0) record.set({ segments: segments.map(s => s.colors ? s : { ...s, colors: pending.get(s.id) }) });
+          };
+          const src = url(cover);
+          if (src) queue.push({ src, cancelled, finish });
+          else finish();
+        }
+        pump();
+      }
+      return { record, paint, dispose() { generation++; record.dispose(); } };
+    }
+    return { create, clear() { queue.length = 0; palettes.clear(); } };
+  }
+
+  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, totals }) {
+    const board = el(`<section class="tw-week" aria-label="Listening record">
+      <div class="tw-caption"><h2></h2><p></p><button hidden>Back to this week</button></div>
+      <button class="tw-turn" type="button" aria-pressed="false" aria-describedby="tw-hint">
+        <canvas aria-hidden="true"></canvas></button>
+      <span id="tw-hint">Use the arrow keys to explore days. Enter pins a day. Escape returns.</span>
+      <div class="tw-line"><b></b><span>Loading your listening record…</span></div>
+      <div class="tw-detail" hidden><div class="tw-head"><h3></h3><button hidden>All days</button></div><div class="tw-tracks"></div></div>
+      <div class="tw-archive" hidden><h3>Finished records</h3><div class="tw-weeks"></div></div>
+      <button class="tw-jump">Browse library ↓</button>
+    </section>`);
+    timeline.prepend(board);
+    let scrolled = false;
+    timeline.onscroll = () => { scrolled = timeline.scrollTop !== 0; };
+    const turn = q(board, '.tw-turn'), canvas = q(turn, 'canvas');
+    const line = q(board, '.tw-line'), caption = q(board, '.tw-caption');
+    const detail = q(board, '.tw-detail'), tracks = q(detail, '.tw-tracks');
+    const back = q(caption, 'button'), allDays = q(detail, 'button');
+    const archive = q(board, '.tw-archive'), weeks = q(board, '.tw-weeks');
+    const press = pressings({ imageUrl, loadArt });
+    let date, weekday, clock;
+    const range = week => (date ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })).formatRange(week.start, week.end - 1);
+    const dayName = at => (weekday ??= new Intl.DateTimeFormat(undefined, { weekday: 'long' })).format(at);
+    const time = at => (clock ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })).format(at);
+    const songCount = n => n ? n.toLocaleString() + (n === 1 ? ' song' : ' songs') : '';
+    let store, unsubscribe, loaded, current, selected, focused, pinned, days = [];
+    let view, width, pixelRatio, historyKey, detailList, library = new Map();
+    let wide, rail, dirty, spin, disposed, queued, lastProgress = -Infinity;
+    const miniatures = new Map();
+
+    function playItem(old, song) {
+      const item = { uri: song.uri, name: song.name || song.artist || 'Track', image: imageUrl(song.cover) };
+      const row = sleeve(old, item, 0, 0, time(song.at) + ' · ' + duration(song.ms));
+      row.onclick = () => Spicetify.Player.playUri(song.uri);
+      return row;
+    }
+    function mostPlayed() {
+      const ranked = current.contexts.filter(row => library.has(row.uri)).sort((a,b) => b.ms - a.ms).slice(0, 5);
+      const episodes = !current.totalMs && current.podcasts.totalMs;
+      const entries = ranked.length ? ranked : store.top(current, episodes ? 'episode' : 'track', 5);
+      const nodes = entries.map(({uri, ms, name, cover, artist}) => {
+        const item = library.get(uri) || { uri, name: name || artist || 'Track', image: imageUrl(cover) };
+        const row = sleeve(null, item, ms, entries[0].ms, library.has(uri) ? null : duration(ms));
+        row.onclick = () => library.has(uri) ? Spicetify.Platform.History.push(libPath(uri)) : Spicetify.Player.playUri(uri);
+        return row;
+      });
+      tracks.replaceChildren(...nodes);
+    }
+    function describe() {
+      const day = days[focused];
+      const music = current?.totalMs || 0, spoken = current?.podcasts.totalMs || 0;
+      const ms = day ? day.ms : music || spoken;
+      const label = day ? dayName(day.start) : selected ? range(current) : 'this week';
+      const text = ms ? duration(ms) : '';
+      const hint = !loaded ? 'Loading your listening record…' : 'Play a song to start your record on this Mac.';
+      const sub = ms ? (!music ? 'Podcasts · ' : '') + label : hint;
+      q(line, 'b').textContent = text;
+      q(line, 'span').textContent = sub;
+      q(caption, 'h2').textContent = ms ? text + ' ' + label : 'Your listening record';
+      q(caption, 'p').textContent = !ms ? hint : !music ? 'Podcasts this week' :
+        [songCount(day ? day.songs : current.songs), !day && spoken && duration(spoken) + ' of podcasts separately'].filter(Boolean).join(' · ');
+      back.hidden = !selected;
+      turn.setAttribute('aria-label', [text, sub, day && songCount(day.songs)].filter(Boolean).join(', '));
+      turn.setAttribute('aria-pressed', String(!!pinned));
+      turn.disabled = !music;
+      view?.record.highlight(day ? [day.from, day.from + day.ms] : null);
+      board.classList.toggle('tw-day', !!day);
+      board.classList.toggle('tw-empty', !ms);
+      allDays.hidden = !day;
+      detail.hidden = !day && !(wide && ms);
+      detailList?.dispose();
+      detailList = null;
+      if (day) {
+        q(detail, 'h3').textContent = label;
+        detailList = viewport(tracks, false, playItem);
+        detailList.set(store.day(day.start).segments.map((s, i) => ({ ...s, key: i + 1 })), true);
+      } else {
+        tracks.replaceChildren();
+        q(detail, 'h3').textContent = 'Most played';
+        if (!detail.hidden) mostPlayed();
+      }
+    }
+    function preview(index, pin = false) {
+      if (index === focused && pin === pinned) return;
+      focused = index;
+      pinned = pin;
+      describe();
+    }
+    function hit(e) {
+      const rect = canvas.getBoundingClientRect();
+      const position = view?.record.hit(e.clientX - rect.x, e.clientY - rect.y);
+      if (!position) return;
+      const index = days.findIndex(day => position.ms < day.from + day.ms);
+      return index < 0 ? days.length - 1 : index;
+    }
+    turn.onpointerenter = () => view?.record.spin(true);
+    turn.onpointermove = e => {
+      const rect = canvas.getBoundingClientRect();
+      view?.record.tilt(2 * (e.clientX - rect.x) / rect.width - 1, 2 * (e.clientY - rect.y) / rect.height - 1);
+      if (!pinned) preview(hit(e));
+    };
+    turn.onpointerleave = () => {
+      view?.record.tilt(0, 0);
+      if (!pinned) preview();
+    };
+    turn.onclick = e => {
+      if (!days.length) return;
+      if (pinned) preview();
+      else preview((e.detail ? hit(e) : focused) ?? days.length - 1, true);
+    };
+    turn.onkeydown = e => {
+      if (!days.length || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const delta = /Left|Up/.test(e.key) ? -1 : 1;
+      preview(((focused ?? (delta > 0 ? -1 : 0)) + days.length + delta) % days.length, !!pinned);
+    };
+    allDays.onclick = () => { preview(); turn.focus(); };
+    back.onclick = () => openWeek();
+    q(board, '.tw-jump').onclick = () => {
+      const search = q(timeline, 'input');
+      search.scrollIntoView({ block: 'start' });
+      search.focus({ preventScroll: true });
+    };
+    listen(document, 'keydown', e => {
+      if (e.key !== 'Escape' || rail || !(selected || focused != null)) return;
+      if (focused != null) allDays.onclick();
+      else openWeek();
+    });
+    function openWeek(past) {
+      selected = past;
+      focused = pinned = undefined;
+      refresh();
+      timeline.scrollTop = 0;
+      turn.focus({ preventScroll: true });
+    }
+    const seen = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting || !target.isConnected) {
+          miniatures.get(target)?.dispose();
+          miniatures.delete(target);
+        } else if (!miniatures.has(target)) {
+          const mini = press.create(target, 112, true);
+          miniatures.set(target, mini);
+          const week = target._week;
+          mini.paint(week, week.segments.at(-1)?.cover);
+        }
+      }
+    });
+    function clearHistory() {
+      seen.disconnect();
+      for (const mini of miniatures.values()) mini.dispose();
+      miniatures.clear();
+      weeks.replaceChildren();
+      historyKey = null;
+      archive.hidden = true;
+    }
+    function history() {
+      if (!wide || !loaded) { if (historyKey != null) clearHistory(); return; }
+      const past = store.weeks();
+      const key = past.map(w => w.start + ':' + w.totalMs).join();
+      if (key === historyKey) return;
+      clearHistory();
+      historyKey = key;
+      archive.hidden = !past.length;
+      for (const week of past) {
+        const button = el('<button><canvas aria-hidden="true"></canvas><b></b><small></small></button>');
+        q(button, 'b').textContent = duration(week.totalMs);
+        q(button, 'small').textContent = range(week);
+        button.onclick = () => openWeek(week);
+        const thumb = q(button, 'canvas');
+        thumb._week = week;
+        weeks.append(button);
+        seen.observe(thumb);
+      }
+    }
+    function draw() {
+      const item = Spicetify.Player.data?.item;
+      const meta = item?.metadata;
+      const art = !selected && (meta?.image_url || meta?.image_large_url || meta?.image_xlarge_url || item?.album?.images?.[0]?.url);
+      view?.paint(current, current?.totalMs ? art || current.segments.at(-1)?.cover : null, !selected);
+      if (view && spin && !selected && current?.totalMs) { view.record.spin(true); spin = false; }
+      describe();
+    }
+    function refresh() {
+      dirty = true;
+      if (disposed || document.hidden || rail) return;
+      dirty = false;
+      const week = loaded ? store.week() : null;
+      if (selected && week) {
+        // The summaries retain civil week boundaries across DST changes.
+        const offset = Math.round((selected.start - week.start) / 604800000);
+        current = store.week(offset);
+      } else current = week;
+      let from = 0;
+      days = (current?.days || []).filter(d => d.ms).map(d => {
+        const day = { ...d, from };
+        from += day.ms;
+        return day;
+      });
+      if (!days[focused]) focused = pinned = undefined;
+      draw();
+      history();
+      totals(current);
+    }
+    function schedule({ type }) {
+      if (disposed || !['load','song','erase','progress'].includes(type)) return;
+      if (type === 'progress') {
+        if (performance.now() - lastProgress < 60000) return;
+        lastProgress = performance.now();
+      }
+      if (type === 'song') spin = !rail && !document.hidden && !selected;
+      if (type === 'erase') { reset(); }
+      if (queued || !loaded) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; refresh(); });
+    }
+    function reset() {
+      current = selected = focused = pinned = null;
+      spin = false;
+      lastProgress = -Infinity;
+      press.clear();
+      clearHistory();
+      view?.dispose();
+      view = null;
+      canvas.width = canvas.width;
+      rebuild();
+    }
+    function attach() {
+      unsubscribe?.();
+      store = window.__tessListening?.store;
+      loaded = false;
+      reset();
+      refresh();
+      if (!store) { board.hidden = true; return; }
+      board.hidden = false;
+      const source = store;
+      unsubscribe = store.subscribe(schedule);
+      source.ready.then(() => {
+        if (disposed || source !== store) return;
+        loaded = true;
+        refresh();
+      });
+    }
+    function rebuild() {
+      view?.dispose();
+      view = null;
+      if (!width || rail || disposed || !store) return;
+      view = press.create(canvas, width);
+      draw();
+    }
+    const sizes = new ResizeObserver(([entry]) => {
+      const size = entry.contentRect.width;
+      if (width === size && pixelRatio === devicePixelRatio) return;
+      width = size;
+      pixelRatio = devicePixelRatio;
+      rebuild();
+    });
+    sizes.observe(turn);
+    listen(matchMedia('(prefers-reduced-motion: reduce)'), 'change', rebuild);
+    listen(window, 'tess:listening-ready', attach);
+    listen(document, 'visibilitychange', () => { if (dirty && !document.hidden) refresh(); });
+    onDispose(() => {
+      disposed = true;
+      unsubscribe?.();
+      sizes.disconnect();
+      view?.dispose();
+      clearHistory();
+      detailList?.dispose();
+      press.clear();
+    });
+    return (items, expanded, collapsed) => {
+      library = new Map(items.map(item => [item.uri, item]));
+      const changed = wide !== expanded || rail !== collapsed;
+      wide = expanded;
+      rail = collapsed;
+      if (!changed) {
+        if (wide && !detail.hidden && focused == null && current) mostPlayed();
+        return;
+      }
+      if (!wide) selected = null;
+      if (wide && scrolled) timeline.scrollTop = 0;
+      if (rail) {
+        spin = false;
+        clearHistory();
+        view?.dispose();
+        view = null;
+      } else refresh();
+    };
+  }
+
+  function library({ timeline, el, q, listen, onDispose, kindOf, groupOf, subOf, libImage, libPath, byRecent, route, safe, imageUrl, loadArt }) {
+    const list = q(timeline, '.tt-list');
+    const filter = q(timeline, 'input');
+    const formats = {};
+    const unit = (value, name) => (formats[name] ??= new Intl.NumberFormat(undefined,
+      { style: 'unit', unit: name, unitDisplay: 'short' })).format(value);
+    function duration(ms) {
+      const minutes = Math.floor(ms / 60000), hours = Math.floor(minutes / 60);
+      if (!minutes) return unit(Math.max(1, Math.floor(ms / 1000)), 'second');
+      return [hours && unit(hours, 'hour'), minutes % 60 && unit(minutes % 60, 'minute')].filter(Boolean).join(' ');
+    }
+    let wide, rail, shown = [], times = new Map(), highest = 0;
+    let compact, refreshPending, needle = '';
+    const shelves = new Map();
+    const groups = {
+      mine: 'Playlists', others: 'Playlists', spotify: 'Playlists', folder: 'Playlists', local: 'Playlists',
+      blend: 'Blends', album: 'Albums', artist: 'Artists', show: 'Podcasts & books', audiobook: 'Podcasts & books', event: 'Events',
+    };
+    const labels = [...new Set(Object.values(groups))];
+    let collator;
+    const sorts = safe(() => JSON.parse(localStorage.getItem('tess:shelfSort'))) || {};
+    const template = el(`<button type="button" class="tt-item">
+      <span class="tt-sleeve" aria-hidden="true"><span class="tt-disc"></span><span class="tt-art"></span></span>
+      <span class="tt-text ts-name"><b></b><small></small></span></button>`);
+    function mark(row, uri) {
+      const ctx = Spicetify.Player.data?.context?.uri || Spicetify.Player.data?.context_uri || '';
+      row.classList.toggle('playing', uri === (ctx.includes('local-files') ? 'spotify:local-files' : ctx));
+      row.classList.toggle('here', libPath(uri) === route());
+    }
+    function sleeve(old, item, ms, peak, detail) {
+      const row = old || template.cloneNode(true);
+      const img = libImage(item);
+      const sub = detail || (ms ? subOf(item).split(' · ')[0] + ' · ' + duration(ms) : subOf(item));
+      const slide = ms ? Math.round(100 * ms / peak) : 0;
+      const sig = [item.name, img, sub, slide, item.type].join('|');
+      if (row._sig !== sig) {
+        row._sig = sig;
+        row.dataset.uri = item.uri;
+        row.dataset.name = row.title = item.name;
+        const art = q(row, '.tt-art');
+        art.style.backgroundImage = img ? `url("${img}")` : '';
+        art.classList.toggle('tt-local', !img);
+        const disc = q(row, '.tt-disc');
+        disc.hidden = !ms;
+        disc.style.backgroundImage = art.style.backgroundImage;
+        disc.style.transform = `translateX(${ms ? 10 + slide * .44 : 0}%)`;
+        row.classList.toggle('round', item.type === 'artist');
+        q(row, 'b').textContent = item.name;
+        q(row, 'small').textContent = sub;
+      }
+      return row;
+    }
+    function update(old, item) {
+      if (item.group) {
+        const label = old || el('<div class="tt-group" role="heading" aria-level="3"></div>');
+        if (!old) label.textContent = item.group;
+        return label;
+      }
+      const picked = item.pick;
+      if (picked) item = picked.item;
+      const row = sleeve(picked && old ? q(old, '.tt-item') : old, item, times.get(item.uri), highest);
+      if (!old) {
+        row.classList.toggle('ts-sleeve', wide);
+        row.onclick = () => Spicetify.Platform.History.push(libPath(item.uri));
+        row.ondblclick = () => Spicetify.Player.playUri(item.uri);
+      }
+      mark(row, item.uri);
+      if (!picked) return row;
+      const wrap = old || el('<div class="tt-pick"><button class="tt-hide" type="button">×</button></div>');
+      if (!old) wrap.prepend(row);
+      const hide = q(wrap, '.tt-hide');
+      hide.setAttribute('aria-label', 'Hide ' + item.name + ' from For you now');
+      row.title = [item.name, picked.reason].filter(Boolean).join(' · ');
+      hide.onclick = () => {
+        safe(() => window.TessTaste.hide(item.uri));
+        renderRows(true);
+      };
+      return wrap;
+    }
+    const empty = el('<div class="tt-empty">Nothing matches. Change your search or what’s shown.</div>');
+    function shelf(label) {
+      const section = el(`<section class="ts-shelf"><div class="ts-heading"><h3></h3><small></small>
+        <select><option value="recent">Recent</option><option value="name">Name</option>
+        <option value="played">Most played</option></select></div><div class="ts-shelfrow"></div></section>`);
+      q(section, 'h3').textContent = label;
+      const select = q(section, 'select');
+      select.setAttribute('aria-label', 'Sort ' + label);
+      select.value = sorts[label] || 'recent';
+      const rows = viewport(q(section, '.ts-shelfrow'), true, update);
+      const state = { section, rows };
+      select.onchange = () => {
+        sorts[label] = select.value;
+        safe(() => localStorage.setItem('tess:shelfSort', JSON.stringify(sorts)));
+        paintShelf(state, true);
+      };
+      return state;
+    }
+    function paintShelf(state, reset) {
+      const { section, items, rows } = state;
+      const sort = q(section, 'select').value;
+      if (sort === 'name') {
+        collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+        items.sort((a, b) => collator.compare(a.name, b.name));
+      }
+      else if (sort === 'played') items.sort((a, b) => (times.get(b.uri) || 0) - (times.get(a.uri) || 0) || byRecent(a, b));
+      else items.sort(byRecent);
+      q(section, 'small').textContent = items.length;
+      rows.set(items, reset);
+    }
+    function renderShelves(reset) {
+      const grouped = new Map(labels.map(label => [label, []]));
+      for (const item of shown) grouped.get(groups[kindOf(item)])?.push(item);
+      let anchor = null;
+      for (const [label, items] of grouped) {
+        let state = shelves.get(label);
+        if (!items.length) {
+          if (state) { state.rows.dispose(); state.section.remove(); shelves.delete(label); }
+          continue;
+        }
+        if (!state) {
+          state = shelf(label);
+          shelves.set(label, state);
+          list.insertBefore(state.section, anchor ? anchor.nextSibling : list.firstChild);
+        }
+        anchor = state.section;
+        state.items = items;
+        paintShelf(state, reset);
+      }
+    }
+    function forYou(items) {
+      if (!window.TessTaste?.order || !window.__tessListening || needle) return [];
+      if (refreshPending && !list.matches(':hover')) {
+        safe(() => window.TessTaste.refreshSidebar?.());
+        refreshPending = false;
+      }
+      const picks = safe(() => window.TessTaste.order(items, { surface: 'sidebar', limit: 3 })) || [];
+      return picks.filter(pick => pick.item).map(pick => ({ pick, key: 'pick:' + pick.item.uri }));
+    }
+    function renderRows(reset = false) {
+      if (rail || !compact && !wide) return;
+      empty.remove();
+      if (wide) renderShelves(reset);
+      else {
+        const buckets = new Map([['Pinned', []], ['For you now', []]]);
+        const items = shown.slice().sort(byRecent);
+        const picks = forYou(items.filter(i => !i.pinned));
+        const picked = new Set(picks.map(i => i.pick.item.uri));
+        buckets.set('For you now', picks);
+        for (const item of items) {
+          if (picked.has(item.uri)) continue;
+          const name = groupOf(item);
+          if (!buckets.has(name)) buckets.set(name, []);
+          buckets.get(name).push(item);
+        }
+        const entries = [];
+        for (const [group, rows] of buckets) if (rows.length) entries.push({ group, key: group }, ...rows);
+        compact.set(entries, reset);
+      }
+      if (!shown.length) list.append(empty);
+    }
+    const showWeek = weekView({
+      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath,
+      totals(week) {
+        times = new Map((week?.contexts || []).map(row => [row.uri, row.ms]));
+        for (const episode of week?.podcasts.segments || []) {
+          const key = episode.context || episode.uri;
+          times.set(key, (times.get(key) || 0) + episode.ms);
+        }
+        highest = 0;
+        for (const ms of times.values()) highest = Math.max(highest, ms);
+        if (!rendering) renderRows();
+      },
+    });
+    let rendering = false;
+    function render(items, filtered, expanded, collapsed) {
+      const mode = expanded !== wide || collapsed !== rail;
+      const reset = mode || needle !== filter.value;
+      needle = filter.value;
+      shown = filtered;
+      if (mode) {
+        if (rail && !collapsed || wide && !expanded) refreshPending = true;
+        wide = expanded;
+        rail = collapsed;
+        compact?.dispose();
+        for (const state of shelves.values()) state.rows.dispose();
+        shelves.clear();
+        list.replaceChildren();
+        timeline.classList.toggle('shelves', wide);
+        compact = !wide && !rail ? viewport(list, false, update) : null;
+      }
+      rendering = true;
+      try { showWeek(items, wide, rail); } finally { rendering = false; }
+      renderRows(reset);
+    }
+    function markPlaying() {
+      for (const row of list.querySelectorAll('.tt-item')) mark(row, row.dataset.uri);
+    }
+    onDispose(() => {
+      compact?.dispose();
+      for (const state of shelves.values()) state.rows.dispose();
+    });
+    return { render, markPlaying };
+  }
+
+  return { connect, settings, library };
+})();

@@ -12,14 +12,15 @@
   let gone = false;
   self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
+  // Check quickly (20 ms, not 300 ms) so Home attaches as soon as Spicetify exposes Player and History.
   const homeT0 = Date.now();
-  while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 300));
+  while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 20));
   if (gone || window.__tessHome !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
   const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
-  const isPlaying = () => !!safe(() => P.isPlaying(), false);
+  const isPlaying = () => !!safe(() => P.data?.item && P.isPlaying(), false); // nothing plays without a song
   const html = document.documentElement;
   const route = () => Spicetify.Platform.History.location?.pathname || '';
   const isHome = () => route() === '/' || route() === '/home';
@@ -63,7 +64,6 @@
   // ---------- the dial ----------
   const dial = el(`
     <section id="tess-dial" class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
-      <canvas class="td-bg" width="96" height="54"></canvas><canvas class="td-bg" width="96" height="54"></canvas>
       <div class="td-label">
         <b class="td-title"></b>
         <span class="td-sub"></span>
@@ -169,12 +169,36 @@
   }
 
   let shownKey = '';
-  let lastRefresh = 0;
+  let lastRefresh = -Infinity;
   let dialIncomplete = false;
   let dialReads = 0;
   let dialRunning = false;
   let dialAgain = false;
-  async function refreshDial(force = false) {
+  // When refreshing an already-drawn ring, keep surviving items in their exact slot indices and keep the
+  // currently selected item selected so the ring updates in place without a jump or reshuffle (#200).
+  function mergeInPlace(prev, fresh) {
+    if (!prev.length || !ring.children.length) return fresh;
+    const byUri = new Map(fresh.map((it) => [it.uri, it]));
+    const kept = new Array(prev.length).fill(null);
+    const used = new Set();
+    for (let k = 0; k < prev.length; k++) {
+      const hit = byUri.get(prev[k].uri);
+      if (hit) { kept[k] = hit; used.add(hit.uri); }
+    }
+    const sel = prev[index];
+    if (sel && !kept[index]) { kept[index] = sel; used.add(sel.uri); }
+    const extras = fresh.filter((it) => !used.has(it.uri));
+    let ei = 0;
+    const out = [];
+    for (let k = 0; k < prev.length && out.length < SLOTS; k++) {
+      if (kept[k]) out.push(kept[k]);
+      else if (ei < extras.length) out.push(extras[ei++]);
+      else out.push(prev[k]);
+    }
+    while (ei < extras.length && out.length < SLOTS) out.push(extras[ei++]);
+    return out;
+  }
+  async function refreshDial(force = false, selectPlaying = false) {
     // the ring is chosen at most once a minute (and when home first loads), so it never shuffles under your hand
     if (items.length && !force && performance.now() - lastRefresh < 60000) return;
     if (dialRunning) { dialAgain = true; return; }
@@ -194,14 +218,24 @@
         const c = cands.find((x) => x.uri === cur) || currentContextItem();
         if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
       }
-      const key = picked.map((i) => i.uri).join();
-      if (key === shownKey) return;
+      const hadRing = items.length > 0 && ring.children.length > 0;
+      const prevSelectedUri = hadRing ? items[index]?.uri : null;
+      const nextItems = hadRing ? mergeInPlace(items, picked) : picked;
+      const key = nextItems.map((i) => i.uri).join();
+      if (key === shownKey && hadRing) return;
       shownKey = key;
-      items = picked;
+      items = nextItems;
       try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
       buildRing();
-      const playingAt = items.findIndex((i) => i.uri === cur);
-      select(playingAt >= 0 ? playingAt : 0, true);
+      let target = 0;
+      if (hadRing && !selectPlaying && prevSelectedUri) {
+        const keptAt = items.findIndex((i) => i.uri === prevSelectedUri);
+        target = keptAt >= 0 ? keptAt : index;
+      } else {
+        const playingAt = items.findIndex((i) => i.uri === cur);
+        target = playingAt >= 0 ? playingAt : 0;
+      }
+      select(target, true);
     } finally {
       dialRunning = false;
       if (dialAgain) {
@@ -224,20 +258,35 @@
   } catch {}
 
   // ---------- ring ----------
-  const R = () => wheel.clientWidth * 0.41;
+  // Estimate the wheel until ResizeObserver reports the exact container width,
+  // avoiding a forced synchronous layout read (`wheel.clientWidth`) on the first paint (#200).
+  let wheelWidth = Math.max(300, Math.min(400, (window.innerWidth || 1280) * 0.3));
+  const R = () => wheelWidth * 0.41;
+  function syncCoverNode(c, it, i) {
+    const img = c.querySelector('img');
+    if (img.getAttribute('src') !== it.img) {
+      c.classList.remove('noart');
+      img.onerror = () => c.classList.add('noart');
+      img.src = it.img;
+    }
+    if (c.title !== it.title) c.title = it.title;
+    if (c.dataset.uri !== it.uri) c.dataset.uri = it.uri;
+    if (c.dataset.name !== it.title) c.dataset.name = it.title;
+    if (c.getAttribute('aria-label') !== it.title) c.setAttribute('aria-label', it.title);
+    c.classList.toggle('round', it.kind === 'artist');
+    c.onclick = () => turnTo(i);
+    c.ondblclick = () => play(items[i]);
+  }
   function buildRing() {
-    ring.replaceChildren();
+    // Reuse existing cover nodes in place so an in-place refresh never recreates or flashes surviving slots (#200).
+    while (ring.children.length > items.length) ring.lastElementChild.remove();
     items.forEach((it, i) => {
-      const c = el('<button class="td-cover" tabindex="-1"><img alt="" draggable="false"></button>');
-      c.querySelector('img').src = it.img;
-      c.title = it.title;
-      c.dataset.uri = it.uri;
-      c.dataset.name = it.title;
-      c.setAttribute('aria-label', it.title);
-      if (it.kind === 'artist') c.classList.add('round');
-      c.onclick = () => turnTo(i);
-      c.ondblclick = () => play(items[i]);
-      ring.appendChild(c);
+      let c = ring.children[i];
+      if (!c) {
+        c = el('<button class="td-cover" tabindex="-1"><img alt="" draggable="false"></button>');
+        ring.appendChild(c);
+      }
+      syncCoverNode(c, it, i);
     });
     layoutRing();
   }
@@ -275,7 +324,6 @@
     dial.querySelector('.td-play span').textContent = playingIt ? 'Pause' : 'Play';
     // the icon matches the word: two bars while it plays, a triangle otherwise
     dial.querySelector('.td-play path').setAttribute('d', playingIt ? 'M1.5 1.5h3v11h-3zM7.5 1.5h3v11h-3z' : 'M1 1.5l9.5 5.5L1 12.5z');
-    loadPalette(it.img);
   }
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
@@ -330,48 +378,11 @@
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(items[index]); }
   });
 
-  // ---------- aurora behind the dial, from the selected record's colours ----------
-  // The dial's own aurora: painted once per selection, cross-faded, drifting on the graphics chip (see core.js).
-  const bgs = [...dial.querySelectorAll('.td-bg')];
-  let bgFront = 0;
-  const palettes = new Map();
-  function paintDialBg(p) {
-    const back = bgs[1 - bgFront];
-    const x = back.getContext('2d');
-    x.filter = 'none'; x.fillStyle = '#08080b'; x.fillRect(0, 0, 96, 54);
-    x.filter = 'blur(9px) saturate(150%)';
-    p.forEach((c, i) => {
-      const a = i * 1.7 + 0.6;
-      x.fillStyle = `rgba(${c.join(',')},0.85)`;
-      x.beginPath();
-      x.ellipse(96 * (0.5 + 0.38 * Math.cos(a)), 54 * (0.5 + 0.4 * Math.sin(a * 1.3)), 40, 30, a, 0, Math.PI * 2);
-      x.fill();
-    });
-    back.classList.add('on');
-    bgs[bgFront].classList.remove('on');
-    bgFront = 1 - bgFront;
-  }
-  let bgWant = '';
-  function loadPalette(src) {
-    bgWant = src;
-    if (palettes.has(src)) { paintDialBg(palettes.get(src)); return; }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 4;
-        const x = c.getContext('2d'); x.drawImage(img, 0, 0, 4, 4);
-        const d = x.getImageData(0, 0, 4, 4).data;
-        const p = [0, 12, 40, 52].map((k) => [d[k], d[k + 1], d[k + 2]]);
-        palettes.set(src, p);
-        if (bgWant === src) paintDialBg(p);
-      } catch {}
-    };
-    img.src = src;
-  }
-
   // ---------- on this day ----------
   // Songs you saved to Liked Songs on today's date in earlier years (or, failing that, within a few days of it).
+  // Avoid Intl.DateTimeFormat's ~45 ms first-call ICU startup cost in fillOnThisDay (#200).
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmtSavedDate = (iso) => { const d = new Date(iso); return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
   const otd = el(`<section id="tess-otd" hidden><div class="otd-head"><h2></h2><small></small></div><div class="otd-row"></div></section>`);
   onDispose(() => otd.remove());
   let otdDay = '';
@@ -410,7 +421,7 @@
       c.dataset.uri = t.uri;
       c.dataset.name = t.name;
       c.querySelector('small').textContent = (t.artists || []).map((a) => a.name).join(', ');
-      c.querySelector('em').textContent = new Date(t.addedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      c.querySelector('em').textContent = fmtSavedDate(t.addedAt);
       c.onclick = () => {
         // play it inside Liked Songs so the music carries on from there
         Spicetify.Platform.PlayerAPI.play({ uri: 'spotify:collection:tracks' }, {}, { skipTo: { uri: t.uri } }).catch(() => Spicetify.Player.playUri(t.uri));
@@ -430,11 +441,15 @@
     if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
     if (!page) return;
-    // the sticky filter bar; found once per page (style lookups force layout, so don't repeat them every draw)
+    // the sticky filter bar; found once per page (style lookups force layout, so check inline style first and
+    // defer scroll-parent lookup until after first paint)
     let chipRow = document.querySelector('.tess-home-sticky');
     if (!chipRow || !chipRow.isConnected) {
       chipRow = document.querySelector('#main-view [data-encore-id="chip"]');
-      while (chipRow && getComputedStyle(chipRow).position !== 'sticky') chipRow = chipRow.parentElement;
+      let cur = chipRow;
+      while (cur && cur.style?.position !== 'sticky') cur = cur.parentElement;
+      if (cur) chipRow = cur;
+      else { while (chipRow && getComputedStyle(chipRow).position !== 'sticky') chipRow = chipRow.parentElement; }
     }
 
     masthead.querySelector('.thm-title').textContent = firstName ? `${greeting()}, ${firstName}` : greeting();
@@ -442,35 +457,86 @@
     // (.tess-home-sticky > div:empty): Spotify rewrites that layer's classes as you scroll, so a class added here
     // would be wiped and leave a flat black slab.
     if (dial.isConnected && masthead.parentElement === chipRow && otd.isConnected) return;
-    // the greeting lives inside Spotify's sticky filter bar, so the two stay pinned to the top together
-    if (chipRow && masthead.parentElement !== chipRow) { chipRow.prepend(masthead); chipRow.classList.add('tess-home-sticky'); }
-    if (chipRow && !chipRow.dataset.tessScroll) {
-      chipRow.dataset.tessScroll = '1';
-      let sc = chipRow.parentElement;
-      while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
-      const onSc = () => chipRow.classList.toggle('tess-compact', sc.scrollTop > 40);
-      sc?.addEventListener('scroll', onSc, { passive: true });
-      onDispose(() => { sc?.removeEventListener('scroll', onSc); delete chipRow.dataset.tessScroll; });
-    }
     const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
     if (content && content.firstElementChild !== dial) {
       content.prepend(dial);
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
-      layoutRing();
+      else if (items.length) layoutRing();
     }
     if (content && dial.nextElementSibling !== otd) dial.after(otd);
+    // the greeting lives inside Spotify's sticky filter bar, so the two stay pinned to the top together
+    if (chipRow && masthead.parentElement !== chipRow) { chipRow.prepend(masthead); chipRow.classList.add('tess-home-sticky'); }
+    if (chipRow && !chipRow.dataset.tessScroll) {
+      chipRow.dataset.tessScroll = '1';
+      const targetRow = chipRow;
+      requestAnimationFrame(() => {
+        if (gone || !targetRow.isConnected) return;
+        let sc = targetRow.closest('.main-view-container__scroll-node');
+        if (!sc) {
+          sc = targetRow.parentElement;
+          while (sc && !/auto|scroll/.test(sc.style?.overflowY || getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+        }
+        const onSc = () => targetRow.classList.toggle('tess-compact', sc.scrollTop > 40);
+        sc?.addEventListener('scroll', onSc, { passive: true });
+        onDispose(() => { sc?.removeEventListener('scroll', onSc); delete targetRow.dataset.tessScroll; });
+      });
+    }
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
     idle(() => gone || refreshDial(), { timeout: 800 });
     idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
+  let libRefreshQueued = false, libRefreshForce = false, libOtdDirty = false;
+  const scheduleLibRefresh = (force, otd) => {
+    if (gone || !isHome()) return;
+    if (document.hidden) { homeDirty = true; libRefreshForce = libRefreshForce || !!force; libOtdDirty = libOtdDirty || !!otd; return; }
+    libRefreshForce = libRefreshForce || !!force;
+    libOtdDirty = libOtdDirty || !!otd;
+    if (libRefreshQueued) return;
+    libRefreshQueued = true;
+    const run = () => {
+      libRefreshQueued = false;
+      if (gone || !isHome() || document.hidden) return;
+      const forceNow = libRefreshForce, otdNow = libOtdDirty;
+      libRefreshForce = false; libOtdDirty = false;
+      refreshDial(forceNow || dialIncomplete);
+      if (otdNow) { otdDay = ''; otdDone = false; }
+      if (!otdDone) fillOnThisDay();
+    };
+    if (libRefreshForce) requestAnimationFrame(run);
+    else {
+      const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+      idle(run, { timeout: 800 });
+    }
+  };
   const retryReads = () => {
     if (gone || !isHome()) return;
-    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    if (dialIncomplete || dialRunning) idle(() => gone || refreshDial(dialIncomplete), { timeout: 800 });
-    if (!otdDone) idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+    if (dialIncomplete || dialRunning) scheduleLibRefresh(dialIncomplete, false);
+    if (!otdDone) {
+      const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+      idle(() => gone || fillOnThisDay(), { timeout: 2000 });
+    }
   };
   window.addEventListener('tess:library', retryReads);
   onDispose(() => window.removeEventListener('tess:library', retryReads));
+  // A library change (save, remove, follow, playlist made/renamed) updates Home's Dial and On this day when visible;
+  // while hidden it waits and catches up on show.
+  let homeDirty = false;
+  const onLibraryChange = () => {
+    if (gone || !isHome()) return;
+    if (document.hidden) { homeDirty = true; return; }
+    scheduleLibRefresh(true, true);
+  };
+  window.addEventListener('tess:library-change', onLibraryChange);
+  onDispose(() => window.removeEventListener('tess:library-change', onLibraryChange));
+  const onHomeVisible = () => {
+    if (gone || document.hidden || !isHome()) return;
+    if (homeDirty) { homeDirty = false; scheduleLibRefresh(true, true); }
+    render();
+  };
+  document.addEventListener('visibilitychange', onHomeVisible);
+  onDispose(() => document.removeEventListener('visibilitychange', onHomeVisible));
+  window.addEventListener('online', onHomeVisible);
+  onDispose(() => window.removeEventListener('online', onHomeVisible));
   self.debug = { reads: () => ({ dial: dialReads && !dialRunning ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
@@ -478,7 +544,7 @@
     const at = items.findIndex((i) => i.uri === cur);
     if (at >= 0) { if (at !== index && !drag) turnTo(at); else select(index); return; }
     // started from somewhere else (sidebar, search, a page): bring it onto the ring now and select it
-    if (cur) { lastRefresh = 0; shownKey = ''; refreshDial(); } else select(index);
+    if (cur) { lastRefresh = -Infinity; shownKey = ''; refreshDial(true, true); } else select(index);
   };
   // A play counts wherever it starts (sidebar, search, an album page), not only from the ring, and the ring is
   // worked out afresh on the next visit to Home instead of showing the one chosen before that play (#13).
@@ -488,7 +554,7 @@
     if (!cur || cur === lastNotedContext || !/^spotify:(playlist|album|artist|show|station|collection|user:[^:]+:collection)/.test(cur)) return;
     lastNotedContext = cur;
     notePlayed(cur);
-    lastRefresh = 0;
+    lastRefresh = -Infinity;
   };
   P.addEventListener('songchange', onContext);
   onDispose(() => P.removeEventListener('songchange', onContext));
@@ -498,27 +564,39 @@
   window.addEventListener('tess:song', onMissedSong);
   onDispose(() => window.removeEventListener('tess:song', onMissedSong));
   onDispose(() => { P.removeEventListener('songchange', onSong); P.removeEventListener('onplaypause', onSong); html.classList.remove('tess-home'); });
-  const ro = new ResizeObserver(() => layoutRing());
+  const ro = new ResizeObserver(([e]) => {
+    const w = e?.contentRect?.width;
+    if (w && Math.abs(w - wheelWidth) > 0.5) { wheelWidth = w; layoutRing(); }
+  });
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
   const seen = new IntersectionObserver(([e]) => dial.classList.toggle('offscreen', !e.isIntersecting));
   seen.observe(dial);
   onDispose(() => seen.disconnect());
-  // place everything the moment Spotify draws home, instead of polling for it
-  let queued = false;
+  // Place the Dial in the exact same frame Spotify mounts Home (synchronously in the MutationObserver microtask
+  // before paint, instead of deferring a frame or missing a late-mounted #main-view) (#200).
+  let watchedTarget = null;
   const mo = new MutationObserver(() => {
-    if (queued || !isHome()) return;
+    if (gone || !isHome()) return;
+    const mv = document.getElementById('main-view');
+    if (mv && watchedTarget !== mv) {
+      mo.disconnect();
+      watchedTarget = mv;
+      mo.observe(mv, { childList: true, subtree: true });
+    }
     if (dial.isConnected && masthead.isConnected) return;
-    queued = true;
-    requestAnimationFrame(() => { queued = false; render(); });
+    if (document.querySelector('[data-testid="home-page"]')) render();
   });
-  const watchMain = () => { const mv = document.getElementById('main-view'); if (mv) mo.observe(mv, { childList: true, subtree: true }); };
+  const watchMain = () => {
+    const target = document.getElementById('main-view') || document.body || document.documentElement;
+    if (target) { watchedTarget = target; mo.observe(target, { childList: true, subtree: true }); }
+  };
   watchMain();
   onDispose(() => mo.disconnect());
   const unlisten = Spicetify.Platform.History.listen(() => { requestAnimationFrame(render); setTimeout(render, 400); });
   onDispose(() => typeof unlisten === 'function' && unlisten());
-  const beat = setInterval(() => { if (!document.hidden && isHome()) render(); }, 4000);
+  const beat = setInterval(() => { if (!document.hidden && isHome()) render(); }, 30000);
   onDispose(() => clearInterval(beat));
   render();
   learnName();

@@ -29,13 +29,17 @@ Inside Spotify (`Spotify.app/Contents/Resources/Apps/xpui`): Spicetify's wrapper
 
 ## Two update paths
 
-1. **Look and features** (the theme): on every Spotify start the loader fetches `dist/manifest.json` for its channel
-   (`tess:settings.channel` in Spotify's localStorage; default `stable`) from GitHub's API, falling back to jsDelivr;
-   checks the signed envelope (`version`, `js`, `css`, `jsSha`, `cssSha`, `rev`) and the Ed25519 signatures of `theme.js` and
-   `user.css`, and refuses a part name that is not one file inside `dist/`; runs it. `rev` only goes up per channel: a correctly signed but older release served by a mirror is
-   refused. The cached copy is verified again on every read, so writing `tess:bundle` by hand no longer runs code. If a
-   new release fails to start (`window.__tessReady` not set within 20 s), it's marked bad and the last good one (or the
-   baseline) runs.
+1. **Look and features** (the theme). The loader verifies the stored copy for the chosen channel before each use.
+   It checks the signed envelope, both file signatures, the hashes and the highest revision already started on that
+   channel. A valid copy starts immediately. A background check stages an update for the next launch.
+   GitHub's channel manifest selects the release, with jsDelivr as a fallback. Once the signature and single-file
+   names pass, a 750 ms request for the same files by hash can race those downloads on the update mirror.
+   The same byte checks apply to both sources.
+
+   First launches, channel changes, invalid copies and interrupted starts check for a release first for up to three
+   seconds. The loader records the version and channel in `tess:starting` before execution. If startup was interrupted,
+   it prefers a fix or another verified good version. An early quit alone never marks a release bad. A running theme
+   that misses its readiness deadline falls back to the last verified good copy or the installed baseline.
 2. **Everything else** (updater, patcher, Tess Mini, doctor, loader theme): `updater.sh` reads the signed
    `dist/components.txt` for its channel (`name sha256 url source-hash` per line, plus `version` and `rev`), verifies
    the signature with `tess-verify`, refuses a lower `rev` than the channel has already installed, downloads only parts
