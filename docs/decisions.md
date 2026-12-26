@@ -1337,3 +1337,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-177 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
   Check the staged loader and stylesheet against the downloaded copies. A refresh can return success while leaving
   the old files behind, so a baseline marker alone cannot prove this update was installed.
+- **D-178 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
+  byte-identical stylesheets (#229). This makes it possible to spot a partial player by comparing every file
+  with the original and the complete replacement during interruption tests.

@@ -122,6 +122,11 @@ version=1.3.9.2055
   patch('apply');
   assert.equal(readFileSync(join(apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE sandbox');
   assert.equal(readFileSync(join(apps, 'xpui/user.css'), 'utf8'), 'body { color: red; }');
+  // The same inputs must give the same files after retry. This lets interrupted
+  // runs be checked byte for byte against a complete replacement.
+  const colors = readFileSync(join(apps, 'xpui/colors.css'));
+  patch('apply');
+  assert.ok(colors.equals(readFileSync(join(apps, 'xpui/colors.css'))), 'retry changed the generated stylesheet');
   const metadata = join(apps, 'xpui/spicetify-config.json');
   rmSync(metadata);
   mkdirSync(metadata);

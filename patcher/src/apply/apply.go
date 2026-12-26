@@ -2,8 +2,10 @@ package apply
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spicetify/cli/src/utils"
@@ -260,8 +262,9 @@ func getColorCSS(scheme map[string]string) string {
 		}
 	}
 
-	for k, v := range mergedScheme {
-		parsed := utils.ParseColor(v)
+	// Retries with identical inputs need byte-identical player files.
+	for _, k := range slices.Sorted(maps.Keys(mergedScheme)) {
+		parsed := utils.ParseColor(mergedScheme[k])
 		fmt.Fprintf(&variableList, "    --spice-%s: #%s;\n", k, parsed.Hex())
 		fmt.Fprintf(&variableRGBList, "    --spice-rgb-%s: %s;\n", k, parsed.RGB())
 	}
