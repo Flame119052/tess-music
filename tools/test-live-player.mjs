@@ -24,6 +24,10 @@ const theme = `
   let disposed = false;
   ${line('const safe = ')}
   ${optional('const later = ', '  const isPlaying = ')}
+  ${line('const isPlaying = ')}
+  ${optional('const soon = ', '\n')}
+  ${line('const listen = ')}
+  ${optional('const emitterTarget = ', '  const imageUrl = ')}
   ${line('const imageUrl = ')}
   ${line('const item = ')}
   ${line('const meta = ')}
@@ -40,9 +44,7 @@ const theme = `
     songVideo(item()?.uri).then((id) => shownVideo.push(id));
     loadLyrics();
   }
-  ${between(core.includes('let songDue') ? 'let songDue' : 'const onSong = ', "  P.addEventListener('songchange', onSong);")}
-  P.addEventListener('songchange', onSong);
-  every(250, () => { ${core.includes('catchMissedSong();') ? 'catchMissedSong();' : ''} });
+  ${between(core.includes('let songDue') ? 'let songDue' : 'const onSong = ', '  // Requests made before')}
   syncTrack();
   ${optional('// Requests made before', '  // ---------------- library: a timeline')}
 `;
@@ -59,15 +61,24 @@ function spotify() {
   let open = true;
   const later = (fn, ms) => setTimeout(() => { if (open) fn(); }, ms);
   const missed = [];
+  const listenable = (target, onDispatch) => {
+    const listeners = new Map();
+    target.addEventListener = (type, fn) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); };
+    target.removeEventListener = (type, fn) => { const a = listeners.get(type); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } };
+    target.dispatchEvent = (e) => { for (const fn of (listeners.get(e.type) || []).slice()) fn(e); if (onDispatch) onDispatch(e); return true; };
+    return target;
+  };
+  const doc = listenable({ hidden: false });
   const page = vm.createContext({
-    console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false,
+    console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false, document: doc,
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
-    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
+    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(() => { if (!doc.hidden) fn(); }, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
     route: () => '/', onRoute() {}, syncState() {}, npOpen: false, renderFlow() {}, renderQueue() {}, libItems: [], loadLibrary() {}, addMenuItem() {}, followLibrary() {},
+    updateLyrics() {}, placeSideArm() {}, checkBarDrift() {}, syncProgress() {}, animateBarProgress() {},
     fnStr: String, createReactComponents: () => ({}), findReactQuery: () => undefined,
-    dispatchEvent: (e) => missed.push(e.type),
   });
+  listenable(page, (e) => missed.push(e.type));
   page.window = page;
   vm.runInContext(wrapper('core.js'), page);
   page.Spicetify.Platform = { UserAPI: { _product_state: {} }, PlaybackAPI: { _volume: 1 }, History: {} };
@@ -82,6 +93,8 @@ function spotify() {
       cache: [], chunks: [], modules: [], functionModules: [], require: () => {} }).Player })`, page),
     startTess: () => vm.runInContext(`(() => { ${theme} })()`, page),
     play: (item) => { api._state = { item, isPaused: false, duration: 1000 }; events.emit('update', { data: api._state }); },
+    pause: () => { api._state = { ...api._state, isPaused: true }; events.emit('update', { data: api._state }); },
+    resume: () => { api._state = { ...api._state, isPaused: false }; events.emit('update', { data: api._state }); },
     alreadyPlaying: (item) => { api._state = { item, isPaused: false, duration: 1000 }; },
     lyricsReady: () => {
       page.Spicetify.CosmosAsync = { get: async () => ({ lyrics: { syncType: 'LINE_SYNCED', lines: [{ startTimeMs: '0', words: 'la la' }] } }) };
@@ -121,6 +134,22 @@ scenario('Spotify finishes loading first: every song shows, once', async (s) => 
   assert.equal(s.page.shown.length, 2, 'once empty at the start, once for the song');
 });
 
+// A song that changed behind a hidden window must not leave the missed-song check switched off (#279, #220).
+scenario('a missed song is still caught after another one changed while the window was hidden', async (s) => {
+  s.playerReady();
+  s.finishLoading();
+  s.startTess();
+  await wait(60);
+  s.page.document.hidden = true;
+  s.play(song('one'));
+  await wait(20);
+  s.page.document.hidden = false;
+  s.alreadyPlaying(song('two'));
+  s.page.Spicetify.Player.data = { item: song('two') };
+  await wait(400);
+  assert.equal(s.shown.title, 'two');
+});
+
 scenario('a song already loaded when the wrapper connects shows without waiting for the next one', async (s) => {
   s.startTess();
   s.alreadyPlaying(song('one'));
@@ -152,6 +181,51 @@ scenario('details that arrive after the song still show', async (s) => {
   s.detailsArrive({ title: 'one' });
   await wait(350);
   assert.equal(s.shown.title, 'one');
+});
+
+scenario('a blank title for a loaded song lasts only until the quick check, not the 2 s backup', async (s) => {
+  s.playerReady();
+  s.finishLoading();
+  s.startTess();
+  await wait(60);
+  s.play({ uri: 'spotify:track:one', metadata: {} });
+  await wait(100);
+  assert.equal(s.shown.title, '');
+  const t0 = Date.now();
+  s.detailsArrive({ title: 'one' });
+  while (s.shown.title !== 'one' && Date.now() - t0 < 2500) await wait(10);
+  const ms = Date.now() - t0;
+  assert.equal(s.shown.title, 'one', `late details did not show within ${ms} ms`);
+  assert.ok(ms <= 450, `a blank title lasted ${ms} ms; expected a quick check within 250 ms`);
+});
+
+scenario('paused and hidden windows do not poll for late details, and catch up when they return', async (s) => {
+  s.playerReady();
+  s.finishLoading();
+  s.startTess();
+  await wait(60);
+  s.play({ uri: 'spotify:track:one', metadata: {} });
+  await wait(40);
+  s.pause();
+  await wait(20);
+  s.detailsArrive({ title: 'one' });
+  await wait(600);
+  assert.equal(s.shown.title, '', 'no polling while paused');
+  s.resume();
+  await wait(100);
+  assert.equal(s.shown.title, 'one', 'resuming catches the details that arrived while paused');
+
+  s.play({ uri: 'spotify:track:two', metadata: {} });
+  await wait(40);
+  s.page.document.hidden = true;
+  s.page.document.dispatchEvent(new Event('visibilitychange'));
+  s.detailsArrive({ title: 'two' });
+  await wait(600);
+  assert.equal(s.shown.title, '', 'no polling while hidden');
+  s.page.document.hidden = false;
+  s.page.document.dispatchEvent(new Event('visibilitychange'));
+  await wait(100);
+  assert.equal(s.shown.title, 'two', 'showing the window catches the details that arrived while hidden');
 });
 
 scenario('an artist that arrives after the title still shows', async (s) => {
