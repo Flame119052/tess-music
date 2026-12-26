@@ -186,20 +186,20 @@ release_lock() {
   return 0
 }
 cleanup() {
-  [ -n "$TMP" ] && rm -rf "$TMP"
+  _status=$?
+  [ -z "$TMP" ] || rm -rf "$TMP" || true
   release_lock
+  # A failed write can also exit through set -e, without ever calling fail.
+  if [ "$_status" -ne 0 ] && [ -n "$PAUSED" ]; then
+    start_helpers || true
+    if [ -z "$TESS_TEST" ] && [ -n "$WAS_RUNNING" ]; then open -a "$SPOTIFY" >/dev/null 2>&1 || true; fi
+  fi
   return 0
 }
 trap cleanup EXIT
 fail() {
   printf '\n  \033[31m✕\033[0m %s\n\n' "$1"
   report_failure "$1"
-  if [ -n "$PAUSED" ]; then
-    # leave the Mac as it was found: the helpers this run stopped run again, no lock of ours, Spotify open if it was
-    release_lock
-    start_helpers
-    [ -z "$TESS_TEST" ] && [ -n "$WAS_RUNNING" ] && open -a "$SPOTIFY" >/dev/null 2>&1
-  fi
   exit 1
 }
 # When an install fails, a short anonymous report goes to the Tess inbox so the problem can be fixed (no names, no
@@ -357,6 +357,24 @@ while :; do
   _i=$((_i + 1)); [ "$_i" -lt 5 ] || fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
 done
 
+# Tess-owned folders only. A kill between the two renames leaves the original
+# under .old. Recover it under the install lock, before even looking for the verifier.
+recover_folder() {
+  [ ! -L "$1" ] && [ ! -L "$1.old" ] || return 1
+  if [ ! -e "$1" ] && [ -d "$1.old" ]; then mv "$1.old" "$1" || return 1; fi
+  [ ! -e "$1" ] || [ -d "$1" ]
+}
+switch_folder() {
+  [ -d "$1.new" ] && [ ! -L "$1.new" ] && recover_folder "$1" || return 1
+  rm -rf "$1.old" || return 1
+  if [ -d "$1" ]; then mv "$1" "$1.old" || return 1; fi
+  if ! mv "$1.new" "$1"; then recover_folder "$1"; return 1; fi
+  rm -rf "$1.old" || true
+}
+copy_folder() {
+  rm -rf "$2.new" && ditto "$1" "$2.new" && switch_folder "$2"
+}
+recover_folder "$HOME_TESS/bin/patcher" && recover_folder "$CONF/Themes/Tess" || fail "Could not recover Tess's files. Check disk space and try again."
 # --- the Mac ---------------------------------------------------------------------------------------------------
 [ "$(uname -s)" = "Darwin" ] || fail "Tess Music runs on macOS."
 MACOS=$(sw_vers -productVersion)
@@ -465,13 +483,14 @@ repair_source() {
     { grep -qE "^version *= *$SPV *$" "$c" 2>/dev/null || known_stock "$b"; } && { echo "$b"; return; }
   done
 }
+recover_folder "$HOME_TESS/original-$SPV" || fail "Could not recover the safety copy of Spotify."
 REPAIR=$(repair_source || true)
 [ -f "$A0/xpui.spa" ] || [ -d "$A0/xpui" ] || [ -n "$REPAIR" ] \
   || fail "Spotify's files at $SPOTIFY are missing and there's no copy of them for Spotify $SPV on this Mac, so nothing was changed. Only reinstalling Spotify (https://www.spotify.com/download/mac/) brings them back; your account, library and downloads are kept."
 
 # --- download --------------------------------------------------------------------------------------------------
 # The signed parts list says which file of each part is current; every download is checked against it.
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || fail "Could not create a temporary folder. Check disk space and try again."
 step "Downloading Tess"
 CH="${TESS_CHANNEL:-${TESS_PARTS_CHANNEL:-stable}}"   # dev = internal builds (only the owner's Mac)
 # The channel is stored in the settings file and read back by sed, so only these three words are allowed.
@@ -537,8 +556,10 @@ fetch doctor "$TMP/doctor.sh" || rm -f "$TMP/doctor.sh"
 for n in installer uninstall wake command; do
   fetch "$n" "$TMP/$n.sh" && zsh -n "$TMP/$n.sh" || rm -f "$TMP/$n.sh"
 done
-mkdir -p "$HOME_TESS/bin"
-rm -rf "$HOME_TESS/bin/patcher"; ditto "$TMP/p" "$HOME_TESS/bin/patcher"
+mkdir -p "$TMP/theme" && tar -xzf "$TMP/theme.tgz" -C "$TMP/theme" && [ -s "$TMP/theme/Tess/theme.js" ] || fail "The theme download is incomplete. Spotify was left alone."
+zsh -n "$TMP/updater.sh" || fail "The updater download is incomplete. Spotify was left alone."
+mkdir -p "$HOME_TESS/bin" "$CONF/Themes"
+copy_folder "$TMP/p" "$HOME_TESS/bin/patcher" || fail "Could not save the patcher. Check disk space and try again."
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
 chmod +x "$PATCHER" "$HOME_TESS/bin/patcher/tess-verify"
 
@@ -579,8 +600,8 @@ ORIG="$HOME_TESS/original-$SPV"
 # the new safety copy is complete before any older one is removed
 rm -rf "$ORIG.new"
 ditto "$APPS" "$ORIG.new" || { rm -rf "$ORIG.new"; fail "Couldn't make a safety copy of Spotify's files; nothing was changed."; }
-for o in "$HOME_TESS"/original-*; do [ "$o" = "$ORIG.new" ] || rm -rf "$o"; done
-mv "$ORIG.new" "$ORIG"
+[ -s "$ORIG.new/xpui.spa" ] && switch_folder "$ORIG" || fail "Could not save Spotify's original files."
+for o in "$HOME_TESS"/original-*; do [ "$o" = "$ORIG" ] || rm -rf "$o"; done
 put_back() {
   swap_apps "$ORIG"
 }
@@ -588,9 +609,7 @@ put_back() {
 # --- install the theme --------------------------------------------------------------------------------------------
 step "Installing Tess into Spotify"
 "$PATCHER" -c >/dev/null 2>&1 || true
-mkdir -p "$CONF/Themes"
-rm -rf "$CONF/Themes/Tess"
-tar -xzf "$TMP/theme.tgz" -C "$CONF/Themes"
+copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || fail "Could not save the theme. Check disk space and try again."
 "$PATCHER" config spotify_path "$SPOTIFY/Contents/Resources" >/dev/null
 "$PATCHER" config current_theme Tess >/dev/null
 "$PATCHER" config color_scheme base >/dev/null
@@ -618,17 +637,9 @@ put "$TMP/updater.sh" "$HOME_TESS/updater.sh"
 { env_line SPOTIFY "$SPOTIFY"
   if [ -n "$TESS_TEST" ]; then env_line TESS_CONFIG "$CONF"; fi
   if [ "$CH" != stable ]; then env_line TESS_PARTS_CHANNEL "$CH"; fi
-} > "$HOME_TESS/updater.env" || fail "Couldn't save Tess's settings; nothing else was changed."
+} > "$HOME_TESS/updater.env.new" && mv -f "$HOME_TESS/updater.env.new" "$HOME_TESS/updater.env" || fail "Couldn't save Tess's settings; nothing else was changed."
 mkdir -p "$HOME_TESS/state"
 OLD_MINI=$(cat "$HOME_TESS/state/mini" 2>/dev/null || true)
-for n in patcher theme updater mini doctor installer uninstall wake command; do
-  { [ "$n" = mini ] && [ ! -s "$TMP/mini.zip" ]; } || { [ "$n" = doctor ] && [ ! -s "$TMP/doctor.sh" ]; } && continue
-  [ -n "$(part "$n" 2)" ] || continue
-  case "$n" in installer|uninstall|wake|command) [ -s "$TMP/$n.sh" ] || continue ;; esac
-  part $n 2 > "$HOME_TESS/state/$n"
-done
-awk '$1 == "version" { print $2 }' "$TMP/components.txt" > "$HOME_TESS/state/version"
-if [ -n "$rev" ]; then echo "$rev" > "$HOME_TESS/state/rev-$CH"; fi
 [ -s "$TMP/doctor.sh" ] && put "$TMP/doctor.sh" "$HOME_TESS/doctor.sh"
 for n in installer uninstall wake; do
   if [ -s "$TMP/$n.sh" ]; then put "$TMP/$n.sh" "$HOME_TESS/$n.sh"; fi
@@ -1218,6 +1229,16 @@ TESS_COMMAND
 fi
 chmod +x "$HOME_TESS/tess.new" && mv -f "$HOME_TESS/tess.new" "$HOME_TESS/tess"
 
+# A killed installer must never convince the next updater that a missing script is current.
+for n in patcher theme updater doctor installer uninstall wake command; do
+  [ "$n" = doctor ] && [ ! -s "$TMP/doctor.sh" ] && continue
+  [ -n "$(part "$n" 2)" ] || continue
+  case "$n" in installer|uninstall|wake|command) [ -s "$TMP/$n.sh" ] || continue ;; esac
+  part "$n" 2 > "$HOME_TESS/state/$n.new" && mv -f "$HOME_TESS/state/$n.new" "$HOME_TESS/state/$n" || exit 1
+done
+awk '$1 == "version" { print $2 }' "$TMP/components.txt" > "$HOME_TESS/state/version"
+if [ -n "$rev" ]; then echo "$rev" > "$HOME_TESS/state/rev-$CH.new" && mv -f "$HOME_TESS/state/rev-$CH.new" "$HOME_TESS/state/rev-$CH" || exit 1; fi
+
 rescue_notice() {
   if [ -f "$HOME_TESS/rescue-off" ]; then
     echo "  The Tess rescue line is off on this Mac. Turn it back on: \"$HOME_TESS/tess\" rescue on"
@@ -1298,9 +1319,9 @@ if [ -s "$TMP/mini.zip" ] && ver_ge "$MACOS" "13.0" && [ "$OLD_MINI" = "$(part m
 elif [ -s "$TMP/mini.zip" ] && ver_ge "$MACOS" "13.0"; then
   step "Installing Tess Mini"
   mkdir -p "$HOME/Applications"
+  mkdir -p "$TMP/mini"
+  ditto -x -k "$TMP/mini.zip" "$TMP/mini" && [ -x "$TMP/mini/Tess Mini.app/Contents/MacOS/TessMini" ] && copy_folder "$TMP/mini/Tess Mini.app" "$HOME/Applications/Tess Mini.app" || fail "Could not install Tess Mini. Check disk space and try again."
   launchctl bootout "gui/$(id -u)/music.tess.mini" >/dev/null 2>&1 || true
-  rm -rf "$HOME/Applications/Tess Mini.app"
-  ditto -x -k "$TMP/mini.zip" "$HOME/Applications"
   MINI_BIN=$(xml_esc "$HOME/Applications/Tess Mini.app/Contents/MacOS/TessMini")
   cat > "$HOME/Library/LaunchAgents/music.tess.mini.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1312,6 +1333,7 @@ elif [ -s "$TMP/mini.zip" ] && ver_ge "$MACOS" "13.0"; then
 <key>KeepAlive</key><true/>
 </dict></plist>
 EOF
+  part mini 2 > "$HOME_TESS/state/mini.new" && mv -f "$HOME_TESS/state/mini.new" "$HOME_TESS/state/mini" || exit 1
   sleep 1
   launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" 2>/dev/null || true
 fi
