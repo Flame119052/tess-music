@@ -5,8 +5,11 @@ CREATE TABLE IF NOT EXISTS reports (
   kind TEXT NOT NULL,
   tess TEXT, spotify TEXT, macos TEXT,
   status TEXT,
-  body TEXT
+  body TEXT,
+  blank_player INTEGER CHECK (blank_player IN (0, 1))
 );
+-- Existing databases need this once before deploying the blank-player Worker:
+-- ALTER TABLE reports ADD COLUMN blank_player INTEGER CHECK (blank_player IN (0, 1));
 CREATE INDEX IF NOT EXISTS reports_install ON reports(install, at);
 CREATE INDEX IF NOT EXISTS reports_at ON reports(at);
 CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL);
