@@ -76,7 +76,7 @@ The goal: Apple-level finish everywhere, with performance coexisting with visual
 
 ## How a phase moves
 
-Krish chooses the next issue. Each change goes through a pull request and the checks in
-[the workflow](workflow.md). Merging a release change into `main` builds it for Krish’s Mac on `dev`.
-Krish approves declaring that build for `beta`, then approves promoting the tested beta to `stable`.
+The owner chooses the next issue. Each change goes through a pull request and the checks in
+[the workflow](workflow.md). Merging a release change into `main` builds it on the internal `dev` channel.
+The owner approves declaring that build for `beta`, then approves promoting the tested beta to `stable`.
 GitHub asks for approval at both public steps.

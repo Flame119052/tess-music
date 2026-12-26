@@ -42,8 +42,16 @@ Inside Spotify (`Spotify.app/Contents/Resources/Apps/xpui`): Spicetify's wrapper
    whose sha changed, checks each sha, installs. A new patcher triggers a
    re-apply check. The updater updates itself first. A theme part is staged as a complete `Apps` copy in a temp folder
    and switched in by `tess-patcher swap-apps`: macOS's App Management protection denies `/usr/bin/ditto` when launchd
-   starts a script under `/bin/zsh`, so a background update cannot copy into Spotify itself. The swap (copy beside
-   `Apps`, check it, two renames, restore on any failure) lives in the signed patcher; the scripts only call it.
+   starts a script under `/bin/zsh`. The signed patcher builds a complete replacement beside `Apps`, verifies its
+   files, flushes it to disk and exchanges the two directory names in one operation. It checks the live folder before
+   discarding the previous one. When `Apps` is missing, the patcher uses a rename that refuses to overwrite a new
+   arrival. A filesystem that explicitly lacks exchange support uses two renames. A kill between those two can
+   leave `Apps` missing until the next swap recovers `Apps.tess-old`. Permission failures never take that fallback.
+
+The install, update and removal paths share one marker. The owner's process start time uses UTC and the C locale,
+so changing time zones while asleep cannot make a live run appear dead. The updater also holds a kernel lock.
+A new run recovers a missing patcher from `patcher.old` before using its verifier. A failed rollback copy stops
+the affected update. The doctor distinguishes stock, mixed, missing and working player files.
 
 ## Rescue line
 
