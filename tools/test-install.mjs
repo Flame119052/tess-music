@@ -29,7 +29,7 @@ const makeSpotify = (dir) => {
   mkdirSync(join(dir, 'Contents/MacOS'), { recursive: true });
   mkdirSync(join(dir, 'Contents/Resources/Apps'), { recursive: true });
   writeFileSync(join(dir, 'Contents/MacOS/Spotify'), '');
-  writeFileSync(join(dir, 'Contents/Resources/Apps/xpui.spa'), '');
+  writeFileSync(join(dir, 'Contents/Resources/Apps/xpui.spa'), 'stock player');
   writeFileSync(join(dir, 'Contents/Info.plist'), infoPlist);
 };
 const spotify = join(box, 'Spotify.app');
@@ -40,6 +40,8 @@ const pdir = join(box, 'patcher');
 mkdirSync(pdir, { recursive: true });
 writeFileSync(join(pdir, 'tess-patcher'), `#!/bin/sh
 case "$1" in
+  can-write) [ -n "$TESS_CAN_WRITE" ] && exit "$TESS_CAN_WRITE"
+    [ -w "$2" ] || exit 4 ;;
   config) [ "$2" = spotify_path ] && echo "$3" > "$TESS_FAKE_CONF" ;;
   backup) a="$(cat "$TESS_FAKE_CONF")/Apps"; mkdir -p "$a/xpui"; echo '<html>spicetifyWrapper</html>' > "$a/xpui/index.html" ;;
 esac
@@ -101,9 +103,11 @@ const env = {
   TESS_FAKE_CONF: join(box, 'apps.conf'),
   VERIFY_LOG: verifierLog,
 };
+const installer = join(box, 'install.sh');
+copyFileSync(join(root, 'installer/tess-install.sh'), installer);
 const install = async (overrides = {}) => {
   try {
-    const { stdout } = await pexec('sh', [join(root, 'installer/tess-install.sh')], { encoding: 'utf8', env: { ...env, ...overrides } });
+    const { stdout } = await pexec('sh', [installer], { encoding: 'utf8', env: { ...env, ...overrides } });
     return { status: 0, stdout };
   } catch (e) {
     return { status: e.code ?? 1, stdout: e.stdout || '', stderr: e.stderr || '' };
@@ -113,6 +117,14 @@ const installed = () => installedAt(spotify);
 const installedAt = (dir) => existsSync(join(dir, 'Contents/Resources/Apps/xpui/index.html'));
 
 try {
+  const empty = join(box, 'empty.app');
+  makeSpotify(empty);
+  writeFileSync(join(empty, 'Contents/Resources/Apps/xpui.spa'), '');
+  const emptyRun = await install({ TESS_SPOTIFY: empty, TESS_HOME: join(box, 'empty-tess') });
+  assert.notEqual(emptyRun.status, 0, 'an empty stock player cannot become the safety copy');
+  assert.match(emptyRun.stdout, /Could not save Spotify's original files/);
+  assert.ok(!installedAt(empty));
+
   // 1. the verifier is called with the signed list, and the install completes
   const r = await install();
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -186,6 +198,22 @@ try {
   assert.equal(existsSync(join(broken, 'Contents/Resources/Apps/xpui')), false, 'Spotify was not touched');
   assert.equal(existsSync(join(box, 'tess-broken', 'updater.env')), false, 'nothing was saved');
 
+  // 3c. a copy dragged out of a DMG is quarantined, and patching it stops it opening: refused before anything is touched
+  //     and pointed at Spotify's own installer, with the flag left in place (D-22, #51)
+  if (process.platform === 'darwin') {
+    const quarantined = join(box, 'quarantined.app');
+    makeSpotify(quarantined);
+    execFileSync('xattr', ['-w', 'com.apple.quarantine', '0081;5f8d1e2c;Safari;', quarantined]);
+    const qTess = join(box, 'tess-quarantined');
+    const qRun = await install({ TESS_SPOTIFY: quarantined, TESS_HOME: qTess });
+    assert.notEqual(qRun.status, 0, 'a quarantined copy is refused');
+    assert.match(qRun.stdout, /dragged out of a DMG/, 'the refusal names the cause');
+    assert.match(qRun.stdout, /Install Spotify\.app/, "the refusal points at Spotify's own installer");
+    assert.equal(execFileSync('xattr', ['-p', 'com.apple.quarantine', quarantined], { encoding: 'utf8' }).trim(), '0081;5f8d1e2c;Safari;', 'the flag is left in place, not stripped');
+    assert.equal(installedAt(quarantined), false, 'Spotify was not touched');
+    assert.equal(existsSync(join(qTess, 'updater.env')), false, 'nothing was saved');
+  }
+
   // 4. ownership is only taken on a Spotify that Apple itself vouches for (SEC-09)
   const bin = join(box, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -225,12 +253,32 @@ echo "$@" >> "${chownLog}"
 [ "$1" = chown ] && chmod -R u+w "${'$'}{@: -1}" 2>/dev/null
 exit 0
 `);
-  for (const f of ['codesign', 'spctl', 'sudo']) chmodSync(join(bin, f), 0o755);
+  writeFileSync(join(bin, 'stat'), `#!/bin/sh
+if [ "$1" = -f ] && [ "$2" = %u ] && [ "${'$'}{TESS_FOREIGN_OWNER:-}" = 1 ]; then
+  echo 0; exit 0
+fi
+exec /usr/bin/stat "$@"
+`);
+  for (const f of ['codesign', 'spctl', 'sudo', 'stat']) chmodSync(join(bin, f), 0o755);
+  const blocked = join(box, 'blocked.app');
+  makeSpotify(blocked);
+  chmodSync(join(blocked, 'Contents/Resources'), 0o555);
+  const denied = await install({ TESS_SPOTIFY: blocked, TESS_HOME: join(box, 'tess-blocked'), PATH: `${bin}:${process.env.PATH}`, TESS_CAN_WRITE: '3' });
+  assert.notEqual(denied.status, 0, 'App Management denial stops the installer');
+  assert.match(denied.stdout, /App Management/, 'the user is guided to the setting');
+  assert.equal(existsSync(chownLog), false, 'no password was requested for macOS App Management');
+  assert.equal(installedAt(blocked), false, 'Spotify was not patched');
+
+  const ownButLocked = await install({ TESS_SPOTIFY: blocked, TESS_HOME: join(box, 'tess-own-locked'), PATH: `${bin}:${process.env.PATH}`, TESS_CAN_WRITE: '4' });
+  assert.notEqual(ownButLocked.status, 0, 'the owner with read-only files is refused');
+  assert.match(ownButLocked.stdout, /not writable/);
+  assert.equal(existsSync(chownLog), false, 'the current owner is never asked to change ownership');
+
   const me = (await pexec('id', ['-un'], { encoding: 'utf8' })).stdout.trim();
   const locked = join(box, 'locked.app');
   makeSpotify(locked);
   chmodSync(join(locked, 'Contents/Resources'), 0o555);
-  const refused = await install({ TESS_SPOTIFY: locked, TESS_HOME: join(box, 'tess-locked'), PATH: `${bin}:${process.env.PATH}`, FAKE_CODESIGN_BAD: '1' });
+  const refused = await install({ TESS_SPOTIFY: locked, TESS_HOME: join(box, 'tess-locked'), PATH: `${bin}:${process.env.PATH}`, FAKE_CODESIGN_BAD: '1', TESS_FOREIGN_OWNER: '1' });
   assert.notEqual(refused.status, 0, 'an unverified bundle is refused');
   assert.match(refused.stdout, /isn't Spotify's own signed app/, 'the refusal says what is wrong');
   assert.equal(existsSync(chownLog), false, 'no password was asked for');
@@ -242,7 +290,7 @@ exit 0
   const impostor = join(box, 'Authority=Spotify (2FNC3A47ZF).app');
   makeSpotify(impostor);
   chmodSync(join(impostor, 'Contents/Resources'), 0o555);
-  const notSpotify = await install({ TESS_SPOTIFY: impostor, TESS_HOME: join(box, 'tess-impostor'), PATH: `${bin}:${process.env.PATH}`, FAKE_TEAM: '5N7G3VZ6Q4', FAKE_AUTHORITY: 'Developer ID Application: Some Other Developer (5N7G3VZ6Q4)' });
+  const notSpotify = await install({ TESS_SPOTIFY: impostor, TESS_HOME: join(box, 'tess-impostor'), PATH: `${bin}:${process.env.PATH}`, TESS_FOREIGN_OWNER: '1', FAKE_TEAM: '5N7G3VZ6Q4', FAKE_AUTHORITY: 'Developer ID Application: Some Other Developer (5N7G3VZ6Q4)' });
   assert.notEqual(notSpotify.status, 0, 'a notarized app from another team is refused');
   assert.match(notSpotify.stdout, /isn't Spotify's own signed app/, 'the refusal says what is wrong');
   assert.equal(existsSync(chownLog), false, 'no password was asked for');
@@ -257,7 +305,7 @@ exit 0
   chmodSync(join(forgedDir, 'Contents/Resources'), 0o555);
   const cleanLink = join(box, 'clean-link.app');
   symlinkSync(forgedDir, cleanLink);
-  const forged = await install({ TESS_SPOTIFY: cleanLink, TESS_HOME: join(box, 'tess-forged'), PATH: `${bin}:${process.env.PATH}`, FAKE_TEAM: '5N7G3VZ6Q4', CODESIGN_LOG: codesignLog });
+  const forged = await install({ TESS_SPOTIFY: cleanLink, TESS_HOME: join(box, 'tess-forged'), PATH: `${bin}:${process.env.PATH}`, TESS_FOREIGN_OWNER: '1', FAKE_TEAM: '5N7G3VZ6Q4', CODESIGN_LOG: codesignLog });
   assert.notEqual(forged.status, 0, 'a canonical path with a line break is refused');
   assert.match(forged.stdout, /line break or another control character/, 'the refusal says what is wrong');
   assert.equal(existsSync(codesignLog), false, 'codesign was never asked to judge that bundle');
@@ -283,9 +331,11 @@ exit 0
     const sudoOnly = join(box, 'bin-sudo');
     mkdirSync(sudoOnly, { recursive: true });
     copyFileSync(join(bin, 'sudo'), join(sudoOnly, 'sudo'));
+    copyFileSync(join(bin, 'stat'), join(sudoOnly, 'stat'));
     chmodSync(join(sudoOnly, 'sudo'), 0o755);
+    chmodSync(join(sudoOnly, 'stat'), 0o755);
     chmodSync(join(adhoc, 'Contents/Resources'), 0o555);
-    const otherTeam = await install({ TESS_SPOTIFY: adhoc, TESS_HOME: join(box, 'tess-adhoc'), PATH: `${sudoOnly}:${process.env.PATH}`, CODESIGN_LOG: join(box, 'codesign-real.log') });
+    const otherTeam = await install({ TESS_SPOTIFY: adhoc, TESS_HOME: join(box, 'tess-adhoc'), PATH: `${sudoOnly}:${process.env.PATH}`, CODESIGN_LOG: join(box, 'codesign-real.log'), TESS_FOREIGN_OWNER: '1' });
     assert.notEqual(otherTeam.status, 0, 'a bundle signed by another team is refused by the installer');
     assert.match(otherTeam.stdout, /isn't Spotify's own signed app/, 'the refusal says what is wrong');
     assert.equal(existsSync(chownLog), false, 'no password was asked for');
@@ -297,7 +347,7 @@ exit 0
     }
   }
 
-  const okOwn = await install({ TESS_SPOTIFY: locked, TESS_HOME: join(box, 'tess-locked'), PATH: `${bin}:${process.env.PATH}` });
+  const okOwn = await install({ TESS_SPOTIFY: locked, TESS_HOME: join(box, 'tess-locked'), PATH: `${bin}:${process.env.PATH}`, TESS_FOREIGN_OWNER: '1' });
   assert.equal(okOwn.status, 0, okOwn.stdout + okOwn.stderr);
   // the path is canonicalised first, so a link or a ".." chain cannot point the chown somewhere else
   assert.ok(readFileSync(chownLog, 'utf8').includes(`chown -R ${me} ${realpathSync(locked)}`), 'a verified Spotify is chowned to this account');
@@ -323,7 +373,7 @@ exit 0
   assert.equal(await readBack2('SPOTIFY'), moved, 'the doctor stores a folder name with a quote and an & exactly');
   assert.equal(await readBack2('TESS_PARTS_CHANNEL'), 'beta', 'and does not disturb the rest of the file');
 
-  console.log('install tests passed (signed list first; lower and pre-rev refusal; fresh pre-rev; bad verifier stops before the patcher; quoted path; line break refused; verified ownership only, by team requirement and not by text in a path; a control character in the canonical path refused before codesign; real codesign refuses another team and accepts the real Spotify; doctor adoption)');
+  console.log('install tests passed (signed list first; lower and pre-rev refusal; fresh pre-rev; bad verifier stops before the patcher; quoted path; line break refused; a quarantined DMG copy refused before anything is touched; verified ownership only, by team requirement and not by text in a path; a control character in the canonical path refused before codesign; real codesign refuses another team and accepts the real Spotify; App Management denial without sudo; doctor adoption)');
 } finally {
   await new Promise((r) => server.close(r));
   // a refused bundle keeps the read-only settings it was given, and a sandbox that cannot be removed would hide the

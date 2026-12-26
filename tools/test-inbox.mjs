@@ -16,7 +16,7 @@ const box = mkdtempSync(join(tmpdir(), 'tess-inbox-test-'));
 const worker = (await import(pathToFileURL(join(root, 'inbox', 'worker.js')).href)).default;
 
 // The statements the Worker runs, and nothing else: an unexpected query fails the test instead of passing silently.
-function database() {
+function database({ blankPlayerColumn = true } = {}) {
   const db = {
     limits: new Map(),
     reports: [],
@@ -42,8 +42,13 @@ function database() {
             return { success: true };
           }
           if (q.startsWith('INSERT INTO reports')) {
-            const [at, install, kind, tess, spotify, macos, status, body] = stmt.args;
-            db.reports.push({ id: db.reports.length + 1, at, install, kind, tess, spotify, macos, status, body });
+            const [at, install, kind, tess, spotify, macos, status, body, blankPlayer] = stmt.args;
+            const writeBlankPlayer = q.includes('blank_player');
+            if (writeBlankPlayer && !blankPlayerColumn) throw new Error('no such column: blank_player');
+            db.reports.push({
+              id: db.reports.length + 1, at, install, kind, tess, spotify, macos, status, body,
+              blankPlayer: writeBlankPlayer ? blankPlayer : null,
+            });
             return { success: true };
           }
           if (q.startsWith('DELETE FROM reports')) {
@@ -101,12 +106,70 @@ try {
   // count read as a phone number would make the report useless
   {
     const db = database();
-    const status = 'ok since 1763452800, free 123456789012 bytes, rescue serial 2026111801';
+    const status = 'ok since 1763452800, free 123456789012 bytes, rescue serial 2026111801, disk 91% free 8.5%';
     const res = await post({ ...report(), status, body: status }, { env: makeEnv(db) });
     assert.equal(res.status, 204);
     assert.equal(db.reports[0].status, status, 'a health status keeps its numbers');
     assert.equal(db.reports[0].body, status, 'a health body keeps its numbers');
     assert.ok(db.limits.get('all'), 'the daily total is counted');
+  }
+
+  // #112. Exercise every field as it is bound for storage, even with an older client.
+  {
+    const db = database();
+    const numbers = '1763452800 123456789012 2026111801 1.3.9.2055 ' + 'c0'.repeat(32);
+    const cases = [
+      'file://local.test/Users/hidden/Music', '%2FUsers%2Fhidden%2Fx', '%252FUsers%252Fhidden%252Fx',
+      'file%3A%2F%2F%2FUsers%2Fhidden%2Fx', '/uSErs///Two Words Hídden/x', '/home/hidden/x',
+      '/Use\u200brs/hidden/x', '/Users/Hídden Name and the remaining line', '~hidden/Documents',
+      'hidden%40example.org', 'hidden@example.org', '%2GUsers%2Fhidden', '%ffhidden',
+      '%25252525252FUsers%25252525252Fhidden', '%2FUsers%2FHidden%20Name%2Fx', '%7Ehidden/private',
+    ];
+    const body = [...cases, numbers, 'safe%20text'].join('\n');
+    const res = await post({ ...report(), tess: cases[0], spotify: cases[2], macos: cases[9], status: body, body }, { env: makeEnv(db) });
+    assert.equal(res.status, 204);
+    const row = db.reports[0];
+    for (const field of ['tess', 'spotify', 'macos', 'status', 'body']) {
+      assert.doesNotMatch(row[field], /h[ií]dden|local\.test|remaining line|two words|%2G|%ff/i, field);
+    }
+    assert.equal(row.install, 'a'.repeat(32));
+    for (const field of ['body', 'status']) assert.ok(row[field].endsWith(numbers + '\nsafe%20text'));
+  }
+  {
+    const db = database();
+    for (const pattern of ['%25', '/Users/', 'a', '///', '%ZZ']) {
+      const room = 32768 - Buffer.byteLength(JSON.stringify({ ...report(), body: '' }));
+      const body = pattern.repeat(Math.ceil(room / pattern.length)).slice(0, room);
+      const start = performance.now();
+      assert.equal((await post({ ...report(), body }, { env: makeEnv(db) })).status, 204);
+      assert.ok(performance.now() - start < 1000, 'bounded work for a full report of ' + pattern);
+    }
+  }
+
+  // #220: absence is distinct from false, and an old database still takes reports without the field.
+  {
+    const db = database({ blankPlayerColumn: false });
+    const res = await post(report(), { env: makeEnv(db) });
+    assert.equal(res.status, 204, 'a report without the field works before migration');
+    assert.equal(db.reports[0].blankPlayer, null);
+    const sample = await post({ ...report(), blankPlayer: true }, { env: makeEnv(db) });
+    assert.equal(sample.status, 503, 'a sampled report cannot be stored until the schema is migrated');
+    assert.equal(db.reports.length, 1, 'the rejected sample does not insert a report');
+  }
+  {
+    const db = database();
+    for (const blankPlayer of [true, false]) {
+      const res = await post({ ...report(), blankPlayer }, { env: makeEnv(db) });
+      assert.equal(res.status, 204, 'a report with the extra boolean is accepted');
+    }
+    assert.deepEqual(db.reports.map((row) => row.blankPlayer), [1, 0], 'the inbox stores yes and no separately');
+  }
+  for (const blankPlayer of [null, 0, 1, 'true', 'false', [], {}]) {
+    const db = database();
+    const res = await post({ ...report(), blankPlayer }, { env: makeEnv(db) });
+    assert.equal(res.status, 400, 'the inbox refuses non-boolean samples');
+    assert.equal(db.reports.length, 0);
+    assert.equal(db.limits.size, 0);
   }
 
   // 2. no salt, or a salt too short to be one: refuse and store nothing

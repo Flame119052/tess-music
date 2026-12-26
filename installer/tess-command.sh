@@ -86,10 +86,44 @@ order_group() {  # <rescue folder>
   [ -f "$_og" ] || return 0
   _op=$(sed -n '1p' "$_og" 2>/dev/null | tr -d '[:space:]')
   _started=$(sed -n '2p' "$_og" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-  case $_op in ''|*[!0-9]*) return 0 ;; esac
+  case $_op in ''|0*|*[!0-9]*) return 0 ;; esac
   [ -n "$_started" ] || return 0
+  _stat=$(ps -o stat= -p "$_op" 2>/dev/null | tr -d ' ')
+  case $_stat in
+    *Z*)
+      # The leader is a zombie: it can exit while a child (the patcher, ditto, curl) is still working, and the group
+      # outlives it. Its number cannot be reused while the zombie holds it, and its start time still reads true, so
+      # the record must match it; then a member naming Tess's own folder is the order's (#116).
+      [ "$(LC_ALL=C ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$_started" ] || return 0
+      ps -axo pgid=,stat=,command= 2>/dev/null | LC_ALL=C TESS_ORDER_PATH="$T" awk -v g="$_op" '
+        $1 == g {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +/, "", c)
+          if ($2 !~ /^Z/ && index(c, ENVIRON["TESS_ORDER_PATH"])) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+    '')
+      # A leaderless order cannot be identified by the group number alone. A member must have started
+      # during the recorded order, and the record itself must still be within the stop window.
+      _start_sec=$(LC_ALL=C date -j -f '%a %b %e %T %Y' "$_started" +%s 2>/dev/null) || return 0
+      _now_sec=$(date +%s) || return 0
+      case $_start_sec:$_now_sec in :*|*:|*[!0-9:]*) return 0 ;; esac
+      _age=$((_now_sec - _start_sec))
+      [ "$_age" -ge 0 ] && [ "$_age" -le 4500 ] || return 0
+      ps -axo pgid=,stat=,etime=,command= 2>/dev/null | LC_ALL=C TESS_ORDER_PATH="$T" awk -v g="$_op" -v age="$_age" '
+        $1 == g && $2 !~ /^Z/ && $3 ~ /^[0-9][0-9]:[0-5][0-9](:[0-5][0-9])?$/ {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +[^ ]+ +/, "", c)
+          n = split($3, a, ":")
+          s = n == 3 ? a[1] * 3600 + a[2] * 60 + a[3] : a[1] * 60 + a[2]
+          if (s <= age && index(c, ENVIRON["TESS_ORDER_PATH"])) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+  esac
   [ "$(ps -o pgid= -p "$_op" 2>/dev/null | tr -d ' ')" = "$_op" ] || return 0
-  _now=$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  _now=$(LC_ALL=C ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   [ "$_now" = "$_started" ] || return 0
   case "$(ps -o command= -p "$_op" 2>/dev/null)" in
     *"$T"*) echo "$_op" ;;
@@ -106,7 +140,7 @@ stop_order() {  # <rescue folder> -> prints "stopped" when it stopped something
   kill -TERM -- "-$_sp" 2>/dev/null || true
   _n=0
   while kill -0 -- "-$_sp" 2>/dev/null && [ "$_n" -lt 10 ]; do sleep 1; _n=$((_n + 1)); done
-  kill -KILL -- "-$_sp" 2>/dev/null || true
+  if [ "$(order_group "$1")" = "$_sp" ]; then kill -KILL -- "-$_sp" 2>/dev/null || true; fi
   rm -f "$1/order.pid"
   echo stopped
 }
@@ -135,7 +169,16 @@ case "$1" in
         lctl disable "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         # Stop the order while rescue.sh (the job's main process) is still alive to log and report it; bootout TERMs it.
         STOPPED=$(stop_order "$T/rescue")
-        if [ -n "$STOPPED" ]; then _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done; fi
+        if [ -n "$STOPPED" ]; then
+          # Only a running rescue.sh can log the stop and clear the file. When it has already died the wait would run
+          # its whole 40 s for a file nobody will read; the next order clears it before it runs (#116).
+          if ps -axo stat=,command= 2>/dev/null | LC_ALL=C TESS_RESCUE_SCRIPT="$T/rescue/rescue.sh" awk '
+            $1 !~ /^Z/ && index($0, ENVIRON["TESS_RESCUE_SCRIPT"]) { found = 1 }
+            END { exit !found }'
+          then
+            _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done
+          fi
+        fi
         lctl bootout "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         rm -f "$LA/music.tess.rescue.plist"
         [ -n "$STOPPED" ] && echo "An order that had already started was stopped."
@@ -186,7 +229,7 @@ case "$1" in
     echo "Tess $VERSION ($(channel))"
     lctl print "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 && echo "Updater: running" || echo "Updater: stopped"
     lctl print "gui/$(id -u)/music.tess.wake" >/dev/null 2>&1 && echo "Wake check: running" || echo "Wake check: stopped"
-    FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1)
+    FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1 | tr -d '\\')
     [ -n "$FP" ] || FP=not-installed
     ORD=$(order_group "$T/rescue")
     # Status is how a person checks the line. "On" with no verifier describes a line that is not there.
@@ -212,7 +255,9 @@ case "$1" in
     [ -f "$T/reports-off" ] && echo "Reports: off" || echo "Reports: on"
     # Pending means the update did not pop the notice up (a test, or the popup did not run). Print it once.
     # An older script is not limited to the five actions, so it gets the same words the installer uses.
-    if [ -f "$T/state/rescue-notice-pending" ]; then
+    # Only a line that is on and installed has anything to tell: after `rescue off`, or with no verifier, the text would
+    # be false, and marking it seen would mean a Mac was never told when the line came back (#116).
+    if [ -f "$T/state/rescue-notice-pending" ] && [ ! -f "$T/rescue-off" ] && [ -x "$T/rescue/tess-rescue-verify" ]; then
       rm -f "$T/state/rescue-notice-pending"
       touch "$T/state/rescue-notice-shown"
       if [ -f "$T/rescue/rescue.sh" ] && ! grep -q 'grep -qx "tess-rescue 2"' "$T/rescue/rescue.sh"; then

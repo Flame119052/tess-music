@@ -156,9 +156,8 @@ func InitSetting() {
 	if injectJS {
 		_, err := os.Stat(jsPath)
 		injectJS = err == nil
-		if err != nil {
-			utils.CheckExistAndDelete(filepath.Join(appDestPath, "xpui", "extensions/theme.js"))
-		}
+		// RefreshTheme removes an unused script on the destination. Merely
+		// reading settings must never delete the live loader before apply.
 	}
 
 	if overwriteAssets {

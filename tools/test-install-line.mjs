@@ -14,6 +14,8 @@ import assert from 'node:assert/strict';
 const pexec = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const box = mkdtempSync(join(tmpdir(), 'tess-install-line-'));
+const stub = join(box, 'install.sh');
+writeFileSync(stub, readFileSync(join(root, 'installer/install.sh')));
 const www = join(box, 'www');
 const main = join(www, 'main', 'installer');
 const dist = join(www, 'stable', 'dist');
@@ -77,6 +79,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const env = {
   ...process.env,
   TESS_TEST: '1',
+  TESS_HOME: join(box, 'tess'), TESS_CONFIG: join(box, 'config'), TESS_SPOTIFY: join(box, 'Spotify.app'),
   TESS_TEST_BASE: base,
   TESS_TEST_API: `${base}/repos/Flame119052/tess-music`,
   TESS_VERIFY_SHA: sha,
@@ -86,7 +89,7 @@ const marker = join(box, 'ran');
 // execFile, not execFileSync: this process is also the HTTP server
 const run = async () => {
   try {
-    const { stdout } = await pexec('sh', [join(root, 'installer/install.sh')], { encoding: 'utf8', env: { ...env, TESS_TEST_MARKER: marker } });
+    const { stdout } = await pexec('sh', [stub], { encoding: 'utf8', env: { ...env, TESS_TEST_MARKER: marker } });
     return { status: 0, stdout };
   } catch (e) {
     return { status: e.code ?? 1, stdout: e.stdout || '', stderr: e.stderr || '' };
@@ -112,7 +115,7 @@ try {
   const wrong = { ...env, TESS_VERIFY_SHA: '0'.repeat(64) };
   rmSync(marker, { force: true });
   try {
-    await pexec('sh', [join(root, 'installer/install.sh')], { encoding: 'utf8', env: { ...wrong, TESS_TEST_MARKER: marker } });
+    await pexec('sh', [stub], { encoding: 'utf8', env: { ...wrong, TESS_TEST_MARKER: marker } });
     assert.fail('a wrong verifier pin must exit non-zero');
   } catch (e) {
     assert.notEqual(e.code ?? 1, 0, 'wrong verifier pin exits non-zero');

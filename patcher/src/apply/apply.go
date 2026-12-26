@@ -2,8 +2,10 @@ package apply
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spicetify/cli/src/utils"
@@ -202,7 +204,7 @@ func htmlMod(htmlPath string, flags Flag) {
 		}
 	}
 
-	utils.ModifyFile(htmlPath, func(content string) string {
+	utils.MustModifyFile(htmlPath, func(content string) string {
 		utils.Replace(
 			&content,
 			`<script defer="defer" src="/xpui-snapshot\.js"></script>`,
@@ -260,8 +262,9 @@ func getColorCSS(scheme map[string]string) string {
 		}
 	}
 
-	for k, v := range mergedScheme {
-		parsed := utils.ParseColor(v)
+	// Retries with identical inputs need byte-identical player files.
+	for _, k := range slices.Sorted(maps.Keys(mergedScheme)) {
+		parsed := utils.ParseColor(mergedScheme[k])
 		fmt.Fprintf(&variableList, "    --spice-%s: #%s;\n", k, parsed.Hex())
 		fmt.Fprintf(&variableRGBList, "    --spice-rgb-%s: %s;\n", k, parsed.RGB())
 	}
@@ -360,7 +363,7 @@ func getCustomAppChunkMaps(flags Flag) (string, string) {
 }
 
 func insertCustomAppChunkMap(jsPath string, flags Flag) {
-	utils.ModifyFile(jsPath, func(content string) string {
+	utils.MustModifyFile(jsPath, func(content string) string {
 		appMap, cssEnableMap := getCustomAppChunkMaps(flags)
 
 		utils.Replace(
@@ -389,7 +392,7 @@ func insertCustomAppChunkMap(jsPath string, flags Flag) {
 }
 
 func insertCustomApp(jsPath string, flags Flag) {
-	utils.ModifyFile(jsPath, func(content string) string {
+	utils.MustModifyFile(jsPath, func(content string) string {
 		reactSymbs, matchedReactPattern := utils.FindSymbolWithPattern(
 			"Custom app React symbols",
 			content,
@@ -528,7 +531,7 @@ func insertHomeConfig(jsPath string, flags Flag) {
 		return
 	}
 
-	utils.ModifyFile(jsPath, patchHomeConfig)
+	utils.MustModifyFile(jsPath, patchHomeConfig)
 }
 
 func patchHomeConfig(content string) string {
@@ -574,7 +577,7 @@ func insertSidebarConfig(jsPath string, flags Flag) {
 		return
 	}
 
-	utils.ModifyFile(jsPath, func(content string) string {
+	utils.MustModifyFile(jsPath, func(content string) string {
 		utils.ReplaceOnce(
 			&content,
 			`return null!=\w+&&\w+\.totalLength(\?\w+\(\)\.createElement\(\w+,\{contextUri:)(\w+)\.uri`,
@@ -591,7 +594,7 @@ func insertExpFeatures(jsPath string, flags Flag) {
 		return
 	}
 
-	utils.ModifyFile(jsPath, func(content string) string {
+	utils.MustModifyFile(jsPath, func(content string) string {
 		utils.ReplaceOnce(
 			&content,
 			`(function \w+\((\w+)\)\{)(\w+ \w+=\w\.name;if\("internal")`,
@@ -618,7 +621,7 @@ func insertExpFeatures(jsPath string, flags Flag) {
 }
 
 func insertVersionInfo(jsPath string, flags Flag) {
-	utils.ModifyFile(jsPath, func(content string) string {
+	utils.MustModifyFile(jsPath, func(content string) string {
 		utils.ReplaceOnce(
 			&content,
 			`(\w+(?:\(\))?\.createElement|\([\w$\.,]+\))\([\w\."]+,[\w{}():,]+\.containerVersion\}?\),`,

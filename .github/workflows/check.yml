@@ -35,13 +35,14 @@ jobs:
       - name: Theme builds and parses
         run: node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
       - name: Patcher builds
-        run: cd patcher && go build ./... && go vet ./src/cmd/
+        run: cd patcher && go build ./... && go vet ./src/cmd/ && go test ./...
       - name: Installer, updater, wake and rescue tests (sandbox, fake launchctl/pmset/curl)
         run: |
           node tools/test-script-guards.mjs
           node tools/test-installer-legacy.mjs
           node tools/test-installer-legacy.mjs --command
           node tools/test-uninstall.mjs
+          node --test tools/test-install-failures.mjs
           node tools/test-updater.mjs
           node tools/test-upgrade.mjs
           node tools/test-wake.mjs
@@ -52,6 +53,8 @@ jobs:
         run: |
           node tools/test-inbox.mjs
           node tools/test-redact.mjs
+      - name: Update mirror staging tests (no Cloudflare account)
+        run: node --test hosting/hosting.test.mjs
       - name: Theme tests (songs on a slow start; the built theme with parts of Spotify missing, failing or late)
         run: |
           node tools/test-live-player.mjs
@@ -84,6 +87,8 @@ jobs:
           node tools/test-manifest.mjs
           node tools/test-loader.mjs
           node tools/test-mini-gate.mjs
+          node tools/test-mini-playback.mjs
+          (cd patcher && go test ./src/cmd/ -run TestDarwinSpotifyOpenArgs -count=1)
           node tools/test-pi-support.mjs
           node tools/test-install-line.mjs
           node tools/test-forwarder-gate.mjs

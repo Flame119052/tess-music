@@ -91,6 +91,7 @@ case "\$1" in
     mkdir -p "\$apps/xpui/extensions"
     cp "\$theme/theme.js" "\$apps/xpui/extensions/theme.js"
     cp "\$theme/user.css" "\$apps/xpui/user.css"
+    echo colors > "\$apps/xpui/colors.css"
     exit 0 ;;
   backup)
     apps="\$(path_of)/Apps"; theme="\$CONF/Themes/Tess"
@@ -99,6 +100,7 @@ case "\$1" in
     printf '%s\\n' '<html>spicetifyWrapper</html>' > "\$stage/xpui/index.html"
     cp "\$theme/theme.js" "\$stage/xpui/extensions/theme.js"
     cp "\$theme/user.css" "\$stage/xpui/user.css"
+    echo colors > "\$stage/xpui/colors.css"
     do_swap "\$apps" "\$stage"
     rm -rf "\$stage"
     exit 0 ;;
@@ -184,7 +186,18 @@ case "$url" in
   *) exit 22 ;;
 esac
 `);
-  shim('launchctl', '#!/bin/sh\necho "$@" >> "$TESS_LAUNCH_LOG"\nexit 0\n');
+  const loaded = join(box, 'loaded');
+  mkdirSync(loaded, { recursive: true });
+  shim('launchctl', `#!/bin/sh
+echo "$@" >> "$TESS_LAUNCH_LOG"
+label=\${2##*/}
+case "$1" in
+  print) [ -f "$TESS_LOADED_DIR/$label" ] || exit 113 ;;
+  bootout) rm -f "$TESS_LOADED_DIR/$label" ;;
+  bootstrap) l=\${3##*/}; : > "$TESS_LOADED_DIR/\${l%.plist}" ;;
+esac
+exit 0
+`);
   shim('pgrep', '#!/bin/sh\nexit 1\n');
   shim('pmset', '#!/bin/sh\nexit 0\n');
   shim('osascript', '#!/bin/sh\nexit 0\n');
@@ -201,6 +214,7 @@ esac
     TESS_TEST: '1',
     TESS_CURL_LOG: join(box, 'curl.log'),
     TESS_LAUNCH_LOG: join(box, 'launchctl.log'),
+    TESS_LOADED_DIR: loaded,
     ...extra,
   };
 }
@@ -275,7 +289,8 @@ try {
     const config = join(home, 'config');
     const env = sandboxEnv(home, { ...baseEnv, TESS_HOME: tess, TESS_CONFIG: config, TESS_SPOTIFY: spotify });
     pointAt(oldDist);
-    const installed = run('/bin/sh', [join(root, 'installer/tess-install.sh')], env);
+    writeFileSync(join(home, 'install.sh'), readFileSync(join(root, 'installer/tess-install.sh')));
+    const installed = run('/bin/sh', [join(home, 'install.sh')], env);
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     assert.match(installed.stdout, /Test install/);
     assert.match(readFileSync(join(spotify, 'Contents/Resources/Apps/xpui/extensions/theme.js'), 'utf8'), new RegExp(OLD_MARKER));
@@ -310,7 +325,8 @@ try {
     const config = join(home, 'config');
     const env = sandboxEnv(home, { ...baseEnv, TESS_HOME: tess, TESS_CONFIG: config, TESS_SPOTIFY: spotify });
     pointAt(newDist);
-    const installed = run('/bin/sh', [join(root, 'installer/tess-install.sh')], env);
+    writeFileSync(join(home, 'install.sh'), readFileSync(join(root, 'installer/tess-install.sh')));
+    const installed = run('/bin/sh', [join(home, 'install.sh')], env);
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     assert.match(installed.stdout, /Test install/);
     const updated = run('/bin/zsh', [join(tess, 'updater.sh')], { ...env, TESS_FORCE: '1' });

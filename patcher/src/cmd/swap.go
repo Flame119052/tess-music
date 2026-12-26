@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,54 +15,8 @@ import (
 	"github.com/spicetify/cli/src/utils"
 )
 
-// Tess: Spotify's interface folder (Apps) is never left missing or half-written.
-//
-// The upstream patcher deleted Apps and then copied the new files in. If anything stopped it in between (macOS's
-// App Management protection, a full disk, a crash), Spotify was left with no interface at all and opened to a black
-// window. swapApps instead builds the new folder next to Apps, checks it, and only then switches the two with
-// renames in the same folder; if a rename fails the original goes straight back. If macOS blocks writing at all, the
-// very first step (making the new folder) fails and Spotify is untouched.
-//
-// This is the path-based swap `apply` and `backup` use, where the folder comes from the user's own Spicetify config.
-// The signed swap-apps command, which a script or any other caller can point at a path, uses swapAppsAt instead: it
-// does the same steps relative to an open descriptor, so replacing the path mid-copy cannot redirect them.
-func swapApps(fill func(dir string) error) error {
-	staged := appDestPath + ".tess-new"
-	old := appDestPath + ".tess-old"
-	// a run that stopped between the two renames: put the original back first
-	if _, err := os.Stat(appDestPath); os.IsNotExist(err) {
-		if _, err := os.Stat(old); err == nil {
-			if err := os.Rename(old, appDestPath); err != nil {
-				return err
-			}
-		}
-	}
-	os.RemoveAll(staged)
-	if err := os.MkdirAll(staged, 0o755); err != nil {
-		return err
-	}
-	if err := fill(staged); err != nil {
-		os.RemoveAll(staged)
-		return err
-	}
-	if !looksComplete(staged) {
-		os.RemoveAll(staged)
-		return errors.New("the new interface files are incomplete; Spotify was left as it was")
-	}
-	os.RemoveAll(old)
-	if err := os.Rename(appDestPath, old); err != nil && !os.IsNotExist(err) {
-		os.RemoveAll(staged)
-		return err
-	}
-	if err := os.Rename(staged, appDestPath); err != nil {
-		os.Rename(old, appDestPath)
-		os.RemoveAll(staged)
-		return err
-	}
-	os.RemoveAll(old) // a leftover here is harmless; the next run clears it
-	return nil
-}
-
+// A checked replacement is built beside Apps. Apply, restore and the signed swap-apps
+// command all use the same commit step on macOS, including recovery of old two-rename swaps.
 // SwapApps replaces the folder at args[0] (Spotify's interface folder) with a complete copy of the staged folder at
 // args[1]. It is the same checked swap apply uses, run inside this signed program: macOS's App Management protection
 // denies that very copy when a script makes it with /usr/bin/ditto under /bin/zsh, which is how launchd starts Tess's
@@ -101,7 +56,10 @@ func SwapApps(args []string) int {
 		if st, err := os.Stat(src); err != nil || !st.IsDir() {
 			return errors.New("the staged folder is missing or is not a folder")
 		}
-		return copyTreeAt(dirfd, src, stepped)
+		if err := copyTreeAt(dirfd, src, stepped); err != nil {
+			return err
+		}
+		return verifyCopyAt(dirfd, src)
 	})
 	if err != nil {
 		utils.PrintError("Spotify's interface folder was left as it was: " + err.Error())
@@ -193,13 +151,44 @@ func xmlStringValue(b []byte, name string) (string, error) {
 	return "", errors.New(name + " is missing")
 }
 
-// Spotify's interface is there: either its packed form (xpui.spa) or an unpacked folder with a page to load
-func looksComplete(dir string) bool {
-	if st, err := os.Stat(filepath.Join(dir, "xpui.spa")); err == nil && st.Size() > 0 {
-		return true
+// A restore selects only the packed archives. Apply overlays a second tree
+// on the raw files, so verify each source before the next layer is added.
+func copyInterface(src, dst string, archives bool) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
 	}
-	if st, err := os.Stat(filepath.Join(dir, "xpui", "index.html")); err == nil && st.Size() > 0 {
-		return true
+	for _, e := range entries {
+		if archives && !strings.HasSuffix(e.Name(), ".spa") {
+			continue
+		}
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if info.IsDir() && !archives {
+			if err := os.MkdirAll(to, 0700); err != nil {
+				return err
+			}
+			if err := copyInterface(from, to, false); err != nil {
+				return err
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() || (archives && info.Size() == 0) {
+			return fmt.Errorf("invalid interface file %s", e.Name())
+		}
+		if err := utils.CopyFile(from, dst); err != nil {
+			return err
+		}
+		copied, err := os.Lstat(to)
+		if err != nil {
+			return err
+		}
+		if !copied.Mode().IsRegular() || copied.Size() != info.Size() {
+			return fmt.Errorf("short interface copy: %s", e.Name())
+		}
 	}
-	return false
+	return nil
 }

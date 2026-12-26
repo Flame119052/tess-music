@@ -15,6 +15,8 @@ const command = readFileSync(join(root, 'installer', 'tess-command.sh'), 'utf8')
 // the same file: otherwise those Macs run a different `tess` than the one the command part installs.
 const embedded = installer.match(/cat > "\$HOME_TESS\/tess\.new" <<'TESS_COMMAND'\n([\s\S]*?)\nTESS_COMMAND\n/);
 assert.ok(embedded, 'the installer carries a copy of the tess command');
+assert.doesNotMatch(command, /pgrep -f/, 'the rescue command path is matched literally');
+assert.doesNotMatch(command, /awk .* -v t=/, 'awk must read the Tess path without interpreting escapes');
 assert.equal(embedded[1] + '\n', command, "the installer's copy of the tess command is tess-command.sh, byte for byte");
 for (const name of ['README.md', 'installer/README.md', 'SECURITY.md']) {
   const text = readFileSync(join(root, name), 'utf8');
@@ -30,7 +32,7 @@ assert.match(installer, /can run any script on this Mac as you, without asking/)
 assert.match(installer, /rescue off/);
 
 const box = mkdtempSync(join(tmpdir(), 'tess-rescue-control-'));
-const tess = join(box, 'Tess');
+const tess = join(box, 'Tess[box]\\test');
 const state = join(tess, 'state');
 const rescue = join(tess, 'rescue');
 const agents = join(tess, 'LaunchAgents');
@@ -79,6 +81,8 @@ esac
   const env = {
     ...process.env,
     TESS_HOME: tess,
+    TESS_CONFIG: config,
+    TESS_SPOTIFY: spotify,
     TESS_TEST: '1',
     TESS_LAUNCH_AGENTS: agents,
     TESS_TEST_BOX: box,
@@ -197,6 +201,25 @@ esac
   assert.ok(existsSync(join(state, 'rescue-notice-shown')), 'the older notice records that this Mac was told');
   assert.doesNotMatch(run('status'), /Rescue notice:/);
 
+  // A notice only belongs to a line that is on and installed. After `rescue off`, or with no verifier, the text would be
+  // false, and marking it seen would mean the Mac was never told when the line came back (#116).
+  writeFileSync(join(state, 'rescue-notice-pending'), '');
+  rmSync(join(state, 'rescue-notice-shown'), { force: true });
+  run('rescue', 'off');
+  assert.doesNotMatch(run('status'), /Rescue notice:/, 'a line that is off says nothing about a notice');
+  assert.ok(existsSync(join(state, 'rescue-notice-pending')), 'the notice keeps waiting while the line is off');
+  assert.ok(!existsSync(join(state, 'rescue-notice-shown')), 'a turned-off line is not marked as told');
+  rmSync(join(rescue, 'tess-rescue-verify'));
+  assert.doesNotMatch(run('status'), /Rescue notice:/, 'a line that is not installed says nothing about a notice');
+  assert.ok(existsSync(join(state, 'rescue-notice-pending')), 'the notice keeps waiting with no verifier');
+  writeFileSync(join(rescue, 'tess-rescue-verify'), 'test rescue verifier\n');
+  chmodSync(join(rescue, 'tess-rescue-verify'), 0o755);
+  assert.match(run('rescue', 'on'), /rescue line is on/i);
+  const backNotice = run('status');
+  assert.match(backNotice, /Rescue notice: this Mac has an older Tess rescue line/, 'the line coming back shows the notice it never used');
+  assert.ok(!existsSync(join(state, 'rescue-notice-pending')), 'the notice is used once the line is back');
+  assert.ok(existsSync(join(state, 'rescue-notice-shown')));
+
   // `rescue off` stops an order that had already started; a stale number that is not Tess's is never signalled.
   const started = (pid) => execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim();
   const writeOrderPid = (pid, when = started(pid)) => writeFileSync(join(rescue, 'order.pid'), `${pid}\n${when}\n`);
@@ -236,6 +259,108 @@ esac
   assert.ok(gone(order.pid), 'the order that had already started is stopped');
   assert.ok(gone(childPid), 'the order stops its own child too');
   assert.ok(!existsSync(join(rescue, 'order.pid')), 'a stopped order leaves no number behind');
+
+  // When rescue.sh has already died, `rescue off` must not spend its 40 s wait on a stop file nobody will read (#116).
+  rmSync(childPidFile, { force: true });
+  const deadOrder = spawn('/bin/sh', [orderScript], { detached: true, stdio: 'ignore' });
+  kids.push(deadOrder);
+  for (let i = 0; i < 40 && !existsSync(childPidFile); i++) pause(50);
+  const deadChild = Number(readFileSync(childPidFile, 'utf8').trim());
+  writeOrderPid(deadOrder.pid);
+  const deadStart = Date.now();
+  const offDead = run('rescue', 'off');
+  const deadTook = (Date.now() - deadStart) / 1000;
+  assert.match(offDead, /had already started was stopped/);
+  assert.ok(deadTook < 10, `off does not wait 40 s with no rescue.sh running (took ${deadTook.toFixed(1)}s)`);
+  assert.ok(gone(deadOrder.pid), 'the order with no rescue.sh watching is stopped');
+  assert.ok(gone(deadChild), 'and its child too');
+  assert.ok(!existsSync(join(rescue, 'order.pid')));
+
+  // A group can outlive its leader: status must still see the order, and off must stop what is left (#116).
+  const lingerChildFile = join(box, 'linger-child.pid');
+  const lingerChildScript = join(tess, 'linger-child.sh');
+  const lingerLeaderScript = join(tess, 'linger-leader.sh');
+  writeFileSync(lingerChildScript, '#!/bin/sh\nsleep 300\n');
+  writeFileSync(lingerLeaderScript, `#!/bin/sh\n"${lingerChildScript}" &\necho $! > "${lingerChildFile}"\nsleep 1\n`);
+  chmodSync(lingerChildScript, 0o755);
+  chmodSync(lingerLeaderScript, 0o755);
+  const linger = spawn('/bin/sh', [lingerLeaderScript], { detached: true, stdio: 'ignore' });
+  kids.push(linger);
+  // Reap the leader, so it is really gone from the process table while the child it started keeps its group.
+  linger.on('exit', () => {});
+  for (let i = 0; i < 40 && !existsSync(lingerChildFile); i++) pause(50);
+  const lingeringPid = Number(readFileSync(lingerChildFile, 'utf8').trim());
+  writeOrderPid(linger.pid);
+  assert.ok(gone(linger.pid), 'the group leader has exited');
+  assert.ok(alive(lingeringPid), 'its child kept running');
+  assert.match(run('rescue', 'on'), /rescue line is on/i);
+  assert.match(run('status'), /an order is running now/, 'status sees the order its leader left behind');
+  const offLinger = run('rescue', 'off');
+  assert.match(offLinger, /had already started was stopped/, 'off says it stopped the order the leader left behind');
+  assert.ok(gone(lingeringPid), `off stops the child the leader left behind (pid ${lingeringPid} still ran)`);
+  assert.ok(!existsSync(join(rescue, 'order.pid')));
+
+  // A record can outlive its whole group, and the number can then name a later group: that group must never be
+  // read as the order. A real wraparound cannot be scheduled, so ps is stood in for these readings, with a real
+  // child left alive in the group the dead leader started.
+  const reuseChildFile = join(box, 'reuse-child.pid');
+  const reuseChildScript = join(tess, 'reuse-child.sh');
+  const reuseLeaderScript = join(tess, 'reuse-leader.sh');
+  writeFileSync(reuseChildScript, '#!/bin/sh\nsleep 300\n');
+  writeFileSync(reuseLeaderScript, `#!/bin/sh\n"${reuseChildScript}" &\necho $! > "${reuseChildFile}"\nexit 0\n`);
+  chmodSync(reuseChildScript, 0o755);
+  chmodSync(reuseLeaderScript, 0o755);
+  const reuseLeader = spawn('/bin/sh', [reuseLeaderScript], { detached: true, stdio: 'ignore' });
+  kids.push(reuseLeader);
+  for (let i = 0; i < 40 && !existsSync(reuseChildFile); i++) pause(50);
+  const reuseChild = Number(readFileSync(reuseChildFile, 'utf8').trim());
+  assert.ok(gone(reuseLeader.pid), 'the leader whose number the later readings reuse has exited');
+  assert.ok(alive(reuseChild), 'its child kept running');
+  assert.match(run('rescue', 'on'), /rescue line is on/i);
+  const savedLocale = env.LC_ALL;
+  env.LC_ALL = 'en_US.UTF-8';
+  const fakePs = (stat, startTime, etime) => {
+    writeFileSync(join(bin, 'ps'), `#!/bin/sh
+case " $* " in
+  *"etime="*) printf '%s\\n' '${reuseLeader.pid} S+ ${etime} /bin/sh ${reuseChildScript}'; exit 0 ;;
+esac
+case " $* " in
+  *" -p ${reuseLeader.pid} "*)
+    case " $* " in
+      *"stat="*) if [ -n "${stat}" ]; then echo "${stat}"; fi ;;
+      *"lstart="*) [ "$LC_ALL" = C ] || exit 1; echo "${startTime}" ;;
+      *) exec /bin/ps "$@" ;;
+    esac
+    exit 0 ;;
+esac
+exec /bin/ps "$@"
+`);
+    chmodSync(join(bin, 'ps'), 0o755);
+  };
+  // Gone leader, and the member carrying the number started long after any order could still be running.
+  fakePs('', 'Thu Jan  1 00:00:00 2026', '1-03:46:39');
+  writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'a member older than the longest order is not read as the order');
+  assert.ok(alive(reuseChild), 'and is left alone');
+  // A young member cannot make an expired order current again.
+  fakePs('', 'Thu Jan  1 00:00:00 2026', '00:10');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'an expired order stays expired even with a young member');
+  const recentStart = execFileSync('/bin/date', ['-r', String(Math.floor(Date.now() / 1000) - 20), '+%a %b %e %T %Y'], { env: { ...env, LC_ALL: 'C' }, encoding: 'utf8' }).trim();
+  writeOrderPid(reuseLeader.pid, recentStart);
+  fakePs('', '', '00:45');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'a member that predates the order is ignored');
+  fakePs('', '', '00:10');
+  assert.match(run('status'), /an order is running now/, 'a member inside the order window is recognized with literal path matching');
+  // Zombie leader whose recorded start does not match is a number that moved on, not the order.
+  fakePs('Z+', 'Thu Jan  1 00:00:00 2026', '00:10');
+  writeOrderPid(reuseLeader.pid, 'Fri Jan  2 00:00:00 2026');
+  assert.doesNotMatch(run('status'), /an order is running now/, 'a zombie whose start does not match the record is not the order');
+  // Zombie leader with the recorded start: the order, as before.
+  writeOrderPid(reuseLeader.pid, 'Thu Jan  1 00:00:00 2026');
+  assert.match(run('status'), /an order is running now/, 'a zombie leader with the recorded start is the order');
+  rmSync(join(bin, 'ps'), { force: true });
+  if (savedLocale === undefined) delete env.LC_ALL; else env.LC_ALL = savedLocale;
+  try { process.kill(reuseChild, 'SIGKILL'); } catch {}
 
   writeFileSync(join(tess, 'rescue-off'), '');
   writeFileSync(loadedRescue, '');
@@ -292,7 +417,7 @@ if ! real_launchctl && launchctl print "gui/1/music.tess.rescue"; then echo CALL
   assert.match(called, /print gui\/1\/music.tess.rescue/, 'a fake launchctl is still used in the sandbox');
   assert.match(called, /CALLED/);
 
-  console.log('rescue control tests passed (notice once, offline on keeps an on line, off stops a started order, status says loaded, off/on persistence, status fingerprint, loaded-while-off, sandbox launchctl, reports new-id)');
+  console.log('rescue control tests passed (notice once and only for an on, installed line, offline on keeps an on line, off stops a started order, off does not wait with no rescue.sh, status and off see a group outliving its leader, status says loaded, off/on persistence, status fingerprint, loaded-while-off, sandbox launchctl, reports new-id)');
 } finally {
   for (const k of kids ?? []) { try { process.kill(-k.pid, 'SIGKILL'); } catch {} }
   rmSync(box, { recursive: true, force: true });
