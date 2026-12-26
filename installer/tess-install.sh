@@ -357,10 +357,11 @@ while :; do
   _i=$((_i + 1)); [ "$_i" -lt 5 ] || fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
 done
 
+# A truncated file can retain its executable bit. Check the installed tools
+# as well as downloaded replacements before trusting their exit status.
+usable_executable() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
 usable_patcher() {
-  for _tool in "$1/tess-patcher" "$1/tess-verify"; do
-    [ -f "$_tool" ] && [ ! -L "$_tool" ] && [ -s "$_tool" ] && [ -x "$_tool" ] || return 1
-  done
+  usable_executable "$1/tess-patcher" && usable_executable "$1/tess-verify"
 }
 # Tess-owned folders only. A kill between the two renames leaves the original
 # under .old. Recover it under the install lock, before even looking for the verifier.
@@ -522,7 +523,7 @@ getlist() {
 getlist components.txt && getlist components.sig || fail "Download failed. Check your connection and try again."
 # Check the signed list before the patcher is fetched or unpacked. The checker has to be the one the install line
 # already pinned. The copy inside the download is not that checker: it would approve whatever it arrived with.
-[ -n "$VERIFY" ] && [ -x "$VERIFY" ] || fail "Tess's installer was started without the signature checker from the install line, so nothing was installed."
+usable_executable "$VERIFY" || fail "Tess's installer was started without the signature checker from the install line, so nothing was installed."
 "$VERIFY" "$TMP/components.txt" "$(tr -d '\n' < "$TMP/components.sig")" || fail "Tess's download didn't pass its signature check, so nothing was installed."
 part() { awk -v n="$1" '$1 == n { print $'"$2"' }' "$TMP/components.txt"; }
 # The same forward-only rule as the updater: a repair must not install an older release or reset the rev floor.

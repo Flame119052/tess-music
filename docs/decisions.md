@@ -1343,3 +1343,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-179 · 26 Dec 2026 · Agent** — Check Spotify again after a long copy and before rollback (#229).
   Its updater can replace the app or the player at the same path. Compare the version and folder identities
   and check quarantine again. If Spotify changed, leave the new player in place and keep the retry available.
+- **D-180 · 26 Dec 2026 · Agent** — Apply the same file checks to installed verification tools as to the
+  downloaded replacements (#228). A zero-length file can still have its executable bit, so the doctor should
+  diagnose it and every update or repair should stop before trusting a release list.
