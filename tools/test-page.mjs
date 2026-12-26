@@ -193,6 +193,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     const checked = (root) => document.querySelector(root + ' button[aria-checked="true"]')?.dataset.look;
     return { video: w.querySelector('.tess-side-cover').classList.contains('has-canvas') && !!v.getAttribute('src'), record: w.classList.contains('vinyl'), loaded: !!v.getAttribute('src'), panel: checked('.tess-side-look'), full: checked('#tess-np .tn-look') };
   })()`;
+  // Spotify's related music videos row, as its own code builds it, with its own style rules: every card 210px wide.
+  const videoRow = (page, count, label = 'Related music videos') => page.run(`(() => {
+    document.getElementById('videos-css') || document.head.insertAdjacentHTML('beforeend', '<style id="videos-css">.sp-vid{margin-inline-start:-8px;margin-bottom:300px;--full-bleed-gap:16px}.sp-vid h2{padding-inline-start:var(--full-bleed-gap)}.sp-shelf{display:flex;overflow-x:auto}.sp-grid{display:flex;gap:16px;margin:0;padding-inline-start:2px}.sp-card{width:210px;margin-inline:-8px}.sp-art{width:100%;aspect-ratio:16/9;background:hsl(200 50% 45%);border-radius:8px}</style>');
+    document.querySelector('.sp-vid')?.remove();
+    const rows = Array.from({ length: ${count} }, (_, i) => '<div role="row"><div role="gridcell"><div class="sp-card" data-carousel-item="true" role="presentation"><div data-video-preview-card="true"><div class="sp-art"></div><p>Video ' + (i + 1) + '</p></div></div></div></div>').join('');
+    document.querySelector('.npv-col').insertAdjacentHTML('beforeend', '<div class="sp-vid"><div><h2>${label}</h2></div><div role="presentation"><div class="sp-shelf"><div><div role="grid" class="sp-grid" aria-label="${label}">' + rows + '</div></div></div></div></div>');
+    document.querySelector('.sp-vid').scrollIntoView({ block: 'center' });
+  })()`);
+  // the cards' widths against the space the row has, and whether the block is on screen
+  const videoSizes = `(() => {
+    const sec = document.querySelector('.sp-vid'), shelf = sec.querySelector('.sp-shelf'), box = shelf.getBoundingClientRect();
+    const cards = [...sec.querySelectorAll('[data-video-preview-card]')].map((c) => c.getBoundingClientRect());
+    // Spotify indents the heading by 16px; the cards keep the same edge on both sides
+    const room = box.width - 32, edge = (cards[0]?.left ?? 0) - box.left;
+    return { shown: sec.checkVisibility(), room, edge, widths: cards.map((c) => Math.round(c.width)), wholly: cards.filter((c) => c.left >= box.left - 1 && c.right <= box.right + 1).length, more: shelf.scrollWidth - shelf.clientWidth };
+  })()`;
 
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
@@ -407,6 +423,44 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const m = await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek').getBoundingClientRect(), s = document.querySelector('.tess-side-look').getBoundingClientRect(); return { inside: s.left >= p.left && s.right <= p.right, width: s.width, panel: p.width }; })()`);
         assert.ok(m.inside, `${look}: ${JSON.stringify(m)}`);
       }
+    }),
+    // ---- related music videos in the side panel (#192) ----
+    it('one related video fills the panel, two share it, more scroll with the next one showing', 'normal', async (page) => {
+      await videoRow(page, 1);
+      assert.ok(await page.until(`Math.abs(${videoSizes}.widths[0] - ${videoSizes}.room) <= 2`, 2000), 'one video is as wide as the row: ' + JSON.stringify(await page.run(videoSizes)));
+      assert.equal(await page.run(videoSizes + '.edge'), 16, 'and starts where the heading does');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, '192-one.png'), await page.screenshot());
+      await videoRow(page, 2);
+      await settle(page, 200);
+      let m = await page.run(videoSizes);
+      assert.ok(m.widths[0] === m.widths[1] && m.wholly === 2 && m.more <= 1 && m.widths[0] * 2 >= m.room - 10, 'two share the row: ' + JSON.stringify(m));
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, '192-two.png'), await page.screenshot());
+      await videoRow(page, 5);
+      await settle(page, 200);
+      m = await page.run(videoSizes);
+      assert.ok(new Set(m.widths).size === 1 && m.wholly === 2 && m.more > 100 && m.widths[0] * 2 < m.room - 10, 'two whole, the third showing, the rest to scroll to: ' + JSON.stringify(m));
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, '192-several.png'), await page.screenshot());
+      // a narrower and a wider panel
+      for (const width of [220, 420]) {
+        await page.run(`document.querySelector('.Root__right-sidebar-peek').style.width = '${width}px'; document.getElementById('main').style.right = '${width}px'`);
+        await videoRow(page, 1);
+        await settle(page, 300);
+        m = await page.run(videoSizes);
+        assert.ok(Math.abs(m.widths[0] - m.room) <= 2, `one video fills a ${width}px panel: ${JSON.stringify(m)}`);
+      }
+      const at = await page.run(`(() => { const r = document.querySelector('.sp-vid [data-video-preview-card]').getBoundingClientRect(); window.__opened = 0; document.querySelector('.sp-vid [data-video-preview-card]').addEventListener('click', () => window.__opened++); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await clickAt(page, at.x, at.y);
+      assert.ok(await page.until('window.__opened === 1', 1000), 'a click still reaches the video');
+    }),
+    it('with no related videos the block is not there, and comes back when they arrive, in any language', 'normal', async (page) => {
+      await videoRow(page, 0);
+      assert.ok(await page.until(`!${videoSizes}.shown`, 2000), 'no heading over nothing');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, '192-none.png'), await page.screenshot());
+      await page.run(`document.querySelector('.sp-grid').insertAdjacentHTML('beforeend', '<div role="row"><div role="gridcell"><div class="sp-card" data-carousel-item="true"><div data-video-preview-card="true"><div class="sp-art"></div></div></div></div></div>')`);
+      assert.ok(await page.until(`${videoSizes}.shown`, 2000), 'the block comes back');
+      await videoRow(page, 1, 'Ähnliche Musikvideos');
+      assert.ok(await page.until(`Math.abs(${videoSizes}.widths[0] - ${videoSizes}.room) <= 2`, 2000), 'found by its video cards, whatever it is called');
+      assert.equal(await page.run('document.querySelector(".npv-col").checkVisibility()'), true, 'nothing else in the panel is hidden');
     }),
     it('the side record keeps turning under the pointer at a calm speed', 'normal', async (page) => {
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
