@@ -14,3 +14,326 @@
 .tw-confirm button { border: 0; border-radius: 20px; background: var(--tess-pill); color: inherit; padding: 0 16px; height: 32px; cursor: pointer; }
 .tw-confirm button:hover { background: rgb(255 255 255 / 20%); }
 .tw-confirm button:active { transform: scale(.96); }
+
+/* ================= library: timeline ================= */
+html.tess:not(.tess-lib-rail) #Desktop_LeftSidebar_Id .tess-lib-hidden {
+  display: none !important;
+}
+html.tess.tess-lib-rail #tess-timeline,
+html.tess #tess-timeline[hidden] {
+  display: none;
+}
+#tess-timeline {
+  overflow-anchor: none;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--tess-font);
+}
+.tt-bar {
+  display: flex;
+  gap: 8px;
+  position: relative;
+  padding: 4px 16px 8px;
+}
+.tt-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+  color: rgba(255, 255, 255, 0.55);
+}
+.tt-search input {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #fff;
+}
+.tt-search input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+  opacity: 1;
+}
+.tt-filter {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  transition: background 0.2s;
+}
+.tt-filter:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.tt-filter.narrowed {
+  color: var(--tess-accent);
+}
+.tt-filter i {
+  font-style: normal;
+  min-width: 16px;
+  text-align: center;
+  font-size: 11px;
+  border-radius: 8px;
+  background: rgba(30, 215, 96, 0.18);
+}
+.tt-filter i:empty {
+  display: none;
+}
+.tt-pop {
+  position: absolute;
+  top: 100%;
+  left: 12px;
+  right: 12px;
+  z-index: 5;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(36, 36, 38, 0.92);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  animation: tt-pop 0.28s var(--tess-spring);
+}
+.tt-pop[hidden] {
+  display: none;
+}
+@keyframes tt-pop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+}
+.tt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tt-chip {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: background 0.18s, color 0.18s, transform 0.25s var(--tess-spring);
+}
+.tt-chip small {
+  font-size: 11px;
+  opacity: 0.6;
+}
+.tt-chip[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.92);
+  color: #111;
+  box-shadow: none;
+}
+.tt-chip:active {
+  transform: scale(0.95);
+}
+.tt-pop-foot {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.tt-pop-foot button {
+  all: unset;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.7);
+}
+.tt-pop-foot button:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.tt-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 20px;
+  scrollbar-width: thin;
+}
+.tt-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 12px 8px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+}
+.tt-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  appearance: none;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  box-sizing: border-box;
+  width: 100%;
+  height: 56px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  cursor: pointer;
+  transition: background 0.18s;
+}
+.tt-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.tt-item.here {
+  background: rgba(255, 255, 255, 0.09);
+}
+.tt-item.playing b {
+  color: var(--tess-accent);
+}
+.tt-art {
+  flex: none;
+  width: var(--art);
+  height: var(--art);
+  position: relative;
+  display: block;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.07) center / cover no-repeat;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 0.3s var(--tess-spring);
+}
+.tt-item:hover .tt-art {
+  transform: translateX(-2px);
+}
+.tt-item.round .tt-art {
+  border-radius: 50%;
+}
+.tt-art.tt-local {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' fill-opacity='.92' d='M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2h7A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z'/%3E%3C/svg%3E"),
+    #2c2c2e;
+  background-size: 42%, cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.tt-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tt-text b,
+.tt-text small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tt-text b {
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tt-text small {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+}
+.tt-empty {
+  padding: 30px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--tess-dim);
+}
+
+/* The native rail is still Spotify's. Only constrain the column we fill. */
+html.tess:not(.tess-lib-rail) #Desktop_LeftSidebar_Id > nav {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.tt-list, .ts-shelfrow { overflow-anchor: none; }
+.tt-item:active { transform: scale(.96); }
+.tt-sleeve { --art: 44px; position: relative; flex: none; width: calc(var(--art) * 1.5); }
+.tt-disc {
+  position: absolute;
+  inset: 1px auto 1px 1px;
+  aspect-ratio: 1;
+  background: #101011 center / 36% 36% no-repeat;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 18%), 0 3px 8px #0005;
+  transition: transform .32s var(--tess-spring);
+}
+.tt-disc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, #0000 0 2px, #ffffff13 2.5px 3px),
+    conic-gradient(from 25deg, #0b0b0c, #29292b 12%, #09090a 24% 50%, #303032 62%, #09090a 74%, #0b0b0c);
+  mask-image: radial-gradient(circle, #000 4%, transparent 5% 24%, #000 25%);
+}
+#tess-timeline.shelves {
+  display: block;
+  overflow-y: auto;
+  padding: 0 32px 112px;
+  scrollbar-width: thin;
+}
+#tess-timeline.shelves .tt-bar { max-width: 448px; padding: 0 0 8px; }
+#tess-timeline.shelves .tt-list { overflow: visible; padding: 0; }
+.ts-shelf { margin-top: 20px; }
+.ts-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ts-heading h3 { margin: 0; font: 650 18px/1.2 var(--tess-font); letter-spacing: -.02em; }
+.ts-heading small { font-size: 13px; color: var(--tess-dim); }
+.ts-heading select {
+  color-scheme: dark;
+  color: inherit;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 16px;
+  background: var(--tess-pill);
+  font: 500 13px var(--tess-font);
+  cursor: pointer;
+  margin-left: auto;
+}
+.ts-shelfrow { display: flex; overflow-x: auto; scrollbar-width: thin; padding-bottom: 8px; }
+.ts-sleeve {
+  flex: 0 0 192px;
+  flex-direction: column;
+  height: auto;
+  gap: 12px;
+  align-items: start;
+  padding: 8px;
+  scroll-margin-bottom: 96px;
+}
+.ts-sleeve .tt-sleeve { --art: 112px; }
+.ts-sleeve .tt-text { width: 100%; }
+.ts-sleeve .tt-text b { font-size: 15px; }
+.ts-sleeve .tt-text small { font-size: 13px; }
+/* Spotify also ships a layout with the header directly inside the sidebar. */
+#Desktop_LeftSidebar_Id > #tess-timeline { height: calc(100% - 56px); box-sizing: border-box; }
