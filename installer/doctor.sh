@@ -86,7 +86,8 @@ UID_=$(id -u)
 # A launchd label is per user. A sandbox must not call /bin/launchctl, which is the owner's real job.
 real_launchctl() { [ -n "$TESS_TEST" ] && [ "$(command -v launchctl)" = /bin/launchctl ]; }
 MODE="${1:-check}"
-OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
+OUT=$(mktemp) || exit 1
+trap 'rm -f "$OUT"' EXIT
 problems=0; fixed=0; st=()
 say() { echo "$1" >> "$OUT"; [ "$MODE" = check ] || [ "$MODE" = --report ] && echo "$1"; }
 ok() { say "  ✓ $1"; }
@@ -178,7 +179,8 @@ set_env() {  # file KEY value: replace that key's line, keeping every other line
 ID=$(cat "$T/install-id")
 say "Tess doctor  $(date '+%F %T')"
 
-TMP=$(mktemp -d); trap 'rm -f "$OUT"; rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d) || exit 1
+trap 'rm -f "$OUT"; rm -rf "$TMP"' EXIT
 # --- report ------------------------------------------------------------------------------------------------------------
 send() {
   [ -f "$T/reports-off" ] && return 0
