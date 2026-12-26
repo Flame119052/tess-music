@@ -7,6 +7,8 @@ Player update, 24 Dec 2026. A fix for #220 (a song plays but its title, artwork 
 
 Artist pages, 25 Dec 2026. The lower page, the About the artist card and the details sheet have one design (#184).
 Passes on the stand-in page; not yet seen in the real Spotify app.
+Song lists, 25 Dec 2026. The stuck column header is floating glass, not a dark bar (#182). Passes on the stand-in page;
+not yet seen in the real Spotify app.
 
 ## Releases
 

@@ -3162,6 +3162,38 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 300);
       assert.equal(await page.run('document.querySelector("dialog").matches("[data-tess-sheet]") || !!document.querySelector("[data-tess-sheet-story]")'), false);
     }),
+    it('the column header over a song list is quiet at rest, and floating glass rather than a bar once stuck', 'tracklist', async (page) => {
+      await page.run('__fake.setPath("/playlist/pl1")');
+      assert.ok(await page.until('document.querySelector(".main-trackList-trackListHeader")', 6000));
+      await settle(page, 400);
+      const read = `(() => {
+        const h = document.querySelector('.main-trackList-trackListHeader'), s = getComputedStyle(h), b = getComputedStyle(h, '::before'), r = h.getBoundingClientRect();
+        return { fill: s.backgroundColor, glass: b.content === 'none' ? '' : b.backdropFilter, radius: parseFloat(b.borderBottomLeftRadius), inset: parseFloat(b.left),
+          columns: [...h.querySelectorAll('[role="columnheader"]')].map((c) => Math.round(c.getBoundingClientRect().left)), x: r.left, y: r.top, w: r.width, h: r.height };
+      })()`;
+      const rest = await page.run(read);
+      assert.deepEqual([rest.fill, rest.glass], ['rgba(0, 0, 0, 0)', ''], 'nothing is painted behind it at rest');
+      await page.run('document.querySelector(".main-view-container__scroll-node").scrollTop = 700');
+      assert.ok(await page.until('document.querySelector(".main-trackList-trackListHeader.tess-stuck")', 2000), 'it sticks');
+      await settle(page, 400);
+      const stuck = await page.run(read);
+      assert.ok(stuck.y >= 20 && stuck.y < 40, `it is on screen under the top strip (${stuck.y})`);
+      assert.equal(stuck.fill, 'rgba(0, 0, 0, 0)', 'no bar from edge to edge');
+      assert.match(stuck.glass, /blur/, 'glass, so the songs under it are only colour');
+      assert.ok(stuck.inset >= 8 && stuck.radius >= 10, `it floats, with rounded corners (${stuck.inset}px in, ${stuck.radius}px round)`);
+      assert.deepEqual(stuck.columns, rest.columns, 'the columns stay where they were');
+      const at = (x, y) => colourAt(page, { x, y, w: 3, h: 3 });
+      const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+      const beside = await at(stuck.x + 2, stuck.y + 16), below = await at(stuck.x + 2, stuck.y + stuck.h + 6);
+      assert.ok(apart(beside, below) < 20, `beside the glass is the page, give or take its shadow (${beside} / ${below})`);
+      // over the white blocks of the song titles: hiding the songs must not change much
+      const spot = [stuck.x + stuck.w * 0.2, stuck.y + 6];
+      const withSongs = await at(...spot);
+      await page.run(`document.querySelectorAll('.main-trackList-trackListRow').forEach((r) => { r.style.visibility = 'hidden'; })`);
+      await settle(page, 300);
+      const without = await at(...spot);
+      assert.ok(apart(withSongs, without) < 60, `the songs do not show through (${withSongs} / ${without})`);
+    }),
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
