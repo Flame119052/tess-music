@@ -18,7 +18,9 @@
   const SOURCES = [raw, cdn];
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const enc = new TextEncoder();
-  const ls = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
+  const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const parse = (value) => { try { return JSON.parse(value); } catch { return null; } };
+  const ls = (k) => parse(stored(k));
   const put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
   // The highest release this Mac has actually started, per channel. It only goes up, so a correctly signed but older
   // release served by a mirror or a stale CDN is refused. Per channel: switching stable → dev is not a downgrade.
@@ -110,9 +112,16 @@
           if (!(await verify(envelope(m), m.sig.envelope))) continue;
           if (rev < floor()) continue;
         }
-        const cached = ls('tess:bundle');
-        if (cached && cached.version === m.version && cached.channel === channel && (Number(cached.rev) || 0) === rev && (await verified(cached))) {
-          return { bundle: cached, cached: true };
+        // A background check usually finds the exact bytes we just verified. Never reuse that
+        // result for a changed cache, another manifest or a previous startup.
+        const current = stored('tess:bundle');
+        if (signed && bundle && bundle === cached && current === cachedText && bundle.env === envelope(m)
+            && bundle.sigEnv === m.sig.envelope && bundle.sigJs === m.sig.js && bundle.sigCss === m.sig.css) {
+          return { bundle, cached: true };
+        }
+        const candidate = current === cachedText ? cached : parse(current);
+        if (candidate && candidate.version === m.version && candidate.channel === channel && (Number(candidate.rev) || 0) === rev && (await verified(candidate))) {
+          return { bundle: candidate, cached: true };
         }
         // The manifest names a file inside dist/ and nothing else. A `../` or a second path segment would be fetched
         // and, if those bytes were ever signed, run. One segment, no slash, no query.
@@ -159,7 +168,10 @@
     if (result && !result.cached) {
       // Let the first paint finish before serializing a background update. A previous run may have
       // raised the floor while either download was still in flight.
-      if (background) await new Promise((r) => setTimeout(r, 15));
+      if (background) await new Promise((r) => {
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(r, { timeout: 500 });
+        else setTimeout(r, 15);
+      });
       if (result.bundle.rev < floor()) return null;
       put('tess:bundle', result.bundle);
     }
@@ -172,12 +184,17 @@
   let goodLoaded = false;
   let goodCache = null;
   const readGood = () => {
-    if (!goodLoaded) { goodLoaded = true; goodCache = ls('tess:good'); }
+    if (!goodLoaded) {
+      goodLoaded = true;
+      const text = stored('tess:good');
+      goodCache = text === cachedText ? cached : parse(text);
+    }
     return goodCache;
   };
   const goodHere = () => { const g = readGood(); return g && g.channel === channel ? g : null; };
   const bad = ls('tess:bad');
-  const cached = ls('tess:bundle');
+  const cachedText = stored('tess:bundle');
+  const cached = parse(cachedText);
   const starting = ls('tess:starting');
   const isStarting = (v) => !!(starting && starting.version === v && starting.channel === channel);
   const sameBundle = (a, b) => !!a && !!b && a.version === b.version && a.channel === b.channel
@@ -253,6 +270,11 @@
     const bytes = verifiedBytes.get(b);
     const s = document.createElement('script');
     s.src = URL.createObjectURL(new Blob([bytes ? bytes.jsBytes : b.js], { type: 'text/javascript' }));
+    const scriptUrl = s.src;
+    s.onload = s.onerror = () => {
+      try { URL.revokeObjectURL(scriptUrl); } catch {}
+      s.remove?.();
+    };
     document.head.appendChild(s);
     const disableStockCss = () => {
       if (myRun !== runId) return;
@@ -263,7 +285,10 @@
     link.id = 'tess-css';
     link.rel = 'stylesheet';
     link.href = cssUrl;
-    link.onload = disableStockCss;
+    link.onload = () => {
+      link.onload = link.onerror = null;
+      disableStockCss();
+    };
     link.onerror = () => {
       if (myRun !== runId) return;
       if (typeof URL.revokeObjectURL === 'function') { try { URL.revokeObjectURL(cssUrl); } catch {} }

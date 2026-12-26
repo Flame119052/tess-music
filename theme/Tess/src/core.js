@@ -43,7 +43,10 @@
       check();
     });
   };
-  await waitForBoot();
+  // With the player already available, prepare the bar off the page while React is still drawing.
+  // Leave Spotify's UI alone until the bar and its controls can appear together.
+  const boot = waitForBoot();
+  if (!hasGlobals()) await boot;
   if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
   if (!hasGlobals()) return; // Spotify never came up; leave it stock
   const nextTurn = () => new Promise((r) => setTimeout(r, 0));
@@ -256,7 +259,7 @@
       : null;
     placers.push({ fn, deps: d });
   };
-  every(3000, () => runPlacers());
+
   const onVisibility = () => {
     if (document.hidden) {
       if (placeQueued || pendingRecords.length) {
@@ -411,13 +414,9 @@
       + '<div class="main-actionButtons"><button class="main-actionButtons-button" tabindex="-1"></button></div>';
     document.body.appendChild(anchors);
   };
-  html.classList.add('tess');
-  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-hero-light', 'tess-playing',
-    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled'));
   const applySettings = () => {
     html.classList.toggle('tess-side-lyrics-off', !settings.sideLyrics);
   };
-  applySettings();
 
   // Tess's options live in Spotify's own Settings page, in a "Theme" section built from Spotify's row markup.
   const THEME_ROWS = [
@@ -430,8 +429,11 @@
   ];
   // Hooks bound by initRest() after the bar's first paint, allowing V8 to lazily pre-parse the ~3,000 lines
   // of post-paint UI until after Spotify's bar and Tess's bar have painted together (#200).
+  const earlyClicks = [];
   const hooks = {
-    openNP: () => {}, closeNP: () => {}, openMini: () => {}, applyNpStyle: () => {},
+    openNP: (mode) => earlyClicks.push(() => hooks.openNP(mode)),
+    openMini: () => earlyClicks.push(() => hooks.openMini()),
+    closeNP: () => {}, applyNpStyle: () => {},
     syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, fitMarqueeBox: () => {},
   };
   const settingChanged = () => { saveSettings(); applySettings(); hooks.applyNpStyle(); hooks.syncTrack(); hooks.onRoute(); window.dispatchEvent(new Event('tess:settings')); };
@@ -881,7 +883,7 @@
     if (rest.length) groups.push({ name: 'More', icon: 'more', colour: '#636366', first: rest[0], items: rest });
     const nav = el('<nav class="tess-set-nav" aria-label="Settings sections"></nav>');
     for (const g of groups) {
-      const b = el(`<button><span class="ico" style="--c:${g.colour}">${SET_ICONS[g.icon]}</span><span></span></button>`);
+      const b = el(`<button><span class="ico" style="--c:${g.colour}">${settingsIcons()[g.icon]}</span><span></span></button>`);
       b.lastChild.textContent = g.name;
       b.onclick = () => g.first.scrollIntoView({ behavior: 'smooth', block: 'start' });
       g.button = b;
@@ -927,7 +929,7 @@
       li.style.order = m ? m[0] : 15;
       if (m?.[2]) li.classList.add('tess-mi-group');
       const btn = li.querySelector('.main-contextMenu-menuItemButton');
-      if (m && btn && !btn.querySelector('.tess-mi-ico')) btn.prepend(el(`<span class="tess-mi-ico">${SET_ICONS[m[1]]}</span>`));
+      if (m && btn && !btn.querySelector('.tess-mi-ico')) btn.prepend(el(`<span class="tess-mi-ico">${settingsIcons()[m[1]]}</span>`));
     }
     const widget = document.querySelector('[data-testid="user-widget-link"]');
     const head = el('<li class="tess-mi-head" role="presentation"><button><img alt=""><span><b></b><small>View profile</small></span></button></li>');
@@ -943,11 +945,11 @@
     menuItem.register();
     onDispose(() => menuItem.deregister());
   };
-  if (Spicetify.Menu?.Item) addMenuItem();
 
   // small glyphs for Settings and the account menu, same family as the player's icons
   const sico = (body) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-  const SET_ICONS = {
+  let icons;
+  const settingsIcons = () => icons ||= {
     sparkle: sico('<path d="M12 3.5l1.9 5.2 5.1 1.9-5.1 1.9L12 17.7l-1.9-5.2L5 10.6l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
     gear: sico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
     play: sico('<path d="M8 5.5v13l10-6.5z"/>'),
@@ -997,11 +999,9 @@
     const night = settings.circadian && (hour >= 20 || hour < 5);
     for (const [name, shade] of Object.entries(SURFACES)) html.style.setProperty('--tess-' + name, shade[night ? 1 : 0]);
   }
-  paintWindow();
-  every(60000, paintWindow); // the window dims after 8 pm
 
   // ---------------- floating playing bar ----------------
-  const bar = mount(el(`
+  const bar = el(`
     <div id="tess-bar" role="region" aria-label="Now playing">
       <div class="tb-ctl">
         <button class="tb-shuffle" aria-label="Shuffle">${I.shuffle}</button>
@@ -1029,7 +1029,7 @@
         <div class="tb-vol">${I.volume}<input type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
         <button class="tb-more" aria-label="More controls" aria-haspopup="menu" aria-expanded="false" aria-controls="tess-more">${I.more}</button>
       </div>
-    </div>`));
+    </div>`);
 
   const q = (root, s) => root.querySelector(s);
   const saveButton = () =>
@@ -1053,6 +1053,7 @@
   q(bar, '.tb-dj').onclick = () => stockDj()?.click();
   q(bar, '.tb-queue').onclick = () => spotifyButton('[data-testid="control-button-queue"]')?.click();
   q(bar, '.tb-mini').onclick = () => hooks.openMini();
+  q(bar, '.tb-more').onclick = (e) => earlyClicks.push(() => q(bar, '.tb-more').onclick(e));
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   q(bar, '.tb-prog').onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -1062,6 +1063,14 @@
   const barVol = q(bar, '.tb-vol input');
   barVol.oninput = () => P.setVolume(Number(barVol.value));
 
+  await boot;
+  if (stale() || !hasGlobals()) return;
+  html.classList.add('tess');
+  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-hero-light', 'tess-playing',
+    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled'));
+  applySettings();
+  paintWindow();
+  mount(bar);
   // Populate the floating bar immediately with zero layout reads so it paints in the same frame as Spotify's bar (#200).
   bar.classList.add('tess-liquid');
   (() => {
@@ -1107,15 +1116,20 @@
     q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
     markContainers();
   })();
-  // Yield after the bar is mounted so the browser paints it immediately, then compile and initialize the rest
-  // lazily in small post-paint slices (#200).
-  await nextTurn();
+  // A zero-delay timer alone can run before Chrome paints. Post it from the frame, with a
+  // backstop for a window minimised before that frame arrives.
+  if (!document.hidden) await new Promise((resolve) => {
+    const frame = requestAnimationFrame(() => { clearTimeout(timer); setTimeout(resolve, 0); });
+    const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 120);
+  });
   if (stale()) return;
   await initRest();
   return;
 
   async function initRest() {
   ensureSpicetifyAnchors();
+  every(60000, paintWindow);
+  if (Spicetify.Menu?.Item) addMenuItem();
 
   // ---------------- full-screen now playing ----------------
   const ARM_SVG = '<svg class="tn-arm" viewBox="0 0 60 220" aria-hidden="true"><circle cx="30" cy="22" r="18" fill="rgba(255,255,255,.18)" stroke="rgba(255,255,255,.5)"/><circle cx="30" cy="22" r="6" fill="#ddd"/><path d="M30 22 L30 170 L44 200" stroke="#e8e8ea" stroke-width="5" fill="none" stroke-linecap="round"/><rect x="36" y="194" width="16" height="22" rx="3" fill="#cfcfd4"/></svg>';
@@ -5254,6 +5268,7 @@
   syncTrack();
   deferDjAlign = false;
   deferInitialMarquee = false;
+  for (const click of earlyClicks.splice(0)) click();
   await nextTurn();
   if (stale()) return;
   markContainers();
@@ -5279,6 +5294,7 @@
   await nextTurn();
   if (stale()) return;
   startWatch();
+  every(3000, () => runPlacers());
   alignDj();
   onRoute();
   onboarding();
