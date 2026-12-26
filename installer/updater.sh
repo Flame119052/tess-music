@@ -92,7 +92,7 @@ REPO="Flame119052/tess-music"
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 trouble=""
 problem() { log "$*"; trouble=1; }
-doctor() { [ -f "$HOME_TESS/doctor.sh" ] && /bin/zsh "$HOME_TESS/doctor.sh" "$1" >/dev/null 2>&1; }
+doctor() { [ -f "$HOME_TESS/doctor.sh" ] && TESS_DOCTOR_OWNER="$lock_owner" /bin/zsh "$HOME_TESS/doctor.sh" "$1" >/dev/null 2>&1; }
 report_parts_failure() {
   local stamp="$STATE/.parts-list-reported"
   if [ ! -f "$stamp" ] || [ -n "$(find "$stamp" -mmin +1440 2>/dev/null)" ]; then

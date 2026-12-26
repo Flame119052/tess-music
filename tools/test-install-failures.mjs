@@ -173,8 +173,8 @@ test('out of space staging a new theme keeps the old settings and player', () =>
   assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
 });
 
-for (const fault of ['missing verifier', 'failed copy', 'old revision']) {
-  test('doctor keeps its trusted verifier on ' + fault, () => {
+for (const fault of ['missing verifier', 'failed copy', 'old revision', 'another owner', 'valid repair']) {
+  test('doctor handles ' + fault + ' without losing its verifier', () => {
     const s = sandbox({ realDoctor: true });
     const dir = join(s.tess, 'bin/patcher');
     const before = text(join(dir, 'tess-verify'));
@@ -183,6 +183,7 @@ for (const fault of ['missing verifier', 'failed copy', 'old revision']) {
     const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
     writeFileSync(s.env.TESS_COMPONENTS, 'patcher ' + digest + ' test://installer src\nrev 12\n');
     if (fault === 'old revision') writeFileSync(join(s.state, 'rev-beta'), '13\n');
+    if (fault === 'another owner') writeFileSync(join(s.tess, '.installing'), 'installer:1:busy:abcd\n');
     if (fault === 'failed copy') stub(s, 'ditto', 'exit 28');
     rmSync(join(dir, 'tess-patcher'));
     const r = spawnSync('/bin/zsh', [join(s.tess, 'doctor.sh'), 'check'], {
@@ -190,8 +191,13 @@ for (const fault of ['missing verifier', 'failed copy', 'old revision']) {
     });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /the patcher is damaged/);
-    assert.doesNotMatch(r.stdout, /downloaded the patcher again/);
     assert.equal(text(join(dir, 'tess-verify')), before);
-    assert.ok(!existsSync(join(dir, 'tess-patcher')));
+    if (fault === 'valid repair') {
+      assert.match(r.stdout, /downloaded the patcher again/);
+      assert.ok(existsSync(join(dir, 'tess-patcher')));
+    } else {
+      assert.doesNotMatch(r.stdout, /downloaded the patcher again/);
+      assert.ok(!existsSync(join(dir, 'tess-patcher')));
+    }
   });
 }

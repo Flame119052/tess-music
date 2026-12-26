@@ -248,15 +248,60 @@ SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Co
 APPS="$SPOTIFY/Contents/Resources/Apps"
 
 # --- Tess's own programs ------------------------------------------------------------------------------------------
+# A manual check can run during an update. Never try to repair the verifier
+# under another owner or change a part while the updater is judging it.
+repair_helpers() {
+  [ "$MODE" != --validate ] || return 1
+  if [ -n "$TESS_DOCTOR_OWNER" ]; then
+    [ "$(cat "$T/.installing" 2>/dev/null)" = "$TESS_DOCTOR_OWNER" ]
+    return
+  fi
+  zmodload zsh/system || return 1
+  : >> "$T/.installing.guard" || return 1
+  zsystem flock -t 0 -f repair_fd "$T/.installing.guard" 2>/dev/null || return 1
+  [ ! -e "$T/.installing" ]
+}
+# Tess-owned folders only. A kill between the two renames leaves the original
+# under .old. Recover it under the install lock, before even looking for the verifier.
+recover_folder() {
+  [ ! -L "$1" ] && [ ! -L "$1.old" ] || return 1
+  if [ ! -e "$1" ] && [ -d "$1.old" ]; then mv "$1.old" "$1" || return 1; fi
+  [ ! -e "$1" ] || [ -d "$1" ]
+}
+switch_folder() {
+  [ -d "$1.new" ] && [ ! -L "$1.new" ] && recover_folder "$1" || return 1
+  rm -rf "$1.old" || return 1
+  if [ -d "$1" ]; then mv "$1" "$1.old" || return 1; fi
+  if ! mv "$1.new" "$1"; then recover_folder "$1"; return 1; fi
+  rm -rf "$1.old" || true
+}
+copy_folder() {
+  rm -rf "$2.new" && ditto "$1" "$2.new" && switch_folder "$2"
+}
+can_repair=""
+if repair_helpers && recover_folder "$T/bin/patcher"; then can_repair=1; fi
+# Use the same channel floor as the installer and updater, even during repair.
+current_list() {
+  local rev last
+  rev=$(awk '$1 == "rev" { print $2 }' "$TMP/c.txt") || return 1
+  last=$(cat "$T/state/rev-${TESS_PARTS_CHANNEL:-stable}" 2>/dev/null) || last=0
+  case "$last" in ''|*[!0-9]*) return 1 ;; esac
+  case "$rev" in
+    '') [ "$last" = 0 ] ;;
+    *[!0-9]*) return 1 ;;
+    *) [ "$rev" -ge "$last" ] ;;
+  esac
+}
 list_ok=""
 fetch_list() {
+  [ -n "$can_repair" ] || return 1
   [ -n "$list_ok" ] && return 0
   [ -x "$T/bin/patcher/tess-verify" ] || return 1
   for u in "https://api.github.com/repos/$REPO/contents/dist" "https://raw.githubusercontent.com/$REPO/${TESS_PARTS_CHANNEL:-stable}/dist"; do
     h=(); [[ $u == *api.github* ]] && h=(-H "Accept: application/vnd.github.raw")
     q=""; [[ $u == *api.github* ]] && q="?ref=${TESS_PARTS_CHANNEL:-stable}"
     curl -fsSL --max-time 60 "${h[@]}" "$u/components.txt$q" -o "$TMP/c.txt" && curl -fsSL --max-time 60 "${h[@]}" "$u/components.sig$q" -o "$TMP/c.sig" \
-      && "$T/bin/patcher/tess-verify" "$TMP/c.txt" "$(tr -d '\n' < "$TMP/c.sig")" && { list_ok=1; return 0; }
+      && "$T/bin/patcher/tess-verify" "$TMP/c.txt" "$(tr -d '\n' < "$TMP/c.sig")" && current_list && { list_ok=1; return 0; }
   done
   return 1
 }
@@ -270,14 +315,21 @@ if "$T/bin/patcher/tess-patcher" -v >/dev/null 2>&1 && [ -x "$T/bin/patcher/tess
 else
   bad "the patcher is damaged"; st+=(patcher=bad)
   # tess-verify may be gone with it; the rescue order is the way back then
-  if fetch_part patcher "$TMP/p.tgz" && mkdir -p "$TMP/p" && tar -xzf "$TMP/p.tgz" -C "$TMP/p" && [ -x "$TMP/p/tess-patcher" ]; then
-    rm -rf "$T/bin/patcher"; mkdir -p "$T/bin"; ditto "$TMP/p" "$T/bin/patcher"; rm -f "$T/state/patcher"; fix "downloaded the patcher again"
+  if fetch_part patcher "$TMP/p.tgz" && mkdir -p "$TMP/p" && tar -xzf "$TMP/p.tgz" -C "$TMP/p" &&
+     [ -x "$TMP/p/tess-patcher" ] && [ -x "$TMP/p/tess-verify" ] &&
+     "$TMP/p/tess-patcher" -v >/dev/null 2>&1 && copy_folder "$TMP/p" "$T/bin/patcher"; then
+    rm -f "$T/state/patcher"
+    fix "downloaded the patcher again"
   fi
 fi
 if [ -f "$T/updater.sh" ] && zsh -n "$T/updater.sh" 2>/dev/null; then ok "updater"; st+=(updater=ok)
 else
   bad "the updater is damaged"; st+=(updater=bad)
-  if fetch_part updater "$TMP/u.sh" && zsh -n "$TMP/u.sh"; then cp "$TMP/u.sh" "$T/updater.sh"; chmod +x "$T/updater.sh"; rm -f "$T/state/updater"; fix "downloaded the updater again"; fi
+  if fetch_part updater "$TMP/u.sh" && [ -s "$TMP/u.sh" ] && zsh -n "$TMP/u.sh" &&
+     cp "$TMP/u.sh" "$T/updater.sh.new" && chmod +x "$T/updater.sh.new" && mv -f "$T/updater.sh.new" "$T/updater.sh"; then
+    rm -f "$T/state/updater"
+    fix "downloaded the updater again"
+  fi
 fi
 
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
@@ -354,7 +406,7 @@ elif [ -f "$APPS/xpui.spa" ]; then
 else
   bad "Spotify's interface files are missing"; st+=(spotify=broken)
   if [ -n "$SPV" ] && [ -f "$T/original-$SPV/xpui.spa" ] && spotify_patchable "$SPOTIFY"; then
-    swap_apps "$T/original-$SPV" && fix "put back Spotify's own files from Tess's safety copy of $SPV"
+    [ -n "$can_repair" ] && swap_apps "$T/original-$SPV" && fix "put back Spotify's own files from Tess's safety copy of $SPV"
   else
     say "    Tess has no copy of Spotify $SPV's files. Only reinstalling Spotify fixes this: https://www.spotify.com/download/mac/"
   fi
