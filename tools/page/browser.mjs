@@ -1,0 +1,135 @@
+// Opens the built theme on a stand-in Spotify page in headless Chrome, for tools/test-page.mjs. No dependencies: a
+// local file server, Chrome, and its DevTools protocol. Set CHROME to use a particular browser.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const read = (path) => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+
+export function findChrome() {
+  const cache = join(homedir(), 'Library/Caches/ms-playwright');
+  const downloaded = existsSync(cache) ? readdirSync(cache).filter((d) => d.startsWith('chromium-')).sort().reverse()
+    .flatMap((d) => ['arm64', 'x64'].map((cpu) => join(cache, d, `chrome-mac-${cpu}`, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'))) : [];
+  return [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ...downloaded].find((p) => p && existsSync(p));
+}
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/user.css"><style>
+html,body{margin:0;height:100%;background:#111;color:#fff}
+#Desktop_LeftSidebar_Id{width:320px;float:left;height:100vh;overflow:auto}
+.Root__right-sidebar-peek{width:280px;float:right;height:100vh}
+#main{margin:0 280px 0 320px;height:100vh}
+</style></head><body><script src="/spotify.js"></script><script src="/theme.js"></script></body></html>`;
+
+export async function openBrowser(chromePath) {
+  const release = read('theme/Tess/src/core.js').match(/WHATS_NEW = \{\s*id: '([^']+)'/)[1];
+  const files = {
+    '/': ['text/html; charset=utf-8', PAGE],
+    '/user.css': ['text/css', read('theme/Tess/user.css')],
+    '/theme.js': ['text/javascript', read('theme/Tess/theme.js')],
+    '/spotify.js': ['text/javascript', read('tools/page/spotify.js').replace('__RELEASE__', release)],
+  };
+  const server = http.createServer((req, res) => {
+    const path = req.url.split('?')[0];
+    const [type, body] = files[path] || (path.startsWith('/art/')
+      ? ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#d94f6a"/></svg>'] : []);
+    res.writeHead(type ? 200 : 404, { 'content-type': type || 'text/plain', 'cache-control': 'no-store' });
+    res.end(body || '');
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+
+  const profile = mkdtempSync(join(tmpdir(), 'tess-page-'));
+  // Several pages run at once; Chrome would slow the clocks of all but the front one, and Tess rests while hidden.
+  const awake = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+  // --use-mock-keychain: Chrome otherwise asks for the person's keychain and stops everything while it is locked.
+  const chrome = spawn(chromePath, ['--headless=new', ...awake, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const address = await new Promise((resolve, reject) => {
+    let said = '';
+    const late = setTimeout(() => reject(new Error('Chrome did not start: ' + said.slice(-500))), 30000);
+    chrome.stderr.on('data', (d) => {
+      said += d;
+      const at = said.match(/ws:\/\/([\d.:]+)\//);
+      if (at) { clearTimeout(late); resolve(at[1]); }
+    });
+  });
+
+  let pages = 0;
+  return {
+    async open(scenario) {
+      const target = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();
+      const page = await connect(target.webSocketDebuggerUrl);
+      // a host name each, so pages open side by side do not share localStorage
+      // Chrome may move the page to another process as it navigates, and never answers what was asked in between
+      const loaded = page.loaded();
+      await page.send('Page.navigate', { url: `http://p${++pages}.localhost:${server.address().port}/?scenario=${scenario}` });
+      await loaded;
+      return page;
+    },
+    async close() {
+      const gone = new Promise((done) => chrome.once('exit', done));
+      chrome.kill();
+      await gone;
+      server.close();
+      server.closeAllConnections();
+      // Chrome's helpers can still be writing here for a moment after it has gone. What is left is only a temporary folder,
+      // so it must not fail tests that passed.
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
+    },
+  };
+}
+
+async function connect(url) {
+  const socket = new WebSocket(url);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  const waiting = new Map();
+  const errors = [];
+  let last = 0;
+  let onLoad = () => {};
+  socket.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.id) {
+      const { resolve, reject } = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
+    } else if (msg.method === 'Page.loadEventFired') {
+      onLoad();
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      const d = msg.params.exceptionDetails;
+      errors.push(d.exception?.description || d.text);
+    }
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    waiting.set(++last, { resolve, reject });
+    socket.send(JSON.stringify({ id: last, method, params }));
+  });
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const run = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  return {
+    send, run, errors, // errors holds uncaught ones and promises nobody handled
+    loaded: () => new Promise((resolve) => { onLoad = resolve; }),
+    async until(expression, ms = 6000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        if (await run(expression).catch(() => false)) return true;
+        if (Date.now() > end) return false;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    },
+    async press(key, shift = false) {
+      const event = { key, code: key, windowsVirtualKeyCode: { Tab: 9, Escape: 27 }[key], modifiers: shift ? 8 : 0 };
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+    },
+    screenshot: async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'),
+    close: () => socket.close(),
+  };
+}

@@ -1491,7 +1491,8 @@ html.tess #queue-panel [data-encore-id="buttonPrimary"] {
 html.tess:not(.tess-lib-rail) #Desktop_LeftSidebar_Id .tess-lib-hidden {
   display: none !important;
 }
-html.tess.tess-lib-rail #tess-timeline {
+html.tess.tess-lib-rail #tess-timeline,
+html.tess #tess-timeline[hidden] {
   display: none;
 }
 #tess-timeline {
@@ -3096,6 +3097,7 @@ html.tess ::-webkit-scrollbar-track {
 }
 #tess-welcome.bye { opacity: 0; }
 .tw-card {
+  outline: none;
   position: relative;
   width: min(560px, 92vw);
   min-height: 400px;

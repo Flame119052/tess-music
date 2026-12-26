@@ -7,7 +7,8 @@
   window.__tess?.dispose?.();
   const disposers = [];
   const onDispose = (fn) => disposers.push(fn);
-  const self = { dispose: () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }) };
+  let disposed = false;
+  const self = { dispose: () => { disposed = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); } };
   window.__tess = self;
 
   // Player.data is not part of ready: Spicetify only sets it once a track is loaded, so a fresh start with
@@ -23,7 +24,7 @@
   const bootT0 = Date.now();
   while (!ready() && Date.now() - bootT0 < 8000) await new Promise((r) => setTimeout(r, 300));
   while ((!window.Spicetify?.Player || !Spicetify.Platform?.History) && Date.now() - bootT0 < 38000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tess !== self) return; // a newer copy started while this one waited
+  if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
 
   // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
@@ -37,6 +38,12 @@
   // origin exists only once Spotify's player has mounted; on a fresh start with nothing loaded it (and
   // CosmosAsync) can be absent for a long time, and the wrapper's getters throw instead of answering (#200).
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
+  const later = (ms, fn) => setTimeout(() => { if (!disposed) fn(); }, ms);
+  // Some of Spotify's services can accept a question and never answer it.
+  const within = (ms, answer) => {
+    let timer;
+    return Promise.race([answer, new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
+  };
   const isPlaying = () => !!safe(() => P.isPlaying(), false);
   const el = (html) => {
     const t = document.createElement('template');
@@ -46,7 +53,8 @@
   const mount = (node, parent = document.body) => { parent.appendChild(node); onDispose(() => node.remove()); return node; };
   // timers do nothing while the window is hidden or minimised
   // A copy of this script that is no longer the newest stops itself at its next tick, so two copies can never fight.
-  const stale = () => window.__tess !== self;
+  // The same goes for one that was unloaded: whatever was already waiting to run must not put a piece of it back.
+  const stale = () => disposed || window.__tess !== self;
   const every = (ms, fn) => { const id = setInterval(() => { if (stale()) return clearInterval(id); if (!document.hidden) fn(); }, ms); onDispose(() => clearInterval(id)); };
   // Run placement work the moment Spotify draws something (at most once a frame), with a slow timer as a backup.
   // This replaces polling, which made Tess's pieces appear seconds after Spotify's page.
@@ -162,7 +170,8 @@
     document.body.appendChild(anchors);
   }
   html.classList.add('tess');
-  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-tint', 'tess-hero-light'));
+  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-tint', 'tess-hero-light', 'tess-playing',
+    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-hero-wait', 'tess-artist-portrait', 'tess-titled'));
   const applySettings = () => {
     html.classList.toggle('tess-tint', settings.tintWindow);
     html.classList.toggle('tess-side-lyrics-off', !settings.sideLyrics);
@@ -252,7 +261,7 @@
   const oldInstall = !!window.__tessVersion && window.__tessVersion !== 'dev' && window.__tessLoader !== 2;
   if (oldInstall && !localStorage.getItem('tess:oldInstallNoted')) {
     try { localStorage.setItem('tess:oldInstallNoted', '1'); } catch {}
-    setTimeout(() => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'), 8000);
+    later(8000, () => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'));
   }
   let pendingThemeScroll = false;
   function openSettings() {
@@ -500,7 +509,7 @@
   onDraw(dressAccountMenu);
   // menus open in their own popup at the top of the page, outside what Tess's main watcher sees: dress the account
   // menu the moment its popup is added (this watches only the page's direct children, so it costs nothing otherwise)
-  const popupWatch = new MutationObserver(() => setTimeout(dressAccountMenu, 0));
+  const popupWatch = new MutationObserver(() => later(0, dressAccountMenu));
   popupWatch.observe(document.body, { childList: true });
   onDispose(() => popupWatch.disconnect());
   if (Spicetify.Menu?.Item) {
@@ -616,7 +625,7 @@
   }
   let auroraKey = '';
   function paintAurora() {
-    if (!settings.tintWindow) return;
+    if (!settings.tintWindow || stale()) return;
     const [from, tone, mix, bright, blue] = settings.circadian ? daypart() : [0, [0, 0, 0], 0, 1, 1];
     const key = JSON.stringify(auroraColors) + from + settings.circadian;
     if (key === auroraKey) return;
@@ -673,13 +682,13 @@
   const saveButton = () =>
     [...document.querySelectorAll('[data-testid="now-playing-widget-v2"] button, [data-testid="now-playing-widget"] button')]
       .find((b) => /playlist|liked songs/i.test(b.getAttribute('aria-label') || ''));
-  const toggleSave = () => { saveButton()?.click(); setTimeout(syncState, 400); };
+  const toggleSave = () => { saveButton()?.click(); later(400, syncState); };
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
   q(bar, '.tb-prev').onclick = () => P.back();
   q(bar, '.tb-next').onclick = () => P.next();
-  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); setTimeout(syncState, 150); };
-  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); setTimeout(syncState, 150); };
+  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
+  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
   q(bar, '.tb-heart').onclick = toggleSave;
   q(bar, '.tb-art').onclick = () => openNP('lyrics');
   q(bar, '.tb-lyrics').onclick = () => openNP('lyrics');
@@ -750,6 +759,7 @@
   // (display: none), so its record, lyrics, video and glass cost nothing while you use the rest of the app.
   let npSleep = 0;
   function openNP(mode) {
+    if (stale()) return;
     clearTimeout(npSleep);
     if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; armMeasured = false; }
     renderFlow();
@@ -917,7 +927,7 @@
   // Cover Flow of the queue around the cover: what played before on the left, what's next on the right.
   // Click a card to jump to it.
   function renderFlow() {
-    const st = Spicetify.Platform.PlayerAPI.getState?.() || {};
+    const st = safe(() => Spicetify.Platform.PlayerAPI.getState()) || {};
     const prev = (st.previousItems || []).slice(-3);
     const next = (st.nextItems || []).filter((t) => t.uri?.startsWith('spotify:track') || t.uri?.startsWith('spotify:episode')).slice(0, 4);
     const flow = q(np, '.tn-flow');
@@ -946,8 +956,8 @@
   q(np, '.tn-play').onclick = () => P.togglePlay();
   q(np, '.tn-prev').onclick = () => P.back();
   q(np, '.tn-next').onclick = () => P.next();
-  q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); setTimeout(syncState, 150); };
-  q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); setTimeout(syncState, 150); };
+  q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
+  q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
   q(np, '.tn-heart').onclick = toggleSave;
   q(np, '.tn-more').onclick = () => {
     const uri = item()?.album?.uri;
@@ -990,8 +1000,8 @@
     try { done = !!localStorage.getItem('tess:onboarded'); } catch {}
     if (done) return;
     const sheet = mount(el(`
-      <div id="tess-welcome" role="dialog" aria-label="Welcome to Tess">
-        <div class="tw-card">
+      <div id="tess-welcome" role="dialog" aria-modal="true" aria-label="Welcome to Tess">
+        <div class="tw-card" tabindex="-1">
           <div class="tw-step on" data-step="0">
             <div class="tw-mark"></div>
             <h1>Welcome to Tess</h1>
@@ -1039,16 +1049,30 @@
       };
     });
     sheet.querySelectorAll('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
+    const onKey = (e) => {
+      if (e.key !== 'Escape' && e.key !== 'Tab') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') return finish();
+      const order = [...sheet.querySelectorAll('.tw-step.on button, .tw-step.on input, footer button')];
+      const i = order.indexOf(document.activeElement);
+      order[i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
+    };
+    listen(document, 'keydown', onKey, true);
+    const previous = document.activeElement;
     const finish = () => {
+      document.removeEventListener('keydown', onKey, true);
       saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
       // a brand-new user has just seen everything; don't greet them with this release's note straight after
       try { localStorage.setItem('tess:onboarded', '1'); localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
       sheet.classList.add('bye');
       setTimeout(() => sheet.remove(), 400);
+      if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
     };
     sheet.querySelector('.tw-next').onclick = () => { if (step < steps.length - 1) { step++; show(); } else finish(); };
     sheet.querySelector('.tw-skip').onclick = finish;
     show();
+    sheet.querySelector('.tw-card').focus({ preventScroll: true });
   }
 
   // ---------------- what's new (once per release) ----------------
@@ -1226,15 +1250,22 @@
     } catch { return false; }
   }
   function miniURL(path) { return `${MINI}${path}?k=${encodeURIComponent(miniKey)}`; }
+  let askingSpotify = false; // Tess's own click on Spotify's button, which the click listener below must let through
   async function openMini() {
     try {
       if (!await miniReady(true)) throw new Error('no mini');
       await fetch(miniURL('/toggle'), { mode: 'no-cors' });
       nativeMini = true; pushedLinesFor = ''; pushedLine = null; renderRibbon(); return;
     } catch { nativeMini = false; }
+    if (stale()) return;
     if (mini && !mini.closed) { mini.focus(); return; }
-    if (!window.documentPictureInPicture) { spotifyButton('[data-testid="pip-toggle-button"]')?.click(); return; }
+    if (!window.documentPictureInPicture) {
+      askingSpotify = true;
+      try { spotifyButton('[data-testid="pip-toggle-button"]')?.click(); } finally { askingSpotify = false; }
+      return;
+    }
     mini = await documentPictureInPicture.requestWindow({ width: 340, height: 380 });
+    if (stale()) return mini.close();
     const d = mini.document;
     const css = d.createElement('style');
     css.textContent = MINI_CSS;
@@ -1311,6 +1342,7 @@
 
   // ---------------- lyrics (Spotify's own, time-synced) ----------------
   let lyrics = { uri: null, sync: 'NONE', lines: [] };
+  let clearLyrics = 0;
   let lastLine = -2;
   const linesEl = q(np, '.tn-lines');
   const noteEl = q(np, '.tn-note');
@@ -1350,7 +1382,17 @@
 
   async function loadLyrics(tries = 0) {
     const uri = item()?.uri;
-    if (!uri || uri === lyrics.uri) return;
+    clearTimeout(clearLyrics);
+    if (!uri) {
+      // the player can look empty for a moment between songs, so only a player that stays empty clears the words
+      clearLyrics = later(1000, () => {
+        if (item()?.uri) return;
+        lyrics = { uri: null, sync: 'NONE', lines: [] };
+        renderLyrics();
+      });
+      return;
+    }
+    if (uri === lyrics.uri) return;
     const mine = lyrics = { uri, sync: 'LOADING', lines: [] };
     np.classList.remove('no-lyrics');
     q(np, '.tn-nolyr').hidden = true;
@@ -1361,12 +1403,9 @@
     try {
       const id = uri.split(':')[2];
       // a request that never settles would leave the stage on its cleared, half-empty state for good
-      res = await Promise.race([
-        Spicetify.CosmosAsync.get(
-          `https://spclient.wg.spotify.com/color-lyrics/v2/track/${id}?format=json&vocalRemoval=false&market=from_token`
-        ),
-        new Promise((_, reject) => setTimeout(reject, 8000)),
-      ]);
+      res = await within(8000, Spicetify.CosmosAsync.get(
+        `https://spclient.wg.spotify.com/color-lyrics/v2/track/${id}?format=json&vocalRemoval=false&market=from_token`
+      ));
     } catch {}
     // the player item can flicker empty between reads; a momentarily unreadable item is still this track —
     // only a DIFFERENT uri means the song really moved on
@@ -1687,19 +1726,22 @@
     const label = (b.getAttribute('aria-label') || b.textContent || '').trim();
     if (/^switch to video$/i.test(label)) {
       if (npOpen) closeNP();
-      waitFor(() => findBtn(/^enter full ?screen$/i), 4000).then((fs) => { if (settings.videoFullscreen !== false) fs?.click(); });
+      waitFor(() => findBtn(/^enter full ?screen$/i), 4000).then((fs) => { if (settings.videoFullscreen !== false && !stale()) fs?.click(); });
     } else if (/^switch to audio$/i.test(label)) {
-      setTimeout(async () => {
+      later(350, async () => {
         if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
-        (await waitFor(() => findBtn(/^(minimize|hide) now playing view$/i), 1500))?.click();
+        const minimize = await waitFor(() => findBtn(/^(minimize|hide) now playing view$/i), 1500);
+        if (stale()) return;
+        minimize?.click();
         openNP('lyrics');
-      }, 350);
+      });
     }
   }, true);
   // Spotify's own "Expand Now Playing view" and the lyrics buttons open Spotify's old full-screen views; Tess's instead
   listen(document, 'click', (e) => {
     const b = e.target instanceof Element && e.target.closest('button');
     const label = b?.getAttribute('aria-label') || '';
+    if (b?.dataset.testid === 'pip-toggle-button' && askingSpotify) return;
     if (b?.dataset.testid === 'pip-toggle-button' && !b.closest('#tess-bar, #tess-np')) { e.preventDefault(); e.stopImmediatePropagation(); openMini(); return; }
     if (!/^(Expand Now Playing view|Lyrics|Open lyrics|Show lyrics)$/i.test(label) || b.closest('#tess-bar, #tess-np, .tess-side-lyrics')) return;
     e.preventDefault();
@@ -1800,7 +1842,7 @@
       const sb = ms.addSourceBuffer('video/webm; codecs="vp9"');
       for (const u of urls) {
         const buf = await (await fetch(u)).arrayBuffer();
-        if (video.dataset.fileId !== fileId) return false;
+        if (video.dataset.fileId !== fileId || stale()) return false;
         await new Promise((r) => { sb.addEventListener('updateend', r, { once: true }); sb.appendBuffer(buf); });
       }
       ms.endOfStream();
@@ -2050,7 +2092,7 @@
   }
 
   let songDue = false;
-  const onSong = () => { songDue = true; setTimeout(() => { songDue = false; syncTrack(); }, 50); };
+  const onSong = () => { songDue = true; later(50, () => { songDue = false; syncTrack(); }); };
   // The wrapper says nothing about a song that was already loaded when it connected, or whose details came later.
   function catchMissedSong() {
     if (songDue || !item() || songKey() === shownSong) return;
@@ -2082,6 +2124,7 @@
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
     } },
+    { ready: () => Spicetify.Platform.LibraryAPI, again: () => { safe(followLibrary); loadLibrary(); } },
   ].filter((service) => !safe(service.ready));
   if (absent.length) {
     const id = setInterval(() => {
@@ -2138,6 +2181,7 @@
   let libItems = [];
   let libSig = '';
   let libLoadGen = 0;
+  let libBare = true; // nothing to list (yet), so Spotify's own library shows instead of an empty column
 
   const libImage = (it) => {
     const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
@@ -2172,11 +2216,16 @@
   async function loadLibrary() {
     const gen = ++libLoadGen;
     try {
-      const L = Spicetify.Platform.LibraryAPI;
       let all = [], off = 0, total = 1;
-      while (off < total && off < 2000) {
-        const r = await L.getContents({ limit: 100, offset: off });
-        total = r.totalLength; all = all.concat(r.items || []); off += 100;
+      try {
+        const L = Spicetify.Platform.LibraryAPI;
+        while (off < total && off < 2000) {
+          const r = await within(8000, L.getContents({ limit: 100, offset: off }));
+          total = r.totalLength; all = all.concat(r.items || []); off += 100;
+        }
+      } catch {
+        if (libItems.length) return; // one failed read must not replace the list already shown
+        all = [];
       }
       if (!all.length) {
         // LibraryAPI can sit at zero for a whole session (its sync has not run: the stock sidebar grid is
@@ -2184,12 +2233,12 @@
         // regardless, so fall back to it rather than leave the sidebar empty; the LibraryAPI events and
         // the 60 s retry below replace these with the real items (with play dates and pins) once sync lands.
         try {
-          const roots = await Spicetify.Platform.RootlistAPI.getContents();
+          const roots = await within(8000, Spicetify.Platform.RootlistAPI.getContents());
           // Real last-played dates (and covers) from Spotify's own recents, keyed by uri. getContexts
           // items carry timestampMs (seconds or ms, as home.js already normalises) and images.
           const recent = new Map();
           try {
-            const ctxs = await Spicetify.Platform.RecentlyPlayedAPI.getContexts();
+            const ctxs = await within(8000, Spicetify.Platform.RecentlyPlayedAPI.getContexts());
             for (const c of ctxs || []) {
               if (!c?.uri || recent.has(c.uri)) continue;
               const ms = c.timestampMs ? c.timestampMs * (c.timestampMs < 1e12 ? 1000 : 1) : 0;
@@ -2212,7 +2261,8 @@
           }
         } catch {}
       }
-      if (gen !== libLoadGen) return; // a newer reload started meanwhile; don't let this older read overwrite it
+      if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
+      if (libBare === !!all.length) { libBare = !all.length; placeTimeline(); }
       const sig = all.map((i) => i.uri + i.lastPlayedAt + i.pinned + i.name).join('|');
       if (sig === libSig) return;
       libSig = sig;
@@ -2564,6 +2614,7 @@
   const libWidthObserver = new ResizeObserver(([e]) => { libWidth = e.contentRect.width; placeTimeline(); });
   onDispose(() => { libWidthObserver.disconnect(); document.querySelectorAll('[data-tess-sized]').forEach((n) => delete n.dataset.tessSized); });
   const placeTimeline = () => {
+    if (stale()) return;
     sweepStale();
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     if (!lib) return;
@@ -2582,8 +2633,9 @@
     const listBlock = head?.nextElementSibling && head.nextElementSibling !== timeline ? head.nextElementSibling : timeline.nextElementSibling;
     if (!head) return;
     if (timeline.previousElementSibling !== head) head.after(timeline);
-    head.querySelector('[role="listbox"]')?.closest('header ~ div, header + *')?.classList.add('tess-lib-hidden');
-    if (listBlock && listBlock !== timeline) listBlock.classList.add('tess-lib-hidden');
+    timeline.hidden = libBare;
+    head.querySelector('[role="listbox"]')?.closest('header ~ div, header + *')?.classList.toggle('tess-lib-hidden', !libBare);
+    if (listBlock && listBlock !== timeline) listBlock.classList.toggle('tess-lib-hidden', !libBare);
     const sig = route() + '|' + (P.data?.context?.uri || '');
     if (sig !== lastMarkSig) { lastMarkSig = sig; markTimeline(); }
   };
@@ -2627,15 +2679,16 @@
     Promise.resolve().then(() => { libReloadQueued = false; loadLibrary(); });
   };
   const LIB_EVENTS = ['update', 'update_pin', 'update_item', 'operation_complete'];
-  try {
+  const followLibrary = () => {
     const libEvents = Spicetify.Platform.LibraryAPI.getEvents();
     for (const name of LIB_EVENTS) libEvents.addListener(name, onLibChange);
     onDispose(() => { for (const name of LIB_EVENTS) libEvents.removeListener(name, onLibChange); });
-  } catch {}
+  };
+  safe(followLibrary);
   every(60000, loadLibrary);
   loadLibrary();
   // what's playing lights up now; a few seconds later the library reloads so it moves to Today
-  const onLibSong = () => { markTimeline(); setTimeout(loadLibrary, 3000); };
+  const onLibSong = () => { markTimeline(); later(3000, loadLibrary); };
   P.addEventListener('songchange', onLibSong);
   onDispose(() => P.removeEventListener('songchange', onLibSong));
 
@@ -2872,7 +2925,7 @@
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
     if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
     if (!trackCanvasCache.has(trackUri)) {
-      trackCanvasCache.set(trackUri, Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri })
+      trackCanvasCache.set(trackUri, Promise.resolve().then(() => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri }))
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
         .catch(() => ''));
       if (trackCanvasCache.size > 40) trackCanvasCache.delete(trackCanvasCache.keys().next().value);
@@ -2958,15 +3011,20 @@
     const actions = page.querySelector('[data-testid="action-bar"]')?.getBoundingClientRect().height || 104;
     html.style.setProperty('--tess-hero-h', Math.round(limit - actions - top0) + 'px');
   }
-  onDispose(() => html.style.removeProperty('--tess-hero-h'));
+  onDispose(() => {
+    html.style.removeProperty('--tess-hero-h');
+    document.querySelectorAll('.tess-hero-switch, .tess-hero-made, .tess-hero-video').forEach((n) => n.remove());
+    document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
+  });
 
   let lastArtistPage = null, lastArtistUri = '', routeRun = 0;
   async function onRoute() {
+    if (stale()) return;
     const run = ++routeRun;
     const path = route();
     // a newer run (another page, or the Photo/Video switch re-running this one) retires every earlier run:
     // without this, a run still waiting on the video fetch could finish last and put the wrong header back
-    const fresh = () => run === routeRun && route() === path;
+    const fresh = () => run === routeRun && route() === path && !stale();
     const isArtist = /^\/artist\/[^/]+\/?$/.test(path);
     html.classList.toggle('tess-artist', isArtist);
     html.classList.toggle('tess-discography', /^\/artist\/[^/]+\/discography(?:\/|$)/.test(path));
@@ -3041,7 +3099,8 @@
     // the Photo / Video switch, top right of the header; shown only when this artist has a video
     document.querySelectorAll('.tess-hero-switch').forEach((n) => n.remove());
     const hasVideo = settings.artistVideo && !!(await artistCanvas(artistUri));
-    if (hasVideo && fresh()) {
+    if (!fresh()) return;
+    if (hasVideo) {
       const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
       const current = heroPrefs[artistUri] === 'photo' ? 'photo' : 'video';
       sw.querySelectorAll('button').forEach((b) => {
@@ -3054,7 +3113,6 @@
         };
       });
       (document.querySelector('[data-testid="artist-page"] .main-entityHeader-container') || bg.parentElement).appendChild(sw);
-      onDispose(() => sw.remove());
     }
     const fitHero = () => {
       setHeroHeight();
@@ -3069,8 +3127,8 @@
     };
     fitHero();
     heroScroll(artistScroller());
-    setTimeout(fitHero, 400);
-    setTimeout(fitHero, 1200);
+    later(400, fitHero);
+    later(1200, fitHero);
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -3140,9 +3198,9 @@
     const head = e.target.querySelector?.('.main-trackList-trackListHeader');
     if (head) head.classList.toggle('tess-stuck', head.getBoundingClientRect().top <= parseFloat(getComputedStyle(head).top) + e.target.getBoundingClientRect().top + 1 && e.target.scrollTop > 0);
   }, { capture: true, passive: true });
-  const unlisten = Spicetify.Platform.History.listen(() => setTimeout(onRoute, 0));
+  const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
-  listen(window, 'resize', () => { setHeroHeight(); setTimeout(onRoute, 100); });
+  listen(window, 'resize', () => { setHeroHeight(); later(100, onRoute); });
   // ---------------- Tess Support (in-Spotify Liquid Glass invite + Pi chat popup) ----------------
   // Only shown on Macs with an active invite or installed Tess Support; uninvited Macs render nothing at all.
   let supState = { state: 'none', asked: false, install: null };
@@ -3167,7 +3225,9 @@
       if (attempt === 1) {
         await new Promise((r) => setTimeout(r, 350));
       }
-      if (!(await miniReady(attempt === 1))) continue;
+      const reached = await miniReady(attempt === 1);
+      if (stale()) return null;
+      if (!reached) continue;
       const key = miniKey;
       const endpoint = typeof path === 'function' ? path() : path;
       const sep = endpoint.includes('?') ? '&' : '?';
@@ -3175,6 +3235,7 @@
       const res = await fetch(url, { mode: 'cors', ...opts }).catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => ({ ok: true }));
+        if (stale()) return null;
         if (typeof path !== 'function' || key === miniKey) return data;
         continue;
       }
@@ -3246,6 +3307,7 @@
 
   function pollSupportInstall() {
     clearInterval(supInstallPoll);
+    if (stale()) return;
     const startedAt = Date.now();
     let lastKey = '';
     let lastChange = startedAt;
@@ -3256,10 +3318,10 @@
         clearInterval(supInstallPoll);
         supInstallPoll = null;
         setInviteProgress({ phase: 'done', progress: 1, step: 'Tess Support is ready', detail: 'Opening chat inside Spotify…' });
-        setTimeout(() => {
+        later(550, () => {
           closeSupportInvite();
           openSupportChat();
-        }, 550);
+        });
       } else if (d.install?.phase === 'failed') {
         clearInterval(supInstallPoll);
         supInstallPoll = null;
@@ -3590,7 +3652,7 @@
   }
 
   function startSupportChatPoll() {
-    if (supChatPoll) return;
+    if (supChatPoll || stale()) return;
     let pending = false;
     const poll = setInterval(async () => {
       if (pending || supChatPoll !== poll) return;
@@ -4481,11 +4543,12 @@
   const onDispose = (fn) => disposers.push(fn);
   const self = {};
   window.__tessHome = self;
-  self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  let gone = false;
+  self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
   const homeT0 = Date.now();
   while ((!window.Spicetify?.Platform?.History || !window.Spicetify?.Player) && Date.now() - homeT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tessHome !== self) return; // a newer copy started while this one waited
+  if (gone || window.__tessHome !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return;
 
   const P = new Proxy({}, { get: (_, key) => Spicetify.Player[key] }); // always the current one: see core.js (#220)
@@ -4508,8 +4571,10 @@
   // ---------- greeting ----------
   let firstName = '';
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
-  (async () => {
+  async function learnName() {
     try {
+      for (let n = 0; !gone && !Spicetify.Platform.UserAPI && n < 60; n++) await new Promise((r) => setTimeout(r, 500)); // late on a slow start
+      if (gone) return;
       const u = await Spicetify.Platform.UserAPI.getUser();
       let name = u?.displayName || '';
       const looksLikeId = (n) => !n || n === u?.username || /^[a-z0-9]{20,}$/i.test(n);
@@ -4519,8 +4584,8 @@
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
     } catch { firstName = ''; }
-    render();
-  })();
+    if (!gone) render();
+  }
   const greeting = () => {
     const h = new Date().getHours();
     return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -4862,7 +4927,7 @@
 
   // ---------- placement ----------
   function render() {
-    if (window.__tessHome !== self) return;
+    if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
     document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd').forEach((n) => { if (n !== masthead && n !== dial && n !== otd) n.remove(); });
     html.classList.toggle('tess-home', isHome());
@@ -4899,8 +4964,8 @@
     }
     if (content && dial.nextElementSibling !== otd) dial.after(otd);
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    idle(() => refreshDial(), { timeout: 800 });
-    idle(() => fillOnThisDay(), { timeout: 2000 });
+    idle(() => gone || refreshDial(), { timeout: 800 });
+    idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
   const onSong = () => {
     if (!dial.isConnected || !items.length) return;
@@ -4951,6 +5016,7 @@
   const beat = setInterval(() => { if (!document.hidden && isHome()) render(); }, 4000);
   onDispose(() => clearInterval(beat));
   render();
+  learnName();
 })();
 
 // Tess Music — playlist pages.
@@ -4963,11 +5029,12 @@
   const onDispose = (fn) => disposers.push(fn);
   const self = {};
   window.__tessPlaylist = self;
-  self.dispose = () => disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  let gone = false;
+  self.dispose = () => { gone = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); };
   // Deadline, like core's boot wait (#200): never spin forever waiting for Spotify; show stock instead.
   const playlistT0 = Date.now();
   while ((!window.Spicetify?.Platform?.PlaylistAPI || !window.Spicetify?.Platform?.History) && Date.now() - playlistT0 < 8000) await new Promise((r) => setTimeout(r, 300));
-  if (window.__tessPlaylist !== self) return; // a newer copy started while this one waited
+  if (gone || window.__tessPlaylist !== self) return; // unloaded, or a newer copy started while this one waited
   if (!window.Spicetify?.Platform?.PlaylistAPI || !Spicetify.Platform.History) return;
 
   const route = () => Spicetify.Platform.History.location?.pathname || '';
@@ -5091,6 +5158,7 @@
 
   let current = '';
   async function render() {
+    if (gone) return;
     const m = route().match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (!m) { current = ''; return; }
     const uri = 'spotify:playlist:' + m[1];
@@ -5103,7 +5171,9 @@
     let a;
     // wait until the browser is idle so building this never competes with Spotify drawing the page you clicked
     await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1200 }) : setTimeout(r, 300)));
+    if (gone) return;
     try { a = analyse(await loadPlaylist(uri)); } catch { return; }
+    if (gone) return;
     if (route() !== '/playlist/' + m[1] || a.tracks < 3) return;
     page.querySelector('#tess-dna')?.remove();
     header.querySelector('.tp-wall')?.remove();
