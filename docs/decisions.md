@@ -1277,6 +1277,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
+- **D-153 · 25 Dec 2026 · Agent** — Wait for Spotify to create its preferences before attempting to put Tess back (#243). A fresh Spotify is stock and usable; consuming the retry before its first launch prevents recovery on the same version. Older failed attempts get one new attempt; known permission blocks keep their original cooldown. The doctor explains when Spotify or its preferences storage is missing.
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
   `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using
   `shasum -a 256` or `sha256sum`, failing closed on missing files or failed/malformed hash output) and refuses any
