@@ -1232,7 +1232,11 @@
     q(np, '.tn-cover video').pause();
     np.setAttribute('aria-hidden', 'true');
     clearTimeout(npSleep);
-    npSleep = setTimeout(() => { if (!npOpen) np.classList.add('asleep'); }, 650);
+    npSleep = later(600, () => {
+      if (npOpen) return;
+      np.classList.add('asleep');
+      clearFlow();
+    });
   }
   np.classList.add('asleep');
   const filmShows = () => np.classList.contains('has-canvas') && !np.classList.contains('mode-queue');
@@ -1503,12 +1507,14 @@
 
   const flowBox = q(np, '.tn-flow'), track = q(flowBox, '.tn-track'), backNow = q(flowBox, '.tn-flow-now');
   const flowShown = () => npOpen && np.classList.contains('mode-queue');
-  let flowSig = '', flowFrame = 0, flowSettle = 0;
+  let flowSig = '', flowFrame = 0;
   const nowCard = () => track.querySelector('.tn-card[data-when="now"]');
   const centreOf = (node) => node.offsetLeft + node.offsetWidth / 2;
   const viewCentre = () => track.scrollLeft + track.clientWidth / 2;
-  const centreOn = (node, behavior = 'auto') => { if (node) track.scrollTo({ left: centreOf(node) - track.clientWidth / 2, behavior }); };
-  const cardPitch = (cards) => (cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : cards[0]?.offsetWidth || 1);
+  const centreOn = (node, behavior = 'auto') => { if (node) track.scrollTo({ left: centreOf(node) - track.clientWidth / 2, behavior: reduced.matches ? 'instant' : behavior }); };
+  // Measuring across the whole row prevents fractional-pixel rounding from accumulating over a long queue.
+  const cardPitch = (cards) => cards.length > 1
+    ? (cards.at(-1).offsetLeft - cards[0].offsetLeft) / (cards.length - 1) : cards[0]?.offsetWidth || 1;
 
   function playFromQueue(t, when, context) {
     if (when === 'now') { if (!isPlaying()) P.play(); return; }
@@ -1522,28 +1528,60 @@
     Promise.resolve().then(go).catch(() => P.playUri(t.uri)).catch(() => {});
   }
 
-  // Cover flow: the song in the middle faces you, the others turn toward it. Worked out only when the row moves.
-  function layoutFlow() {
-    flowFrame = 0;
-    if (!flowShown()) return;
-    const cards = track.querySelectorAll('.tn-card');
-    if (!cards.length) return;
-    const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), mid = viewCentre();
-    const reach = track.clientWidth / 2 / pitch + 2;
-    cards.forEach((c, i) => {
-      const d = (first + i * pitch - mid) / pitch, far = Math.abs(d) > reach;
-      c.style.visibility = far ? 'hidden' : '';
-      c.style.opacity = '';
-      if (far) return;
-      const side = Math.max(-1, Math.min(1, d)), away = Math.min(4, Math.abs(d));
-      c.style.transform = `perspective(1200px) translateX(${side * size * 0.24}px) rotateY(${-side * 32}deg) scale(${1 - Math.abs(side) * 0.14 - away * 0.03})`;
-      c.toggleAttribute('data-centre', Math.abs(d) < 0.5);
-      c.style.zIndex = String(100 - Math.round(Math.abs(d) * 10));
-    });
-    const now = nowCard();
-    backNow.hidden = !now || Math.abs(centreOf(now) - mid) < pitch * 1.2;
+  // One camera for the row. Move the origin from each card's centre to the
+  // window centre before projecting. The native scroller still owns momentum,
+  // accessibility and hit testing, even part way through a turn.
+  let cards = [], focusIndex = 0, playingIndex = -1;
+  let visibleCards = new Set(), entry = [];
+  function finishEntry() {
+    for (const a of entry) a.cancel();
+    entry = [];
   }
-  const moveFlow = () => { if (!flowFrame) flowFrame = requestAnimationFrame(layoutFlow); };
+  function layoutFlow(opening = false) {
+    if (!flowShown() || !cards.length) return;
+    const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), mid = viewCentre();
+    if (!size || !pitch) return;
+    const position = (mid - first) / pitch;
+    const reach = Math.ceil(track.clientWidth / size + 1);
+    const visible = new Set();
+    focusIndex = Math.max(0, Math.min(cards.length - 1, Math.round(position)));
+    const from = Math.max(0, focusIndex - reach), to = Math.min(cards.length - 1, focusIndex + reach);
+    for (let i = from; i <= to; i++) {
+      const c = cards[i], d = i - position;
+      visible.add(c);
+      if (!visibleCards.has(c)) {
+        c.style.visibility = 'visible';
+        const img = c.firstElementChild;
+        if (img.dataset.src && !img.hasAttribute('src')) img.src = img.dataset.src;
+      }
+      const side = Math.sin(Math.max(-1, Math.min(1, d)) * Math.PI / 2);
+      const distance = Math.abs(d), lens = 3.6 * size;
+      const depth = size * (.84 * side * side + .39 * distance);
+      const x = size * (.51 * d + .34 * side) * (1 + depth / lens);
+      const back = -d * pitch;
+      const pose = `translateX(${back}px) perspective(${lens}px) translate3d(${x}px,0,${-depth}px) rotateY(${-side * 53}deg)`;
+      c.style.transform = pose;
+      c.toggleAttribute('data-centre', i === focusIndex);
+      c.style.zIndex = String(1000 - Math.round(distance * 100));
+      c.tabIndex = i === focusIndex ? 0 : -1;
+      if (opening && !reduced.matches && i !== focusIndex) {
+        const behind = `translateX(${back}px) perspective(${lens}px) translate3d(0,0,${-size * .4}px) rotateY(0deg)`;
+        entry.push(c.animate([{ transform: behind }, { transform: pose }], { duration: 540, easing: 'cubic-bezier(.2,.8,.2,1)' }));
+      }
+    }
+    for (const c of visibleCards) if (!visible.has(c)) {
+      c.style.visibility = 'hidden';
+      c.style.transform = '';
+      c.removeAttribute('data-centre');
+      c.tabIndex = -1;
+    }
+    visibleCards = visible;
+    backNow.hidden = playingIndex < 0 || Math.abs(playingIndex - position) < 1.2;
+  }
+  const moveFlow = () => {
+    if (!flowShown() || flowFrame) return;
+    flowFrame = requestAnimationFrame(() => { flowFrame = 0; layoutFlow(); });
+  };
 
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
@@ -1559,31 +1597,38 @@
     const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url]), note, context?.uri]);
     if (sig === flowSig && !fresh) return;
     flowSig = sig;
-    const old = new Map([...track.querySelectorAll('.tn-card')].map((c) => [c.dataset.key, c]));
+    finishEntry();
+    const old = new Map(cards.map(c => [c.dataset.key, c]));
     // Where the person was looking, so a change of song does not pull the row away from what they scrolled to.
     let kept = null, before = null;
     if (!fresh && old.size) {
-      const cards = [...old.values()], mid = viewCentre(), now = nowCard();
+      const mid = viewCentre(), now = nowCard();
       before = now?.dataset.key;
       if (now && Math.abs(centreOf(now) - mid) > cardPitch(cards) * 1.2) {
-        const near = cards.reduce((a, b) => (Math.abs(centreOf(b) - mid) < Math.abs(centreOf(a) - mid) ? b : a));
+        const near = cards[focusIndex];
         kept = { key: near.dataset.key, off: centreOf(near) - mid };
       }
     }
-    const nodes = songs.map(({ t, when, key }) => {
-      const c = old.get(key) || el('<button class="tn-card"><img alt="" loading="lazy"><span><b></b><small></small></span></button>');
+    playingIndex = songs.findIndex(song => song.when === 'now');
+    cards = songs.map(({ t, when, key }) => {
+      const c = old.get(key) || el('<button class="tn-card" tabindex="-1" style="visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
       c.dataset.key = key;
       c.dataset.when = when;
       c.setAttribute('aria-current', String(when === 'now'));
       const img = q(c, 'img'), src = imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
-      if (!src) img.removeAttribute('src');
-      else if (img.getAttribute('src') !== src) img.src = src;
+      if (img.dataset.src !== src) {
+        img.dataset.src = src;
+        if (src && visibleCards.has(c)) img.src = src;
+        else img.removeAttribute('src');
+      }
       const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(', ');
       q(c, 'b').textContent = t.name || t.metadata?.title || '';
       q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' · ') : who;
+      c.title = [q(c, 'b').textContent, who].filter(Boolean).join(' — ');
       c.onclick = () => playFromQueue(t, when, context);
       return c;
     });
+    const nodes = [...cards];
     if (note) { const n = el('<p class="tn-flow-note"></p>'); n.textContent = note; nodes.push(n); }
     track.replaceChildren(...nodes);
     const by = (key) => nodes.find((n) => n.dataset?.key === key);
@@ -1594,35 +1639,79 @@
       if (was && was !== now) { centreOn(was); centreOn(now, 'smooth'); }
       else centreOn(now || nodes[0]);
     }
-    layoutFlow();
+    layoutFlow(fresh);
   }
 
-  // Opening: the record becomes the middle card and the rest slide out from behind it.
   function openFlow() {
+    finishEntry();
     renderFlow(true);
-    if (!flowShown()) return;
-    clearTimeout(flowSettle);
-    flowBox.classList.remove('opening');
-    const mid = viewCentre();
-    for (const c of track.querySelectorAll('.tn-card')) {
-      if (c.style.visibility === 'hidden') continue;
-      c.style.transform = `translateX(${mid - centreOf(c)}px) scale(0.92)`;
-      if (c.dataset.when !== 'now') c.style.opacity = '0';
-    }
-    void track.offsetWidth;
-    flowBox.classList.add('opening');
-    layoutFlow();
-    flowSettle = later(700, () => flowBox.classList.remove('opening'));
   }
+  function clearFlow() {
+    finishEntry();
+    cancelAnimationFrame(flowFrame);
+    flowFrame = 0;
+    flowSig = '';
+    cards = [];
+    visibleCards.clear();
+    track.replaceChildren();
+  }
+  onDispose(clearFlow);
   track.addEventListener('scroll', moveFlow, { passive: true });
-  // a mouse wheel only turns up and down; here that means along the row
   track.addEventListener('wheel', (e) => {
+    finishEntry();
+    // Horizontal trackpad momentum is native. A mouse wheel moves along the row too.
     if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
     e.preventDefault();
-    track.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 40 : 1);
+    track.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? track.clientWidth : 1);
   }, { passive: false });
-  backNow.onclick = () => centreOn(nowCard(), 'smooth');
-  listen(window, 'resize', () => { if (flowShown()) { centreOn(nowCard()); layoutFlow(); } });
+  // Leave taps on the original button. After a deliberate drag, capture
+  // on the track so a release over a different cover cannot play it.
+  let pull = null;
+  track.addEventListener('pointerdown', e => {
+    if (e.button || !e.isPrimary || e.pointerType === 'touch') return;
+    finishEntry();
+    track.scrollTo({ left: track.scrollLeft, behavior: 'instant' });
+    pull = { id: e.pointerId, x: e.clientX, start: track.scrollLeft, time: e.timeStamp, speed: 0 };
+  });
+  listen(window, 'pointermove', e => {
+    if (pull?.id !== e.pointerId) return;
+    const dx = pull.x - e.clientX;
+    if (!track.hasPointerCapture(e.pointerId)) {
+      if (Math.abs(dx) < 5) return;
+      track.setPointerCapture(e.pointerId);
+    }
+    const dt = Math.max(1, e.timeStamp - pull.time);
+    pull.speed = .3 * pull.speed + .7 * dx / dt;
+    pull.time = e.timeStamp;
+    pull.x = e.clientX;
+    pull.start += dx;
+    track.scrollLeft = pull.start;
+  });
+  listen(window, 'pointerup', e => {
+    if (pull?.id !== e.pointerId) return;
+    if (track.hasPointerCapture(e.pointerId) && flowShown() && cards.length) {
+      const coast = reduced.matches || e.timeStamp - pull.time > 90 ? 0 : Math.max(-6, Math.min(6, pull.speed)) * 165;
+      const nearest = Math.round((viewCentre() + coast - centreOf(cards[0])) / cardPitch(cards));
+      centreOn(cards[Math.max(0, Math.min(cards.length - 1, nearest))], 'smooth');
+    }
+    pull = null;
+  });
+  for (const event of ['pointercancel', 'lostpointercapture', 'blur']) listen(window, event, e => {
+    if (event === 'blur' || pull?.id === e.pointerId) pull = null;
+  });
+  track.addEventListener('keydown', e => {
+    const i = { ArrowRight: focusIndex + 1, ArrowLeft: focusIndex - 1, Home: 0, End: cards.length - 1 }[e.key];
+    if (!cards[i]) return;
+    e.preventDefault();
+    finishEntry();
+    centreOn(cards[i]);
+    layoutFlow();
+    cards[i].focus({ preventScroll: true });
+  });
+  backNow.onclick = () => { finishEntry(); centreOn(nowCard(), 'smooth'); };
+  listen(window, 'resize', () => {
+    if (flowShown()) { finishEntry(); centreOn(cards[focusIndex]); layoutFlow(); }
+  });
 
   // While the DJ plays, Spotify's side panel says there is no queue. When Spotify does hand over the DJ's next songs
   // the full-screen queue shows them, so that card goes: the two must not tell different stories.
