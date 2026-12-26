@@ -18,6 +18,7 @@ import { runInNewContext } from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const INSTALL_SH = join(ROOT, 'support/pi/install.sh');
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 const themeSrc = join(ROOT, 'theme/Tess/src');
 const core = readFileSync(join(themeSrc, 'core.js'), 'utf8');

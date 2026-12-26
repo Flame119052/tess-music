@@ -61,10 +61,8 @@ jobs:
         run: node tools/test-dial-pick.mjs
       - name: Support bot triage and setup tests
         run: node tools/test-support.mjs
-      - name: Inbox support endpoint tests
-        run: |
-          node tools/test-inbox-support.mjs
-          node tools/test-support-chat.mjs
+      - name: Retired Support routes and data retention
+        run: node tools/test-inbox-support.mjs
       - name: Support session folder tests
         run: node tools/test-session.mjs
       - uses: actions/setup-python@v5
@@ -77,12 +75,11 @@ jobs:
       - name: Mac support profile tests
         run: |
           node tools/test-support-mac.mjs
-          node tools/test-support-mac-chat.mjs --gate=node
       - name: Mac support install tests
         run: node tools/test-support-mac-install.mjs
       - name: Support filing line tests
         run: node tools/test-reports.mjs
-      - name: Trust tests (signed manifest, loader floor and cache, install stub, sandbox install)
+      - name: Trust tests (manifests, loader, install stub, forwarder gate, upstream check, sandbox install, release guards)
         run: |
           node tools/test-manifest.mjs
           node tools/test-loader.mjs
