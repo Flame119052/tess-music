@@ -110,3 +110,65 @@ test('an empty stylesheet fails the same health check as a missing one', () => {
   writeFileSync(join(s.apps, 'xpui/user.css'), '');
   assert.notEqual(validate(), 0);
 });
+
+test('coreaudiod names the playing Spotify PID among other numbers', () => {
+  const s = sandbox({ stock: true });
+  stub(s, 'pgrep', 'echo 742');
+  stub(s, 'pmset', 'echo "pid 89(coreaudiod): [0x1000] Audio Device Created for PID: 742."');
+  stub(s, 'sleep', 'exit 0');
+  s.run({ TESS_TEST_SPOTIFY_RUNNING: '1' });
+  noApply(s);
+});
+
+test('a failed last-good copy keeps both the installed script and the prior backup', () => {
+  const s = sandbox();
+  const prior = join(s.tess, 'installer.last-good');
+  writeFileSync(prior, 'prior backup');
+  stub(s, 'cp', 'case "$2" in *.last-good*) exit 28 ;; esac\nexec /bin/cp "$@"');
+  s.run();
+  assert.equal(text(join(s.tess, 'installer.sh')), 'old installed installer\n');
+  assert.equal(text(prior), 'prior backup');
+});
+
+test('an interruption between patcher renames is recovered before verifying updates', () => {
+  const s = sandbox();
+  const dir = join(s.tess, 'bin/patcher');
+  renameSync(dir, dir + '.old');
+  s.run();
+  assert.ok(existsSync(join(dir, 'tess-verify')));
+  assert.equal(text(join(s.tess, 'installer.sh')), s.asset);
+});
+
+function offer(s, part, folder, entry) {
+  const archive = join(s.fixtures, part + '.tgz');
+  execFileSync('tar', ['-czf', archive, '-C', folder, entry]);
+  const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
+  writeFileSync(s.env.TESS_COMPONENTS, part + ' ' + digest + ' test://installer src\n');
+  s.run({ TESS_ASSET: archive });
+  assert.ok(!existsSync(join(s.state, part)), 'a failed replacement is never marked installed');
+}
+
+test('a failed patcher rename leaves both executables in service', () => {
+  const s = sandbox();
+  const dir = join(s.tess, 'bin/patcher');
+  const before = ['tess-patcher', 'tess-verify'].map(name => text(join(dir, name)));
+  stub(s, 'mv', 'case "$1" in */patcher.new) exit 28 ;; esac\nexec /bin/mv "$@"');
+  offer(s, 'patcher', dir, '.');
+  assert.deepEqual(['tess-patcher', 'tess-verify'].map(name => text(join(dir, name))), before);
+});
+
+test('out of space staging a new theme keeps the old settings and player', () => {
+  const s = sandbox();
+  const theme = join(s.config, 'Themes/Tess');
+  const incoming = join(s.fixtures, 'Tess');
+  mkdirSync(theme, { recursive: true });
+  mkdirSync(incoming);
+  writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE old');
+  writeFileSync(join(incoming, 'theme.js'), 'TESS_BASELINE new');
+  writeFileSync(join(incoming, 'user.css'), 'body { color: red; }');
+  stub(s, 'ditto', 'case "$2" in "$TESS_CONFIG"/Themes/Tess*) touch "$TESS_HOME/no-space"; exit 28 ;; esac\nexec /usr/bin/ditto "$@"');
+  offer(s, 'theme', s.fixtures, 'Tess');
+  assert.ok(existsSync(join(s.tess, 'no-space')));
+  assert.equal(text(join(theme, 'theme.js')), 'TESS_BASELINE old');
+  assert.equal(text(join(s.apps, 'xpui/extensions/theme.js')), 'TESS_BASELINE\n');
+});
