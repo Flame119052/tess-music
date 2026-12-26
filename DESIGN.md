@@ -24,8 +24,8 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 | `--tess-dim` | white 62% | secondary text (meets 4.5:1 on Tess glass) |
 | `--tess-faint` | white 38% | only for non-text marks (dividers, inactive dots); never body text |
 | `--tess-accent` | `#1ed760` (adapts to artwork where set) | playing state, toggles on, focus |
-| `--tess-glass-fill` | `rgba(30,30,32,.9)` | glass fill; dense, with no saturation boost, so what scrolls under it never colours it |
-| `--tess-window` / `--tess-panel` | `#121214` / `#1c1c1e` | window and panels; carry the cover's hue when it has one (see Colour) |
+| `--tess-glass-fill` | `rgba(30,30,32,.9)` | glass fill; dense, with no saturation boost, so what scrolls under it shows only faintly |
+| `--tess-window` / `--tess-panel` | `#121214` / `#1c1c1e` | window and panels; neutral whatever is playing (see Colour) |
 | `--tess-hairline` | white 7% | separators inside cards and lists |
 | `--tess-pill` | white 12% | pill buttons and chips |
 | `--tess-radius` | `14px` | cards and panels (artwork 10px, pills full) |
@@ -37,10 +37,10 @@ generous between groups, more space above a heading than below it.
 
 ## Colour
 
-One hue for the whole window: the playing cover's own main hue (the artist photo's on an artist page), never more
-saturated than the cover and never past 25%, at the same two dark lightnesses as the neutral surfaces. A cover with
-almost no colour gives no tint. The Dial's panel does the same with the selected record. The full-screen player is the
-cover itself, blurred and darkened, with nothing painted on it. Text stays at 4.5:1 or better.
+The interface is neutral for every cover: window, side panels, page, cards, the Dial's card, search, bar and floating
+queue. Cover colour lives in the artwork itself (covers, playlist and artist heroes) and in the full-screen player, which
+is the cover blurred and darkened with nothing painted on it. Green marks what is playing, as text or an icon, never as
+a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
 
 ## Sizes and spacing (points, at every window size)
 
@@ -48,6 +48,8 @@ cover itself, blurred and darkened, with nothing painted on it. Text stays at 4.
   text; the bar is 52 with a 36 play button; a page's play button is 40. No other heights.
 - 8 inside a group, 16 or more between groups, measured between button edges.
 - One content margin per column: 16 in the side panels, 24 on the page (16 when narrow). Icons align by their glyph.
+- One panel shape: the same corner radius and a hairline edge that page content cannot paint over. The page fades out
+  behind and below the bar, so no half line shows under it; its last row scrolls clear of the bar.
 - `tools/size-check.mjs` measures all of this; `tools/test-page.mjs` runs it on a copy of Spotify's frame.
 
 ## Surfaces and components

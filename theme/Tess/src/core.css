@@ -252,6 +252,13 @@ html.tess .main-view-container__scroll-node-child {
 .tess-marquee.scrolling span {
   animation: tess-marquee 11s ease-in-out infinite;
 }
+/* full screen: both edges fade, and a longer round so it rests at its start for three seconds */
+#tess-np .tn-text .tess-marquee.scrolling {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 24px), transparent) !important;
+}
+#tess-np .tn-text .tess-marquee.scrolling span {
+  animation-duration: 25s;
+}
 /* Spotify's own artist line in the Now Playing panel: the link moves inside its clipped wrapper */
 html.tess [data-tess-marquee] {
   display: block;
@@ -333,6 +340,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   color: var(--tess-accent);
   text-transform: uppercase;
 }
+.tn-quality { color: var(--tess-dim); }
 .tb-tools {
   display: flex;
   align-items: center;
@@ -613,7 +621,9 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   text-overflow: ellipsis;
 }
 .tn-text p {
-  margin: 2px 0 0;
+  /* room to the left of the column for a scrolling line to fade out in; at rest the text starts on the column's edge */
+  margin: 2px 0 0 -16px;
+  padding-left: 16px;
   font-size: clamp(17px, 1.2vw, 23px);
   color: var(--tess-dim);
   white-space: nowrap;
@@ -1199,8 +1209,8 @@ html:not(.tess-artist) .tess-hero-video {
   display: none;
 }
 
-/* ================= window tint and panels =================
-   Dia-style: one material for every panel, the window behind it tinted by the album art. */
+/* ================= window and panels =================
+   One neutral material for every panel, on a darker neutral window. */
 :root {
   --tess-page: #121214;
   --tess-hairline: rgba(255, 255, 255, 0.07);
@@ -1232,6 +1242,22 @@ html.tess .Root__right-sidebar-peek {
 }
 html.tess #main-view .main-view-container {
   border-radius: var(--tess-radius);
+}
+/* drawn over the page, so content can neither cover the panel's edge nor leave half a line below the floating bar:
+   solid under the bar, part-way behind it (a little shows through the glass), gone just above it */
+html.tess #main-view::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+  background: linear-gradient(to top, var(--tess-panel, #1c1c1e) 10px,
+    color-mix(in srgb, var(--tess-panel, #1c1c1e) 40%, transparent) 62px, transparent 86px);
+}
+html.tess.tess-on-settings #main-view::after {
+  background: none;
 }
 
 /* one font across the app so Spotify's pages and Tess's surfaces match */

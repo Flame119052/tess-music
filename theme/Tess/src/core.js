@@ -1,6 +1,6 @@
 // Tess Music — Spicetify theme script.
 // Adds the floating playing bar, the full-screen Now Playing view with synced lyrics,
-// the artwork-tinted window, Tess settings, and the full-height artist header.
+// the window's panels, Tess settings, and the full-height artist header.
 // Everything reads from and drives Spotify's own player.
 (async function tess() {
   window.__tess?.dispose?.();
@@ -337,7 +337,7 @@
   };
 
   // ---------------- settings ----------------
-  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true };
+  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true };
   const settings = (() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tess:settings') || '{}') }; } catch { return { ...DEFAULTS }; }
   })();
@@ -361,10 +361,9 @@
     document.body.appendChild(anchors);
   }
   html.classList.add('tess');
-  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-tint', 'tess-hero-light', 'tess-playing',
+  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-hero-light', 'tess-playing',
     'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled'));
   const applySettings = () => {
-    html.classList.toggle('tess-tint', settings.tintWindow);
     html.classList.toggle('tess-side-lyrics-off', !settings.sideLyrics);
   };
   applySettings();
@@ -375,7 +374,6 @@
     ['panelVideo', 'Animated artwork in the Now Playing panel', 'Loops the Canvas inside the square cover in the right-hand panel.'],
     ['artistVideo', 'Moving video on artist pages', 'Fills the top of an artist’s page with a Canvas from their top songs; it blurs as you scroll.'],
     ['sideLyrics', 'Live lyrics in the Now Playing panel', 'Synced lyrics that follow the song. Off shows Spotify’s preview card.'],
-    ['tintWindow', 'Tint the window with the cover’s colour', 'A quiet shade of the colour of what’s playing.'],
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
     ['circadian', 'Dimmer at night', 'The window gets a little darker after 8 pm.'],
   ];
@@ -848,58 +846,17 @@
   };
 
 
-  // ---------------- window tint (the cover's own hue) ----------------
-  // One hue for the whole window, the cover's own, never more saturated than the cover and never past 25%. A cover
-  // with almost no colour gives no tint. Flat fills, so there is nothing to animate or repaint.
-  let songTint = null;
-  function coverTint(img) {
-    try {
-      const d = pixels(img, 32);
-      const bins = Array.from({ length: 36 }, () => ({ w: 0, x: 0, y: 0, s: 0 }));
-      let chroma = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i], g = d[i + 1], b = d[i + 2];
-        const max = Math.max(r, g, b), c = max - Math.min(r, g, b);
-        chroma += c / 255;
-        // absolute chroma, not saturation: a near-black pixel can be "fully saturated" and show no colour at all
-        if (c < 20) continue;
-        const h = 60 * (max === r ? ((g - b) / c + 6) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4);
-        const bin = bins[Math.floor(h / 10) % 36];
-        bin.w += c;
-        bin.x += c * Math.cos((h * Math.PI) / 180);
-        bin.y += c * Math.sin((h * Math.PI) / 180);
-        bin.s += c * (c / max);
-      }
-      if (chroma / (d.length / 4) < 0.05) return null;
-      const near = (i) => [35, 0, 1].map((k) => bins[(i + k) % 36]);
-      const weight = (i) => near(i).reduce((t, b) => t + b.w, 0);
-      const best = bins.reduce((a, _, i) => (weight(i) > weight(a) ? i : a), 0);
-      const sum = near(best).reduce((t, b) => ({ w: t.w + b.w, x: t.x + b.x, y: t.y + b.y, s: t.s + b.s }), { w: 0, x: 0, y: 0, s: 0 });
-      if (!sum.w) return null;
-      return { h: ((Math.atan2(sum.y, sum.x) * 180) / Math.PI + 360) % 360, s: Math.min(0.25, sum.s / sum.w) };
-    } catch { return null; }
-  }
-  // the neutral window and panel, or the same two lightnesses carrying the cover's hue
-  const SURFACES = { window: ['#121214', 0.075], panel: ['#1c1c1e', 0.11] };
-  const surface = (name, tint, dim) => {
-    const [neutral, light] = SURFACES[name];
-    const [h, s, l] = tint ? [tint.h, tint.s, light * dim] : [240, 0.053, (name === 'window' ? 0.0745 : 0.1137) * dim];
-    if (!tint && dim === 1) return neutral;
-    return `hsl(${h.toFixed(1)}, ${(s * 100).toFixed(1)}%, ${(l * 100).toFixed(2)}%)`;
-  };
-  // for the Dial (home.js): the panel colour carrying a given cover's hue
-  self.panelFor = (img) => {
-    const tint = settings.tintWindow ? coverTint(img) : null;
-    // a large card shows its hue more than the window does, so it gets less of it
-    return surface('panel', tint && { h: tint.h, s: Math.min(0.11, tint.s) }, 1);
-  };
+  // ---------------- window and panels ----------------
+  // Neutral whatever is playing: cover colour belongs to the artwork and the full-screen player. Flat fills, so there
+  // is nothing to animate or repaint.
+  const SURFACES = { window: ['#121214', 'hsl(240, 5.3%, 6.1%)'], panel: ['#1c1c1e', 'hsl(240, 5.3%, 9.3%)'] };
   function paintWindow() {
     if (stale()) return;
     const hour = new Date().getHours();
-    const dim = settings.circadian && (hour >= 20 || hour < 5) ? 0.82 : 1;
-    const tint = settings.tintWindow ? songTint : null;
-    for (const name of Object.keys(SURFACES)) html.style.setProperty('--tess-' + name, surface(name, tint, dim));
+    const night = settings.circadian && (hour >= 20 || hour < 5);
+    for (const [name, shade] of Object.entries(SURFACES)) html.style.setProperty('--tess-' + name, shade[night ? 1 : 0]);
   }
+  paintWindow();
   every(60000, paintWindow); // the window dims after 8 pm
 
   // ---------------- floating playing bar ----------------
@@ -1299,7 +1256,7 @@
       delete bar.dataset.noq;
       if (span.scrollWidth - box.clientWidth > 4) bar.dataset.noq = '';
     }
-    const overflow = span.scrollWidth - box.clientWidth;
+    const overflow = span.scrollWidth - box.clientWidth + (parseFloat(getComputedStyle(box).paddingLeft) || 0);
     if (box.dataset.txt !== span.textContent) {
       box.dataset.txt = span.textContent;
       if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
@@ -1350,7 +1307,6 @@
           <div class="tw-step" data-step="2">
             <h2>The window</h2>
             <div class="tw-toggles">
-              <label><span><b>Colour from the music</b><small>A quiet shade of the cover's colour.</small></span><input type="checkbox" data-key="tintWindow"></label>
               <label><span><b>Dimmer at night</b><small>The window gets a little darker after 8 pm.</small></span><input type="checkbox" data-key="circadian"></label>
               <label><span><b>Moving artist pages</b><small>Artist pages open on a looping video when there is one.</small></span><input type="checkbox" data-key="artistVideo"></label>
               <label><span><b>Live lyrics beside the music</b><small>Synced lyrics in the Now Playing panel.</small></span><input type="checkbox" data-key="sideLyrics"></label>
@@ -2642,8 +2598,6 @@
       if (artUrl() !== art) return;
       npArt = img;
       paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
-      songTint = img && coverTint(img);
-      paintWindow();
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;

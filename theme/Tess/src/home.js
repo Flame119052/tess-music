@@ -229,6 +229,8 @@
     ring.replaceChildren();
     items.forEach((it, i) => {
       const c = el('<button class="td-cover" tabindex="-1"><img alt="" draggable="false"></button>');
+      // a cover that will not load leaves Tess's note, never the browser's broken-image mark
+      c.querySelector('img').onerror = () => c.classList.add('noart');
       c.querySelector('img').src = it.img;
       c.title = it.title;
       c.dataset.uri = it.uri;
@@ -275,7 +277,6 @@
     dial.querySelector('.td-play span').textContent = playingIt ? 'Pause' : 'Play';
     // the icon matches the word: two bars while it plays, a triangle otherwise
     dial.querySelector('.td-play path').setAttribute('d', playingIt ? 'M1.5 1.5h3v11h-3zM7.5 1.5h3v11h-3z' : 'M1 1.5l9.5 5.5L1 12.5z');
-    loadPalette(it.img);
   }
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
@@ -329,19 +330,6 @@
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(items[index]); }
   });
-
-  // ---------- the Dial's panel takes the selected cover's faint hue (see coverTint in core.js) ----------
-  let bgWant = '';
-  function loadPalette(src) {
-    bgWant = src;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const colour = bgWant === src && window.__tess?.panelFor?.(img);
-      if (colour) dial.style.setProperty('--td-panel', colour);
-    };
-    img.src = src;
-  }
 
   // ---------- on this day ----------
   // Songs you saved to Liked Songs on today's date in earlier years (or, failing that, within a few days of it).
