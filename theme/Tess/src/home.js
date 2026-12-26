@@ -258,7 +258,7 @@
   } catch {}
 
   // ---------- ring ----------
-  // Match home.css (`width: clamp(300px, 30vw, 400px)`) until ResizeObserver reports the exact width,
+  // Estimate the wheel until ResizeObserver reports the exact container width,
   // avoiding a forced synchronous layout read (`wheel.clientWidth`) on the first paint (#200).
   let wheelWidth = Math.max(300, Math.min(400, (window.innerWidth || 1280) * 0.3));
   const R = () => wheelWidth * 0.41;

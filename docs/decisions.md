@@ -1398,3 +1398,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-144 · 25 Dec 2026 · Agent** — The column header over a song list has nothing behind it at rest, and once stuck is a
   rounded piece of glass inset from the page edges, not a dark bar from edge to edge (#182). The songs under it are
   blurred to colour, and the columns do not move. Check: `node tools/test-page.mjs`.
+- **D-174 · 25 Dec 2026 · Agent** — The Dial on Home lays itself out by its own width, not the window's (#266). With
+  both side panels open Home is narrow while the window is wide, so a window rule never fired and the ring covered Play.
+  Words and ring sit side by side while both fit; otherwise the ring goes underneath and the Dial grows taller. Check:
+  the four "points wide" cases in `node tools/test-page.mjs`.

@@ -4638,17 +4638,22 @@ html.tess [data-testid="home-ads-container"] {
   position: relative;
   flex: 0 0 100%;
   width: 100%;
-  height: clamp(340px, 34vw, 430px);
+  min-height: 340px;
+  box-sizing: border-box;
+  /* laid out by the Dial's own width: an open side panel narrows Home while the window stays wide (#266) */
+  container-type: inline-size;
+  padding: 0 clamp(20px, 2.6vw, 40px);
   margin: 12px 0 30px;
   border-radius: 22px;
   overflow: hidden;
   isolation: isolate;
   outline: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  /* the description never touches the ring's first cover */
-  column-gap: 28px;
+  /* side by side while the words have room, otherwise the wheel goes under them */
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  align-content: center;
+  column-gap: 28px;
   background: var(--tess-panel, #1c1c1e);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
@@ -4656,7 +4661,8 @@ html.tess [data-testid="home-ads-container"] {
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.5);
 }
 .td-label {
-  padding: 0 0 0 clamp(24px, 3vw, 44px);
+  flex: 1 1 260px;
+  padding: 24px 0 4px;
   min-width: 0;
 }
 .td-reason {
@@ -4669,7 +4675,7 @@ html.tess [data-testid="home-ads-container"] {
 }
 .td-title {
   display: block;
-  font: 800 clamp(28px, 3vw, 44px)/1.04 var(--tess-font);
+  font: 800 clamp(28px, 4.4cqw, 44px)/1.04 var(--tess-font);
   letter-spacing: -0.025em;
   color: #fff;
   display: -webkit-box;
@@ -4689,7 +4695,7 @@ html.tess [data-testid="home-ads-container"] {
 }
 .td-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   margin-top: 20px;
 }
 .td-play,
@@ -4729,13 +4735,18 @@ html.tess [data-testid="home-ads-container"] {
 }
 .td-wheel {
   position: relative;
-  /* small enough to leave the selected record, scaled up, 16 clear of the card's top */
-  width: clamp(280px, 27vw, 370px);
+  flex: none;
+  width: clamp(280px, 46cqw, 400px);
   aspect-ratio: 1;
-  margin-right: clamp(20px, 3vw, 48px);
+  /* room for the chosen cover, which is drawn a little past the wheel */
+  margin: 28px auto 16px;
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+/* under this the wheel has wrapped below the words, so it can use the whole width */
+@container (max-width: 567px) {
+  .td-wheel { width: min(360px, 100cqw - 8px); }
 }
 .td-wheel:active {
   cursor: grabbing;
@@ -4815,6 +4826,7 @@ html.tess-playing .td-record {
   animation-play-state: running;
 }
 .td-record i {
+  z-index: 1;
   position: absolute;
   inset: 29%;
   border-radius: 50%;
@@ -4850,10 +4862,6 @@ html.tess-playing .td-record {
 @media (prefers-reduced-motion: reduce) {
   .td-ring, .td-cover { transition: none; }
   .td-record { animation: none; }
-}
-@media (max-width: 760px) {
-  #tess-dial { grid-template-columns: 1fr; height: auto; padding: 24px 0; }
-  .td-wheel { margin: 20px auto 0; }
 }
 
 /* shortcut tiles: one rounded tile, the artwork rounded inside it */

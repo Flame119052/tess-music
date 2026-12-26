@@ -3194,6 +3194,36 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const without = await at(...spot);
       assert.ok(apart(withSongs, without) < 60, `the songs do not show through (${withSongs} / ${without})`);
     }),
+    // An open side panel narrows Home while the window stays wide: the Dial has to go by its own width (#266).
+    ...[420, 488, 600, 900].map((width) => it(`the Dial at ${width} points wide covers none of its words or buttons`, 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelectorAll("#tess-dial .td-cover").length >= 4', 4000), 'the Dial has its ring');
+      await page.run(`(() => { const d = document.getElementById('tess-dial'); d.style.flex = '0 0 ${width}px'; d.style.width = d.style.maxWidth = '${width}px';
+        d.querySelector('.td-title').textContent = 'Late Night Drives Through The City Volume Two'; })()`);
+      await settle(page, 900);
+      const look = await page.run(`(() => {
+        const dial = document.getElementById('tess-dial');
+        dial.scrollIntoView({ block: 'start' });
+        const box = (n) => n.getBoundingClientRect();
+        const meets = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+        const art = [...dial.querySelectorAll('.td-cover, .td-record')].map(box);
+        const words = ['.td-title', '.td-sub', '.td-play', '.td-open', '.td-hint'].map((sel) => [sel, box(dial.querySelector(sel))]);
+        const whole = box(dial);
+        const inside = (r) => r.left >= whole.left - 1 && r.right <= whole.right + 1 && r.top >= whole.top - 1 && r.bottom <= whole.bottom + 1;
+        const hit = (sel) => { const n = dial.querySelector(sel), r = box(n); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && n.contains(at); };
+        return {
+          width: Math.round(whole.width),
+          covered: words.filter(([, r]) => art.some((a) => meets(a, r))).map(([sel]) => sel),
+          cut: [...words.filter(([, r]) => !inside(r)).map(([sel]) => sel), ...(art.every(inside) ? [] : ['ring'])],
+          clickable: [hit('.td-play'), hit('.td-open')],
+          room: Math.round(box(dial.querySelector('.td-title')).width),
+        };
+      })()`);
+      assert.equal(look.width, width);
+      assert.deepEqual(look.covered, [], 'nothing lies over the words or buttons');
+      assert.deepEqual(look.cut, [], 'nothing runs out of the Dial');
+      assert.deepEqual(look.clickable, [true, true], 'Play and Open can be clicked');
+      assert.ok(look.room >= 220, `the title has ${look.room} points`);
+    })),
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
