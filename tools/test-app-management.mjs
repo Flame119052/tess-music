@@ -367,6 +367,9 @@ try {
     const pdir = join(ib.box, 'patcher-dist');
     mkdirSync(pdir, { recursive: true });
     copyFileSync(patcherBinary, join(pdir, 'tess-patcher'));
+    const helpers = join(root, 'patcher/prebuilt/spicetify-2.46.4');
+    clone(join(helpers, 'jsHelper'), join(pdir, 'jsHelper'));
+    copyFileSync(join(helpers, 'css-map.json'), join(pdir, 'css-map.json'));
     chmodSync(join(pdir, 'tess-patcher'), 0o755);
     writeFileSync(join(pdir, 'tess-verify'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     execFileSync('/usr/bin/tar', ['-czf', join(distDir, 'patcher.tgz'), '-C', pdir, '.']);

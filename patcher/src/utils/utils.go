@@ -167,14 +167,11 @@ func CopyFile(srcPath, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer fDest.Close()
-
 	_, err = io.Copy(fDest, fSrc)
-	if err != nil {
-		return err
+	if closeErr := fDest.Close(); err == nil {
+		err = closeErr
 	}
-
-	return nil
+	return err
 }
 
 // Replace uses Regexp to find any matched from `input` with `regexpTerm`
