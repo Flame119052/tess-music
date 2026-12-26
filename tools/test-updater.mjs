@@ -135,14 +135,14 @@ try {
     const pause = join(s.box, 'install-pause');
     const lock = join(s.tess, '.installing');
     const installer = spawn('/bin/sh', [join(s.box, 'install.sh')], {
-      env: installerEnv(s, dist, { TESS_LIST_PAUSE: pause }), stdio: 'ignore',
+      env: installerEnv(s, dist, { TESS_LIST_PAUSE: pause, TZ: 'HST10', LC_ALL: 'en_US.UTF-8' }), stdio: 'ignore',
     });
     const exited = new Promise((resolve) => installer.once('exit', resolve));
     try {
       waitFor(pause + '.entered', 'the install is in its download');
       assert.match(readFileSync(lock, 'utf8'), /^installer:/, 'the install holds the lock before it downloads');
       const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
-      s.run();
+      s.run({ TZ: 'UTC0', LC_ALL: 'C' });
       assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'no update starts while the install runs');
     } finally {
       writeFileSync(pause + '.release', '');

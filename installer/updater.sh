@@ -439,12 +439,13 @@ fi
 # start time tells a reused process number apart from the owner. An older Tess wrote an empty marker, which still
 # counts as held until it is half an hour old, or a line of three fields (<kind>:<pid>:<nonce>), which is held while
 # that process is alive.
+# Terminal and launchd can have different locales, and the time zone can change during sleep.
 lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
   case $1 in *:*:*:*) ;; *) return 1 ;; esac
   local rest=${1#*:} pid start
   pid=${rest%%:*}; rest=${rest#*:}; start=${rest%%:*}
   kill -0 "$pid" 2>/dev/null || return 1
-  [ "$(ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' :')" = "$start" ]
+  [ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' :')" = "$start" ]
 }
 # A kernel lock survives sleep and is released when its owner exits. Keep its inode even when nobody owns it.
 zmodload zsh/system || exit 0
@@ -460,7 +461,7 @@ case $lock_line in
   # an even older one wrote an empty marker, which names nobody
   *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
 esac
-lock_owner="updater:$$:$(ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+lock_owner="updater:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
 # Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
 # folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
 [ -d "$LOCK" ] && rm -rf "$LOCK"
