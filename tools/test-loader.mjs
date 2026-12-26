@@ -35,10 +35,13 @@ const legacy = async (version, { ready = true } = {}) => {
 };
 const bundle = (version, js, sigJs = 'x') => ({ version, channel: 'stable', rev: 0, js, css: '', sigJs, sigCss: sigJs });
 
-async function runLoader({ served, store = {}, channel = 'stable', fetchDelay = 0, onFetch = null }) {
+async function runLoader({ served, store = {}, channel = 'stable', fetchDelay = 0, onFetch = null, dieOnRun = false }) {
   const initStore = channel !== 'stable' ? { 'tess:settings': { channel }, ...store } : store;
   const saved = new Map(Object.entries(initStore).map(([k, v]) => [k, JSON.stringify(v)]));
   const events = [];
+  const headChildren = [];
+  const stockLinks = [{ href: 'https://xpui.app.spotify.com/user.css', disabled: false }];
+  const CRASH = Symbol('page-died');
   const ctx = vm.createContext({
     console,
     // the loader's 3 s fetch race would also resolve instantly if every timer did: give it real time (crypto is async),
@@ -50,13 +53,13 @@ async function runLoader({ served, store = {}, channel = 'stable', fetchDelay = 
     TextEncoder,
     Uint8Array,
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
-    URL: { createObjectURL: (b) => b.text },
+    URL: { createObjectURL: (b) => b.text, revokeObjectURL: () => {} },
     TESS_BASELINE: () => {
       events.push('ran:baseline');
       (ctx.window.__ran = ctx.window.__ran || []).push('baseline');
     },
     fetch: async (url) => {
-      if (onFetch) await onFetch(url);
+      if (onFetch) await onFetch(url, saved);
       if (fetchDelay) await new Promise((r) => setTimeout(r, fetchDelay));
       const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
       const text = path === 'manifest.json' ? served.manifestText : served.files[path];
@@ -69,9 +72,9 @@ async function runLoader({ served, store = {}, channel = 'stable', fetchDelay = 
       removeItem: (k) => saved.delete(k),
     },
     document: {
-      getElementById: () => null,
+      getElementById: (id) => headChildren.find((n) => n.id === id) || null,
       querySelector: (sel) => (String(sel).includes('now-playing-bar') ? {} : null),
-      querySelectorAll: () => [],
+      querySelectorAll: (sel) => (String(sel).includes('link.userCSS') ? stockLinks : []),
       createElement: () => ({}),
       head: { appendChild: () => {} },
     },
@@ -79,21 +82,36 @@ async function runLoader({ served, store = {}, channel = 'stable', fetchDelay = 
   });
   // the loader's script tag runs the bundle; in the test the "blob" is the script text
   ctx.document.createElement = (tag) => {
-    if (tag !== 'script') return {};
-    let value;
-    return { get src() { return value; }, set src(v) { value = v; } };
+    const node = {
+      tagName: tag.toUpperCase(),
+      remove() {
+        const i = headChildren.indexOf(node);
+        if (i >= 0) headChildren.splice(i, 1);
+      },
+    };
+    if (tag === 'script') {
+      let value;
+      Object.defineProperty(node, 'src', { get: () => value, set: (v) => { value = v; } });
+    }
+    return node;
   };
   ctx.document.head = {
     appendChild: (el) => {
-      if (el && el.src !== undefined) {
+      if (el) headChildren.push(el);
+      if (el && el.tagName === 'SCRIPT' && el.src !== undefined) {
         events.push(`ran:${ctx.window.__tessVersion || '?'}`);
+        if (dieOnRun) throw CRASH;
         vm.runInContext(el.src, ctx);
       }
     },
   };
   const code = source.replace('__TESS_PUBLIC_KEY__', pub);
-  await vm.runInContext(code, ctx);
-  return { ran: Array.from(ctx.window.__ran || []), saved, events };
+  try {
+    await vm.runInContext(code, ctx);
+  } catch (err) {
+    if (err !== CRASH) throw err;
+  }
+  return { ran: Array.from(ctx.window.__ran || []), saved, events, headChildren, stockLinks };
 }
 const toStore = (saved) => Object.fromEntries([...saved.entries()].map(([k, v]) => [k, JSON.parse(v)]));
 
@@ -263,3 +281,112 @@ r = await runLoader({
 assert.deepEqual(r.ran, ['v1-dev'], 'stable cache is not run after switching to dev');
 
 console.log('loader cache-first & safety tests passed (instant cache, broken rollback, urgent fix, downgrade/revert, first-start baseline, channel switch)');
+
+// 14. Crash/freeze lock-in guard (#200): if a cached release crashes/freezes the page before ready & bgFetch settle,
+// the starting marker stays set and the next start fetches first so a published fix runs instead of locking in the crash.
+const v8Crash = await release(8, 'v8-crash');
+const v8CrashBundle = { version: 'v8-crash', channel: 'stable', rev: 8, js: v8Crash.files['theme.js'], css: v8Crash.files['user.css'], sigJs: v8Crash.manifest.sig.js, sigCss: v8Crash.manifest.sig.css, env: v8Crash.envText, sigEnv: v8Crash.manifest.sig.envelope };
+const v7Good = await release(7, 'v7-good');
+const v7GoodBundle = { version: 'v7-good', channel: 'stable', rev: 7, js: v7Good.files['theme.js'], css: v7Good.files['user.css'], sigJs: v7Good.manifest.sig.js, sigCss: v7Good.manifest.sig.css, env: v7Good.envText, sigEnv: v7Good.manifest.sig.envelope };
+const v9Fix = await release(9, 'v9-fix');
+r = await runLoader({
+  served: await serve(v8Crash),
+  store: { 'tess:bundle': v8CrashBundle, 'tess:good': v7GoodBundle, 'tess:rev:stable': 7 },
+  fetchDelay: 20,
+  dieOnRun: true,
+});
+assert.ok(r.saved.has('tess:starting'), 'starting marker is persisted before running a cached release');
+assert.equal(r.saved.has('tess:bad'), false, 'a crash/early quit does not mark tess:bad by itself');
+// Next start with fix published: must fetch first and run v9-fix, never re-running v8-crash
+r = await runLoader({
+  served: await serve(v9Fix),
+  store: toStore(r.saved),
+  fetchDelay: 20,
+});
+assert.deepEqual(r.ran, ['v9-fix'], 'after a crash, next start fetches and runs the published fix instead of locked-in v8-crash');
+assert.ok(r.events.indexOf('fetch:manifest.json') < r.events.indexOf('ran:v9-fix'), 'after a crash, network fetch runs BEFORE running code');
+assert.equal(r.saved.has('tess:starting'), false, 'starting marker is cleared once the fix starts cleanly');
+assert.equal(floor(r.saved), 9, 'rev floor advances to the healthy fix');
+
+// 15. Crash/freeze while offline with a different verified tess:good: next start falls back to tess:good, not the crashing cache
+r = await runLoader({
+  served: { manifestText: null, files: {} },
+  store: { 'tess:bundle': v8CrashBundle, 'tess:good': v7GoodBundle, 'tess:rev:stable': 7 },
+  dieOnRun: true,
+});
+assert.ok(r.saved.has('tess:starting'), 'starting marker persisted before offline crash');
+r = await runLoader({
+  served: { manifestText: null, files: {} },
+  store: toStore(r.saved),
+});
+assert.deepEqual(r.ran, ['v7-good'], 'offline after a crash prefers verified tess:good of another version');
+assert.equal(r.saved.has('tess:bad'), false, 'offline fallback does not mark v8-crash bad from the marker alone');
+// Once back online with v9-fix published, marker still protects against re-running v8-crash and fetches v9-fix
+r = await runLoader({
+  served: await serve(v9Fix),
+  store: toStore(r.saved),
+  fetchDelay: 10,
+});
+assert.deepEqual(r.ran, ['v9-fix'], 'back online after offline recovery fetches and runs v9-fix');
+assert.equal(r.saved.has('tess:starting'), false, 'starting marker clears once v9-fix runs cleanly');
+
+// 16. Normal quit before ready on an already-good version: never marked bad; one slower start, then cache-first again
+const v9FixBundle = { version: 'v9-fix', channel: 'stable', rev: 9, js: v9Fix.files['theme.js'], css: v9Fix.files['user.css'], sigJs: v9Fix.manifest.sig.js, sigCss: v9Fix.manifest.sig.css, env: v9Fix.envText, sigEnv: v9Fix.manifest.sig.envelope };
+r = await runLoader({
+  served: await serve(v9Fix),
+  store: { 'tess:bundle': v9FixBundle, 'tess:good': v9FixBundle, 'tess:rev:stable': 9 },
+  fetchDelay: 20,
+  dieOnRun: true,
+});
+assert.ok(r.saved.has('tess:starting'), 'early quit leaves starting marker behind');
+assert.equal(r.saved.has('tess:bad'), false, 'early quit does not mark the version bad');
+r = await runLoader({
+  served: await serve(v9Fix),
+  store: toStore(r.saved),
+  fetchDelay: 20,
+});
+assert.deepEqual(r.ran, ['v9-fix'], 'next start after early quit still runs v9-fix');
+assert.ok(r.events.indexOf('fetch:manifest.json') < r.events.indexOf('ran:v9-fix'), 'early quit costs one slower fetch-first start');
+assert.equal(r.saved.has('tess:bad'), false, 'v9-fix is still not marked bad');
+assert.equal(r.saved.has('tess:starting'), false, 'starting marker is cleared after healthy recovery');
+// Subsequent start is back to fast cache-first
+r = await runLoader({
+  served: await serve(v9Fix),
+  store: toStore(r.saved),
+  fetchDelay: 20,
+});
+assert.deepEqual(r.ran, ['v9-fix']);
+assert.ok(r.events.indexOf('ran:v9-fix') < r.events.indexOf('fetch:manifest.json'), 'subsequent start returns to cache-first');
+assert.equal(r.saved.has('tess:starting'), false, 'starting marker is cleared after healthy online start');
+
+// 17. Starting marker stays set until background fetch settles, and clears after a healthy offline start too
+let markerDuringFetch = null;
+r = await runLoader({
+  served: { manifestText: null, files: {} },
+  store: { 'tess:bundle': v9FixBundle, 'tess:good': v9FixBundle, 'tess:rev:stable': 9 },
+  onFetch: async (_url, storeNow) => {
+    await new Promise((res) => setTimeout(res, 15));
+    markerDuringFetch = storeNow.has('tess:starting');
+  },
+});
+assert.deepEqual(r.ran, ['v9-fix'], 'healthy offline start runs cached v9-fix');
+assert.equal(markerDuringFetch, true, 'starting marker stays set while background fetch is still in flight');
+assert.equal(r.saved.has('tess:starting'), false, 'starting marker is cleared after healthy offline start');
+
+// 18. Stylesheet blob <link> onerror falls back to an inline <style id="tess-css"> with the verified CSS and disables stock CSS
+r = await runLoader({
+  served: await serve(v9Fix),
+  store: { 'tess:bundle': v9FixBundle, 'tess:good': v9FixBundle, 'tess:rev:stable': 9 },
+});
+const cssLink = r.headChildren.find((n) => n.tagName === 'LINK' && n.id === 'tess-css');
+assert.ok(cssLink, 'loader attaches a <link id="tess-css"> for verified CSS');
+assert.equal(typeof cssLink.onerror, 'function', 'blob stylesheet <link> registers an onerror fallback');
+assert.equal(r.stockLinks[0].disabled, false, 'stock user.css stays active until blob link loads or falls back');
+cssLink.onerror();
+const fallbackStyle = r.headChildren.find((n) => n.tagName === 'STYLE' && n.id === 'tess-css');
+assert.ok(fallbackStyle, 'onerror injects an inline <style id="tess-css"> fallback');
+assert.equal(fallbackStyle.textContent, v9Fix.files['user.css'], 'fallback <style> holds the exact verified CSS');
+assert.equal(r.headChildren.includes(cssLink), false, 'failed <link> is removed');
+assert.equal(r.stockLinks[0].disabled, true, 'stock user.css is disabled once the inline fallback style is applied');
+
+console.log('loader crash-guard & stylesheet fallback tests passed (crash+fix, offline fallback, early quit, offline clear, link onerror)');

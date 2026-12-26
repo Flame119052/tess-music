@@ -130,39 +130,64 @@
   const goodHere = () => { const g = readGood(); return g && g.channel === channel ? g : null; };
   const bad = ls('tess:bad');
   const cached = ls('tess:bundle');
+  const starting = ls('tess:starting');
+  const isStarting = (v) => !!(starting && starting.version === v && starting.channel === channel);
   const sameBundle = (a, b) => !!a && !!b && a.version === b.version && a.channel === b.channel
     && (Number(a.rev) || 0) === (Number(b.rev) || 0)
     && a.sigJs === b.sigJs && a.sigCss === b.sigCss && a.sigEnv === b.sigEnv;
 
+  // Crash/freeze lock-in guard (#200): if a previous cached start died or hung the main thread before reporting
+  // ready and settling its background check, tess:starting still names that version. Do not run it at once:
+  // fetch first (3 s limit), then prefer a verified tess:good of another version, and only then retry the cached copy.
+  // Never mark a version bad from tess:starting alone — an early quit only costs one slower fetch-first start.
+  const interrupted = !!(cached && isStarting(cached.version));
+
   // The cache is only ever a copy the loader verified itself; a value someone else wrote is not run.
   let bundle = null;
   let bgFetch = null;
-  if (cached) {
+  if (cached && !interrupted) {
     if (bad && cached.version === bad) {
       const g = goodHere();
-      if (g && g.version !== bad && (await verified(g))) bundle = g;
+      if (g && g.version !== bad && !isStarting(g.version) && (await verified(g))) bundle = g;
     } else if (await verified(cached)) {
       bundle = cached;
     }
   }
   if (!bundle) {
     const fresh = await Promise.race([fetchRelease(false), new Promise((r) => setTimeout(() => r(null), 3000))]);
-    bundle = fresh;
-    if (!bundle && cached && (await verified(cached))) bundle = cached;
-    if (bundle && bad && bundle.version === bad) {
+    if (interrupted) {
       const g = goodHere();
-      bundle = g && g.version !== bad && (await verified(g)) ? g : null;
-    }
-    if (!bundle) {
-      const g = goodHere();
-      if (g && (!bad || g.version !== bad) && (await verified(g))) bundle = g;
+      const otherGood = g && g.version !== cached.version && (!bad || g.version !== bad) && (await verified(g)) ? g : null;
+      if (fresh && fresh.version !== cached.version && (!bad || fresh.version !== bad)) bundle = fresh;
+      else if (otherGood) bundle = otherGood;
+      else if (fresh && (!bad || fresh.version !== bad)) bundle = fresh;
+      else if ((!bad || cached.version !== bad) && (await verified(cached))) bundle = cached;
+    } else {
+      bundle = fresh;
+      if (!bundle && cached && (await verified(cached))) bundle = cached;
+      if (bundle && bad && bundle.version === bad) {
+        const g = goodHere();
+        bundle = g && g.version !== bad && (await verified(g)) ? g : null;
+      }
+      if (!bundle) {
+        const g = goodHere();
+        if (g && (!bad || g.version !== bad) && (await verified(g))) bundle = g;
+      }
     }
   } else {
     // Verified cache runs immediately; stage any newer signed release in the background for the next start.
     bgFetch = new Promise((r) => setTimeout(r, 0)).then(() => fetchRelease(true)).catch(() => null);
   }
 
+  // Record tess:starting before executing code that belongs to tess:bundle so a freeze/crash on the main thread
+  // cannot lock itself in. When falling back to a different tess:good while tess:bundle still holds the interrupted
+  // version, keep the existing tess:starting marker intact so the next online start still fetches first.
+  const keepInterruptedMarker = interrupted && bundle && cached && bundle.version !== cached.version && ls('tess:bundle')?.version === cached.version;
+  if (bundle && !keepInterruptedMarker) put('tess:starting', { version: bundle.version, channel });
+
+  let runId = 0;
   const run = (b) => {
+    const myRun = ++runId;
     window.__tessReady = false;
     window.__tessVersion = b?.version || 'baseline';
     const oldCss = document.getElementById('tess-css');
@@ -175,21 +200,37 @@
     if (!b) { document.querySelectorAll('link.userCSS').forEach((l) => { l.disabled = false; }); if (typeof TESS_BASELINE === 'function') TESS_BASELINE(); return; }
     // Load the script first (default async) so V8 executes it without waiting for the stylesheet blob, while
     // link.userCSS stays active until the verified stylesheet blob finishes loading (zero unstyled flash, #200).
+    // If the blob <link> fails to load, fall back to an inline <style> with the exact same verified CSS.
     const bytes = verifiedBytes.get(b);
     const s = document.createElement('script');
     s.src = URL.createObjectURL(new Blob([bytes ? bytes.jsBytes : b.js], { type: 'text/javascript' }));
     document.head.appendChild(s);
-    const disableStockCss = () => document.querySelectorAll('link.userCSS').forEach((l) => { if (/user\.css/.test(l.href)) l.disabled = true; });
+    const disableStockCss = () => {
+      if (myRun !== runId) return;
+      document.querySelectorAll('link.userCSS').forEach((l) => { if (/user\.css/.test(l.href)) l.disabled = true; });
+    };
+    const cssUrl = URL.createObjectURL(new Blob([bytes ? bytes.cssBytes : b.css], { type: 'text/css' }));
     const link = document.createElement('link');
     link.id = 'tess-css';
     link.rel = 'stylesheet';
-    link.href = URL.createObjectURL(new Blob([bytes ? bytes.cssBytes : b.css], { type: 'text/css' }));
+    link.href = cssUrl;
     link.onload = disableStockCss;
+    link.onerror = () => {
+      if (myRun !== runId) return;
+      if (typeof URL.revokeObjectURL === 'function') { try { URL.revokeObjectURL(cssUrl); } catch {} }
+      link.remove?.();
+      disableStockCss();
+      const style = document.createElement('style');
+      style.id = 'tess-css';
+      style.textContent = b.css;
+      document.head.appendChild(style);
+    };
     document.head.appendChild(link);
   };
   run(bundle);
   if (!bundle || !bundle.js.includes('__tessReady')) {
     if (bgFetch) await bgFetch;
+    if (!keepInterruptedMarker) put('tess:starting', null);
     return; // the baseline, or a release from before this check
   }
 
@@ -204,6 +245,7 @@
     if (bundle.rev && bundle.rev > floor()) put(floorKey, bundle.rev);
     if (bad === bundle.version) put('tess:bad', null);
     if (bgFetch) await bgFetch;
+    if (!keepInterruptedMarker) put('tess:starting', null);
     return;
   }
   put('tess:bad', bundle.version);
@@ -212,4 +254,5 @@
   const fallback = g && g.version !== bundle.version && (await verified(g)) ? g : null;
   run(fallback);
   if (bgFetch) await bgFetch;
+  if (!keepInterruptedMarker) put('tess:starting', null);
 })();
