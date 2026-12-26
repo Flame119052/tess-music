@@ -304,19 +304,23 @@ spotify_playing() {
     END { exit !found }'
 }
 wait_for_idle() {
-  # Ask in Terminal immediately. A background repair waits up to twelve minutes.
+  # A person in Terminal can pause immediately. A background repair may
+  # need to wait for the song to finish without anyone watching.
+  interval=15; tries=48
+  prompt="Waiting for the current song to stop before restarting Spotify…"
   if [ -t 1 ]; then
-    if spotify_playing; then fail "Spotify is still playing. Pause it and run this again."; fi
-    return 0
+    interval=3; tries=60
+    prompt="Please pause Spotify. Tess will continue automatically when you pause, for up to three minutes."
   fi
   waiting=""; i=0
-  while spotify_playing && [ $i -lt ${TESS_IDLE_WAIT_TRIES:-48} ]; do
+  while spotify_playing; do
+    [ "$i" -lt "${TESS_IDLE_WAIT_TRIES:-$tries}" ] || fail "Spotify is still playing. Pause it and run this again."
+    [ -n "$waiting" ] || { step "$prompt"; waiting=1; }
+    [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] || fail "Another Tess operation started. Run this again."
+    touch "$LOCK"
+    sleep "$interval"
     i=$((i+1))
-    [ -n "$waiting" ] || { step "Waiting for the current song to stop before restarting Spotify…"; waiting=1; }
-    [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && touch "$LOCK"
-    sleep 15
   done
-  if spotify_playing; then fail "Spotify is still playing. Pause it and run this again."; fi
 }
 
 echo; bold "Tess Music"; echo
@@ -585,8 +589,11 @@ chmod +x "$PATCHER" "$HOME_TESS/bin/patcher/tess-verify"
 
 # --- quit Spotify, undo any earlier patching ---------------------------------------------------------------------
 same_spotify
-if [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; then
-  WAS_RUNNING=1; wait_for_idle; step "Closing Spotify"
+if [ -n "$TESS_TEST" ]; then
+  if [ "$TESS_TEST_SPOTIFY_RUNNING" = 1 ]; then wait_for_idle; fi
+elif pgrep -x Spotify >/dev/null; then
+  wait_for_idle; same_spotify
+  WAS_RUNNING=1; step "Closing Spotify"
   pkill -TERM -x Spotify 2>/dev/null || true
   i=0; while pgrep -x Spotify >/dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
   pkill -KILL -x Spotify 2>/dev/null || true
