@@ -576,9 +576,9 @@
       }
     }
     if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
-    if (scenario === 'support-invited' && u.startsWith('http://127.0.0.1:38411/')) {
+    if ((scenario === 'support-invited' || isLayout) && u.startsWith('http://127.0.0.1:38411/')) {
       if (u.includes('/token')) return Promise.resolve(Response.json({ k: 'test' }));
-      if (u.includes('/support?')) return hold(Response.json({ state: 'invited', asked: false }));
+      if (u.includes('/support?')) return isLayout ? Promise.resolve(Response.json({ state: 'installed' })) : hold(Response.json({ state: 'invited', asked: false }));
     }
     if (scenario === 'late-cosmos-lyrics' && u.startsWith('https://lrclib.net/api/get')) {
       return Promise.resolve(Response.json({ instrumental: false, duration: 214, syncedLyrics: '[00:00.00]From elsewhere\n[00:30.00]Second line' }));
@@ -860,6 +860,12 @@
     .Root { height: 100vh; overflow: hidden; }
     .filters .chips { padding-top: 12px; }
     .tess-lib-rail .lib-list, .tess-lib-rail .main-yourLibraryX-headerContent button { display: none; }
+    .rail-covers { display: none; }
+    .tess-lib-rail .rail-covers { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .rail-covers img { width: 48px; height: 48px; border-radius: 6px; }
+    [data-testid="action-bar-row"] [data-encore-id="buttonPrimary"] { border-radius: 50%; background: #1ed760; color: #000; }
+    [data-testid="action-bar-row"] [data-encore-id="buttonPrimary"] span { display: grid; place-items: center; width: 100%; height: 100%; }
+    [data-testid="playlist-page"] .main-entityHeader-container { min-height: 260px; display: flex; align-items: flex-end; }
     #main-view { min-height: 100%; }
     .filters { padding-top: 20px; }
     .tracks { padding: 8px 24px; }
@@ -890,17 +896,19 @@
     [data-testid="playlist-page"] .main-entityHeader-contentWrapper { display: flex; gap: 32px; padding: 24px; align-items: flex-end; }
     .main-entityHeader-imageContainer img, .main-entityHeader-imageContainer svg { width: 180px; height: 180px; }
   `;
-  const layoutPlay = '<div class="main-actionBar-ActionBarPlayButtonContainer"><div class="main-playButton-PlayButton"><button aria-label="Play" data-encore-id="buttonPrimary"><span></span></button></div></div>';
-  const layoutRow = (rest) => `<div data-testid="action-bar"><div data-testid="action-bar-row">${layoutPlay}${rest}</div></div>`;
+  // Spotify names a playlist's button after the playlist, and an artist's plain "Play"
+  const layoutPlay = (label) => `<div class="main-actionBar-ActionBarPlayButtonContainer"><div class="main-playButton-PlayButton"><button aria-label="${label}" data-encore-id="buttonPrimary"><span><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5l9 5.5-9 5.5z"/></svg></span></button></div></div>`;
+  const layoutRow = (label, rest) => `<div data-testid="action-bar"><div data-testid="action-bar-row">${layoutPlay(label)}${rest}</div></div>`;
+  const photo = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700'%3E%3Crect width='1200' height='700' fill='%232f6f68'/%3E%3Ccircle cx='600' cy='300' r='190' fill='%238fb8b0'/%3E%3Crect x='330' y='500' width='540' height='200' rx='100' fill='%231d4a45'/%3E%3C/svg%3E";
   const rowIcons = `<button data-testid="watch-feed-entity-button" aria-label="Explore">${icon}</button>${btn('Enable Shuffle')}`;
   function layoutPage(path) {
     if (path.startsWith('/playlist/')) {
       return `<div data-testid="playlist-page"><div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper contentSpacing"><div></div><div class="main-entityHeader-imageContainer"><img src="${art('pl1')}"></div><div class="main-entityHeader-headerText"><h1>Test Playlist</h1></div></div></div>
-        ${layoutRow(`${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song', 'Fourth Song', 'Fifth Song', 'Sixth Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
+        ${layoutRow('Play Test Playlist', `${rowIcons}${btn('Download')}${btn('Invite collaborators')}${btn('More options for Test Playlist')}<div data-testid="action-bar-row-trailing">${btn('Search in playlist')}<button aria-label="Sort">Custom order</button></div>`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song', 'Fourth Song', 'Fifth Song', 'Sixth Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
     }
     if (path.startsWith('/artist/')) {
-      return `<div data-testid="artist-page"><div class="before-scroll-node-placeholder"></div><div class="before-scroll-node"></div><div class="main-entityHeader-container" style="height:240px"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
-        ${layoutRow(`${rowIcons}<button data-encore-id="buttonSecondary">Following</button>${btn('More options for The Testers')}`)}</div>`;
+      return `<div data-testid="artist-page"><div class="before-scroll-node-placeholder"></div><div class="before-scroll-node"><div><div class="artist-bg" style="background-image:url(&quot;${photo}&quot;); position:absolute; inset:0; background-size:cover"></div></div></div><div class="main-entityHeader-container" style="height:240px"><div class="main-entityHeader-contentWrapper"><div class="main-entityHeader-headerText"><h1>The Testers</h1></div></div></div>
+        ${layoutRow('Play', `${rowIcons}<button data-encore-id="buttonSecondary">Following</button>${btn('More options for The Testers')}`)}</div>`;
     }
     const chips = ['All', 'Music', 'Podcasts'].map((c) => `<button data-encore-id="chip"><span>${c}</span></button>`).join('');
     return `<div data-testid="home-page"><div class="filters"><div class="contentSpacing"><div class="chips">${chips}</div></div></div><div class="contentSpacing main-home-content"><section data-testid="component-shelf" class="shelf"><h2>Jump back in</h2></section></div></div>`;
@@ -912,11 +920,11 @@
         <div id="global-nav-bar" class="Root__globalNav">
           <div class="main-globalNav-historyButtonsContainer"><div class="main-globalNav-historyButtons">${btn('Go back')}${btn('Go forward')}</div></div>
           <div class="main-globalNav-searchSection"><div>${btn('Home', 'class="main-globalNav-link-icon"')}<div class="main-globalNav-searchInputSection"><form role="search" onsubmit="return false">${btn('Search', 'type="button"')}<input placeholder="What do you want to play?" aria-label="Search">${btn('Browse', 'type="button"')}</form></div></div></div>
-          <div class="main-globalNav-contentRight"><div class="main-topBar-topbarContentRight"><div class="main-actionButtons">${btn("What's New")}${btn('Listening activity')}</div></div><button data-testid="user-widget-link" data-encore-id="buttonTertiary" class="main-userWidget-box" aria-label="Alex Test"><figure><img src="${art('user')}"></figure></button></div>
+          <div class="main-globalNav-contentRight"><div class="main-topBar-topbarContentRight"><div class="main-actionButtons">${btn("What's New")}${btn('Listening activity')}</div><button data-testid="user-widget-link" data-encore-id="buttonTertiary" class="main-userWidget-box" aria-label="Alex Test"><figure><img src="${art('user')}"></figure></button></div></div>
         </div>
         <div class="Root__nav-bar" id="Desktop_LeftSidebar_Id" style="--left-sidebar-width: 288;">
           <nav aria-label="Main"><div><header class="main-yourLibraryX-header"><div class="main-yourLibraryX-headerContent"><button aria-label="Collapse Your Library">Your Library</button>${btn('Create')}${btn('Expand Your Library')}</div></header></div>
-          <div class="lib-list"><div data-encore-id="listRow"><span id="listrow-title-spotify:playlist:pl1">Test Playlist</span></div></div></nav>
+          <div class="lib-list"><div data-encore-id="listRow"><span id="listrow-title-spotify:playlist:pl1">Test Playlist</span></div></div><div class="rail-covers">${['1', '2', '3', 'alb1', 'artist1'].map((a) => `<img src="${art(a)}">`).join('')}</div></nav>
         </div>
         <div class="Root__main-view"><div id="main"><div class="main-view-container"><div class="main-view-container__scroll-node" style="overflow:auto"><div id="main-view"></div></div></div></div></div>
         <div class="Root__right-sidebar"><div class="Root__right-sidebar-peek"><aside><div class="main-nowPlayingView-container" style="width: 280px">

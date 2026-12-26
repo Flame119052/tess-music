@@ -890,7 +890,11 @@
     return `hsl(${h.toFixed(1)}, ${(s * 100).toFixed(1)}%, ${(l * 100).toFixed(2)}%)`;
   };
   // for the Dial (home.js): the panel colour carrying a given cover's hue
-  self.panelFor = (img) => surface('panel', settings.tintWindow ? coverTint(img) : null, 1);
+  self.panelFor = (img) => {
+    const tint = settings.tintWindow ? coverTint(img) : null;
+    // a large card shows its hue more than the window does, so it gets less of it
+    return surface('panel', tint && { h: tint.h, s: Math.min(0.11, tint.s) }, 1);
+  };
   function paintWindow() {
     if (stale()) return;
     const hour = new Date().getHours();
@@ -1494,7 +1498,8 @@
     subWatch.disconnect();
     delete html.dataset.tessLayout;
     delete html.dataset.tessSheet;
-    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
+    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w', '--tess-window', '--tess-panel']) html.style.removeProperty(v);
+    html.removeAttribute('data-tess-narrow');
   });
   const LEAST = { lib: 250, side: 280 };
   let lastAsk = { lib: 0, side: 0, w: 0 };
@@ -1771,7 +1776,7 @@
       <feGaussianBlur in="SourceGraphic" stdDeviation="${short > 48 ? 7 : 5}" edgeMode="duplicate" result="soft"/>
       <feImage href="${map}" x="0" y="0" width="${w}" height="${h}" result="map"/>
       <feDisplacementMap in="soft" in2="map" scale="${Math.min(max * 1.4, short * 0.9).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>
-      <feColorMatrix in="bent" type="saturate" values="1.7" result="sat"/>
+      <feColorMatrix in="bent" type="saturate" values="1" result="sat"/>
       <feComponentTransfer in="sat" result="rich"><feFuncR type="table" tableValues="${TONE}"/><feFuncG type="table" tableValues="${TONE}"/><feFuncB type="table" tableValues="${TONE}"/></feComponentTransfer>
       <feImage href="${spec}" x="0" y="0" width="${w}" height="${h}" result="spec"/>
       <feBlend in="spec" in2="rich" mode="screen"/>`;

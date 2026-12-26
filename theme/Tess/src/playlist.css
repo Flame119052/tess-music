@@ -67,7 +67,7 @@ html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"]
 
 /* DNA */
 #tess-dna {
-  margin: 4px var(--content-spacing, 32px) 28px;
+  margin: 4px var(--tess-margin, 24px) 28px;
   padding: 20px 22px 18px;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.045);

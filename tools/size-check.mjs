@@ -30,7 +30,7 @@ const VIEWS = {
     margins: [['greet', 'left', 'page'], ['chip1', 'left', 'page']],
   },
   playlist: {
-    need: { ...BAR, pagePlay: PAGE_PLAY, cover: '#main-view .main-entityHeader-imageContainer', rowMore: `${ROW} button[aria-label^="More options"]` },
+    need: { ...BAR, pagePlay: PAGE_PLAY, cover: '#main-view .main-entityHeader-imageContainer', card: '?#tess-dna', rowMore: `${ROW} button[aria-label^="More options"]` },
     groups: [['shuffle', 'prev', 'play', 'next', 'repeat']],
     row: true,
     margins: [['cover', 'left', 'page'], ['pagePlay', 'left', 'page']],
@@ -60,7 +60,8 @@ function measure(view, spec, region) {
   const named = {};
   // '?' may be absent; '~' only with the library open; '^' only with the side panel docked
   const rail = (document.querySelector('.Root__nav-bar')?.offsetWidth || 0) < 160;
-  const floats = document.documentElement.dataset.tessLayout === 'float';
+  // a floating panel counts as away only while its sheet is closed
+  const floats = document.documentElement.dataset.tessLayout === 'float' && document.documentElement.dataset.tessSheet !== 'open';
   for (const [name, raw] of Object.entries(spec.need)) {
     const e = [...document.querySelectorAll(raw.replace(/^[?~^]/, ''))].find(shown);
     if (!e) { if (!(raw.startsWith('?') || (raw.startsWith('~') && rail) || (raw.startsWith('^') && floats))) named[name] = null; continue; }
@@ -96,7 +97,7 @@ function measure(view, spec, region) {
   return {
     view, named, controls, row, trailing, narrow: document.documentElement.hasAttribute('data-tess-narrow'),
     main: column('.Root__main-view') || column('#main-view'), lib: column('.Root__nav-bar'), side: column('.Root__right-sidebar'),
-    floating: document.documentElement.dataset.tessLayout === 'float',
+    floating: floats, content: column('#main-view'),
   };
 }
 
@@ -126,6 +127,10 @@ export function judge(m) {
     if (e) check(near(e.x - m.main.x, page), `${name} ${edge} margin in the page: ${n(e.x - m.main.x)} (want ${page})`);
   }
   const N = m.named;
+  if (N.card) {
+    check(near(N.card.x - m.content.x, page), `playlist card left margin: ${n(N.card.x - m.content.x)} (want ${page})`);
+    check(near(m.content.r - N.card.r, page), `playlist card right margin: ${n(m.content.r - N.card.r)} (want ${page})`);
+  }
   if (N.bar) {
     check(near(N.bar.h, 52), `bar height: ${n(N.bar.h)} (want 52)`);
     const first = N.shuffle || N.prev, last = N.more || N.vol || N.mini || N.devices || N.queue;

@@ -24,7 +24,7 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 | `--tess-dim` | white 62% | secondary text (meets 4.5:1 on Tess glass) |
 | `--tess-faint` | white 38% | only for non-text marks (dividers, inactive dots); never body text |
 | `--tess-accent` | `#1ed760` (adapts to artwork where set) | playing state, toggles on, focus |
-| `--tess-glass-fill` | `rgba(30,30,32,.6)` | glass fill; saturation boost never above 1.2 |
+| `--tess-glass-fill` | `rgba(30,30,32,.9)` | glass fill; dense, with no saturation boost, so what scrolls under it never colours it |
 | `--tess-window` / `--tess-panel` | `#121214` / `#1c1c1e` | window and panels; carry the cover's hue when it has one (see Colour) |
 | `--tess-hairline` | white 7% | separators inside cards and lists |
 | `--tess-pill` | white 12% | pill buttons and chips |
