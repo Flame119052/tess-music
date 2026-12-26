@@ -3983,6 +3983,7 @@ html.tess :is(.tn-cur, .tn-rem, .tb-time, [data-testid="playback-position"], [da
   .main-trackList-rowDuration, [data-encore-id="listRowDuration"], .tt-count, .td-count) {
   font-variant-numeric: tabular-nums;
 }
+
 /* motion off when the system asks for it */
 @media (prefers-reduced-motion: reduce) {
   html.tess *,
