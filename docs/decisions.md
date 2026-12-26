@@ -1234,6 +1234,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   sometimes the useful part. *Limit:* the rescue script on a Mac is never replaced, not by an update, a repair or running the
   install line again, so a Mac set up before this keeps the old filter in its rescue reports. Only a first install, or
   one made after uninstalling, gets the new one.
+- **D-127 · 24 Dec 2026 · Agent** — When a part of Spotify is missing, failing or late, Tess steps back instead of showing an
+  empty piece of itself (#235). With nothing to list, Spotify's own library shows; a failed read keeps the list already on
+  screen, and the account's playlists stand in when the library service fails. Tess's one click on Spotify's miniplayer
+  button is let through, because catching it again froze the page. Lyrics are cleared only after the player has been empty
+  for a second, since it can look empty between songs. Services that arrive after Tess started are picked up within half a
+  second. *Changes:* an account with an empty library now sees Spotify's own empty library, not a blank column.
+  Check: `node tools/test-page.mjs`, which runs the built theme on a stand-in Spotify page, so it proves the logic and not
+  how the real app looks.
 - **D-132 · 24 Dec 2026 · Agent** — One check per push (#241). `check.yml` runs for pull requests and for pushes to
   `main`, and a newer push cancels the older run of the same pull request; runs on `main` always finish. Reopening a
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on

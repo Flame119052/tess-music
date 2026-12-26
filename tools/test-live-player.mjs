@@ -21,7 +21,9 @@ const line = (start) => between(start, '\n');
 const optional = (start, end) => (core.includes(start) ? between(start, end) : '');
 const theme = `
   ${optional('const P = ', "  // origin exists only once")}
+  let disposed = false;
   ${line('const safe = ')}
+  ${optional('const later = ', '  const isPlaying = ')}
   ${line('const imageUrl = ')}
   ${line('const item = ')}
   ${line('const meta = ')}
@@ -60,7 +62,7 @@ function spotify() {
   const page = vm.createContext({
     console, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false,
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
-    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
+    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(fn, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
     fnStr: String, createReactComponents: () => ({}), findReactQuery: () => undefined,
     dispatchEvent: (e) => missed.push(e.type),

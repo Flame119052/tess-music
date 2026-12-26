@@ -94,6 +94,7 @@ before/after, a failing then passing test, or a log. "Should work" is not done.
 | Installer / updater / doctor / rescue | Sandbox copy of Spotify with `TESS_TEST=1`; cover success, a blocked write, a failure mid-way, and a fresh Mac; `tools/check-safety.sh`. An upgrade from the pinned 0.2.22 build is `node tools/test-upgrade.mjs` |
 | Any installer script's guard | `node tools/test-script-guards.mjs` (in a scratch copy of the checkout: sourcing and `sh -c "$(cat …)"`/`eval` do nothing, a checkout and worktree copy refuse, `TESS_REAL_INSTALL=0`/`false` refuse, the piped install line and installed copies still run) |
 | Patcher (Go) | `cd patcher && go test ./src/cmd/` plus an apply → restore cycle on a sandbox copy |
+| Theme when Spotify is late, failing or missing something | `node tools/build.mjs && node tools/test-page.mjs` (the built theme on a stand-in Spotify page in headless Chrome, about 30 s; `SHOTS=<folder>` keeps screenshots) |
 | Dial picking | `node tools/test-dial-pick.mjs` |
 | Rescue line | `node tools/test-rescue.mjs` (signed orders in a sandbox: five actions accepted; scripts, unknown actions, injected text, bad signatures, expired orders, replays refused), `node tools/test-rescue-control.mjs` (notice, off/on, status) |
 | Updater, wake, swaps | `node tools/test-updater.mjs` (success, fresh Mac, blocked write, failed swap, rollback + no retry, playing vs idle), `node tools/test-wake.mjs`, `node tools/test-swap-recovery.mjs` (kill mid-swap) |
