@@ -1331,3 +1331,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Support intake remains closed. The change only applies to incoming reports.
 - **D-175 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
   scripts in a scratch home (#227). Theme selection and release policy stay with the release work.
+- **D-176 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
+  Check both patcher executables before replacement, keep the current verifier on failure and leave the updater
+  in place until its replacement has passed syntax checks. Validation alone never downloads a replacement.
