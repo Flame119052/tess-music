@@ -35,7 +35,7 @@ const legacy = async (version, { ready = true } = {}) => {
 };
 const bundle = (version, js, sigJs = 'x') => ({ version, channel: 'stable', rev: 0, js, css: '', sigJs, sigCss: sigJs });
 
-async function runLoader({ served, store = {}, channel = 'stable', mirror, githubPart }) {
+async function runLoader({ served, cdnServed = served, store = {}, channel = 'stable', mirror, githubPart }) {
   const saved = new Map(Object.entries(store).map(([k, v]) => [k, JSON.stringify(v)]));
   const requests = [];
   const writes = [];
@@ -43,7 +43,7 @@ async function runLoader({ served, store = {}, channel = 'stable', mirror, githu
     console,
     // The loader's fetch races need real time (crypto is async),
     // while the 500 ms "wait for Spotify" loops are instant
-    setTimeout: (fn, ms) => setTimeout(fn, ms >= 1000 ? 250 : ms === 750 ? 25 : 0),
+    setTimeout: (fn, ms) => setTimeout(fn, ms >= 1000 ? 500 : ms === 750 ? 150 : 0),
     clearTimeout,
     AbortController,
     atob, btoa,
@@ -60,7 +60,8 @@ async function runLoader({ served, store = {}, channel = 'stable', mirror, githu
       }
       const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
       if (path !== 'manifest.json') await githubPart?.(signal, url);
-      const text = path === 'manifest.json' ? served.manifestText : served.files[path];
+      const source = url.startsWith('https://cdn.jsdelivr.net/') ? cdnServed : served;
+      const text = path === 'manifest.json' ? source.manifestText : source.files[path];
       return text == null ? { ok: false } : { ok: true, text: async () => text };
     },
     localStorage: {
@@ -269,4 +270,22 @@ assert.deepEqual(r.ran, ['v6']);
 assert.equal(cdnStartedBeforeAbort, true, 'the existing CDN fallback starts while the mirror is still pending');
 assert.equal(mirrorAborted, true, 'the CDN result cancels the mirror');
 
-console.log('loader mirror tests passed (10 cases)');
+const staleCDN = await serve(older);
+for (const mirrorHasFile of [true, false]) {
+  r = await runLoader({
+    served,
+    cdnServed: staleCDN,
+    githubPart: (_signal, url) => {
+      if (url.startsWith('https://api.github.com/')) throw new Error('GitHub file unavailable');
+    },
+    mirror: async (url, signal) => {
+      // Give the CDN time to verify its older release while the mirror is still fetching the newer one.
+      await Promise.race([new Promise((resolve) => setTimeout(resolve, 30)), untilAborted(signal)]);
+      return mirrorHasFile ? current.files[fileName(url)] : null;
+    },
+  });
+  assert.deepEqual(r.ran, [mirrorHasFile ? 'v6' : 'old']);
+  assert.equal(floor(r.saved), mirrorHasFile ? 6 : 3);
+}
+
+console.log('loader mirror tests passed (12 cases)');
