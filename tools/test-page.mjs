@@ -1083,6 +1083,73 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         { coming: 0, cards: 12, note: 'The DJ picks each song as it goes, so there is nothing lined up yet.' });
       assert.equal(await page.run('getComputedStyle(document.querySelector(".npv-dj")).display'), 'block', 'Spotify’s own card stays');
     }),
+    it('Spotify 1.3.14 only (#259): queue (queued before nextUp + live event), GraphQLLoader and Snackbar work without Spicetify wrappers', 'normal', async (page) => {
+      assert.deepEqual(await page.run('TessLink.debug.sources()'), { queue: 'spotify', graphql: 'spotify', notify: 'spotify' });
+      assert.equal(await page.run('Spicetify.Queue === undefined && Spicetify.GraphQL.Request === undefined && Spicetify.showNotification === undefined'), true);
+      await openQueue(page);
+      const titles = await page.run('[...document.querySelectorAll("#tess-np .tn-card[data-when=coming] b")].map((n) => n.textContent)');
+      assert.deepEqual(titles, ['Queued Song', 'Another Queued'], 'queued plays before nextUp');
+      await page.run(`__fake.setNativeQueue({ queued: [{ uri: 'spotify:track:q9', uid: 'u9', name: 'Added Live', artists: [{ name: 'Live Artist' }], images: [] }] })`);
+      assert.ok(await page.until('[...document.querySelectorAll("#tess-np .tn-card[data-when=coming] b")][0]?.textContent === "Added Live"', 1500), 'queue updates immediately from PlayerAPI queue_update event');
+      // Search via Platform.GraphQLLoader
+      await page.run(`(() => {
+        document.querySelector('#global-nav-bar form[role="search"] input').dispatchEvent(new Event('focusin', { bubbles: true }));
+        const inp = document.querySelector('#tess-spot input');
+        inp.value = 'Midnight';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      assert.ok(await page.until('document.querySelector("#tess-spot .ts-results").textContent.includes("Midnight City Lights")', 2500), 'search returns results via GraphQLLoader');
+      assert.ok(await page.run('__fake.logs.some((l) => l === "GraphQL.source spotify searchModalResults")'), 'used Spotify GraphQLLoader');
+      // Notification via Spicetify.Snackbar.enqueueSnackbar
+      assert.equal(await page.run('TessLink.ui.notify("Copied")'), true);
+      assert.ok(await page.run('__fake.logs.some((l) => l.startsWith("snackbar Copied"))'), 'used Spotify Snackbar');
+      // Add to queue via PlayerAPI.addToQueue
+      assert.equal(await page.run('TessLink.queue.add([{ uri: "spotify:track:t2" }])'), true);
+      assert.ok(await page.run('__fake.logs.some((l) => l.startsWith("PlayerAPI.addToQueue"))'), 'used Spotify PlayerAPI.addToQueue');
+    }),
+    it('Spicetify only (#259): queue, GraphQL.Request and showNotification still work as backup', 'spicetify-only-three', async (page) => {
+      assert.deepEqual(await page.run('TessLink.debug.sources()'), { queue: 'spicetify', graphql: 'spicetify', notify: 'spicetify' });
+      await openQueue(page);
+      const titles = await page.run('[...document.querySelectorAll("#tess-np .tn-card[data-when=coming] b")].map((n) => n.textContent)');
+      assert.deepEqual(titles, ['Queued Song', 'Another Queued']);
+      await page.run(`(() => {
+        document.querySelector('#global-nav-bar form[role="search"] input').dispatchEvent(new Event('focusin', { bubbles: true }));
+        const inp = document.querySelector('#tess-spot input');
+        inp.value = 'Midnight';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      assert.ok(await page.until('document.querySelector("#tess-spot .ts-results").textContent.includes("Midnight City Lights")', 2500), 'search returns results via Spicetify.GraphQL.Request');
+      assert.ok(await page.run('__fake.logs.some((l) => l === "GraphQL.source spicetify searchModalResults")'), 'used Spicetify backup');
+      assert.equal(await page.run('TessLink.ui.notify("Copied")'), true);
+      assert.ok(await page.run('__fake.logs.includes("notification Copied")'), 'used Spicetify.showNotification');
+      assert.equal(await page.run('TessLink.queue.add([{ uri: "spotify:track:t2" }])'), true);
+      assert.ok(await page.run('__fake.logs.some((l) => l.startsWith("Spicetify.addToQueue"))'), 'used Spicetify.addToQueue');
+    }),
+    it('both missing (#259): queue, GraphQL and notifications degrade cleanly without errors', 'no-three', async (page) => {
+      assert.deepEqual(await page.run('TessLink.debug.sources()'), { queue: 'missing', graphql: 'missing', notify: 'missing' });
+      await openQueue(page);
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-card[data-when=coming]").length'), 0);
+      assert.ok(await page.run('document.querySelector("#tess-np .tn-flow-note")?.textContent.includes(\'Nothing queued\')'), 'empty queue note shows');
+      await page.run(`(() => {
+        document.querySelector('#global-nav-bar form[role="search"] input').dispatchEvent(new Event('focusin', { bubbles: true }));
+        const inp = document.querySelector('#tess-spot input');
+        inp.value = 'Midnight';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      assert.ok(await page.until('document.querySelector("#tess-spot .ts-results").textContent.includes("See all results")', 2500), 'search falls back to full Spotify search link');
+      assert.equal(await page.run('TessLink.ui.notify("Copied")'), false);
+      assert.equal(await page.run('TessLink.queue.add([{ uri: "spotify:track:t2" }])'), false);
+    }),
+    it('late arrival (#259): Spotify 1.3.14 queue, GraphQLLoader and Snackbar start working once they arrive', 'late-three', async (page) => {
+      assert.deepEqual(await page.run('TessLink.debug.sources()'), { queue: 'missing', graphql: 'missing', notify: 'missing' });
+      await openQueue(page);
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-card[data-when=coming]").length'), 0, 'queue starts empty');
+      await page.run('__fake.arrive()');
+      assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-card[data-when=coming]").length === 2', 4000), 'queue fills once PlayerAPI.getQueue arrives');
+      assert.ok(await page.until('TessLink.graphql.has("canvas")', 4000), 'GraphQLLoader is picked up');
+      assert.equal(await page.run('TessLink.ui.notify("Arrived")'), true);
+      assert.ok(await page.run('__fake.logs.some((l) => l.startsWith("snackbar Arrived"))'), 'Snackbar works once present');
+    }),
     it('late PlaybackAPI: the volume fills in when it arrives', 'late-playbackapi', async (page) => {
       await page.run('__fake.arrive()');
       assert.ok(await page.until('Math.abs(parseFloat(document.querySelector("#tess-bar .tb-vol input").value) - 0.7) < 0.01', 5000), 'volume shows once PlaybackAPI arrives');
@@ -1978,7 +2045,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         __fake.playlistAddSilent('pl1', ${track4});
         __fake.state.shuffle = true;
         Spicetify.Platform.PlaybackAPI._volume = 0.25;
-        Spicetify.Queue.nextTracks = [{ contextTrack: { uri: 'spotify:track:oq', uid: 'oq', metadata: { title: 'Online Queued', artist_name: 'Queue Artist', image_url: location.origin + '/art/2.svg' } } }];
+        __fake.setQueue([{ contextTrack: { uri: 'spotify:track:oq', uid: 'oq', metadata: { title: 'Online Queued', artist_name: 'Queue Artist', image_url: location.origin + '/art/2.svg' } } }], false);
         const t0 = performance.now();
         window.dispatchEvent(new Event('online'));
         let ok = false, frames = 0;
@@ -2109,7 +2176,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active') && document.querySelector('#tess-bar .tb-repeat')?.classList.contains('one')`, 3000), 'the player backup catches a missed state');
       await page.run(`__fake.state.item = __fake.tracks.t2; __fake.state.duration = 240000; __fake.state.position = 0; __fake.state.timestamp = Date.now(); __fake.syncPlayerData()`);
       assert.ok(await page.until(`document.querySelector('#tess-bar .tb-title span')?.textContent === 'Paper Planes'`, 3500), 'the player backup catches a missed song change');
-      await page.run(`Spicetify.Queue.nextTracks = [{ contextTrack: { uri: 'spotify:track:mq', uid: 'mq', metadata: { title: 'Missed Queue Song', artist_name: 'Queue Artist', image_url: location.origin + '/art/2.svg' } } }]`);
+      await page.run(`__fake.setQueue([{ contextTrack: { uri: 'spotify:track:mq', uid: 'mq', metadata: { title: 'Missed Queue Song', artist_name: 'Queue Artist', image_url: location.origin + '/art/2.svg' } } }], false)`);
       assert.ok(await page.until(`document.getElementById('tess-np').textContent.includes('Missed Queue Song')`, 3000), 'the player backup catches a missed queue change');
     }, { first: `(() => { const real = window.setInterval; window.setInterval = (fn, ms, ...a) => real(fn, ms >= 30000 ? 250 : ms, ...a); })();` }),
 
@@ -2133,9 +2200,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
 
     it('late PlayerAPI: remote state changes are followed once it arrives', 'late-playerapi', async (page) => {
-      await openPlayer(page);
+      await openQueue(page);
       await page.run('__fake.arrive()');
-      assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-flow .tn-card').length > 0`, 5000));
+      assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-flow .tn-card').length === 3`, 5000));
       const song = await atRate(page, 1, `__fake.remoteState({ item: __fake.tracks.t2 })`, `document.querySelector('#tess-bar .tb-title span')?.textContent === 'Paper Planes'`);
       expectNextFrame(song, 'late PlayerAPI song');
       const paused = await atRate(page, 4, `__fake.remoteState({ paused: true })`, `document.getElementById('tess-np').classList.contains('paused')`);
@@ -2977,9 +3044,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         }),
         it('canvas: a failed or empty Canvas lookup is asked again', 'canvas', async (page) => {
           await page.run(`(() => {
-            window.__realReq = Spicetify.GraphQL.Request;
+            window.__realReq = Spicetify.Platform.GraphQLLoader;
             window.__fail = true;
-            Spicetify.GraphQL.Request = (def, vars) => window.__fail ? Promise.reject(new Error('GraphQL not ready')) : __realReq(def, vars);
+            Spicetify.Platform.GraphQLLoader = (def, vars) => window.__fail ? Promise.reject(new Error('GraphQL not ready')) : __realReq(def, vars);
             __fake.setTrack(__fake.tracks.t2);
           })()`);
           await wait(250);

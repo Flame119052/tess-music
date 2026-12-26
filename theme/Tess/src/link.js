@@ -55,8 +55,23 @@
   const getQueue = () => safe(() => sp()?.Queue, null);
   const getCosmos = () => safe(() => sp()?.CosmosAsync, null);
   const getGraphQL = () => safe(() => sp()?.GraphQL, null);
+  const getGraphQLLoader = () => safe(() => {
+    const fn = platform()?.GraphQLLoader;
+    return typeof fn === 'function' ? fn : null;
+  }, null);
+  const getGraphQLRunner = () => getGraphQLLoader() || safe(() => {
+    const fn = getGraphQL()?.Request;
+    return typeof fn === 'function' ? fn : null;
+  }, null);
   const getMenuCtor = () => safe(() => sp()?.Menu?.Item, null);
-  const getNotifyFn = () => safe(() => sp()?.showNotification, null);
+  const getSnackbarFn = () => safe(() => {
+    const fn = sp()?.Snackbar?.enqueueSnackbar;
+    return typeof fn === 'function' ? fn : null;
+  }, null);
+  const getNotifyFn = () => safe(() => {
+    const fn = sp()?.showNotification;
+    return typeof fn === 'function' ? fn : null;
+  }, null);
 
   // ---------- player events (follows late arrival and replaced Spicetify.Player objects, D-124) ----------
   const playerSubs = new Map();
@@ -318,18 +333,106 @@
     },
   };
 
-  // ---------- queue ----------
+  // ---------- queue (Spotify PlayerAPI.getQueue first, Spicetify.Queue second, #259) ----------
+  function normalizeQueueItem(raw, isQueued = false) {
+    if (!raw || typeof raw !== 'object') return null;
+    const ct = raw.contextTrack && typeof raw.contextTrack === 'object' ? raw.contextTrack : null;
+    const m = (ct?.metadata && typeof ct.metadata === 'object' ? ct.metadata : null)
+      || (raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : null)
+      || {};
+    const title = String(raw.name || m.title || '');
+    const uri = String(raw.uri || ct?.uri || '');
+    if (!title && !uri) return null;
+    const artist = (Array.isArray(raw.artists) ? raw.artists.map((a) => a?.name).filter(Boolean).join(', ') : '')
+      || String(m.artist_name || '');
+    const image = String(
+      raw.images?.[0]?.url
+      || raw.album?.images?.[0]?.url
+      || m.image_url
+      || m.image_small_url
+      || ''
+    );
+    return {
+      uri,
+      uid: String(raw.uid || ct?.uid || ''),
+      title,
+      artist,
+      image,
+      queued: Boolean(isQueued || raw.provider === 'queue' || m.is_queued === 'true'),
+    };
+  }
+
+  // The full-screen queue passes Spotify's exact items back to skipTo, including local tracks and repeated URIs.
+  function queueSnapshot() {
+    const native = safe(() => getPlayerAPI()?.getQueue?.(), null);
+    if (Array.isArray(native?.queued) || Array.isArray(native?.nextUp)) {
+      return { current: native.current, queued: Array.isArray(native.queued) ? native.queued : [],
+        nextUp: Array.isArray(native.nextUp) ? native.nextUp : [] };
+    }
+    const tracks = safe(() => getQueue()?.nextTracks, null);
+    const nextUp = Array.isArray(tracks) ? tracks.map((raw) => {
+      const t = raw?.contextTrack;
+      return t ? { ...t, provider: raw.provider, name: t.metadata?.title,
+        artists: [{ name: t.metadata?.artist_name }], images: [{ url: t.metadata?.image_url }] } : raw;
+    }) : [];
+    return { current: null, queued: [], nextUp };
+  }
+
+  function readQueueTracks() {
+    const { queued, nextUp } = queueSnapshot();
+    return [...queued.map((t) => normalizeQueueItem(t, true)), ...nextUp.map((t) => normalizeQueueItem(t))].filter(Boolean);
+  }
+
+  const queueSig = () => readQueueTracks().map((t) => `${t.uid || t.uri}:${t.queued ? 1 : 0}`).join('|');
+
   const queue = {
-    nextTracks: () => safe(() => {
-      const tracks = getQueue()?.nextTracks;
-      return Array.isArray(tracks) ? tracks : [];
-    }, []),
+    snapshot: queueSnapshot,
+    nextTracks: readQueueTracks,
     add: (uris) => safeAsync(async () => {
+      const api = getPlayerAPI();
+      if (typeof api?.addToQueue === 'function') { await api.addToQueue(uris); return true; }
+      if (typeof api?._queue?.addToQueue === 'function') { await api._queue.addToQueue(uris); return true; }
       const fn = safe(() => sp()?.addToQueue, null);
-      if (typeof fn !== 'function') return false;
-      await fn(uris);
-      return true;
+      if (typeof fn === 'function') { await fn(uris); return true; }
+      return false;
     }, false),
+    // Poll-free queue change subscription via PlayerAPI's own event emitter (#259).
+    on: (cb) => {
+      if (typeof cb !== 'function') return null;
+      return safe(() => {
+        const api = getPlayerAPI();
+        if (!api) return null;
+        const emitters = [];
+        const addEmitter = (e) => {
+          if (e && typeof e.addListener === 'function' && !emitters.includes(e)) emitters.push(e);
+        };
+        addEmitter(safe(() => (typeof api.getEvents === 'function' ? api.getEvents() : null), null));
+        addEmitter(safe(() => api._events, null));
+        addEmitter(safe(() => api._queue?._events, null));
+        if (!emitters.length) return null;
+
+        let lastSig = queueSig();
+        const onQueueUpdate = (ev) => {
+          lastSig = queueSig();
+          safe(() => cb(ev));
+        };
+        const onStateUpdate = (ev) => {
+          const nextSig = queueSig();
+          if (nextSig === lastSig) return;
+          lastSig = nextSig;
+          safe(() => cb(ev));
+        };
+        const attached = [];
+        for (const em of emitters) {
+          try { em.addListener('queue_update', onQueueUpdate); attached.push([em, 'queue_update', onQueueUpdate]); } catch {}
+          try { em.addListener('update', onStateUpdate); attached.push([em, 'update', onStateUpdate]); } catch {}
+        }
+        if (!attached.length) return null;
+        return () => {
+          for (const [em, name, fn] of attached) safe(() => em.removeListener?.(name, fn));
+        };
+      }, null);
+    },
   };
 
   // ---------- history ----------
@@ -481,16 +584,15 @@
 
   const graphql = {
     has: (name) => Boolean(safe(() => {
-      const g = getGraphQL();
-      if (typeof g?.Request !== 'function') return false;
-      return name ? Boolean(g.Definitions?.[name]) : true;
+      if (!getGraphQLRunner()) return false;
+      return name ? Boolean(getGraphQL()?.Definitions?.[name]) : true;
     }, false)),
     request: (nameOrDef, vars) => safeAsync(async () => {
-      const g = getGraphQL();
-      if (typeof g?.Request !== 'function') return null;
-      const def = typeof nameOrDef === 'string' ? safe(() => g.Definitions?.[nameOrDef], null) : nameOrDef;
+      const runner = getGraphQLRunner();
+      if (!runner) return null;
+      const def = typeof nameOrDef === 'string' ? safe(() => getGraphQL()?.Definitions?.[nameOrDef], null) : nameOrDef;
       if (!def) return null;
-      const r = await g.Request(def, vars);
+      const r = await runner(def, vars);
       return r === undefined ? null : r;
     }, null),
   };
@@ -511,12 +613,25 @@
 
   // ---------- ui ----------
   const ui = {
-    notify: (message, isError = false, msTimeout) => safe(() => {
-      const fn = getNotifyFn();
-      if (typeof fn !== 'function') return false;
-      fn(message, isError, msTimeout);
-      return true;
-    }, false),
+    // Spotify's notistack Snackbar first, Spicetify.showNotification second (#259).
+    notify: (message, isError = false, msTimeout) => {
+      const enqueue = getSnackbarFn();
+      if (enqueue) {
+        const ok = safe(() => {
+          const opts = { variant: isError ? 'error' : 'default' };
+          if (msTimeout !== undefined) opts.autoHideDuration = msTimeout;
+          enqueue(message, opts);
+          return true;
+        }, false);
+        if (ok) return true;
+      }
+      return safe(() => {
+        const fn = getNotifyFn();
+        if (typeof fn !== 'function') return false;
+        fn(message, isError, msTimeout);
+        return true;
+      }, false);
+    },
     addMenuItem: (label, isEnabled, onClick) => safe(() => {
       const Item = getMenuCtor();
       if (typeof Item !== 'function') return { registered: false, deregister: () => {} };
@@ -527,12 +642,22 @@
   };
 
   // ---------- availability ----------
+  const queueSource = () => (typeof safe(() => getPlayerAPI()?.getQueue, null) === 'function'
+    ? 'spotify'
+    : (getQueue() ? 'spicetify' : 'missing'));
+  const graphqlSource = () => (getGraphQLLoader()
+    ? 'spotify'
+    : (typeof safe(() => getGraphQL()?.Request, null) === 'function' ? 'spicetify' : 'missing'));
+  const notifySource = () => (getSnackbarFn()
+    ? 'spotify'
+    : (getNotifyFn() ? 'spicetify' : 'missing'));
+
   const checks = {
     player: () => Boolean(getPlayer()),
     playerApi: () => Boolean(getPlayerAPI()),
     playback: () => Boolean(getPlaybackAPI()),
     history: () => Boolean(getHistory()),
-    queue: () => Boolean(getQueue()),
+    queue: () => queueSource() !== 'missing',
     library: () => Boolean(getLibraryAPI()),
     rootlist: () => Boolean(getRootlistAPI()),
     recents: () => Boolean(getRecentlyPlayedAPI()),
@@ -542,7 +667,7 @@
     cosmos: () => Boolean(getCosmos()),
     graphql: () => graphql.has(),
     menu: () => Boolean(getMenuCtor()),
-    notify: () => Boolean(getNotifyFn()),
+    notify: () => notifySource() !== 'missing',
     uri: () => true,
   };
 
@@ -553,6 +678,7 @@
 
   const debug = {
     status: () => Object.fromEntries(Object.keys(checks).map((k) => [k, has(k)])),
+    sources: () => ({ queue: queueSource(), graphql: graphqlSource(), notify: notifySource() }),
     diffs: () => [],
     clearDiffs: () => {},
   };

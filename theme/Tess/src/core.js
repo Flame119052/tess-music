@@ -64,12 +64,6 @@
     let timer;
     return Promise.race([answer, new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
   };
-  // Spotify 1.3.14 has the query definitions but no Spicetify.GraphQL.Request (#259); its own loader answers them.
-  const canAsk = (name) => !!safe(() => Spicetify.GraphQL.Definitions[name] && (Spicetify.GraphQL.Request || Spicetify.Platform.GraphQLLoader));
-  const ask = (name, variables) => {
-    const definition = Spicetify.GraphQL.Definitions[name];
-    return Spicetify.GraphQL.Request ? Spicetify.GraphQL.Request(definition, variables) : Spicetify.Platform.GraphQLLoader(definition, variables);
-  };
   // With no song Spicetify still reports "playing", at a position of decades: nothing plays without a song.
   const isPlaying = () => !!safe(() => P.data?.item && P.isPlaying(), false);
   const el = (html) => {
@@ -481,7 +475,7 @@
       settings.channel = settings.channel === 'beta' || settings.channel === 'dev' ? 'stable' : 'beta'; saveSettings();
       ch.textContent = settings.channel === 'beta' ? 'Beta updates from the next Spotify start' : 'Stable updates from the next Spotify start';
       ch.disabled = true;
-      Spicetify.showNotification?.('Quit and reopen Spotify to switch update channel.');
+      window.TessLink?.ui.notify('Quit and reopen Spotify to switch update channel.');
     };
     const again = el('<button class="tess-set-link">Show welcome</button>');
     again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); };
@@ -490,7 +484,7 @@
     meta.append(ch, again, news);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
-      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); Spicetify.showNotification?.('Copied. Paste it in Terminal and press Return.'); };
+      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); window.TessLink?.ui.notify('Copied. Paste it in Terminal and press Return.'); };
       meta.append(fix);
     }
     section.querySelector('h2').after(meta);
@@ -504,7 +498,7 @@
   const oldInstall = !!window.__tessVersion && window.__tessVersion !== 'dev' && window.__tessLoader !== 2;
   if (oldInstall && !localStorage.getItem('tess:oldInstallNoted')) {
     try { localStorage.setItem('tess:oldInstallNoted', '1'); } catch {}
-    later(8000, () => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'));
+    later(8000, () => window.TessLink?.ui.notify('Tess: run the install line once more to finish updating (Settings → Tess).'));
   }
   let pendingThemeScroll = false;
   function openSettings() {
@@ -1414,12 +1408,9 @@
   function queueNow() {
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     const st = safe(() => api.getState()) || {};
-    const queue = safe(() => api.getQueue());
-    const older = () => (safe(() => Spicetify.Queue.nextTracks) || []).map(({ contextTrack: t = {}, provider }) => ({
-      uri: t.uri, uid: t.uid, provider, metadata: t.metadata, name: t.metadata?.title, artists: [{ name: t.metadata?.artist_name }], images: [{ url: t.metadata?.image_url }],
-    }));
-    const coming = queue ? [...(queue.queued || []), ...(queue.nextUp || [])] : older();
-    return { context: st.context || P.data?.context, current: queue?.current || st.item || item(), played: (st.previousItems || []).filter(isSong), coming: coming.filter(isSong) };
+    const { current, queued, nextUp } = window.TessLink.queue.snapshot();
+    return { context: st.context || P.data?.context, current: current || st.item || item(),
+      played: Array.isArray(st.previousItems) ? st.previousItems.filter(isSong) : [], coming: [...queued, ...nextUp].filter(isSong) };
   }
 
   const flowBox = q(np, '.tn-flow'), track = q(flowBox, '.tn-track'), backNow = q(flowBox, '.tn-flow-now');
@@ -3411,10 +3402,6 @@
       playerBound.add(target);
       if (onEmitter(em, ['update', 'queue_update'], onPlayerEvent)) ok = true;
     }
-    if (!playerBound.has('link-queue') && window.TessLink?.queue?.on) {
-      const un = safe(() => window.TessLink.queue.on(() => scheduleQueueSync()), null);
-      if (typeof un === 'function') { playerBound.add('link-queue'); onDispose(un); ok = true; }
-    }
     return ok;
   };
   P.addEventListener('songchange', onSong);
@@ -3473,7 +3460,7 @@
       syncTrack();
       retryArtist();
     } },
-    { ready: () => canAsk('canvas'), again: () => {
+    { ready: () => window.TessLink?.graphql.has('canvas'), again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
@@ -3486,7 +3473,7 @@
     } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
     { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { followPlayerEvents(); catchMissedSong(); syncState(); renderFlow(); markDjCard(); } },
-    { ready: () => safe(() => Spicetify.Queue), again: () => { followPlayerEvents(); renderFlow(); markDjCard(); } },
+    { ready: () => window.TessLink?.has('queue'), again: () => { followPlayerEvents(); renderFlow(); markDjCard(); } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
@@ -3906,14 +3893,12 @@
   };
   async function resolveLibCover(it) {
     if (libCoverCache.has(it.uri)) return libCoverCache.get(it.uri);
-    const def = COVER_DEF[it.uri?.split(':')[1]] && Spicetify.GraphQL?.Definitions?.[COVER_DEF[it.uri.split(':')[1]]];
+    const defName = COVER_DEF[it.uri?.split(':')[1]];
     let url = '';
-    if (def) {
-      try {
-        const r = await Spicetify.GraphQL.Request(def, { uri: it.uri });
-        const ent = r?.data && Object.values(r.data)[0];
-        url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
-      } catch {}
+    if (defName && window.TessLink?.graphql.has(defName)) {
+      const r = await window.TessLink.graphql.request(defName, { uri: it.uri });
+      const ent = r?.data && Object.values(r.data)[0];
+      url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
     }
     libCoverCache.set(it.uri, url);
     return url;
@@ -4655,7 +4640,7 @@
       } catch { spotItems = []; }
     } else {
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.searchModalResults, { searchTerm: term, offset: 0, limit: 10, numberOfTopResults: 10, includeAudiobooks: true, includeArtistHasConcertsField: false, includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false });
+        const r = await window.TessLink?.graphql.request('searchModalResults', { searchTerm: term, offset: 0, limit: 10, numberOfTopResults: 10, includeAudiobooks: true, includeArtistHasConcertsField: false, includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false });
         if (seq !== spotSeq) return;
         spotItems = (r?.data?.searchV2?.topResultsV2?.itemsV2 || []).map((x) => {
           const d = x.item?.data || {};
@@ -4756,7 +4741,7 @@
     const path = (() => { try { return Spicetify.URI.fromString(it.uri).toURLPath(true); } catch { return ''; } })();
     const entries = [
       ['Play', () => Spicetify.Player.playUri(it.uri)],
-      isTrack && ['Add to queue', () => Spicetify.addToQueue([{ uri: it.uri }])],
+      isTrack && ['Add to queue', () => window.TessLink?.queue.add([{ uri: it.uri }])],
       path && ['Open', () => Spicetify.Platform.History.push(path)],
       ['Save to Your Library', () => Spicetify.Platform.LibraryAPI.add({ uris: [it.uri] })],
       ['Copy link', () => navigator.clipboard.writeText('https://open.spotify.com' + (path || ''))],
@@ -4835,9 +4820,9 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
-    if (!canAsk('canvas')) return '';
+    if (!window.TessLink?.graphql.has('canvas')) return '';
     if (!trackCanvasCache.has(trackUri)) {
-      const p = Promise.resolve().then(() => ask('canvas', { trackUri }))
+      const p = Promise.resolve().then(() => window.TessLink.graphql.request('canvas', { trackUri }))
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
         .catch(() => '');
       trackCanvasCache.set(trackUri, p);
@@ -4855,7 +4840,7 @@
   }, true);
   async function artistCanvas(artistUri) {
     if (!artistUri) return '';
-    if (!canAsk('queryArtistOverview')) return '';
+    if (!window.TessLink?.graphql.has('queryArtistOverview')) return '';
     const cached = canvasCache.get(artistUri);
     if (cached) {
       canvasCache.delete(artistUri);
@@ -4865,12 +4850,12 @@
     const p = (async () => {
       let fileId = '';
       try {
-        const r = await ask('queryArtistOverview', {
+        const r = await window.TessLink.graphql.request('queryArtistOverview', {
           uri: artistUri, locale: '', includePrerelease: false,
         });
         const tracks = r?.data?.artistUnion?.discography?.topTracks?.items || [];
         // ask about all six at once; take the first in chart order that has a video
-        const found = await Promise.all(tracks.slice(0, 6).map((t) => ask('canvas', { trackUri: t.track.uri })
+        const found = await Promise.all(tracks.slice(0, 6).map((t) => window.TessLink.graphql.request('canvas', { trackUri: t.track.uri })
           .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
           .catch(() => '')));
         fileId = found.find(Boolean) || '';
@@ -4879,7 +4864,7 @@
           // Spotify's "related music videos" row reads) lists a wider set of tracks with the video attached
           const feedUri = r?.data?.artistUnion?.watchFeedEntrypoint?.entrypointUri;
           if (feedUri) {
-            const feed = await ask('watchFeedEntity', { watchFeedUri: feedUri }).catch(() => null);
+            const feed = await window.TessLink.graphql.request('watchFeedEntity', { watchFeedUri: feedUri }).catch(() => null);
             const item = feed?.data?.getWatchFeedForEntity?.items?.find((it) => it?.data?.canvas?.fileId && String(it.data.canvas.type).startsWith('VIDEO'));
             fileId = item?.data?.canvas?.fileId || '';
           }

@@ -86,6 +86,7 @@ function spotify() {
   page.Spicetify.Platform = { UserAPI: { _product_state: {} }, PlaybackAPI: { _volume: 1 }, History: {} };
   vm.runInContext(wrapper('webpack/spicetify-bindings.js'), page);
   vm.runInContext(wrapper('player-events.js'), page);
+  vm.runInContext(read('theme/Tess/src/link.js'), page);
   return {
     page, missed,
     get shown() { return page.shown.at(-1); },
