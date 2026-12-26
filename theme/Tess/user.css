@@ -467,7 +467,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   font: 700 10px/1 var(--tess-font);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--tess-accent);
+  color: rgba(255, 255, 255, 0.62);
 }
 
 #tess-bar input[type="range"],
@@ -4776,7 +4776,10 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 
 /* the pinned header is the panel's own colour, not glass: it fades in as you scroll, the text is there from the start */
 .tess-home-sticky > :is(.tess-sticky-glass, div:empty) {
-  background: linear-gradient(180deg, var(--tess-panel, #1c1c1e) 82%, transparent) !important;
+  /* solid behind the whole of the filter pills, with the fade below them: nothing scrolls through a pill */
+  inset: 0 0 -16px !important;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--tess-panel, #1c1c1e) calc(100% - 16px), transparent) !important;
   box-shadow: none !important;
   border: 0 !important;
   transition: opacity 0.2s ease-out !important;

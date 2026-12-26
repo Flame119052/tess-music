@@ -2196,6 +2196,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         for (const k of ['corner', 'topCorner']) check(at[k].every((v, i) => Math.abs(v - at.window[i]) <= 3), `${path} panel ${k} is cut round: rgb(${at[k]}) (window rgb(${at.window}))`);
         // the pinned Home header is flat panel colour: glass is only for the bar, search, menus and the floating queue
         if (path === '/') check(await page.run(`(() => { const e = document.querySelector('.tess-home-sticky > div:empty'); return !!e && getComputedStyle(e).backdropFilter === 'none'; })()`), 'the pinned Home header is not glass');
+        // the pinned Home header is solid to the bottom of its filter pills: content scrolling under never shows beside them
+        if (path === '/') {
+          await block('transparent');
+          await page.run(`document.getElementById('over').remove(); (() => { const c = document.querySelector('[data-testid="home-page"] .main-home-content'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.prepend(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);
+          await settle(page, 800);
+          const beside = await sample(page, `(() => { const chips = [...document.querySelectorAll('.tess-home-sticky [data-encore-id="chip"]')].map((e) => e.getBoundingClientRect()), last = chips.at(-1);
+            return { low: [last.right + 40, last.bottom - 2], lower: [last.right + 40, last.bottom - 8] }; })()`);
+          for (const k of ['low', 'lower']) check(beside[k].every((v) => v <= 34), `the pinned header covers the filter pills, ${k} point: rgb(${beside[k]})`);
+          await page.run(`document.getElementById('rows').remove(); document.querySelector('.main-view-container__scroll-node').scrollTop = 0`);
+          await settle(page, 600);
+        }
         // nothing under the bar: bright rows scrolled behind it end before the panel does
         await block('transparent');
         await page.run(`document.getElementById('over').remove(); (() => { const c = document.querySelector('.main-view-container__scroll-node-child'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.appendChild(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);

@@ -466,7 +466,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   font: 700 10px/1 var(--tess-font);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--tess-accent);
+  color: rgba(255, 255, 255, 0.62);
 }
 
 #tess-bar input[type="range"],
