@@ -1658,3 +1658,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-226 · 27 Dec 2026 · Agent** — The queue's way back: Spotify hands over only the last few songs played, so the rest
   is read from the playlist, album or liked songs being played (not while shuffled), and remembered as songs pass. At
   most 1000 songs back. Considered: only remembering, which starts empty every launch.
+- **D-229 · 27 Dec 2026 · Krish / Agent** — The playing song owns the window's light; turning the Dial no longer
+  relights the window. The Dial tints a soft patch round itself in the chosen cover's colour (0.5 s in, 1.4 s out, gone
+  4 s after the last turn). With no song, the chosen cover still lights the window. Considered: mixing the two covers'
+  colours across the window (muddy, and the song is no longer readable in it); tinting while the pointer rests on the
+  Dial (a parked pointer would hold it for ever); a ring of colour round the chosen cover only (too faint to be felt).
+- **D-230 · 27 Dec 2026 · Krish / Agent** — Tess DJ has its own card under the Dial instead of buttons beside the
+  greeting. It draws only what the DJ reports and lines up, and has no timer and no endless animation: the record
+  turns twice per song. Considered: above the Dial (pushes the Dial, the screen's centre, below the fold on small
+  windows); a moving equaliser (endless motion costs about a third of a core, D-52); a full-width hero with blurred
+  artwork (another large picture to blur and paint).

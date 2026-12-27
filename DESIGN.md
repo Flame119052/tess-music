@@ -42,8 +42,10 @@ generous between groups, more space above a heading than below it.
 
 One palette per cover (`paletteOf` in `core.js`, worked out once per song): the accent and up to three deep colours.
 
-The window takes its light from one cover: the page you are on (playlist, album, artist), the Dial once it has turned,
-otherwise the playing song; the full-screen player's room takes it from the song. The three colours are painted once
+The window takes its light from one cover: the page you are on (playlist, album, artist), otherwise the playing song;
+the full-screen player's room takes it from the song. Browsing Home's Dial tints only the Dial's own patch, which fades
+four seconds after the last turn. With no song at all, the chosen Dial cover lights the window. The Tess DJ card under
+the Dial is lit by its current cover only while a set runs. The three colours are painted once
 into a tiny picture and stretched, so only the compositor moves it. Each colour is held to the lightest value at which
 white at 60% still reads at 4.5:1 on it, so a yellow and a blue both stay legible. A cover without colour gives
 graphite and a white accent; no colour is invented for it. Glass, menus and panels stay neutral and let the light
@@ -102,6 +104,10 @@ taken from that day's most played cover and darkened like dyed vinyl.
   the filters scroll away together: pills floating over covers only get in the way. Rows take three shapes in turn, never two alike
   together: tall cards standing on their cover's own colour (`--card-color`, which Spotify already works out), a
   three-line list, and plain covers. "Hide" shows beside "Show all" only when the row is pointed at.
+- **Tess DJ** (`#tess-dj`, under the Dial): one card with a sleeve, its record and the set's next sleeves behind;
+  "Playing now", why the song was picked, what is next; Start/Stop and Next. At rest the record is tucked in and
+  nothing moves. Starting a set slides the record out and dissolves one sleeve into the next; stopping reverses it. The
+  record turns twice per song, never longer.
 - **Settings**: a section list on the left, every section a quiet group, Tess's first.
 - **Account menu**: glass card with you on top, grouped items with icons.
 - **Labels**: no eyebrow/kicker label above a heading. State or reason goes in the line under the title
