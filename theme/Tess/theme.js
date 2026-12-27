@@ -4910,29 +4910,31 @@ window.TessSidebar = (() => {
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   // press or drag along the top edge of the bar; the time under the pointer shows above it, and the song jumps on release
   const prog = q(bar, '.tb-prog');
-  const progAt = (e) => { const r = prog.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
-  let scrub = null; // where along the line the press is
+  let barScrub = null, lineWidth = 300; // where along the line the press is; how long the line was at the last pointer event
   const showTime = (e) => {
-    const f = progAt(e), tip = q(bar, '.tb-time');
-    tip.textContent = `${fmt(f * duration())} of ${fmt(duration())}`;
-    tip.style.transform = `translate(${Math.round(f * prog.clientWidth)}px) translateX(-50%)`;
+    // the one read of the page's layout, before anything is written
+    const r = prog.getBoundingClientRect(), tip = q(bar, '.tb-time');
+    lineWidth = r.width || 300;
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / lineWidth)), all = duration();
+    tip.textContent = `${fmt(f * all)} of ${fmt(all)}`;
+    tip.style.transform = `translate(${Math.round(f * lineWidth)}px) translateX(-50%)`;
     return f;
   };
   const placeLine = (f) => {
     q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
-    q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * prog.clientWidth)}px)`;
+    q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * lineWidth)}px)`;
   };
   prog.onpointerdown = (e) => {
     if (e.button !== 0 || !item()) return;
     try { prog.setPointerCapture(e.pointerId); } catch {}
     prog.classList.add('held');
-    placeLine(scrub = showTime(e));
+    placeLine(barScrub = showTime(e));
   };
-  prog.onpointermove = (e) => { const f = showTime(e); if (scrub !== null) placeLine(scrub = f); };
+  prog.onpointermove = (e) => { const f = showTime(e); if (barScrub !== null) placeLine(barScrub = f); };
   prog.onpointerup = prog.onpointercancel = (e) => {
-    if (scrub === null) return;
-    const f = scrub;
-    scrub = null;
+    if (barScrub === null) return;
+    const f = barScrub;
+    barScrub = null;
     prog.classList.remove('held');
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
@@ -7701,7 +7703,7 @@ window.TessSidebar = (() => {
     const dur = duration() || 1;
     const f = Math.min(1, Math.max(0, progress() / dur));
     const px = Math.round(f * progressWidth);
-    if (px === barScale || scrub !== null) return;
+    if (px === barScale || barScrub !== null) return;
     barScale = px;
     line.style.transform = `scaleX(${f.toFixed(4)})`;
     head.style.transform = `translateX(${px}px)`;
