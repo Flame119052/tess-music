@@ -1619,6 +1619,16 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
   tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
+- **D-222 · 27 Dec 2026 · Agent** — Every small surface (menus, dialogs, pickers, pop-overs, tooltips, small messages, Tess's
+  own menus) is one dark glass, lit from the top by the playing cover's colour like the window. Spotify's boxes are found by
+  role and structure and marked (`markPops`), and whatever inside paints a full-width band, footer or scroll fade is cleared.
+  Considered: neutral glass with no cover light (Krish asked for it to fit the theme); solid sheets for dialogs; rules naming
+  each dialog, which hashed class names and new dialogs would slip past.
+- **D-222 · 27 Dec 2026 · Krish / Agent** — The top search field and Home are 44 high (Krish: "insanely small now"), with
+  a 22 house on the field's quiet fill; the rest of the strip stays 32. Considered: 40; Spotify's own 48; a plain
+  house with no circle.
+- **D-223 · 27 Dec 2026 · Agent** — A Home list row's description is one line with an ellipsis, so rows are all one
+  height. Considered: two lines, which leaves a short name under a shorter row's text and uneven rows.
 - **D-224 · 27 Dec 2026 · Agent (Krish asked for the job; the choice is open to him)** — The playlist's shelf of records
   becomes its run: songs in playlist order, width by length, cover colour, height by how often the artist appears; drag
   and let go to play. The list cannot show a whole playlist at once or where its regulars cluster. Considered: release
@@ -1633,8 +1643,3 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   plays never return and the top lists stay away for four weeks.
   Considered: retrying after a pause (keeps knocking on a refusing door); writing Spotify's history into Tess's record
   (no durations, so minutes would be made up); showing the top lists straight after an erase (looks as if it failed).
-- **D-222 · 27 Dec 2026 · Krish / Agent** — The top search field and Home are 44 high (Krish: "insanely small now"), with
-  a 22 house on the field's quiet fill; the rest of the strip stays 32. Considered: 40; Spotify's own 48; a plain
-  house with no circle.
-- **D-223 · 27 Dec 2026 · Agent** — A Home list row's description is one line with an ellipsis, so rows are all one
-  height. Considered: two lines, which leaves a short name under a shorter row's text and uneven rows.

@@ -717,6 +717,85 @@
       mark(d, 'data-tess-sheet');
     }
   };
+  // ---------------- pop-ups: menus, dialogs, pickers and pop-overs share one glass ----------------
+  // Spotify's class names are hashed, so the box is found by role and structure and marked data-tess-pop. Whatever
+  // inside it paints a band of its own (a header, a footer, a scroll fade) is marked data-tess-flat and cleared.
+  const POP_ROOTS = ['[data-tippy-root]', '#context-menu', '[role="dialog"]', '[role="alertdialog"]', '[role="tooltip"]', 'dialog', '.GenericModal'];
+  const POP_KEEP = 'button, a, input, textarea, select, img, svg, video, canvas, hr, [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="row"], [role="switch"], [role="slider"], [role="progressbar"], [role="separator"]';
+  const popSeen = new WeakSet();
+  const clear = (colour) => colour === 'transparent' || /(,|\/)\s*0\)$/.test(colour);
+  const paints = (s) => !clear(s.backgroundColor) || s.backgroundImage.includes('gradient') || s.boxShadow !== 'none';
+  const popSurface = (dialog) => {
+    let n = dialog;
+    // wrappers that paint nothing and hold one thing are not the box you see
+    for (let i = 0; i < 4 && n.childElementCount === 1; i++) {
+      const s = getComputedStyle(n), full = n.offsetWidth >= innerWidth * 0.98 && n.offsetHeight >= innerHeight * 0.98;
+      if (!full && paints(s)) break;
+      n = n.firstElementChild;
+    }
+    return n.offsetWidth >= innerWidth * 0.98 && n.offsetHeight >= innerHeight * 0.98 ? null : n;
+  };
+  const dressPop = (pop) => {
+    const width = pop.offsetWidth;
+    if (!width) return;
+    for (const n of pop.querySelectorAll('input[type="radio"], input[type="checkbox"]')) {
+      const ring = n.nextElementSibling;
+      // only where the box itself is hidden and its neighbour is the drawn circle
+      if (ring && !ring.textContent.trim() && ring.offsetWidth >= 14 && ring.offsetHeight >= 14 && ring.offsetWidth <= 28) mark(ring, 'data-tess-check');
+    }
+    for (const n of pop.querySelectorAll('div, span, section, header, footer, form, ul, ol, li, nav')) {
+      if (popSeen.has(n) || !n.offsetWidth) continue;
+      popSeen.add(n);
+      // a submenu drawn inside its parent is its own box
+      if (n.closest('[data-tippy-root], [data-tess-pop]') !== pop.closest('[data-tippy-root], [data-tess-pop]')) continue;
+      const s = getComputedStyle(n), w = n.offsetWidth, h = n.offsetHeight;
+      // an empty round box of a control's size is a radio or tick circle
+      if (w >= 14 && w <= 28 && Math.abs(w - h) < 2 && !n.childElementCount && !n.textContent.trim()
+        && parseFloat(s.borderTopLeftRadius) && (parseFloat(s.borderTopWidth) || s.boxShadow !== 'none')
+        && n.closest('[role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="row"], li, label')) {
+        mark(n, 'data-tess-check');
+        continue;
+      }
+      if (n.matches(POP_KEEP) || n.matches('[data-tess-check]') || w < width * 0.88 || h < 8 || s.backgroundImage.includes('url(')) continue;
+      if (/absolute|fixed/.test(s.position) && n.matches('[role="menu"], [role="listbox"]')) continue;
+      // the box round a text field is the field
+      if (h <= 56 && n.querySelector('input, textarea')) continue;
+      const pseudo = ['::before', '::after'].some((p) => { const q = getComputedStyle(n, p); return q.content !== 'none' && paints(q); });
+      // a header the list scrolls under keeps a solid fill, or the rows would show through its words
+      if (paints(s) || pseudo) mark(n, 'data-tess-flat', s.position === 'sticky' ? 'sticky' : '');
+    }
+  };
+  const markPops = () => {
+    const pops = new Set();
+    for (const box of document.querySelectorAll('[data-tippy-root] > :first-child, #context-menu')) {
+      // deeper inside a tippy box, that box is the surface; as its first child it is the surface itself
+      if (box.id === 'context-menu' && !box.parentElement.matches('[data-tippy-root]') && box.closest('[data-tippy-root]')) continue;
+      if (box.closest('[id^="tess-"]')) continue;
+      // a tooltip or hover card holds nothing to press: it is read, not used
+      if (!box.querySelector('button, input, textarea, [role="menu"], [role="listbox"], [role="dialog"]')) {
+        if (box.textContent.trim()) mark(box, 'data-tess-tip');
+        continue;
+      }
+      box.removeAttribute('data-tess-tip');
+      if (!box.querySelector('button, input, a, [role="menu"], [role="listbox"], [role="dialog"], h1, h2, p')) continue;
+      pops.add(box);
+    }
+    for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], .GenericModal')) {
+      if (d.closest('[id^="tess-"], .ts-panel, [data-tippy-root], [data-tess-sheet]') || d.querySelector('[role="dialog"], [role="alertdialog"], dialog, .GenericModal')) continue;
+      const box = popSurface(d);
+      if (!box) continue;
+      mark(box, 'data-tess-dialog');
+      const scrim = d.parentElement;
+      if (scrim && scrim !== document.body && scrim.offsetWidth >= innerWidth * 0.98 && scrim.offsetHeight >= innerHeight * 0.98) mark(scrim, 'data-tess-scrim');
+      pops.add(box);
+    }
+    // tooltips drawn without tippy; one in the page itself is part of the page
+    for (const tip of document.querySelectorAll('[role="tooltip"]')) {
+      if (!tip.closest('[data-tippy-root], [data-tess-tip], [data-tess-pop], #main-view, [id^="tess-"]')) mark(tip, 'data-tess-tip');
+    }
+    for (const pop of pops) { mark(pop, 'data-tess-pop'); dressPop(pop); }
+  };
+
   const markLibRows = (change) => {
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     if (!lib) return;
@@ -871,6 +950,7 @@
     for (const attr of ['data-tess-video-row', 'data-tess-video-track', 'data-tess-videos-empty']) document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
   });
   onDraw(markSheet, { roots: ['dialog', '[role="dialog"]'] });
+  onDraw(markPops, { roots: POP_ROOTS });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
@@ -5597,6 +5677,7 @@
   markVideoRows();
   markHeaderInk();
   markSheet();
+  markPops();
   markLibRows();
   markQueuePanels();
   markArtist();

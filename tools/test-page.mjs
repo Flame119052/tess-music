@@ -3487,6 +3487,48 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (const text of ['.GenericModal h2', '.GenericModal p', '.dialog-cancel']) await readable(page, text);
       await readable(page, '.dialog-delete > span', 3);
     }),
+    it('pop-ups: menus, pickers, dialogs, tooltips and small messages share one glass', 'header-dark', async (page) => {
+      await page.run('__fake.openPops()');
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-pop]").length === 3', 3000), 'the picker, the menu and the dialog are found');
+      await settle(page, 400);
+      const boxes = await page.run(`[...document.querySelectorAll('[data-tess-pop], #tess-menu')].filter((n) => n.matches('[data-tess-pop]')).map((n) => getComputedStyle(n).backgroundImage.split('(')[0] + ' ' + getComputedStyle(n).backdropFilter)`);
+      assert.equal(new Set(boxes).size, 1, `one material: ${boxes}`);
+      assert.match(boxes[0], /^linear-gradient blur/);
+      // nothing inside paints a band, a footer or a scroll fade of its own
+      const bands = await page.run(`[...document.querySelectorAll('[data-tess-pop] :is(.x1head, .x1foot, ul)')].map((n) => getComputedStyle(n)).filter((s) => s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.backgroundImage !== 'none' || s.boxShadow !== 'none').length`);
+      assert.equal(bands, 0, 'no darker header, grey footer or inner box');
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('#pop-add .x1scroll'), '::after').backgroundImage`), 'none', 'no fade band');
+      assert.equal(await page.run('getComputedStyle(document.querySelector("#pop-add input")).borderTopLeftRadius'), '999px', 'the search field is the top bar\'s shape');
+      const rings = '[...document.querySelectorAll("#pop-add .x1ring")]';
+      assert.deepEqual(await page.run(`${rings}.map((n) => n.hasAttribute('data-tess-check') && getComputedStyle(n).backgroundImage !== 'none')`), [false, true], 'only the chosen circle is ticked');
+      await page.run('document.querySelector("#pop-add [role=menuitemcheckbox]").setAttribute("aria-checked", "true")');
+      assert.notEqual(await page.run(`getComputedStyle(${rings}[0]).backgroundImage`), 'none', 'a newly ticked row follows');
+      assert.equal(await page.run('getComputedStyle(document.querySelector("#notistack-snackbar")).borderTopLeftRadius'), '999px');
+      assert.equal(await page.run('getComputedStyle(document.querySelector("#pop-tip [role=tooltip]")).borderTopLeftRadius'), '10px');
+      assert.equal(await page.run('document.querySelector(".ReactModal__Overlay").hasAttribute("data-tess-scrim")'), true);
+      for (const text of ['#pop-add p', '#pop-add [role=menuitemcheckbox] > span', '#pop-menu [role=menuitem]', '#notistack-snackbar', '.ReactModal__Overlay h1']) await readable(page, text);
+      // the light follows the playing cover
+      const before = await page.run('getComputedStyle(document.querySelector("#context-menu")).backgroundImage');
+      await page.run('document.documentElement.style.setProperty("--tess-accent", "rgb(255, 90, 40)")');
+      assert.notEqual(await page.run('getComputedStyle(document.querySelector("#context-menu")).backgroundImage'), before);
+      assert.equal(await page.run('document.querySelector(".ReactModal__Overlay input[type=checkbox] + span").hasAttribute("data-tess-check")'), false, 'a tick box Spotify shows is left as it is');
+      if (process.env.SHOTS) {
+        await page.run('document.documentElement.style.setProperty("--tess-accent", "rgb(120, 190, 255)"); document.querySelector("#pop-add [role=menuitemcheckbox]").setAttribute("aria-checked", "false")');
+        await settle(page, 300);
+        writeFileSync(join(process.env.SHOTS, 'popups.png'), await page.screenshot());
+      }
+    }),
+    it('pop-ups: a hover card is one box, with its whole name and no fade', 'header-dark', async (page) => {
+      await page.run('__fake.openHoverCard()');
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-tip]").length === 2', 3000), 'the card and the bare tooltip are found');
+      await settle(page, 300);
+      const inner = await page.run(`[...document.querySelectorAll('[data-tess-tip] :is(div, span)')].map((n) => getComputedStyle(n)).filter((s) => s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.maskImage !== 'none').length`);
+      assert.equal(inner, 0, 'no second rectangle and no faded letter');
+      assert.ok(await page.run(`[...document.querySelectorAll('#pop-card [role=tooltip] div div')].every((n) => n.scrollWidth <= n.clientWidth + 1)`), 'nothing is cut off');
+      assert.ok(await page.run('document.querySelector("#pop-card .tippy-box").offsetWidth <= 320'), 'a long name wraps');
+      await readable(page, '#pop-card [role=tooltip] span');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'hover-card.png'), await page.screenshot());
+    }),
     it('a light artist picture: Follow, shuffle and the Video switch stay readable', 'artist-light-video', async (page) => {
       await page.run('__fake.setPath("/artist/art1")');
       assert.ok(await page.until('document.querySelector(".tess-hero-switch") && document.documentElement.classList.contains("tess-hero-light")', 6000));
