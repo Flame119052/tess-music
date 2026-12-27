@@ -449,11 +449,17 @@ html.tess [data-testid="home-page"] [data-tess-row="list"] .main-cardImage-image
 html.tess :is([data-tess-row="list"], [data-tess-row="tall"]) [data-encore-id="cardTitle"] { height: auto !important; }
 html.tess :is([data-tess-row="list"], [data-tess-row="tall"]) [data-encore-id="cardTitle"] span { opacity: 1 !important; }
 html.tess :is([data-tess-row="list"], [data-tess-row="tall"]) [data-encore-id="cardTitle"] > span { --encore-line-clamp: 1 !important; }
-html.tess [data-tess-row="list"] [data-encore-id="cardSubtitle"] * {
+/* One line, so every row is the same height. A description is words, links and bare commas: whatever Spotify wraps
+   them in has to run on as one line of text, or each link and each comma takes a line of its own. */
+html.tess [data-tess-row="list"] [data-encore-id="cardSubtitle"] {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+html.tess [data-tess-row="list"] [data-encore-id="cardSubtitle"] * {
+  display: inline !important;
+  white-space: nowrap !important;
 }
 /* cards: the card itself stays unpainted; the artwork carries the shadow and the lift */
 html.tess [data-testid="home-page"] [data-encore-id="card"] {
