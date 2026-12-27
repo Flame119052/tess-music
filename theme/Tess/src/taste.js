@@ -141,6 +141,7 @@
         }
       }
       credit(p.uri);
+      if (p.artist) rows.get(p.uri).artist = p.artist;
       if (source !== p.uri) credit(source);
       if (p.album !== source && p.album !== p.uri) credit(p.album);
       if (queued && !p.automatic) stats(p.uri).queue += weight;
@@ -168,6 +169,24 @@
     const predictions = predict(contexts, date, now);
     for (const [uri, value] of predict(tracks, date, now)) predictions.set(uri, value);
     return { rows, pairs, last, context, skips, now, predictions };
+  }
+
+  // The last two songs may both be resting. Their artists still tell
+  // us something useful about the transition, even without audio data.
+  function artistPairs(model) {
+    const artists = new Map();
+    for (const [uri,next] of model.pairs) {
+      const from = model.rows.get(uri)?.artist;
+      if (!from) continue;
+      for (const [to,weight] of next) {
+        const name = model.rows.get(to)?.artist;
+        if (!name || name === from) continue;
+        if (!artists.has(from)) artists.set(from,new Map());
+        const pairs = artists.get(from);
+        pairs.set(name,(pairs.get(name) || 0) + weight);
+      }
+    }
+    return artists;
   }
 
   function score(item, model, prior = false) {
@@ -333,12 +352,16 @@
       }
       return explain(locked.concat(fresh).slice(0, limit));
     }
-    function session({ seed, pool = [], mood, length = 12, offset = 0, landing } = {}) {
+    function session({ seed, pool = [], mood, length = 12, offset = 0, landing,
+      recent = [], avoided = [], replay } = {}) {
       if (closed || !Array.isArray(pool) || !(length > 0)) return [];
       const m = snapshot(), own = [], radio = [];
       const seedUri = typeof seed === 'string' ? seed : seed?.uri;
-      const used = new Set([seedUri]);
+      const used = new Set([seedUri]), recordings = new Set();
       const skips = m.skips.slice(-2);
+      const trail = recent.slice(-5);
+      const artists = m.artists ||= artistPairs(m);
+      const rest = new Set(avoided.map(artistOf));
       let prev = typeof seed === 'string' ? pool.find(t => t.uri === seed) : seed;
       for (const item of pool) {
         if (!isTrack(item?.uri) || used.has(item.uri) || hidden(item) || !artistOf(item)) continue;
@@ -349,6 +372,14 @@
         if (skips.length === 2 && skips.some(e => (e.genre && e.genre === item.genre) ||
           (e.album && e.album === item.album))) row.score -= 60;
         const discovery = item.source === 'radio' || item.source === 'related';
+        // A skip rests the artist even after a good song breaks the skip
+        // streak. A replay nudges the next few choices towards that sound.
+        if (rest.has(artistOf(item))) row.score -= 48;
+        if (replay && !skips.length) {
+          if (artistOf(item) === artistOf(replay)) row.score += 14;
+          if (item.genre && item.genre === replay.genre) row.score += 7;
+        }
+        if (discovery && r?.heard) row.score -= 18;
         (discovery ? radio : own).push(row);
       }
       own.sort(descending);
@@ -362,27 +393,49 @@
       }
       const picks = [];
       const count = Math.min(100, Math.floor(length));
-      const close = own.find(r => r.item.uri === landing)?.item ||
-        (count >= 5 && own.length >= count ? own[1]?.item : null);
+      const base = mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42;
+      const energyCost = (song, target) => Number.isFinite(song.energy) ? 26 * Math.abs(song.energy - target) : 0;
+      function distance(a,b) {
+        if (!a || !b) return 0;
+        let cost = 0;
+        if (Number.isFinite(a.energy) && Number.isFinite(b.energy)) cost += 14 * Math.abs(a.energy - b.energy);
+        if (a.tempo && b.tempo) cost += Math.min(20, Math.abs(a.tempo - b.tempo) * 0.65);
+        if (a.year && b.year) cost += Math.min(24, Math.abs(a.year - b.year) * 0.8);
+        if (a.genre && b.genre && a.genre !== b.genre) cost += 14;
+        return cost;
+      }
+      // Reserve a familiar ending near the low end of the arc, then
+      // choose the penultimate song to connect the two sides of the gap.
+      let close = landing && own.find(r => r.item.uri === landing)?.item;
+      if (!close && count >= 5 && own.length >= count) {
+        let best = -Infinity;
+        for (const row of own.slice(1,13)) {
+          const value = row.score - energyCost(row.item,base);
+          if (value > best) { best = value; close = row.item; }
+        }
+      }
       for (let i = 0; i < count; i++) {
         const slot = i + offset;
         const land = i === count - 1;
-        const target = (mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42) +
-          Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
+        const target = base + Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
         const follows = m.pairs.get(prev?.uri || seedUri || m.last);
+        const related = (!skips.length || i) && artists.get(artistOf(prev));
         function choose(list) {
           let best, max = -Infinity, tried = 0;
           for (const row of list) {
             const x = row.item;
-            if (used.has(x.uri) || sameArtist(x,prev)) continue;
+            if (used.has(x.uri) || recordings.has(x.recording) || sameArtist(x,prev)) continue;
             // Keep a deep library cheap. Look beyond a run of ineligible
             // artists, but smooth only among the strongest viable songs.
-            if (++tried > 64) break;
+            if (++tried > 128) break;
             let fit = row.score + 16 * Math.log1p(follows?.get(x.uri) || 0);
-            if (Number.isFinite(x.energy)) fit -= 16 * Math.abs(x.energy - target);
-            if (prev?.tempo && x.tempo) fit -= Math.min(9, Math.abs(x.tempo - prev.tempo) / 5);
-            if (prev?.year && x.year) fit -= Math.min(5, Math.abs(x.year - prev.year) / 4);
-            if (prev?.genre && x.genre === prev.genre) fit += skips.length === 2 ? -12 : 4;
+            if (related) fit += Math.min(12, 8 * Math.log1p(related.get(artistOf(x)) || 0));
+            // After two skips, matching the rejected song is a poor guide.
+            if (skips.length < 2 || i) fit -= distance(prev,x);
+            fit -= energyCost(x,target);
+            if (trail.some(t => sameArtist(x,t))) fit -= 22;
+            if (x.album && trail.some(t => t.album === x.album)) fit -= 8;
+            if (i === count - 2 && close) fit -= distance(x,close);
             if (land || !slot) fit += (m.rows.get(x.uri)?.heard || x.saved) ? 8 : 0;
             if (close && x.uri === close.uri) fit += land ? 50 : -50;
             if (close && i === count - 2 && sameArtist(close,x)) fit -= 20;
@@ -392,14 +445,23 @@
         }
         const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
         const discovery = surprise && choose(radio);
-        const best = discovery && own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
+        // Pass a discovery slot if the only option repeats an artist,
+        // makes a sharp jump or leaves no familiar song to come back to.
+        const best = discovery && !rest.has(artistOf(discovery.item)) &&
+          !trail.some(t => sameArtist(t,discovery.item)) && distance(prev,discovery.item) < 24 &&
+          own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
           ? discovery : choose(own);
         if (!best) break;
         used.add(best.item.uri);
-        const reason = follows?.get(best.item.uri) >= 0.5 ? 'You’ve played this next' : best.reason;
+        if (best.item.recording) recordings.add(best.item.recording);
+        const reason = follows?.get(best.item.uri) >= 0.5 ? 'You’ve played this next' :
+          replay && !skips.length && artistOf(best.item) === artistOf(replay) ? 'More from an artist you replayed' :
+          related && related.get(artistOf(best.item)) >= 0.5 ? 'You’ve played these artists together' : best.reason;
         picks.push({ uri: best.item.uri, reason });
         why.set(best.item.uri, reason);
         prev = best.item;
+        trail.push(prev);
+        if (trail.length > 5) trail.shift();
       }
       return picks;
     }

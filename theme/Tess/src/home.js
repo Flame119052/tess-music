@@ -83,10 +83,10 @@
   let signIns = 0;
   // Until the first read lands there is no dial to redraw, and that read picks with whatever is known by then.
   const dialSettled = () => dialReads && !dialRunning;
-  function djStatus({ status, reason }) {
+  function djStatus({ status, reason, next }) {
     djButton.textContent = status === 'idle' ? 'Start Tess DJ' : 'Stop Tess DJ';
     djNext.hidden = status !== 'playing';
-    masthead.querySelector('.th-why').textContent = status === 'playing' ? 'Tess DJ · ' + reason : reason;
+    masthead.querySelector('.th-why').textContent = status === 'playing' ? 'Tess DJ · ' + reason + (next ? ' · Next up · ' + next : '') : reason;
   }
   djButton.onclick = () => {
     if (dj?.active()) { dj.stop(); return; }

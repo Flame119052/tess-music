@@ -284,3 +284,21 @@ test('first day, feedback, hide, reload and a clean start agree across all four 
   check(reloaded,c,'Pinned in your library',[b.uri]);
   check(create(),c,'Pinned in your library',[b.uri]);
 });
+
+test('DJ learns artist transitions without audio features and honours replay and discovery limits', () => {
+  const { brain, hear } = rig();
+  hear(a); hear(b);
+  const seed = { ...a, uri:'spotify:track:seed' };
+  const sibling = { ...b, uri:'spotify:track:sibling' };
+  const pool = [c,sibling];
+  const next = brain.session({seed,pool})[0];
+  assert.equal(next.uri,sibling.uri);
+  assert.match(next.reason,/artists together/);
+  const replay = brain.session({seed,pool,replay:c})[0];
+  assert.equal(replay.uri,c.uri);
+  assert.match(replay.reason,/replayed/);
+  const radio = { ...d, source:'radio', tempo:170, genre:'pop', year:2020 };
+  const plan = brain.session({seed:{...seed, tempo:85, genre:'jazz', year:1960},pool:[...pool,radio],offset:3});
+  assert.ok(!plan.some(p => p.uri === radio.uri));
+  assert.equal(brain.session({seed,pool:[...pool,radio],offset:3,recent:[radio]})[0].uri,sibling.uri);
+});
