@@ -3,6 +3,7 @@
 // Usage: node tools/build.mjs
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { deepClassRules, loginUnsafe } from './css-guard.mjs';
 
 const dir = fileURLToPath(new URL('../theme/Tess/', import.meta.url));
 const parts = { 'user.css': ['core.css', 'sidebar.css', 'home.css', 'playlist.css'], 'login.css': ['login.css'], 'theme.js': ['link.js', 'listening.js', 'taste.js', 'record3d.js', 'sidebar.js', 'core.js', 'dial-pick.js', 'dj.js', 'home.js', 'playlist.js'] };
@@ -37,26 +38,8 @@ for (const [out, srcs] of Object.entries(parts)) {
 }
 // "[class*=x] *" has every class change anywhere restyle everything inside that element: opening a page restyled the
 // whole window five times. Matching on part of a class name is fine on the element itself, never on what holds it.
-const cut = (text, at) => { // splits outside brackets
-  const out = ['']; let depth = 0;
-  for (const c of text) {
-    if ('(['.includes(c)) depth++; else if (')]'.includes(c)) depth--;
-    if (!depth && at.includes(c)) out.push(''); else out[out.length - 1] += c;
-  }
-  return out.map((t) => t.trim()).filter(Boolean);
-};
-const rules = (file) => readFileSync(dir + file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-const bad = [];
-for (const file of ['user.css', 'login.css'])
-  for (const [, list] of rules(file).matchAll(/([^{}]+)\{/g))
-    if (/\[class[*^$~|]?=/.test(list)) for (const one of cut(list, ',')) if (cut(one, ' \n>+~').slice(0, -1).some((part) => /\[class[*^$~|]?=/.test(part))) bad.push(one.replace(/\s+/g, ' '));
+const bad = ['user.css', 'login.css'].flatMap((file) => deepClassRules(readFileSync(dir + file, 'utf8')));
 if (bad.length) { console.error('A rule matches part of a class name and then goes deeper, which makes every class change slow:\n  ' + bad.join('\n  ')); process.exit(1); }
-// login.css styles the screen a password is typed on: it may load nothing, and no rule may depend on what was typed.
-// Its own drawings are inline; once those are set aside, any url() left would load something.
-const login = rules('login.css').replace(/url\("data:image\/svg\+xml,[^"]*"\)/g, '');
-const unsafe = [
-  ...login.matchAll(/url\([^)]{0,60}/g),
-  ...login.matchAll(/@import[^;]*|\[\s*value\b[^\]]*\]|:(?:has|checked|autofill|placeholder-shown|(?:user-)?(?:in)?valid|in-range|out-of-range)\b/g),
-].map(([found]) => found);
+const unsafe = loginUnsafe(readFileSync(dir + 'login.css', 'utf8'));
 if (unsafe.length) { console.error('login.css may not load anything or react to what is typed:\n  ' + unsafe.join('\n  ')); process.exit(1); }
 console.log('built user.css, login.css, theme.js');

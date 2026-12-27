@@ -34,6 +34,8 @@ jobs:
           [ "$(shasum -a 256 "$RUNNER_TEMP/tess-verify" | cut -d' ' -f1)" = "$pin" ] || { echo "installer/verify/<sha> is stale; rebuild it, commit it under its hash, and update VERIFY_SHA"; exit 1; }
       - name: Theme builds and parses
         run: node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
+      - name: Stylesheet guard tests (nothing loaded, nothing that reads typing, in any letter case)
+        run: node tools/test-css-guard.mjs
       - name: Patcher builds
         run: cd patcher && go build ./... && go vet ./src/cmd/ && go test ./...
       - name: Installer, updater, wake and rescue tests (sandbox, fake launchctl/pmset/curl)
