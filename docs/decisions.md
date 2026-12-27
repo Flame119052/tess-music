@@ -1596,3 +1596,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   once and a still copy fades, because a test holds that nothing under the queue follows the song.
   `tools/shoot-stage.mjs` takes the pictures and frozen frame sheets used to judge this.
   The Dial on Home lies flat, so it keeps a plain record: an arm on a tilted record cannot be picked up, and it draws more.
+- **D-217 · 27 Dec 2026 · Agent** — After the full page checks on the joined look: Play is on the bar's true centre at every
+  width, except under 600 where the song's name gets the room instead. The window's light is capped by what the quietest
+  grey words need, measured on the strengthened colour, because a pure red cover lit the top of the window at 2.9 to 1
+  (now over 4.5). Considered: darkening every cover equally, which would have dulled the ones that already read.

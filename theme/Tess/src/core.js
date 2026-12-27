@@ -1032,13 +1032,32 @@
   const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
   const AMBIENT_LAYERS = [[0.5, 0.42, 1.7, 1, 0], [0.16, 0.2, 1, 0.5, 0], [0.86, 0.3, 0.9, 0.4, 0]];
   let ambientArt = null;
+  // How bright the window's light may be. glowDim weighs a cover as it is, but the light is drawn in stronger colours,
+  // and a pure red gets far brighter that way: the quietest words (white at 60%) must still read on it at 4.5 to 1.
+  const RICH = 1.7;
+  function ambientDim(img) {
+    let dim = glowDim(img, 60, 96, 1.7);
+    try {
+      const d = pixels(img, 6), sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) {
+        const grey = 0.213 * d[i] + 0.715 * d[i + 1] + 0.072 * d[i + 2];
+        for (let k = 0; k < 3; k++) sum[k] += Math.max(0, Math.min(255, grey + (d[i + k] - grey) * RICH)) / 36;
+      }
+      const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4;
+      const light = (f) => 0.2126 * lin(f(sum[0])) + 0.7152 * lin(f(sum[1])) + 0.0722 * lin(f(sum[2]));
+      // under the thinnest part of the veil at the top of the window
+      const shown = (v) => Math.min(255, v * dim) * 0.9 + 1.6;
+      while (dim > 0.1 && (light((v) => 153 + 0.4 * shown(v)) + 0.05) / (light(shown) + 0.05) < 4.6) dim -= 0.02;
+    } catch {}
+    return dim;
+  }
   function paintAmbient(url, img) {
     if (stale() || ambientArt === url) return;
     ambientArt = url;
     const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
     const first = !ambient.querySelector('canvas.on');
     const canvas = ambient.children[first ? shown : spare];
-    if (img) paintGlow(canvas, img, 0, AMBIENT_LAYERS, `blur(13px) saturate(1.7) brightness(${(glowDim(img, 60, 96, 1.7)).toFixed(2)})`);
+    if (img) paintGlow(canvas, img, 0, AMBIENT_LAYERS, `blur(13px) saturate(${RICH}) brightness(${ambientDim(img).toFixed(2)})`);
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
   }
@@ -2424,7 +2443,7 @@
   function fitBar() {
     const w = bar.offsetWidth;
     if (!w) return;
-    const fit = String(w >= 860 ? 0 : w >= 720 ? 1 : w >= 560 ? 2 : 3);
+    const fit = String(w >= 860 ? 0 : w >= 720 ? 1 : w >= 600 ? 2 : 3);
     if (bar.dataset.fit === fit) return;
     bar.dataset.fit = fit;
     closeMore();
