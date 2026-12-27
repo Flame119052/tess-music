@@ -9,6 +9,10 @@ events and the neutral layout on `next/theme`. Full-screen queue browsing, word 
 the miniplayer, sticky columns and the responsive Dial are in that draft. Playlist and artist pictures have their
 own space above or beside their labels. The expanded library centres its player on the shelf.
 
+[Draft #289](https://github.com/Flame119052/tess-music/pull/289) (`next/stage`) builds on it: the 3D record and a
+tonearm you can pick up in full screen, the side panel and the Dial, the queue as covers in one space, and opening,
+closing and changing looks as one continuous move that can be interrupted (D-184). Not merged, not on any Mac yet.
+
 Chrome checks use a stand-in Spotify page. Real macOS layout, event delivery and startup speed still need checking.
 The Linux startup and Dial performance budgets remain open. Nothing in this draft has been released.
 

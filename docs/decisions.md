@@ -1443,3 +1443,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
   Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
+- **D-184 · 27 Dec 2026 · Agent** — The full-screen player is one deck with one record (#183, #173, #58). The arm is
+  part of the deck and never travels with the record on opening, so its bearing is always where it is drawn and it can
+  be grabbed at any moment. The record stays solid between the bar and its place; the words and buttons leave before
+  the page shows through. Artwork turns into Vinyl by the cover shrinking onto the label, not by a cross-fade.
+  Every move starts from what is on screen, so a second press half way never jumps (`tools/test-page.mjs`,
+  "interrupting the player"). Only the label and the run-out turn, on the compositor; the light stays where it is, as
+  it does in a room, and the page runs no frame callbacks for it. Under the queue the real lyrics leave the page at
+  once and a still copy fades, because a test holds that nothing under the queue follows the song.
+  `tools/shoot-stage.mjs` takes the pictures and frozen frame sheets used to judge this.

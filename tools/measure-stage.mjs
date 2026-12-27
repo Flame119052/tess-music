@@ -58,10 +58,14 @@ try {
       playerFrames: callbacks.loop || 0, rendererFrames: callbacks.tick || 0, queueFrames: callbacks.drawQueue || callbacks.layoutFlow || 0 });
     if (process.env.SHOTS) writeFileSync(process.env.SHOTS + '/' + label + '.png', await page.screenshot());
   };
+  await wait(700);
+  console.log('long tasks while opening (ms)', await page.run('longTasks.splice(0)'));
   await measure('vinyl');
   await page.run('__fake.setPaused(true)');
   await measure('paused');
   await page.run(`__fake.setPaused(false); tap('.tn-q')`);
+  await wait(1050);
+  console.log('long tasks while the queue opens (ms)', await page.run('longTasks.splice(0)'));
   await measure('queue', true);
   await page.run(`tap('.tn-close')`);
   await measure('closed');
