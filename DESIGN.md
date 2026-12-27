@@ -123,6 +123,10 @@ taken from that day's most played cover and darkened like dyed vinyl.
   pixel at a time. The window's light drifts for 20 s after a new song or a press of play, then holds. The full-screen
   player is the one place continuous motion is allowed (it's what you're watching): its light drifts while music plays,
   and each lyric word fills as it is sung.
+- **Physical things have weight.** The record takes 0.9 s to reach speed and 1.1 s to run down; the light on it stays
+  put and only rocks with the record; dust turns with it; a jump along the song spins it there. A dragged line follows
+  the pointer with no easing, gives a little past its ends and springs into place when let go; the needle drops with a
+  small bounce. All of it is transforms on things already drawn, and nothing runs when still or hidden.
 - One entrance per page, not the same entrance on every section.
 - `prefers-reduced-motion` turns motion off (global rule at the end of `core.css`).
 

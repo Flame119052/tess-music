@@ -1644,3 +1644,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-226 · 27 Dec 2026 · Agent** — The queue's way back: Spotify hands over only the last few songs played, so the rest
   is read from the playlist, album or liked songs being played (not while shuffled), and remembered as songs pass. At
   most 1000 songs back. Considered: only remembering, which starts empty every launch.
+- **D-227 · 27 Dec 2026 · Krish / Agent** — Physical realism (Krish: "hyper realism on everything like the vinyl, moving
+  the bar"): the record has weight, catches the light, shows dust and turns under the hand; progress and volume lines
+  follow the pointer and settle. Considered: a true 33 rpm (busier, and the calm 8 s turn was already chosen); light
+  redrawn every frame in WebGL (a fixed wedge that rocks costs only the compositor); sound effects.

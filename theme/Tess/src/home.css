@@ -595,5 +595,6 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 }
 .tess-home-sticky > :is(.tess-sticky-glass, div:empty) { display: none !important; }
 
-/* the record rests while the Dial is scrolled out of view (home.js) */
-#tess-dial.offscreen .td-record { animation-play-state: paused; }
+/* the record rests while the Dial is scrolled out of view (home.js) or covered by full screen */
+#tess-dial.offscreen .td-record,
+html.tess-np-open #tess-dial .td-record { animation-play-state: paused; }

@@ -78,7 +78,7 @@
   const playerSubs = new Map();
   let attachedPlayer = null;
   const attachedHandlers = new Map();
-  let playerWatch = 0;
+  let playerWatch = 0, playerWatchMs = 0, attachedSince = 0;
 
   function detachPlayer() {
     if (!attachedPlayer) return;
@@ -87,6 +87,7 @@
     }
     attachedHandlers.clear();
     attachedPlayer = null;
+    attachedSince = 0;
   }
 
   function ensurePlayerHandler(p, type) {
@@ -113,6 +114,7 @@
       // Detach first: Spicetify's webpack binding copies the same eventListeners map onto the new Player.
       detachPlayer();
       attachedPlayer = p;
+      attachedSince = Date.now();
       for (const type of playerSubs.keys()) ensurePlayerHandler(p, type);
     } else {
       for (const type of playerSubs.keys()) ensurePlayerHandler(p, type);
@@ -125,18 +127,26 @@
     return n;
   }
 
+  function schedulePlayerWatch(ms) {
+    if (playerWatch && playerWatchMs === ms) return;
+    if (playerWatch) clearInterval(playerWatch);
+    playerWatchMs = ms;
+    playerWatch = setInterval(() => {
+      if (disposed) { clearInterval(playerWatch); playerWatch = 0; playerWatchMs = 0; return; }
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncPlayerListeners();
+      // Poll fast during startup/swap windows, then back off from 20 Hz to 0.5 Hz once stable.
+      const want = attachedPlayer && attachedSince && Date.now() - attachedSince > 3000 ? 2000 : 50;
+      if (want !== playerWatchMs) schedulePlayerWatch(want);
+    }, ms);
+  }
+
   function updatePlayerWatch() {
     if (disposed || totalPlayerSubs() === 0) {
-      if (playerWatch) { clearInterval(playerWatch); playerWatch = 0; }
+      if (playerWatch) { clearInterval(playerWatch); playerWatch = 0; playerWatchMs = 0; }
       return;
     }
-    if (!playerWatch) {
-      playerWatch = setInterval(() => {
-        if (disposed) { clearInterval(playerWatch); playerWatch = 0; return; }
-        if (typeof document !== 'undefined' && document.hidden) return;
-        syncPlayerListeners();
-      }, 50);
-    }
+    if (!playerWatch) schedulePlayerWatch(50);
   }
 
   // ---------- URI parsing fallback ----------
@@ -4034,6 +4044,7 @@ window.TessSidebar = (() => {
   };
 
   const onVisibility = () => {
+    document.documentElement.classList.toggle('tess-hidden', document.hidden);
     if (document.hidden) {
       if (placeQueued || pendingRecords.length) {
         if (rafId) cancelAnimationFrame(rafId);
@@ -4045,6 +4056,7 @@ window.TessSidebar = (() => {
       }
     } else if (!stale() && (pendingFull || pendingRecords.length)) schedule();
   };
+  document.documentElement.classList.toggle('tess-hidden', document.hidden);
   document.addEventListener('visibilitychange', onVisibility);
   onDispose(() => document.removeEventListener('visibilitychange', onVisibility));
   const listen = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); onDispose(() => target.removeEventListener(type, fn, opts)); };
@@ -5059,18 +5071,32 @@ window.TessSidebar = (() => {
     q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
     q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * lineWidth)}px)`;
   };
+  let barSettle = 0;
+  const settleBar = () => {
+    prog.classList.add('settling');
+    clearTimeout(barSettle);
+    barSettle = later(420, () => prog.classList.remove('settling'));
+  };
   prog.onpointerdown = (e) => {
     if (e.button !== 0 || !item()) return;
     try { prog.setPointerCapture(e.pointerId); } catch {}
     prog.classList.add('held');
-    placeLine(barScrub = showTime(e));
+    const f = showTime(e);
+    hooks.cue?.(f - progress() / (duration() || 1), 450);
+    placeLine(barScrub = f);
   };
-  prog.onpointermove = (e) => { const f = showTime(e); if (barScrub !== null) placeLine(barScrub = f); };
+  prog.onpointermove = (e) => {
+    const f = showTime(e);
+    if (barScrub === null) return;
+    hooks.cue?.(f - barScrub);
+    placeLine(barScrub = f);
+  };
   prog.onpointerup = prog.onpointercancel = (e) => {
     if (barScrub === null) return;
     const f = barScrub;
     barScrub = null;
     prog.classList.remove('held');
+    settleBar();
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
@@ -5084,7 +5110,7 @@ window.TessSidebar = (() => {
   html.classList.add('tess');
   onDispose(() => html.style.removeProperty('--tess-accent'));
   onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-hero-light', 'tess-playing',
-    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled', 'tess-night'));
+    'tess-hidden', 'tess-np-open', 'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled', 'tess-night'));
   applySettings();
   paintWindow();
   mount(ambient);
@@ -5216,7 +5242,7 @@ window.TessSidebar = (() => {
               <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
               <button class="tn-round tn-more" aria-label="Go to album">${I.more}</button>
             </div>
-            <div class="tn-scrub"><i></i><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
+            <div class="tn-scrub"><i></i><b></b><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
             <div class="tn-times"><span class="tn-cur">0:00</span><span class="tn-quality"></span><span class="tn-rem">-0:00</span></div>
             <div class="tn-btns">
               <button class="tn-shuffle tn-sm" aria-label="Shuffle">${I.shuffle}</button>
@@ -5285,6 +5311,7 @@ window.TessSidebar = (() => {
     const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
     const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
+    html.classList.add('tess-np-open');
     ambientSuppressed = true;
     stopAmbient();
     np.classList.remove('asleep');
@@ -5323,6 +5350,7 @@ window.TessSidebar = (() => {
     } else np.classList.toggle('nowhere', !target.width);
     if (target.width) travelTo(npDisc, from, target);
     npOpen = false;
+    html.classList.remove('tess-np-open');
     ambientSuppressed = false;
     runClock();
     views.forEach(stopFill);
@@ -5556,6 +5584,7 @@ window.TessSidebar = (() => {
     for (const deck of decks) deck.update();
   }
   onDispose(() => clearTimeout(spinRest));
+  const cueRecords = (moved, ms = 0) => { for (const deck of decks) deck.cue(moved * 1080, ms); };
   listen(document, 'visibilitychange', refreshRecords);
   listen(reduced, 'change', refreshRecords);
 
@@ -5566,9 +5595,40 @@ window.TessSidebar = (() => {
     const face = el('<div class="tn-wax" aria-hidden="true"></div>');
     const spiral = el('<canvas class="tn-runout" width="0" height="0" aria-hidden="true"></canvas>');
     const pin = el('<i class="tn-pin" aria-hidden="true"></i>');
+    // the room's light on the grooves stays put and only rocks as a slightly warped record would; dust turns with it
+    const sheen = el('<i class="tn-sheen" aria-hidden="true"></i>');
+    const dust = el('<i class="tn-dust" aria-hidden="true"></i>');
     disc.prepend(face);
-    disc.append(pin);
-    rotor.prepend(spiral);
+    disc.append(sheen, pin);
+    rotor.prepend(dust, spiral);
+    const spins = () => disc.getAnimations({ subtree: true }).filter((a) => a.animationName === 'tn-spin' || a.animationName === 'tn-sheen');
+    let cueFrame = 0;
+    // Dragging the song along turns the record under the hand; a jump spins it there and lets it settle.
+    function cue(degrees, ms) {
+      if (reduced.matches || !enabled() || !visible || document.hidden || full !== npOpen) return;
+      const turns = spins();
+      cancelAnimationFrame(cueFrame);
+      cueFrame = 0;
+      if (!turns.length || !degrees) return;
+      const add = (deg) => {
+        for (const a of turns) {
+          const period = a.effect.getTiming().duration;
+          let at = (a.currentTime || 0) + (deg / 360) * period;
+          while (at < 0) at += period;
+          a.currentTime = at;
+        }
+      };
+      if (!ms) { add(degrees); return; }
+      let start = 0, done = 0;
+      const step = (now) => {
+        start ||= now;
+        const f = Math.min(1, (now - start) / ms), part = 1 - (1 - f) ** 3;
+        add(degrees * (part - done));
+        done = part;
+        cueFrame = f < 1 ? requestAnimationFrame(step) : 0;
+      };
+      cueFrame = requestAnimationFrame(step);
+    }
     let size = 0, pixels = 0, visible = false, hovered = false, record = null, releaseTimer = 0;
     let rate = 0, target = 0, ramp = 0;
     function motor(on, stop) {
@@ -5577,18 +5637,23 @@ window.TessSidebar = (() => {
       cancelAnimationFrame(ramp);
       ramp = 0;
       target = next;
-      const animation = !stop && rotor.getAnimations().find(a => a.animationName === 'tn-spin');
-      if (!animation) {
+      if (!stop && on) disc.classList.add('turning');
+      const turns = stop ? [] : spins();
+      if (!turns.length) {
         rate = 0;
         disc.classList.remove('turning');
         return;
       }
       disc.classList.add('turning');
-      const from = rate, start = performance.now();
+      // A platter has weight: the motor pulls it up to speed, and switched off it runs down and stops.
+      const from = rate, start = performance.now(), time = on ? 900 : 1100;
+      // Set initial rate synchronously from rest so a newly attached CSS animation doesn't report
+      // playbackRate === 1 before the first frame commits updatePlaybackRate(0).
+      if (from === 0) for (const a of turns) a.playbackRate = 0;
       const accelerate = now => {
-        const f = Math.max(0, Math.min(1, (now - start) / (on ? 520 : 600)));
-        rate = from + (target - from) * f;
-        animation.updatePlaybackRate(rate);
+        const f = Math.max(0, Math.min(1, (now - start) / time));
+        rate = from + (target - from) * (on ? 1 - (1 - f) ** 3 : 1 - (1 - f) ** 2);
+        for (const a of turns) a.updatePlaybackRate(rate);
         if (f < 1) ramp = requestAnimationFrame(accelerate);
         else { ramp = 0; if (!on) disc.classList.remove('turning'); }
       };
@@ -5606,8 +5671,7 @@ window.TessSidebar = (() => {
       const active = enabled() && size > 0 && visible;
       const showing = active && !document.hidden && full === npOpen;
       const turn = showing && !reduced.matches && wasPlaying && (full || hovered || performance.now() < spinUntil);
-      if (full) motor(turn, !showing || reduced.matches);
-      else disc.classList.toggle('turning', turn);
+      motor(turn, !showing || reduced.matches);
       if (!active) {
         if (record && !releaseTimer) releaseTimer = later(600, () => { releaseTimer = 0; release(); });
         return;
@@ -5640,10 +5704,13 @@ window.TessSidebar = (() => {
       disc.addEventListener('pointerenter', () => { hovered = true; update(); placeSideArm(); });
       disc.addEventListener('pointerleave', () => { hovered = false; update(); });
     }
-    decks.push({ update });
+    decks.push({ update, cue });
     listen(window, 'resize', update);
     onDispose(() => {
       cancelAnimationFrame(ramp);
+      cancelAnimationFrame(cueFrame);
+      sheen.remove();
+      dust.remove();
       clearTimeout(releaseTimer);
       resize.disconnect();
       seen.disconnect();
@@ -6119,25 +6186,50 @@ window.TessSidebar = (() => {
     return Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
   };
   const showScrub = (f) => {
-    const all = duration();
-    lastBarFillPct = `${(f * 100).toFixed(2)}%`;
-    q(np, '.tn-scrub i').style.width = lastBarFillPct;
+    const all = duration(), at = `${(f * 100).toFixed(2)}%`;
+    lastBarFillPct = at;
+    q(np, '.tn-scrub i').style.width = at;
+    q(np, '.tn-scrub b').style.left = at;
     q(np, '.tn-cur').textContent = fmt(f * all);
     q(np, '.tn-rem').textContent = '-' + fmt((1 - f) * all);
   };
-  let npHeld = null;
+  let npHeld = null, npSettle = 0;
+  const settleScrub = () => {
+    npScrub.classList.add('settling');
+    clearTimeout(npSettle);
+    npSettle = later(420, () => npScrub.classList.remove('settling'));
+  };
+  // pulled past an end, the line gives a little and springs back
+  const stretch = (e) => {
+    const r = npScrub.getBoundingClientRect(), past = e.clientX < r.left ? e.clientX - r.left : e.clientX > r.right ? e.clientX - r.right : 0;
+    npScrub.style.transformOrigin = past < 0 ? '100% 50%' : '0 50%';
+    npScrub.style.transform = past && !reduced.matches ? `scaleX(${(1 + Math.min(0.02, Math.abs(past) / 6000)).toFixed(4)})` : '';
+  };
   npScrub.onpointerdown = (e) => {
     if (e.button !== 0 || !item()) return;
     try { npScrub.setPointerCapture(e.pointerId); } catch {}
     npScrub.classList.add('held');
-    showScrub(npHeld = scrubTo(e));
+    const f = scrubTo(e);
+    cueRecords(f - progress() / (duration() || 1), 450);
+    settleScrub();
+    showScrub(npHeld = f);
   };
-  npScrub.onpointermove = (e) => { if (npHeld !== null) showScrub(npHeld = scrubTo(e)); };
+  npScrub.onpointermove = (e) => {
+    if (npHeld === null) return;
+    const f = scrubTo(e);
+    // under the hand the line follows at once
+    npScrub.classList.remove('settling');
+    cueRecords(f - npHeld);
+    stretch(e);
+    showScrub(npHeld = f);
+  };
   npScrub.onpointerup = npScrub.onpointercancel = (e) => {
     if (npHeld === null) return;
     const f = npHeld;
     npHeld = null;
     npScrub.classList.remove('held');
+    npScrub.style.transform = '';
+    settleScrub();
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
@@ -7075,9 +7167,18 @@ window.TessSidebar = (() => {
       <div class="tsl-window"><div class="tsl-lines"></div></div>
     </div>`);
   onDispose(() => side.remove());
+  let sideSeen = true;
+  const sideObs = new IntersectionObserver((entries) => {
+    const vis = entries.at(-1).isIntersecting;
+    if (vis === sideSeen) return;
+    sideSeen = vis;
+    if (vis && !npOpen && !document.hidden) updateLyrics(progress());
+  });
+  sideObs.observe(side);
+  onDispose(() => sideObs.disconnect());
   const views = [
     { lines: linesEl, last: -2, wordK: -1, wordLine: -1, active: () => npOpen && np.classList.contains('mode-lyrics') },
-    { lines: q(side, '.tsl-lines'), last: -2, wordK: -1, wordLine: -1, active: () => side.isConnected && !npOpen },
+    { lines: q(side, '.tsl-lines'), last: -2, wordK: -1, wordLine: -1, active: () => side.isConnected && !side.hidden && sideSeen && !npOpen && !html.classList.contains('tess-side-lyrics-off') && html.getAttribute('data-tess-sheet') !== 'closed' },
   ];
   q(side, '.tsl-open').onclick = () => openNP('lyrics');
 
@@ -7125,33 +7226,53 @@ window.TessSidebar = (() => {
 
   // Full screen, each word fills from left to right over the time it is sung. The browser runs the fill itself, so it
   // is smooth between the player's clock ticks; the clock only puts it right after a seek, a pause or a stall.
+  let fillTimer = 0;
+  const stopFillTimer = () => { clearTimeout(fillTimer); fillTimer = 0; };
+  onDispose(stopFillTimer);
   function stopFill(v) {
+    if (v === views[0]) stopFillTimer();
     for (const a of v.fill || []) a.cancel();
     v.fill = null;
     v.fillLine = null;
   }
   function fillWords(v, node, ms, playing) {
+    if (v === views[0]) stopFillTimer();
     if (reduced.matches || !node?._words) { stopFill(v); return; }
     const from = node._starts[0];
     if (v.fillLine !== node) {
       stopFill(v);
       v.fillLine = node;
       v.fill = node._words.map((w, i) => {
+        const start = node._starts[i] - from;
         const end = Math.max(80, node._ends[i] - node._starts[i]);
+        // ~24 steps/s over the feathered 20% gradient edge looks smooth while cutting main-thread text repaints 2.5x.
+        const steps = Math.max(4, Math.min(36, Math.round(end / 42)));
         const a = w.animate([{ backgroundPositionX: '100%' }, { backgroundPositionX: '0%' }],
-          { delay: node._starts[i] - from, duration: end, fill: 'both' });
-        a._end = (node._starts[i] - from) + end;
+          { delay: start, duration: end, easing: `steps(${steps})`, fill: 'both' });
+        a._start = start;
+        a._end = start + end;
         a.pause();
         return a;
       });
     }
     const at = ms - from;
+    let nextStart = Infinity;
     for (const a of v.fill) {
-      const run = playing && at < a._end;
+      // Only run the word currently filling (within 40 ms of its start) instead of ticking waiting words at 60 fps.
+      const run = playing && at >= a._start - 40 && at < a._end;
+      if (playing && a._start - 40 > at && a._start - at < nextStart) nextStart = a._start - at;
       // left alone while it agrees with the player, so a tick never makes it stutter
       if (!run || a.playState !== 'running' || Math.abs(a.currentTime - at) > 80) a.currentTime = at;
       if (run && a.playState !== 'running') a.play();
       else if (!run && a.playState === 'running') { a.pause(); a.currentTime = at; }
+    }
+    if (v === views[0] && playing && !document.hidden && nextStart < 300) {
+      fillTimer = later(Math.max(16, Math.ceil(nextStart - 16)), () => {
+        fillTimer = 0;
+        if (npOpen && !document.hidden && isPlaying() && v.fillLine === node) {
+          fillWords(v, node, progress() + syncOffset() * 1000 + WORD_LEAD_MS, true);
+        }
+      });
     }
   }
 
@@ -7401,13 +7522,23 @@ window.TessSidebar = (() => {
             shift = Math.max(0, Math.min(shift, v.lines.scrollHeight + start - win + 12));
           }
         }
+        const isSide = v.lines.classList.contains('tsl-lines');
+        const center = Math.max(i, 0);
         for (let j = 0; j < nodes.length; j++) {
-          const d = Math.abs(j - Math.max(i, 0));
-          nodes[j].classList.toggle('on', j === i);
-          nodes[j].classList.toggle('past', j < i);
-          // blur only the few lines around the current one; far lines just dim (no filter, no extra GPU layer)
-          nodes[j].style.filter = j === i || d > 3 ? 'none' : `blur(${(d * 0.8).toFixed(1)}px)`;
-          nodes[j].classList.toggle('far', d > 3);
+          const lineEl = nodes[j];
+          const d = Math.abs(j - center);
+          const on = j === i;
+          const past = j < i;
+          // Side card only shows i-1..i+2 inside its 220px masked window; full screen shows +-3 lines.
+          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3) ? String(d) : '';
+          const far = d > 3;
+          if (lineEl.classList.contains('on') !== on) lineEl.classList.toggle('on', on);
+          if (lineEl.classList.contains('past') !== past) lineEl.classList.toggle('past', past);
+          if (lineEl.classList.contains('far') !== far) lineEl.classList.toggle('far', far);
+          if ((lineEl.dataset.d || '') !== blurD) {
+            if (blurD) lineEl.dataset.d = blurD;
+            else delete lineEl.dataset.d;
+          }
         }
         if (shift !== null) {
           v.lastShift = shift;
@@ -7423,7 +7554,8 @@ window.TessSidebar = (() => {
           // highlight each word/syllable as its time passes; only touch the spans that changed
           let k = 0;
           while (k < starts.length && starts[k] <= t) k++;
-          if (starts[k] > t) due = Math.min(due, starts[k] - t);
+          // Full screen uses WAAPI fillWords + 250 ms clock; only the side card needs per-word timer wakes.
+          if (v !== views[0] && starts[k] > t) due = Math.min(due, starts[k] - t);
           if (v.wordLine !== i || v.wordK !== k) {
             const ws = node._words;
             if (v.wordLine !== i) {
@@ -8100,7 +8232,7 @@ window.TessSidebar = (() => {
   }
   const checkBarDrift = animateBarProgress;
 
-  const barFill = q(np, '.tn-scrub i'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
+  const barFill = q(np, '.tn-scrub i'), barKnob = q(np, '.tn-scrub b'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
   let lastBarFillPct = '';
   function syncProgress() {
     const ms = progress();
@@ -8111,7 +8243,7 @@ window.TessSidebar = (() => {
       if (npHeld === null) {
         // Quantize to ~0.2% (~1 px on a 500 px bar) so 80 ms ticks don't force 12 layouts/sec.
         const pct = (Math.round(Math.min(100, (ms / (dur || 1)) * 100) * 5) / 5).toFixed(2) + '%';
-        if (pct !== lastBarFillPct) { lastBarFillPct = pct; barFill.style.width = pct; }
+        if (pct !== lastBarFillPct) { lastBarFillPct = pct; barFill.style.width = barKnob.style.left = pct; }
         const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
         if (elapsed.textContent !== cur) elapsed.textContent = cur;
         if (remaining.textContent !== rem) remaining.textContent = rem;
@@ -8125,7 +8257,9 @@ window.TessSidebar = (() => {
   let clockTimer = 0;
   function runClock() {
     if (npOpen && !document.hidden && isPlaying()) {
-      if (!clockTimer) clockTimer = later(80, () => {
+      // 250 ms (4 Hz) drives the readout, quantized scrubber, arm, and fillWords drift checks;
+      // exact line-lead changes still wake via wordTimer.
+      if (!clockTimer) clockTimer = later(250, () => {
         clockTimer = 0;
         if (!npOpen || document.hidden || !isPlaying()) return;
         syncProgress();
@@ -9680,7 +9814,7 @@ window.TessSidebar = (() => {
       onRoute();
     });
   });
-  Object.assign(hooks, { afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
+  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
   self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
