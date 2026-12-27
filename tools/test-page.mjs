@@ -1023,7 +1023,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await openQueue(page);
       const see = `[...document.querySelectorAll('#tess-np .tn-card')].filter((c) => c.style.visibility !== 'hidden').map((c) => +getComputedStyle(c).opacity)`;
       assert.ok(await page.until(`${see}.every((o) => o === 1)`, 3000), 'no cover is see-through: ' + await page.run(see));
-      const z = await page.run(`(() => { const all = [...document.querySelectorAll('#tess-np .tn-card')]; const i = all.findIndex((c) => c.dataset.when === 'now'); return [0, 1, 2].map((d) => +all[i + d].style.zIndex); })()`);
+      const z = await page.run(`(() => { const all = [...document.querySelectorAll('#tess-np .tn-card')]; const i = all.findIndex((c) => c.dataset.when === 'now'); return [0, 1, 2].map((d) => +getComputedStyle(all[i + d]).zIndex); })()`);
       assert.ok(z[0] > z[1] && z[1] > z[2], 'nearer covers sit on top: ' + z);
     }),
     it('the queue row leaves room for the whole shadow of a cover, at every window size', 'long-queue', async (page) => {
@@ -1097,25 +1097,20 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           }
           return out;
         };
-        window.__play = async (names, gap) => {
-          const jumps = [];
-          for (const name of names) {
-            const before = __where();
-            __acts[name]();
-            // the opening move starts in the frame callback, before anything is painted
-            await new Promise(requestAnimationFrame);
-            const after = __where();
-            for (const k of Object.keys(before)) {
-              if (!after[k]) continue;
-              const off = Math.max(...before[k].slice(0, 4).map((v, i) => Math.abs(v - after[k][i])));
-              jumps.push([names.join('>'), name, k, Math.round(off), before[k].map(Math.round).join(), after[k].map(Math.round).join()]);
-            }
-            await new Promise((r) => setTimeout(r, gap));
+        window.__press = async (name) => {
+          const jumps = [], before = __where();
+          __acts[name]();
+          // the opening move starts in the frame callback, before anything is painted
+          await new Promise(requestAnimationFrame);
+          const after = __where();
+          for (const k of Object.keys(before)) {
+            if (!after[k]) continue;
+            const off = Math.max(...before[k].slice(0, 4).map((v, i) => Math.abs(v - after[k][i])));
+            jumps.push([name, k, +off.toFixed(1), before[k].map(Math.round).join(), after[k].map(Math.round).join()]);
           }
           return jumps;
         };
       })()`);
-      // at a tenth of its speed, ordinary movement between two frames stays small, so a real jump stands out
       await page.send('Animation.enable');
       await page.run('__acts.open()');
       await settle(page, 900);
@@ -1131,10 +1126,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (const [look, steps] of runs) {
         await page.run(`__acts.${look}()`);
         await settle(page, 800);
-        await page.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
-        const jumps = await page.run(`__play(${JSON.stringify(steps)}, 90)`);
+        const bad = [];
+        for (const step of steps) {
+          // Time stands still while each press is measured, so a slow machine cannot pass movement off as a jump.
+          await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
+          bad.push(...(await page.run(`__press('${step}')`)).filter((j) => j[2] > 3));
+          await page.send('Animation.setPlaybackRate', { playbackRate: 0.5 });
+          await wait(90);
+        }
         await page.send('Animation.setPlaybackRate', { playbackRate: 1 });
-        const bad = jumps.filter((j) => j[3] > 24);
         assert.deepEqual(bad, [], `nothing jumps in ${look}: ${steps.join(' > ')}`);
         await page.run('document.getElementById("tess-np").classList.contains("open") || __acts.open()');
         await page.run('document.getElementById("tess-np").classList.contains("mode-lyrics") || __acts.lyrics()');
