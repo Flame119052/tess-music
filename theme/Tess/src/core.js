@@ -1145,7 +1145,7 @@
           <path d="M27 25H33" stroke="#38383b" stroke-width="1.5"/>
           <rect x="25.6" y="40" width="8.8" height="9" rx="1" fill="url(#${id}-steel)" stroke="#161619"/>
           <g transform="rotate(-16 30 233)">
-            <path d="M30 233L27 226H33Z" fill="#eee"/>
+            <path d="M30 226V233" stroke="#c4c5c8" stroke-width="1.5"/>
             <rect x="24" y="215" width="12" height="13" rx="1.5" fill="#98999c" stroke="#161619"/>
             <path d="M30 212L50 221H55" stroke="#bcbec0" stroke-width="2.4" fill="none" stroke-linecap="round"/>
             <path d="M27 201H33L39 212V224H21V212Z" fill="url(#${id}-joint)" stroke="#111"/>
@@ -1177,7 +1177,7 @@
       <div class="tn-stage">
         <div class="tn-player">
           <div class="tn-flow"><div class="tn-track" aria-label="Queue: every song, in running order"></div><button class="tn-flow-now" hidden>Back to now</button></div>
-          <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video></div><div class="tn-platter"><div class="tn-rotor"><img alt=""></div></div>${armMarkup('tn-full')}</div>
+          <div class="tn-disc"><div class="tn-body"><div class="tn-cover"><img alt=""><video muted loop playsinline></video></div><div class="tn-platter"><div class="tn-rotor"><img alt=""></div></div></div>${armMarkup('tn-full')}</div>
           <div class="tn-controls">
             <div class="tn-meta">
               <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
@@ -1221,8 +1221,11 @@
   function travelTo(node, from, destination) {
     if (!from?.width || reduced.matches) return;
     moves.get(node)?.cancel();
+    moves.delete(node);
     const box = node.getBoundingClientRect();
     if (!box.width) return;
+    const still = !destination && ['left', 'top', 'width', 'height'].every(k => Math.abs(from[k] - box[k]) < .5);
+    if (still) return;
     const relative = r => {
       const dx = r.left - box.left + (r.width - box.width) / 2;
       const dy = r.top - box.top + (r.height - box.height) / 2;
@@ -1230,7 +1233,7 @@
     };
     const animation = node.animate([{ transform: relative(from) }, { transform: relative(destination || box) }], travel);
     moves.set(node, animation);
-    animation.onfinish = () => moves.delete(node);
+    animation.onfinish = () => { if (moves.get(node) === animation) moves.delete(node); };
   }
   function changeStage(change) {
     if (!npOpen || openingFrame || reduced.matches) return change();
@@ -1245,20 +1248,28 @@
     cancelAnimationFrame(openingFrame);
     const asleep = np.classList.contains('asleep');
     origin = source;
-    const from = (asleep ? origin : npDisc).getBoundingClientRect();
+    // The record flies in from the bar and lands beside the arm, which never leaves the deck. Reopening
+    // halfway through closing turns the whole deck round instead, from exactly where it had got to.
+    const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
+    const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
     np.classList.remove('asleep');
+    np.classList.toggle('landing', asleep);
+    np.classList.remove('nowhere', 'cover-home');
     np.classList.add('open');
     np.setAttribute('aria-hidden', 'false');
     openingFrame = requestAnimationFrame(() => {
       openingFrame = 0;
       if (!npOpen || stale()) return;
-      travelTo(npDisc, from);
+      travelTo(flying, from);
+      if (buttons) travelTo(controls, buttons);
       setBackdrop(npArt, false);
       syncProgress();
       runClock();
+      if (asleep) later(300, () => np.classList.remove('landing'));
     });
     setMode(mode || 'lyrics');
+    if (asleep) fitMarqueeBox(q(np, '.tn-text p')); // before the first frame, so a long line never starts cut short
   }
   function closeNP() {
     if (!npOpen) return;
@@ -1266,11 +1277,17 @@
     cancelAnimationFrame(openingFrame);
     openingFrame = 0;
     npArm.cancelDrag();
-    endSwap();
     levelCover();
     const target = (origin?.isConnected ? origin : q(bar, '.tb-art')).getBoundingClientRect();
-    const media = flowShown() ? flowBox : npDisc;
-    if (target.width) travelTo(media, media.getBoundingClientRect(), target);
+    let from = npDisc.getBoundingClientRect();
+    if (flowShown()) {
+      const now = cards[playingIndex];
+      const shown = !!now && visibleCards.has(now) && Math.abs(playingIndex - focusIndex) < 1;
+      if (shown) from = now.getBoundingClientRect();
+      np.classList.toggle('cover-home', shown);
+      np.classList.toggle('nowhere', !shown);
+    } else np.classList.toggle('nowhere', !target.width);
+    if (target.width) travelTo(npDisc, from, target);
     npOpen = false;
     runClock();
     refreshRecords();
@@ -1281,6 +1298,8 @@
     npSleep = later(600, () => {
       if (npOpen) return;
       np.classList.add('asleep');
+      npArm.park();
+      endSwap();
       clearFlow();
       fade?.cancel();
       fade = null;
@@ -1290,11 +1309,43 @@
   onDispose(() => { cancelAnimationFrame(openingFrame); clearTimeout(flowSleep); });
   np.classList.add('asleep');
   const filmShows = () => np.classList.contains('has-canvas') && !np.classList.contains('mode-queue');
+  // Under the queue the lyrics are out of the page at once and stop following the song. A still copy of them fades
+  // behind the covers as they arrive, and hands its place back if you change your mind halfway.
+  const words = q(np, '.tn-lyrics');
+  let leaving = null;
+  const pose = (node) => { const { opacity, transform } = getComputedStyle(node); return { opacity, transform }; };
+  function wordsLeave() {
+    if (!npOpen || reduced.matches || !words.checkVisibility()) return;
+    const from = pose(words);
+    if (from.opacity < .02) return;
+    leaving?.remove();
+    const copy = leaving = words.cloneNode(true);
+    copy.className = 'tn-words-leaving';
+    copy.inert = true;
+    words.after(copy);
+    copy.animate([from, { opacity: 0, transform: 'translateX(28px)' }], { duration: 460, easing: 'ease-out' }).onfinish = () => {
+      copy.remove();
+      if (leaving === copy) leaving = null;
+    };
+  }
+  function wordsReturn() {
+    if (!leaving) return;
+    if (words.checkVisibility()) words.animate([pose(leaving), {}], { duration: 460, easing: 'ease-out' });
+    leaving.remove();
+    leaving = null;
+  }
   function setMode(m) {
     clearTimeout(flowSleep);
     const queue = m === 'queue';
     if (!queue && cards.length) flowSleep = later(550, clearFlow);
     const old = npOpen && !openingFrame && queue && !reduced.matches && npDisc.getBoundingClientRect();
+    // The row hangs off the player's column. While that column moves away, the covers fade where they are; and in the
+    // Artwork look the playing cover is not swapped for its double, it simply goes on as the big one.
+    const parting = npOpen && !queue && np.classList.contains('mode-queue') && cards.length;
+    const row = parting && flowBox.getBoundingClientRect();
+    np.classList.toggle('cover-back', !!parting && playingIndex === focusIndex && npLook() === 'cover');
+    flowBox.style.translate = '';
+    if (queue) wordsLeave();
     changeStage(() => {
       np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
       np.classList.add('mode-' + m);
@@ -1302,12 +1353,16 @@
       q(np, '.tn-q').classList.toggle('on', queue);
       if (queue) {
         npArm.cancelDrag();
-        endSwap();
         q(np, '.tn-cover video').pause();
         openFlow();
       }
       syncFilms();
     });
+    if (row) {
+      const moved = flowBox.getBoundingClientRect();
+      flowBox.style.translate = `${row.left - moved.left}px ${row.top - moved.top}px`;
+    }
+    if (m === 'lyrics') wordsReturn();
     if (old) travelTo(nowCard() || cards[0] || npDisc, old);
     refreshRecords();
     lastLine = -2;
@@ -1336,7 +1391,8 @@
     if (inPanel && look === 'canvas') settings.panelVideo = true;
     saveSettings();
     levelCover();
-    endSwap();
+    if (look !== 'vinyl') leaveSwap();
+    else if (swap.length === 1) endSwap();
     changeStage(applyNpStyle);
     syncTrack();
   };
@@ -1356,17 +1412,24 @@
     const radiusAt = a => Math.sqrt(bearing ** 2 + length ** 2 - 2 * bearing * length * Math.cos((45 - a) / deg));
     const start = angleAt(outer), end = angleAt(inner);
     const clamp = f => Math.max(0, Math.min(1, f));
-    let drag = null, angle = rest;
+    let drag = null, angle = rest, settled = 0;
     function turn(a) {
-      armEl.classList.toggle('parking', !drag && (angle === rest || a === rest || Math.abs(angle - a) > 1));
+      // A long swing gets its time. The clock's next small step must not cut it short.
+      if (!drag && Math.abs(angle - a) > 1) settled = performance.now() + 760;
+      armEl.classList.toggle('parking', !drag && performance.now() < settled);
       angle = a;
       armEl.style.transform = `rotate(${a}deg)`;
     }
-    function place(ms) {
+    // A small record that has stopped turning keeps its arm still too, so nothing is drawn at rest. A seek or a
+    // cancelled drag always puts the arm back on the song (now).
+    function place(ms, now = false) {
       if (drag || !isVinyl()) return;
-      if (disc !== npDisc && angle !== rest && isPlaying() && !disc.classList.contains('turning')) return;
       const f = clamp(ms / (duration() || 1));
       const next = isPlaying() ? angleAt(outer - (outer - inner) * f) : rest;
+      if (!now && angle !== rest && next !== rest) {
+        if (disc !== npDisc && !disc.classList.contains('turning')) return;
+        if (Math.abs(next - angle) < 1 && performance.now() < settled) return;
+      }
       if (angle !== next || !armEl.style.transform) turn(next);
       const value = String(Math.round(f * 100));
       if (armEl.getAttribute('aria-valuenow') !== value) armEl.setAttribute('aria-valuenow', value);
@@ -1384,13 +1447,20 @@
     function cancelDrag() {
       if (!drag) return;
       letGo();
-      place(progress());
+      place(progress(), true);
+    }
+    // Take hold of the arm where it is on screen, part way through a swing or a change of record included.
+    function grasp() {
+      const m = new DOMMatrixReadOnly(getComputedStyle(armEl).transform);
+      for (const a of armEl.getAnimations()) if (!a.transitionProperty) a.cancel();
+      settled = 0;
+      if (!m.isIdentity) turn(Math.max(rest, Math.min(end, Math.atan2(m.b, m.a) * deg)));
     }
     armEl.addEventListener('pointerdown', e => {
       if (drag || e.button !== 0 || !isVinyl()) return;
       e.stopPropagation();
       e.preventDefault();
-      if (disc === npDisc) endSwap();
+      grasp();
       try { armEl.setPointerCapture(e.pointerId); } catch {}
       drag = { pointerId: e.pointerId, offset: angle - pointerAngle(e) };
       armEl.classList.add('held');
@@ -1406,7 +1476,7 @@
       letGo();
       if (angle < start - 1) {
         if (isPlaying()) P.pause();
-        place(progress());
+        place(progress(), true);
         return;
       }
       const f = clamp((outer - radiusAt(angle)) / (outer - inner));
@@ -1428,7 +1498,9 @@
     listen(window, 'blur', cancelDrag);
     listen(document, 'visibilitychange', () => { if (document.hidden) cancelDrag(); });
     onDispose(cancelDrag);
-    return { place, cancelDrag };
+    // Back on its post while nobody is looking, ready to swing over when the player opens.
+    const park = () => { if (!drag) { turn(rest); settled = 0; armEl.classList.remove('parking'); } };
+    return { place, cancelDrag, park };
   }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const decks = [];
@@ -1552,32 +1624,48 @@
     swap = [];
     q(platter, '.tn-old-label')?.remove();
   }
+  // Another look, part way through a change of record: the one in the air fades from where it is.
+  function leaveSwap() {
+    if (!swap.length) return;
+    const { transform, opacity } = getComputedStyle(platter);
+    endSwap();
+    swap = [platter.animate([{ transform, opacity }, { transform, opacity: 0 }], { duration: 480, easing: 'ease-out' })];
+    swap[0].onfinish = endSwap;
+  }
   function changeRecord(art, uri) {
     if (uri === label.dataset.song && label.getAttribute('src') === (art || null)) return;
-    endSwap();
     const replace = label.dataset.song && label.dataset.song !== uri && npVinyl() && !document.hidden && !reduced.matches;
     label.dataset.song = uri || '';
-    if (replace) {
+    if (!replace) endSwap();
+    else {
       npArm.cancelDrag();
-      const last = label.cloneNode();
+      const arm = q(npDisc, '.tn-arm');
+      const level = 'perspective(1200px) translateX(0) rotateY(0deg) scale(1)', off = 'rotate(-6deg)';
+      // Skipping again halfway carries on from the record and arm on screen, with the paper that is showing.
+      const again = swap.length > 1 && swap[1].playState === 'running', seen = getComputedStyle(platter);
+      const from = again ? { transform: seen.transform === 'none' ? level : seen.transform, opacity: seen.opacity } : { transform: level, opacity: 1 };
+      const armFrom = getComputedStyle(arm).transform;
+      const old = q(platter, '.tn-old-label');
+      const last = again && old && getComputedStyle(old).opacity === '1' ? old.cloneNode() : label.cloneNode();
+      endSwap();
       last.className = 'tn-old-label';
       label.after(last);
-      const arm = q(npDisc, '.tn-arm');
       const timing = { duration: 580, easing: 'linear' };
       const ease = 'cubic-bezier(.27,.1,.28,1)';
-      const level = 'perspective(1200px) translateX(0) rotateY(0deg) scale(1)';
       swap = [
         last.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, easing: 'steps(1, end)', duration: 280, fill: 'forwards' }),
         platter.animate([
-          { transform: level, opacity: 1, offset: .16, easing: ease },
+          { ...from, offset: 0, easing: again ? ease : 'linear' },
+          ...(again ? [] : [{ ...from, offset: .16, easing: ease }]),
           { transform: 'perspective(1200px) translateX(-14%) rotateY(15deg) scale(.93)', opacity: 0, offset: .48 },
           { transform: 'perspective(1200px) translateX(12%) rotateY(-12deg) scale(.94)', opacity: 0, offset: .49, easing: ease },
           { transform: level, opacity: 1, offset: .87 },
+          { transform: level, opacity: 1, offset: 1 },
         ], timing),
         arm.animate([
-          { transform: getComputedStyle(arm).transform, easing: ease },
-          { transform: 'rotate(-6deg)', offset: .23 },
-          { transform: 'rotate(-6deg)', offset: .67, easing: ease },
+          { transform: armFrom === 'none' ? off : armFrom, easing: ease },
+          { transform: off, offset: .23 },
+          { transform: off, offset: .67, easing: ease },
           { offset: 1 },
         ], timing),
       ];
@@ -1614,9 +1702,9 @@
     dialArm.place(progress());
   };
   if (window.__tessHome?.record) self.bindDialRecord(window.__tessHome.record);
-  function placeSideArm() {
-    if (dialArm) dialArm.place(progress());
-    if (sideArm && coverWrap.isConnected) sideArm.place(progress());
+  function placeSideArm(now) {
+    if (dialArm) dialArm.place(progress(), now);
+    if (sideArm && coverWrap.isConnected) sideArm.place(progress(), now);
   }
 
   // ---------------- the queue: every song, in running order (#173) ----------------
@@ -1668,6 +1756,39 @@
     for (const [node, a] of moves) if (node.classList.contains('tn-card')) { a.cancel(); moves.delete(node); }
     entry = [];
   }
+  // A cover's place depends only on how far it is from the middle of the window. That path is worked out once, and
+  // each cover on screen holds a paused animation of it which the row scrubs. Writing a transform instead made Chrome
+  // match every style rule again for each cover on every frame (about 9 ms here).
+  const placed = new Map();
+  let path = null;
+  const poseAt = (d, size, pitch) => {
+    const side = Math.sin(Math.max(-1, Math.min(1, d)) * Math.PI / 2);
+    const lens = 3.6 * size, depth = size * (.84 * side * side + .39 * Math.abs(d));
+    const x = size * (.51 * d + .34 * side) * (1 + depth / lens);
+    return `translateX(${-d * pitch}px) perspective(${lens}px) translate3d(${x}px,0px,${-depth}px) rotateY(${-side * 53}deg)`;
+  };
+  function unplace() {
+    for (const a of placed.values()) a.cancel();
+    placed.clear();
+  }
+  function placeCard(c, d, size, pitch, reach) {
+    const end = reach + 1;
+    if (path?.size !== size || path.pitch !== pitch || path.end !== end) {
+      unplace();
+      const stops = [];
+      for (let at = -end; at <= end; at += Math.abs(at) < 1 || at === -1 ? 1 / 16 : 1 / 4) stops.push(at);
+      path = { size, pitch, end, effect: new KeyframeEffect(null, stops.map(at => ({ offset: (at + end) / (2 * end), transform: poseAt(at, size, pitch) })), { duration: 2000 * end, fill: 'both' }) };
+    }
+    let a = placed.get(c);
+    if (!a) {
+      const effect = new KeyframeEffect(path.effect);
+      effect.target = c;
+      a = new Animation(effect, document.timeline);
+      a.pause();
+      placed.set(c, a);
+    }
+    a.currentTime = Math.max(0, Math.min(2000 * end, (d + end) * 1000));
+  }
   function layoutFlow(opening = false) {
     if (!flowShown() || !cards.length) return;
     const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), mid = viewCentre();
@@ -1685,36 +1806,34 @@
         const img = c.firstElementChild;
         if (img.dataset.src && !img.hasAttribute('src')) img.src = img.dataset.src;
       }
-      const side = Math.sin(Math.max(-1, Math.min(1, d)) * Math.PI / 2);
-      const distance = Math.abs(d), lens = 3.6 * size;
-      const depth = size * (.84 * side * side + .39 * distance);
-      const x = size * (.51 * d + .34 * side) * (1 + depth / lens);
-      const back = -d * pitch;
-      const pose = `translateX(${back}px) perspective(${lens}px) translate3d(${x}px,0,${-depth}px) rotateY(${-side * 53}deg)`;
-      c.style.transform = pose;
+      placeCard(c, d, size, pitch, reach);
       c.toggleAttribute('data-centre', i === focusIndex);
-      c.style.zIndex = String(1000 - Math.round(distance * 100));
+      const z = String(1000 - Math.abs(i - focusIndex));
+      if (c.style.zIndex !== z) c.style.zIndex = z;
       const tab = i === focusIndex ? 0 : -1;
       if (c.tabIndex !== tab) c.tabIndex = tab;
       if (opening && !reduced.matches && i !== focusIndex) {
-        const behind = `translateX(${back}px) perspective(${lens}px) translate3d(0,0,${-size * .4}px) rotateY(0deg)`;
-        entry.push(c.animate([{ transform: behind }, { transform: pose }], { duration: 540, easing: 'cubic-bezier(.2,.8,.2,1)' }));
+        const behind = `translateX(${-d * pitch}px) perspective(${3.6 * size}px) translate3d(0px,0px,${-size * .4}px) rotateY(0deg)`;
+        entry.push(c.animate([{ transform: behind }, { transform: poseAt(d, size, pitch) }], { duration: 540, easing: 'cubic-bezier(.2,.8,.2,1)' }));
       }
     }
     for (const c of visibleCards) if (!visible.has(c)) {
       c.style.visibility = 'hidden';
-      c.style.transform = '';
+      placed.get(c)?.cancel();
+      placed.delete(c);
       c.removeAttribute('data-centre');
       c.tabIndex = -1;
     }
     visibleCards = visible;
-    backNow.hidden = playingIndex < 0 || Math.abs(playingIndex - position) < 1.2;
+    const near = playingIndex < 0 || Math.abs(playingIndex - position) < 1.2;
+    if (backNow.hidden !== near) backNow.hidden = near;
   }
   const moveFlow = () => {
     if (!flowShown() || flowFrame) return;
     flowFrame = requestAnimationFrame(function drawQueue() { flowFrame = 0; layoutFlow(); });
   };
 
+  const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
@@ -1743,7 +1862,7 @@
     }
     playingIndex = songs.findIndex(song => song.when === 'now');
     cards = songs.map(({ t, when, key }) => {
-      const c = old.get(key) || el('<button class="tn-card" tabindex="-1" style="visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
+      const c = old.get(key) || blankCard.cloneNode(true);
       c.dataset.key = key;
       c.dataset.when = when;
       c.setAttribute('aria-current', String(when === 'now'));
@@ -1785,7 +1904,10 @@
     flowSig = '';
     cards = [];
     visibleCards.clear();
+    unplace();
     track.replaceChildren();
+    flowBox.style.translate = '';
+    np.classList.remove('cover-back');
   }
   onDispose(clearFlow);
   track.addEventListener('scroll', moveFlow, { passive: true });
@@ -1925,7 +2047,7 @@
       let edge = 0;
       if (overflow > 4 && span.firstChild?.nodeType === Node.TEXT_NODE) {
         // Ranges include the player's opening zoom, but the mask uses unscaled CSS pixels.
-        const scale = np.getBoundingClientRect().width / np.offsetWidth || 1;
+        const scale = box.getBoundingClientRect().width / box.offsetWidth || 1;
         const range = document.createRange(), start = span.getBoundingClientRect().left;
         range.setStart(span.firstChild, 0);
         const inset = parseFloat(getComputedStyle(box).paddingLeft) || 0;
@@ -5603,7 +5725,7 @@
       onRoute();
     });
   });
-  Object.assign(hooks, { afterSeek: () => { syncProgress(); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
+  Object.assign(hooks, { afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
   self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
