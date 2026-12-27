@@ -1476,6 +1476,20 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   additions, a manual selection or Spotify DJ. If the native queue cannot be checked, stop. The related
   artist lookup can use the player’s current artist and Spotify’s own results only. Test native transitions,
   autoplay and optional related artist data in Spotify before shipping.
+- **27 Dec 2026 · Keep one path through consecutive Tess DJ sets (#310).** Spotify’s single plays lose
+  earlier songs. Keep confirmed DJ choices and a position in memory from Start to Stop. A persistent
+  second history would survive longer than needed. Show the tentative picks in the existing queue
+  view without putting them into Spotify’s queue. Handle media key events delivered to the page.
+  Replacing the client’s system media handlers would leave no reliable way to restore them.
+- **27 Dec 2026 · Keep twelve-song arcs and join them (#310).** One long fixed playlist would delay
+  the effect of skips and replays. Use the existing local scores, artist transitions and optional
+  metadata to replan unplayed music. Skip a poor discovery match even if that means fewer discoveries.
+  Measure the [trade-offs](algorithms.md#tess-dj) separately with and without audio data.
+- **27 Dec 2026 · Give discoveries time to grow (#310).** Keep up to 96 discovery outcomes in the
+  existing erasable account store. A later Radio queue may have no trace of yesterday’s song. Retain
+  enough local detail to try a good one again in a day or two, then once more after three days. Keep
+  one slot for returns so they cannot crowd out new music. Use quick skips, share heard, saves and
+  deliberate replays to adjust the next choices without asking Spotify about past listening.
 - **27 Dec 2026 · Keep the bounded predictor for this draft (#191).** An extra 32 generated listeners per
   pattern improved top-five hits by 2.94 percentage points on average. Playlist hoppers lost 1.43 points.
   Measure real behaviour before expanding it. There is no fit at launch or before 24 choices.

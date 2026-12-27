@@ -1564,6 +1564,7 @@ Object.defineProperty(window, 'TessListening', {
         }
       }
       credit(p.uri);
+      if (p.artist) rows.get(p.uri).artist = p.artist;
       if (source !== p.uri) credit(source);
       if (p.album !== source && p.album !== p.uri) credit(p.album);
       if (queued && !p.automatic) stats(p.uri).queue += weight;
@@ -1591,6 +1592,24 @@ Object.defineProperty(window, 'TessListening', {
     const predictions = predict(contexts, date, now);
     for (const [uri, value] of predict(tracks, date, now)) predictions.set(uri, value);
     return { rows, pairs, last, context, skips, now, predictions };
+  }
+
+  // The last two songs may both be resting. Their artists still tell
+  // us something useful about the transition, even without audio data.
+  function artistPairs(model) {
+    const artists = new Map();
+    for (const [uri,next] of model.pairs) {
+      const from = model.rows.get(uri)?.artist;
+      if (!from) continue;
+      for (const [to,weight] of next) {
+        const name = model.rows.get(to)?.artist;
+        if (!name || name === from) continue;
+        if (!artists.has(from)) artists.set(from,new Map());
+        const pairs = artists.get(from);
+        pairs.set(name,(pairs.get(name) || 0) + weight);
+      }
+    }
+    return artists;
   }
 
   function score(item, model, prior = false) {
@@ -1650,20 +1669,83 @@ Object.defineProperty(window, 'TessListening', {
     return { item, score, reason };
   }
 
+  // Discovery lives beside the account's existing feedback. A future
+  // listen needs a playable ID even after the Radio queue has changed.
+  function outcome(previous, e, saved) {
+    const { name, cover, year, tempo, energy, source } = e.discovery;
+    const share = clamp(e.heard / (e.duration || 180000));
+    const early = e.type === 'skip';
+    return {
+      uri:e.uri, artist:e.artist, genre:e.genre || previous?.genre, album:e.album || previous?.album,
+      name:name || previous?.name, year:year || previous?.year, tempo:tempo || previous?.tempo,
+      energy:energy ?? previous?.energy,
+      source:previous?.source || source,
+      cover:/^(spotify:image:|https:\/\/i\.scdn\.co\/)/.test(cover) ? cover : previous?.cover,
+      at:e.at, share, early, saved, replayed:!!e.replayed,
+      // Navigating back and listening again is one trial with a stronger
+      // signal. Only scheduled returns count toward the two-return limit.
+      plays:(previous?.plays || 0) + (previous && e.replayed ? 0 : 1),
+      value:early ? -1 + 0.6 * clamp(e.heard / 25000) : 2 * share - 1,
+    };
+  }
+  function due(row, time) {
+    const age = time - row.at;
+    if (row.early || row.plays >= 3 || age > 7 * DAY) return false;
+    const strong = row.saved || row.replayed || row.share >= 0.8;
+    if (!strong && row.share < 0.55) return false;
+    return age >= (row.plays > 1 ? 3 : strong ? 1 : 2) * DAY;
+  }
+  function discoveryFit(trials, time) {
+    const period = at => Math.floor(new Date(at).getHours() / 6);
+    const bucket = period(time);
+    const evidence = new Map();
+    function features(x, at) {
+      const keys = ['artist:' + x.artist];
+      if (x.genre) keys.push('genre:' + x.genre, 'genre:' + x.genre + '/' + at);
+      if (x.year) keys.push('decade:' + Math.floor(x.year / 10));
+      return keys;
+    }
+    for (const row of trials.values()) {
+      if (time < row.at || time - row.at > 30 * DAY) continue;
+      const at = period(row.at);
+      const weight = half(time - row.at,10);
+      const value = !row.early && (row.saved || row.replayed) ? 1 : row.value;
+      for (const key of ['all','time:' + at,...features(row,at)]) {
+        const r = evidence.get(key) || { sum:0, n:0 };
+        r.sum += weight * value;
+        r.n += weight;
+        evidence.set(key,r);
+      }
+    }
+    // A little prior weight keeps a single skip from eliminating a genre.
+    const mean = key => {
+      const r = evidence.get(key);
+      return r ? r.sum / (2 + r.n) : 0;
+    };
+    return {
+      cautious:mean('all') + mean('time:' + bucket) < -0.5,
+      score:x => features(x,bucket).reduce((s,key) => s + (key.startsWith('artist:') ? 28 : 14) * mean(key),0),
+    };
+  }
+
   function create({ listening, storage, now = Date.now, account = '', useModel = true } = {}) {
     const key = 'tess:taste:1:' + account;
     let hides = new Map(), members = new Set(), events = [], model, closed;
-    const why = new Map(), sidebar = new Map();
+    const why = new Map(), sidebar = new Map(), trials = new Map();
     function load() {
       try {
         const data = JSON.parse(storage?.getItem(key) || '{}');
+        if (Array.isArray(data.trials)) for (const row of data.trials.slice(-96)) {
+          if (/^spotify:track:[A-Za-z0-9]+$/.test(row?.uri) && valid(row.artist) &&
+              Number.isFinite(row.value) && Number.isFinite(row.at)) trials.set(row.uri,row);
+        }
         if (Array.isArray(data.hides)) hides = new Map(data.hides.filter(x => valid(x?.[0]) && Array.isArray(x[1])));
         if (Array.isArray(data.events)) events = data.events.filter(e => valid(e?.uri) && Number.isFinite(e.at)).slice(-400);
       } catch {}
       members = new Set([...hides.values()].flat());
     }
     function save() {
-      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events })); } catch {}
+      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] })); } catch {}
     }
     function hide(key, uris = []) {
       if (closed || !valid(key)) return;
@@ -1690,7 +1772,17 @@ Object.defineProperty(window, 'TessListening', {
       if (e.type === 'hide') return hide(e.uri);
       if (e.type === 'unhide') return unhide(e.uri);
       if (!['save', 'unsave', 'queue', 'skip', 'finish'].includes(e.type)) return;
-      events.push({ type: e.type, uri: e.uri, at: Number.isFinite(e.at) ? e.at : now(),
+      const at = Number.isFinite(e.at) ? e.at : now();
+      const prior = trials.get(e.uri);
+      if (prior && (e.type === 'save' || e.type === 'unsave')) prior.saved = e.type === 'save';
+      if (e.discovery && Number.isFinite(e.heard) && valid(e.artist)) {
+        const lastSave = events.findLast(x => x.uri === e.uri && (x.type === 'save' || x.type === 'unsave'));
+        const trial = outcome(prior,{ ...e, at },lastSave ? lastSave.type === 'save' : !!(prior?.saved || e.discovery.saved));
+        trials.delete(e.uri);
+        trials.set(e.uri,trial);
+        if (trials.size > 96) trials.delete(trials.keys().next().value);
+      }
+      events.push({ type: e.type, uri: e.uri, at,
         artist: e.artist, genre: e.genre, album: e.album });
       if (events.length > 400) events.shift();
       model = null;
@@ -1700,6 +1792,7 @@ Object.defineProperty(window, 'TessListening', {
     function erase() {
       if (closed) return;
       events = [];
+      trials.clear();
       model = null;
       sidebar.clear();
       why.clear();
@@ -1756,12 +1849,17 @@ Object.defineProperty(window, 'TessListening', {
       }
       return explain(locked.concat(fresh).slice(0, limit));
     }
-    function session({ seed, pool = [], mood, length = 12, offset = 0, landing } = {}) {
+    function session({ seed, pool = [], mood, length = 12, offset = 0, landing,
+      recent = [], avoided = [], replay } = {}) {
       if (closed || !Array.isArray(pool) || !(length > 0)) return [];
-      const m = snapshot(), own = [], radio = [];
+      const m = snapshot(), own = [], radio = [], returns = [];
+      const explore = m.explore ||= discoveryFit(trials,m.now);
       const seedUri = typeof seed === 'string' ? seed : seed?.uri;
-      const used = new Set([seedUri]);
+      const used = new Set([seedUri]), recordings = new Set();
       const skips = m.skips.slice(-2);
+      const trail = recent.slice(-5);
+      const artists = m.artists ||= artistPairs(m);
+      const rest = new Set(avoided.map(artistOf));
       let prev = typeof seed === 'string' ? pool.find(t => t.uri === seed) : seed;
       for (const item of pool) {
         if (!isTrack(item?.uri) || used.has(item.uri) || hidden(item) || !artistOf(item)) continue;
@@ -1771,11 +1869,36 @@ Object.defineProperty(window, 'TessListening', {
         const row = score(item, m);
         if (skips.length === 2 && skips.some(e => (e.genre && e.genre === item.genre) ||
           (e.album && e.album === item.album))) row.score -= 60;
+        const trial = trials.get(item.uri);
         const discovery = item.source === 'radio' || item.source === 'related';
+        // A successful first listen also enters the ordinary listening
+        // pool. Route both copies through the same spacing rule.
+        if (trial && m.now - trial.at <= 30 * DAY) {
+          if (hidden(trial)) continue;
+          if (due(trial,m.now) && (!r || m.now - r.last >= DAY)) {
+            row.score += trial.saved || trial.replayed ? 18 : 8 * trial.share;
+            row.reason = trial.saved ? 'A discovery you saved' : trial.replayed ? 'A discovery you replayed' : 'Another listen from Tess DJ';
+            returns.push(row);
+            continue;
+          }
+          if (discovery || m.now - trial.at < (trial.early ? 14 : 7) * DAY) continue;
+        }
+        // A skip rests the artist even after a good song breaks the skip
+        // streak. A replay nudges the next few choices towards that sound.
+        if (rest.has(artistOf(item))) row.score -= 48;
+        if (replay && !skips.length) {
+          if (artistOf(item) === artistOf(replay)) row.score += 14;
+          if (item.genre && item.genre === replay.genre) row.score += 7;
+        }
+        if (discovery) {
+          if (r?.heard) continue;
+          row.score += explore.score(item);
+        }
         (discovery ? radio : own).push(row);
       }
       own.sort(descending);
       radio.sort(descending);
+      returns.sort(descending);
       // Without genres or eras, take the second skip as a request to
       // leave the current cluster of favourites for a different one.
       if (skips.length === 2 && own.length > 2 && !skips.some(e => e.genre)) {
@@ -1785,27 +1908,51 @@ Object.defineProperty(window, 'TessListening', {
       }
       const picks = [];
       const count = Math.min(100, Math.floor(length));
-      const close = own.find(r => r.item.uri === landing)?.item ||
-        (count >= 5 && own.length >= count ? own[1]?.item : null);
+      const base = mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42;
+      const energyCost = (song, target) => Number.isFinite(song.energy) ? 26 * Math.abs(song.energy - target) : 0;
+      function distance(a,b) {
+        if (!a || !b) return 0;
+        let cost = 0;
+        if (Number.isFinite(a.energy) && Number.isFinite(b.energy)) cost += 14 * Math.abs(a.energy - b.energy);
+        if (a.tempo && b.tempo) cost += Math.min(20, Math.abs(a.tempo - b.tempo) * 0.65);
+        if (a.year && b.year) cost += Math.min(24, Math.abs(a.year - b.year) * 0.8);
+        if (a.genre && b.genre && a.genre !== b.genre) cost += 14;
+        return cost;
+      }
+      // Reserve a familiar ending near the low end of the arc, then
+      // choose the penultimate song to connect the two sides of the gap.
+      let close = landing && own.find(r => r.item.uri === landing)?.item;
+      if (!close && count >= 5 && own.length >= count) {
+        let best = -Infinity;
+        for (const row of own.slice(1,13)) {
+          const value = row.score - energyCost(row.item,base);
+          if (value > best) { best = value; close = row.item; }
+        }
+      }
       for (let i = 0; i < count; i++) {
         const slot = i + offset;
         const land = i === count - 1;
-        const target = (mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42) +
-          Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
+        const target = base + Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
         const follows = m.pairs.get(prev?.uri || seedUri || m.last);
+        const related = (!skips.length || i) && artists.get(artistOf(prev));
         function choose(list) {
           let best, max = -Infinity, tried = 0;
           for (const row of list) {
             const x = row.item;
-            if (used.has(x.uri) || sameArtist(x,prev)) continue;
+            if (used.has(x.uri) || recordings.has(x.recording) || sameArtist(x,prev)) continue;
+            const returningArtist = trail.some(t => sameArtist(x,t));
+            if (list !== own && (returningArtist || rest.has(artistOf(x)) || distance(prev,x) >= 24)) continue;
             // Keep a deep library cheap. Look beyond a run of ineligible
             // artists, but smooth only among the strongest viable songs.
-            if (++tried > 64) break;
+            if (++tried > 128) break;
             let fit = row.score + 16 * Math.log1p(follows?.get(x.uri) || 0);
-            if (Number.isFinite(x.energy)) fit -= 16 * Math.abs(x.energy - target);
-            if (prev?.tempo && x.tempo) fit -= Math.min(9, Math.abs(x.tempo - prev.tempo) / 5);
-            if (prev?.year && x.year) fit -= Math.min(5, Math.abs(x.year - prev.year) / 4);
-            if (prev?.genre && x.genre === prev.genre) fit += skips.length === 2 ? -12 : 4;
+            if (related) fit += Math.min(12, 8 * Math.log1p(related.get(artistOf(x)) || 0));
+            // After two skips, matching the rejected song is a poor guide.
+            if (skips.length < 2 || i) fit -= distance(prev,x);
+            fit -= energyCost(x,target);
+            if (returningArtist) fit -= 22;
+            if (x.album && trail.some(t => t.album === x.album)) fit -= 8;
+            if (i === count - 2 && close) fit -= distance(x,close);
             if (land || !slot) fit += (m.rows.get(x.uri)?.heard || x.saved) ? 8 : 0;
             if (close && x.uri === close.uri) fit += land ? 50 : -50;
             if (close && i === count - 2 && sameArtist(close,x)) fit -= 20;
@@ -1813,20 +1960,32 @@ Object.defineProperty(window, 'TessListening', {
           }
           return best;
         }
-        const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
-        const discovery = surprise && choose(radio);
-        const best = discovery && own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
+        const retry = slot % 12 === 6;
+        const surprise = slot % 12 === 3 || (slot % 12 === 8 && !explore.cautious);
+        const discovery = !land && !skips.length && (retry || surprise) && choose(retry ? returns : radio);
+        // A discovery needs a familiar song to come back to.
+        const best = discovery && own.some(r => !used.has(r.item.uri) && !recordings.has(r.item.recording) &&
+          !sameArtist(r.item,discovery.item))
           ? discovery : choose(own);
         if (!best) break;
         used.add(best.item.uri);
-        const reason = follows?.get(best.item.uri) >= 0.5 ? 'You\u2019ve played this next' : best.reason;
-        picks.push({ uri: best.item.uri, reason });
+        if (best.item.recording) recordings.add(best.item.recording);
+        const reason = best === discovery ? best.reason : follows?.get(best.item.uri) >= 0.5 ? 'You\u2019ve played this next' :
+          replay && !skips.length && artistOf(best.item) === artistOf(replay) ? 'More from an artist you replayed' :
+          related && related.get(artistOf(best.item)) >= 0.5 ? 'You\u2019ve played these artists together' : best.reason;
+        picks.push({ uri: best.item.uri, reason, ...(best === discovery && { discovery:true }) });
         why.set(best.item.uri, reason);
         prev = best.item;
+        trail.push(prev);
+        if (trail.length > 5) trail.shift();
       }
       return picks;
     }
     return {
+      rediscover() {
+        const time = now();
+        return closed ? [] : [...trials.values()].filter(row => due(row,time)).map(row => ({ ...row }));
+      },
       order, session, feedback, hide, unhide, hidden, hides: () => [...hides.keys()],
       explain: uri => why.get(uri) || '', refreshSidebar: () => sidebar.clear(), erase,
       dispose() { closed = true; off?.(); model = null; sidebar.clear(); why.clear(); },
@@ -1849,7 +2008,7 @@ Object.defineProperty(window, 'TessListening', {
   }
   window.TessTaste?.dispose?.();
   const api = { create, dispose() { current?.dispose(); current = bound = null; } };
-  for (const name of ['order', 'session', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
+  for (const name of ['order', 'session', 'rediscover', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
     api[name] = (...args) => active()[name](...args);
   window.TessTaste = api;
 })();
@@ -5029,8 +5188,10 @@ window.TessSidebar = (() => {
   const afterSeek = () => soon(() => hooks.afterSeek?.());
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
-  q(bar, '.tb-prev').onclick = () => P.back();
-  q(bar, '.tb-next').onclick = () => P.next();
+  const previousSong = () => window.TessDJ?.step(-1) || P.back();
+  const nextSong = () => window.TessDJ?.step(1) || P.next();
+  q(bar, '.tb-prev').onclick = previousSong;
+  q(bar, '.tb-next').onclick = nextSong;
   q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-heart').onclick = toggleSave;
@@ -5749,6 +5910,8 @@ window.TessSidebar = (() => {
   // The one place the running order is read. Spotify 1.3.14 has no Spicetify.Queue, so the player itself is asked:
   // what has played from its state, what is coming from its queue (songs added by hand play first).
   function queueNow() {
+    const set = window.TessDJ?.view();
+    if (set) return set;
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     const st = safe(() => api.getState()) || {};
     const { current, queued, nextUp } = window.TessLink.queue.snapshot();
@@ -5847,6 +6010,7 @@ window.TessSidebar = (() => {
 
   function playFromQueue(t, when, context) {
     if (when === 'now') { if (!isPlaying()) P.play(); return; }
+    if (t.djPlay) return t.djPlay();
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     // The player can only skip forward to a given song. A song already played starts its list again from there; one
     // that was never part of the list (added by hand, or by Autoplay) plays on its own.
@@ -5944,6 +6108,7 @@ window.TessSidebar = (() => {
 
   // Out of sight, a cover keeps its place in the row but its picture and words cost nothing to style or lay out.
   const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
+  self.refreshQueue = () => renderFlow();
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
@@ -5955,7 +6120,7 @@ window.TessSidebar = (() => {
       return { t, when, key: `${id}#${n}` };
     });
     const note = coming.length ? '' : isDj(context) ? 'The DJ picks each song as it goes, so there is nothing lined up yet.' : 'Nothing queued. Spotify Autoplay picks what comes next.';
-    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url]), note, context?.uri]);
+    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url, s.t.djReason]), note, context?.uri]);
     if (sig === flowSig && !fresh) return;
     flowSig = sig;
     finishEntry();
@@ -5984,8 +6149,8 @@ window.TessSidebar = (() => {
       }
       const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(', ');
       q(c, 'b').textContent = t.name || t.metadata?.title || '';
-      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' \u00b7 ') : who;
-      c.title = [q(c, 'b').textContent, who].filter(Boolean).join(' \u2014 ');
+      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' \u00b7 ') : [who, t.djReason].filter(Boolean).join(' \u00b7 ');
+      c.title = [q(c, 'b').textContent, who, t.djReason].filter(Boolean).join(' \u2014 ');
       c.onclick = () => playFromQueue(t, when, context);
       return c;
     });
@@ -6106,8 +6271,8 @@ window.TessSidebar = (() => {
   q(np, '.tn-lyr').onclick = () => setMode(np.classList.contains('mode-lyrics') ? 'none' : 'lyrics');
   q(np, '.tn-q').onclick = () => setMode(np.classList.contains('mode-queue') ? 'none' : 'queue');
   q(np, '.tn-play').onclick = () => P.togglePlay();
-  q(np, '.tn-prev').onclick = () => P.back();
-  q(np, '.tn-next').onclick = () => P.next();
+  q(np, '.tn-prev').onclick = previousSong;
+  q(np, '.tn-next').onclick = nextSong;
   q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); soon(syncState); later(150, syncState); };
   q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); soon(syncState); later(150, syncState); };
   q(np, '.tn-heart').onclick = toggleSave;
@@ -6832,8 +6997,8 @@ window.TessSidebar = (() => {
         </div>
       </div>`;
     const mq = (sel) => face.querySelector(sel);
-    mq('.m-prev').onclick = () => P.back();
-    mq('.m-next').onclick = () => P.next();
+    mq('.m-prev').onclick = previousSong;
+    mq('.m-next').onclick = nextSong;
     mq('.m-play').onclick = () => P.togglePlay();
     mq('.m-prog').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration())); afterSeek(); };
     mq('.m-art').ondblclick = () => { window.focus(); openNP('lyrics'); };
@@ -10411,6 +10576,7 @@ Object.defineProperty(window, 'TessDialPick', {
 // to move, identify or remove when the listener adds a song or stops the DJ.
 (function () {
   'use strict';
+  let control;
   const spotifyDJ = context => context?.startsWith('spotify:playlist:37i9dQZF1EYkqdzj');
   const track = uri => /^spotify:track:[a-zA-Z0-9]+$/.test(uri);
   const queued = item => item?.provider === 'queue' || item?.metadata?.is_queued === 'true';
@@ -10423,13 +10589,24 @@ Object.defineProperty(window, 'TessDialPick', {
         item.metadata?.is_narration === 'true' || item.metadata?.is_advertisement === 'true') return;
     const artist = artistName(item);
     if (!artist) return;
-    const release = item.release?.isoString || item.album?.releaseDate?.isoString;
-    const year = item.year || (typeof release === 'string' && Number(release.slice(0,4)));
+    const release = item.release || item.album?.releaseDate || item.album?.release_date || item.albumOfTrack?.date;
+    const year = Number(item.year || release?.year || String(release?.isoString || release || '').slice(0,4));
+    const energy = item.energy ?? item.audioFeatures?.energy;
+    const tempo = item.tempo ?? item.audioFeatures?.tempo;
+    const genre = item.genre || item.genres?.[0] || item.artists?.[0]?.genres?.[0];
+    const name = item.name || item.metadata?.title;
     return {
-      uri:item.uri, artist, source, saved:source === 'library', addedAt:item.addedAt,
+      uri:item.uri, artist, name,
+      recording:typeof name === 'string' && name.trim() ? (artist + '\n' + name.trim()).toLowerCase() : undefined,
+      cover:item.images?.[0]?.url || item.album?.images?.[0]?.url || item.albumOfTrack?.coverArt?.sources?.[0]?.url ||
+        item.metadata?.image_url || item.cover,
+      source, saved:source === 'library', addedAt:item.addedAt,
       artists:Array.isArray(item.artists) ? item.artists : undefined,
-      album:item.album?.uri || item.metadata?.album_uri || (typeof item.album === 'string' ? item.album : ''),
-      year, tempo:item.tempo, energy:item.energy, genre:item.genre || item.genres?.[0],
+      album:item.album?.uri || item.albumOfTrack?.uri || item.metadata?.album_uri || (typeof item.album === 'string' ? item.album : ''),
+      year:year >= 1000 && year < 3000 ? year : undefined,
+      tempo:Number.isFinite(tempo) && tempo > 0 ? tempo : undefined,
+      energy:Number.isFinite(energy) && energy >= 0 && energy <= 1 ? energy : undefined,
+      genre:typeof genre === 'string' ? genre.trim().toLowerCase() : undefined,
     };
   }
 
@@ -10460,26 +10637,41 @@ Object.defineProperty(window, 'TessDialPick', {
   function create({ link, taste, listening, change = () => {}, now = Date.now }) {
     const { player, queue } = link;
     let run;
-    const emit = (status, reason, uri) => change({ status, reason, uri });
+    const emit = (status, reason, uri, next) => {
+      change({ status, reason, uri, next });
+      if (status !== 'starting') window.__tess?.refreshQueue?.();
+    };
     function stop(message = '') {
       if (!run) return;
       const previous = run;
       run = null;
+      if (control === previous) control = null;
       clearTimeout(previous.timeout);
       for (const off of previous.off) off?.();
       emit('idle', message);
     }
     function start(mood) {
-      if (run) return;
+      if (run || control) return;
       const initial = player.item();
-      const state = run = { off:[], timeout:null };
+      const state = control = run = { off:[], timeout:null };
       const active = () => run === state;
-      const pool = new Map(), played = new Set();
-      let current = initial, expected, own, nextUp, landing, manual = [], count = 0, ready = false;
+      const pool = new Map(), played = new Set(), recordings = new Set();
+      function remember(item) {
+        played.add(item.uri);
+        const row = pool.get(item.uri) || candidate(item,'current');
+        if (row?.recording) recordings.add(row.recording);
+      }
+      // Only a confirmed song occupies a slot. Going back never truncates the path.
+      const history = [], avoided = [];
+      let replay, replayUntil;
+      let cursor = -1, preview = [], pendingSteps = 0;
+      let current = initial, expected, own, nextUp, landing, manual = [], ready = false;
       let heard = 0, since, remaining = Infinity, priorContext = player.contextUri();
+      const nativeDJ = data => spotifyDJ(data?.context?.uri || data?.context_uri || player.contextUri()) ||
+        data?.context?.metadata?.lexicon_set_type === 'your_dj';
       const available = () => {
         const data = player.data();
-        return !data?.isRemote && !data?.isControlling && data?.isPlayingLocally !== false &&
+        return !nativeDJ(data) && player.getRepeat() !== 2 && !data?.isRemote && !data?.isControlling && data?.isPlayingLocally !== false &&
           data?.device?.isLocal !== false && data?.isActiveDevice !== false;
       };
       const blocked = () => stop('Spotify\u2019s queue isn\u2019t available. Try again later.');
@@ -10493,9 +10685,16 @@ Object.defineProperty(window, 'TessDialPick', {
       function add(item) {
         if (!item || played.has(item.uri)) return;
         const old = pool.get(item.uri);
-        if (!old || item.saved || (item.source === 'listening' && !old.saved)) pool.set(item.uri, item);
+        const row = !old || item.saved || (item.source === 'listening' && !old.saved) ? item : old;
+        // A listening row knows the title and cover but can lack the
+        // release date and other details the original discovery supplied.
+        if (old) {
+          const other = row === item ? old : item;
+          for (const key of ['year','genre','energy','tempo','cover','name','recording']) row[key] ??= other[key];
+        }
+        pool.set(item.uri,row);
       }
-      function settle() {
+      function settle(browsing = false) {
         if (!own) return;
         const at = now();
         if (since != null) heard += Math.max(0, at - since);
@@ -10503,9 +10702,45 @@ Object.defineProperty(window, 'TessDialPick', {
         const live = listening?.current?.();
         if (live?.uri === own.uri) heard = live.ms;
         const skip = heard < Math.min(25000, (own.duration || 180000)/3) && remaining > 1000;
-        taste.feedback({ type:skip ? 'skip' : 'finish', uri:own.uri, artist:row.artist,
-          genre:row.genre, album:row.album, at });
+        // Scrubbing back through several songs says little. Staying on a
+        // song the listener deliberately returned to is a stronger signal.
+        const replayed = heard - own.replayAt >= 30000;
+        if (replayed) {
+          replay = row;
+          replayUntil = history.length + 6;
+          for (let i=avoided.length-1; i>=0; i--)
+            if (avoided[i].artist === row.artist) avoided.splice(i,1);
+        }
+        if (replayed || (!browsing && !own.revisit)) {
+          if (skip) {
+            avoided.push(row);
+            if (avoided.length > 12) avoided.shift();
+            replay = null;
+          }
+          taste.feedback({ type:skip ? 'skip' : 'finish', uri:own.uri, artist:row.artist,
+            genre:row.genre, album:row.album, at, heard, duration:own.duration, replayed,
+            discovery:own.discovery ? row : undefined });
+        }
         own = null;
+      }
+      function plan() {
+        const offset = history.length % 12;
+        if (!offset) landing = null;
+        const seed = current && (pool.get(current.uri) || candidate(current, 'current') || { uri:current.uri, artist:artistName(current) });
+        const items = [...pool.values()].filter(item => !played.has(item.uri) && !recordings.has(item.recording));
+        const recent = history.slice(-5).map(pick => pool.get(pick.uri));
+        const picks = taste.session({ seed, pool:items, mood, length:12-offset, offset, landing,
+          recent, avoided, replay:history.length < replayUntil ? replay : null });
+        if (!landing && picks.length === 12) landing = picks.at(-1).uri;
+        return picks;
+      }
+      function request(pick, index) {
+        const flight = expected = { pick, index };
+        emit('starting', 'Starting Tess DJ\u2026');
+        state.timeout = setTimeout(() => { if (active() && expected) stop('Spotify didn\u2019t start the song. Try again.'); }, 8000);
+        player.playUri(pick.uri).then(ok => {
+          if (active() && expected === flight && !ok) stop('Spotify couldn\u2019t play this song.');
+        });
       }
       function choose() {
         if (!active() || expected || !ready) return;
@@ -10515,28 +10750,47 @@ Object.defineProperty(window, 'TessDialPick', {
           emit('waiting', 'Your queue plays first');
           return;
         }
-        if (count >= 12) { stop('Set finished'); return; }
-        const seed = current && (pool.get(current.uri) || candidate(current, 'current') || { uri:current.uri, artist:artistName(current) });
-        const items = [...pool.values()].filter(item => !played.has(item.uri));
-        const plan = taste.session({ seed, pool:items, mood, length:12-count, offset:count, landing });
-        const pick = plan[0];
-        if (!landing && plan.length === 12) landing = plan.at(-1).uri;
+        if (cursor + 1 < history.length) return request(history[cursor + 1], cursor + 1);
+        preview = plan();
+        const pick = preview.shift();
         if (!pick) {
-          stop(count ? 'Set finished' : 'Save or play a few songs to start a set.');
+          stop(history.length ? 'Set finished' : 'Save or play a few songs to start a set.');
           return;
         }
-        expected = pick;
-        emit('starting', 'Starting Tess DJ\u2026');
-        state.timeout = setTimeout(() => { if (active() && expected) stop('Spotify didn\u2019t start the song. Try again.'); }, 8000);
-        player.playUri(pick.uri).then(ok => {
-          if (active() && expected === pick && !ok) stop('Spotify couldn\u2019t play this song.');
-        });
+        request(pick, history.length);
       }
+      function jump(index) {
+        if (!active() || expected || !own || !available() || !read()) return;
+        const past = history[index];
+        const pick = past || preview[index - history.length];
+        if (!pick || (!past && (manual.length || taste.hidden(pool.get(pick.uri))))) return;
+        settle(true);
+        if (!past) preview = [];
+        request(pick, past ? index : history.length);
+      }
+      function show() {
+        const next = history[cursor + 1] || preview[0];
+        emit('playing', own.reason, own.uri, !manual.length && pool.get(next?.uri)?.name);
+      }
+      state.view = () => {
+        if (!own || !occurrence(current,player.item())) return;
+        const card = (pick,index) => {
+          const row = pool.get(pick.uri);
+          return { uri:pick.uri, name:row.name, artists:[{ name:row.artist }], images:[{ url:row.cover }],
+            djReason:pick.reason, djPlay:() => jump(index) };
+        };
+        const played = history.slice(0,cursor).map(card);
+        const coming = history.slice(cursor+1).map((pick,i) => card(pick,cursor+1+i));
+        if (!manual.length) coming.push(...preview.map((pick,i) => card(pick,history.length+i)));
+        return { current, played, coming:[...manual, ...coming] };
+      };
       // Progress belongs to the active occurrence. A seek is not heard time.
       // Let Spotify finish first, even on a delayed or background progress tick.
       function progress() {
         if (!active() || expected) return;
-        if (!available() || player.getRepeat() === 2) { stop(); return; }
+        if (!available()) { stop(); return; }
+        // The player can publish the new item before its songchange event.
+        if (current && !occurrence(current,player.item())) return;
         const at = now(), duration = player.getDuration();
         if (since != null) heard += Math.max(0, at - since);
         since = player.isPlaying() ? at : null;
@@ -10550,28 +10804,32 @@ Object.defineProperty(window, 'TessDialPick', {
       function song() {
         if (!active()) return;
         const item = player.item(), context = player.contextUri();
-        if (!available() || spotifyDJ(context) || player.data()?.context?.metadata?.lexicon_set_type === 'your_dj' || item?.type === 'ad') { stop(); return; }
+        if (!available() || item?.type === 'ad') { stop(); return; }
         if (occurrence(current,item) && !expected) return;
         if (!ready) {
           if (queued(item) || manual.some(x => occurrence(x,item))) {
             current = item;
-            played.add(item.uri);
+            remember(item);
             read();
           } else stop();
           return;
         }
         if (expected && occurrence(current,item)) return;
-        const arriving = expected && expected.uri === item?.uri;
+        const arriving = expected && expected.pick.uri === item?.uri;
         const user = queued(item) || manual.some(x => occurrence(x,item));
         // A new album, a search result or another player means the listener
         // took over. Only follow a known Spotify transition in this context.
         const nearEnd = remaining - (since == null ? 0 : now() - since) <= 1500;
-        const advanced = !expected && ((item && ((context === priorContext && occurrence(nextUp,item)) ||
-          item.provider === 'autoplay')) || (!item && nearEnd));
+        // A brief empty state can follow the final progress tick while
+        // Spotify is still opening our next play. Keep its confirmation.
+        if (expected && !item && nearEnd) return;
+        const sameContext = context === priorContext;
+        const advanced = !expected && (item ? (sameContext && occurrence(nextUp,item)) ||
+          (item.provider === 'autoplay' && (nearEnd || sameContext)) : nearEnd);
         if (!arriving && !user && !advanced) { stop(); return; }
         clearTimeout(state.timeout);
         settle();
-        const pick = expected;
+        const flight = expected;
         expected = null;
         heard = 0;
         since = null;
@@ -10579,37 +10837,88 @@ Object.defineProperty(window, 'TessDialPick', {
         priorContext = context;
         if (user || arriving) {
           current = item;
-          played.add(item.uri);
-          if (user) emit('waiting', 'Your queue plays first');
-          else {
-            own = pick;
-            count++;
-            emit('playing', pick.reason, pick.uri);
+          remember(item);
+          if (!read()) return;
+          if (user) {
+            // If the listener added the exact next replay, Spotify has
+            // already played it. Another playUri would get no songchange.
+            if (history[cursor + 1]?.uri === item.uri) cursor++;
+            pendingSteps = 0;
+            emit('waiting', 'Your queue plays first');
+          } else {
+            const { pick, index } = flight;
+            own = { ...pick, revisit:index < history.length, replayAt:index < cursor ? 0 : Infinity };
+            cursor = index;
+            if (!own.revisit) {
+              history.push(pick);
+              if (!preview.length) preview = plan();
+            }
+            if (pendingSteps) {
+              const to = Math.max(0, Math.min(history.length - 1,cursor + pendingSteps));
+              pendingSteps = 0;
+              if (to !== cursor) return jump(to);
+            }
+            show();
           }
-          if (read()) progress();
+          progress();
         } else {
           // A native Next can advance into autoplay before we receive the
           // change. Replan using the song that was just heard as the seed.
           choose();
         }
       }
-      state.next = () => {
-        if (!active() || !own || expected || !read()) return;
-        if (manual.length) { player.next(); return; }
-        settle();
-        choose();
+      state.step = direction => {
+        if (!active()) return false;
+        if (!available()) { stop(); return false; }
+        if (expected) {
+          // Coalesce rapid presses while Spotify is confirming a history move.
+          const last = Math.max(history.length - 1, expected.index);
+          pendingSteps = Math.max(-expected.index, Math.min(last - expected.index, pendingSteps + direction));
+          return true;
+        }
+        if (!own || !occurrence(current,player.item()) || !read()) return false;
+        if (direction < 0) {
+          // A second press can beat the player's seek acknowledgement.
+          const at = now();
+          const restarting = own.restart != null && at - own.restart < 700;
+          if (!cursor || (player.getProgress() > 3000 && !restarting)) {
+            own.restart = at;
+            own.replayAt = heard + (since == null ? 0 : at - since);
+            remaining = Infinity;
+            player.seek(0);
+          } else jump(cursor - 1);
+        } else if (manual.length) player.next();
+        else {
+          settle(cursor + 1 < history.length);
+          choose();
+        }
+        return true;
       };
+      // Only intercept keys the client actually delivers. Replacing MediaSession
+      // handlers would lose Spotify's own callbacks when the set stops.
+      const media = event => {
+        const direction = event.key === 'MediaTrackPrevious' ? -1 : event.key === 'MediaTrackNext' ? 1 : 0;
+        if (!direction || !state.step(direction)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      window.addEventListener?.('keydown', media, true);
+      state.off.push(() => window.removeEventListener?.('keydown', media, true));
       const q = read();
       if (!q) return;
-      if (!available() || player.getRepeat() === 2) { stop('Play locally with repeat one off to start a set.'); return; }
+      if (nativeDJ(player.data())) { stop('Leave Spotify DJ before starting Tess DJ.'); return; }
+      if (!available()) { stop('Play locally with repeat one off to start a set.'); return; }
       emit('loading', 'Choosing songs\u2026');
       state.off.push(player.on('songchange', song), player.on('onplaypause', progress), player.on('onprogress', progress));
       state.off.push(queue.on(() => {
         // Queue events can precede songchange. Keep the old next-up identity
         // while Spotify is already reporting a different current occurrence.
-        if (active() && !expected && occurrence(current,player.item())) read();
+        if (active() && !expected && occurrence(current,player.item())) {
+          const first = manual[0];
+          if (read() && own && first !== manual[0]) show();
+        }
       }));
-      if (initial) played.add(initial.uri);
+      if (initial) remember(initial);
       const station = /^spotify:(station|radio):/.test(priorContext);
       for (const item of q.nextUp) {
         if (!queued(item) && (station || item.provider === 'autoplay' || item.provider === 'radio'))
@@ -10618,6 +10927,8 @@ Object.defineProperty(window, 'TessDialPick', {
       for (const play of listening?.recent?.(1536) || []) {
         if (play.ms >= Math.min(30000, (play.durationMs || 180000)/2)) add(candidate(play,'listening'));
       }
+      // A promising discovery can return even if Radio has moved on.
+      for (const item of taste.rediscover()) add(candidate(item,item.source));
       // Radio is optional. Late answers can help later songs without
       // delaying the opener or restarting a stopped set.
       related(link, initial, active, add).catch(() => {});
@@ -10625,7 +10936,11 @@ Object.defineProperty(window, 'TessDialPick', {
         for (let offset=0; active() && offset<5000; offset+=500) {
           const page = await link.library.getTracks({ offset, limit:500 });
           if (!active() || !Array.isArray(page?.items)) return;
-          for (const item of page.items) add(candidate(item.track || item,'library'));
+          for (const item of page.items) {
+            const row = candidate(item.track || item,'library');
+            if (row) row.addedAt ??= item.addedAt;
+            add(row);
+          }
           if (page.items.length < 500) return;
         }
       }
@@ -10643,9 +10958,10 @@ Object.defineProperty(window, 'TessDialPick', {
       state.timeout = setTimeout(begin, 4000);
       library().then(begin, begin);
     }
-    return { start, stop, next:() => run?.next?.(), active:() => !!run, dispose:stop };
+    return { start, stop, next:() => run?.step(1), previous:() => run?.step(-1),
+      view:() => run?.view(), active:() => !!run, dispose:stop };
   }
-  window.TessDJ = { create };
+  window.TessDJ = { create, step:direction => control?.step(direction), view:() => control?.view() };
 })();
 
 // Tess Music \u2014 Home.
@@ -10726,6 +11042,7 @@ Object.defineProperty(window, 'TessDialPick', {
       <h2>Tess DJ</h2>
       <p class="dj-song" hidden><b></b><span></span></p>
       <p class="th-why" role="status"></p>
+      <p class="dj-next" hidden><b>Next up</b><span></span></p>
       <div class="dj-actions">
         <button class="th-dj">Start Tess DJ</button>
         <button class="th-next" hidden aria-label="Next Tess DJ song" title="Next Tess DJ song">
@@ -10742,21 +11059,26 @@ Object.defineProperty(window, 'TessDialPick', {
   let signIns = 0;
   // Until the first read lands there is no dial to redraw, and that read picks with whatever is known by then.
   const dialSettled = () => dialReads && !dialRunning;
-  // The card draws only what the DJ reports (status, reason, song) and what the player says about that song.
-  // Nothing here runs on a timer: it is redrawn when the DJ, the song or play/pause changes.
+  // The card draws what the DJ reports (status, reason), the songs it lines up (view) and whether the player is
+  // paused. Nothing here runs on a timer: it is redrawn when one of those changes.
   const DJ_ABOUT = 'A set picked from your library and what you play, one song at a time.';
   let djState = { status:'idle', reason:'' };
-  let djSet = []; // songs of this set, the one playing first
-  const songArtOf = (song) => imageOf(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url);
-  function djStatus({ status, reason, uri }) {
-    if (status === 'loading') djSet = [];
-    const song = P.data?.item;
-    if (status === 'playing' && uri && song?.uri === uri) {
-      djSet = [{ uri, img:songArtOf(song), title:song.name || song.metadata?.title || '', artist:song.artists?.[0]?.name || song.metadata?.artist_name || '' },
-        ...djSet.filter(x => x.uri !== uri)].slice(0, 3);
-    }
+  let djCovers = []; // the playing song's cover, then what comes after it
+  const songArtOf = (song) => imageOf(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url || song?.images?.[0]?.url);
+  const artistOf = (song) => song?.artists?.[0]?.name || song?.metadata?.artist_name || '';
+  const titleOf = (song) => song?.name || song?.metadata?.title || '';
+  function djStatus({ status, reason }) {
+    if (status === 'loading') djCovers = [];
     djState = { status, reason:reason || '' };
     showDj();
+  }
+  // Picture to DJ and back is one move: old sleeves dissolve over the new, the record slides, the words ease in.
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function say(node, text) {
+    if (node.textContent === text) return;
+    node.textContent = text;
+    if (text && node.isConnected && !still())
+      node.animate([{ opacity:0, transform:'translateY(5px)' }, { opacity:1, transform:'none' }], { duration:420, easing:'cubic-bezier(.23,1,.32,1)' });
   }
   function showDj() {
     const { status, reason } = djState;
@@ -10764,18 +11086,27 @@ Object.defineProperty(window, 'TessDialPick', {
     djCard.dataset.status = status;
     djButton.textContent = on ? 'Stop Tess DJ' : 'Start Tess DJ';
     djNext.hidden = status !== 'playing';
-    djCard.querySelector('.th-why').textContent = reason || DJ_ABOUT;
-    const now = status === 'playing' ? djSet[0] : null;
+    say(djCard.querySelector('.th-why'), reason || DJ_ABOUT);
+    const song = status === 'playing' ? P.data?.item : null;
+    const view = song ? dj?.view?.() : null; // absent: the card just names the song and says why
+    const now = song && { title:titleOf(song), artist:artistOf(song) };
+    const next = view?.coming?.[0];
     const line = djCard.querySelector('.dj-song');
     line.hidden = !now?.title;
     line.querySelector('b').textContent = now ? (isPlaying() ? 'Playing now' : 'Paused') : '';
-    line.querySelector('span').textContent = now ? [now.title, now.artist].filter(Boolean).join(' \u00b7 ') : '';
-    // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, its own songs.
-    const covers = [...new Set((on && djSet.length ? djSet : savedSongs).map(x => x.img).filter(Boolean))].slice(0, 3);
+    say(line.querySelector('span'), now ? [now.title, now.artist].filter(Boolean).join(' \u00b7 ') : '');
+    const after = djCard.querySelector('.dj-next');
+    after.hidden = !titleOf(next);
+    say(after.querySelector('span'), titleOf(next) ? [titleOf(next), artistOf(next), next.djReason || 'From your queue'].filter(Boolean).join(' \u00b7 ') : '');
+    // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, this song and
+    // the ones lined up after it. Between songs the last picture holds.
+    if (song) djCovers = [song, ...(view?.coming || []).slice(0, 2)].map(songArtOf);
+    const covers = [...new Set((on && djCovers.length ? djCovers : savedSongs.map(x => x.img)).filter(Boolean))].slice(0, 3);
     const sleeves = djCard.querySelector('.dj-sleeves');
     if (sleeves.dataset.covers !== covers.join(' ')) {
       sleeves.dataset.covers = covers.join(' ');
       // keep the pictures already there, so each slides to its new place instead of blinking
+      sleeves.querySelectorAll('.out').forEach(n => n.remove());
       const had = new Map([...sleeves.children].map(n => [n.getAttribute('src'), n]));
       const next = covers.map((src, i) => {
         const img = had.get(src) || el('<img alt="">');
@@ -10783,7 +11114,12 @@ Object.defineProperty(window, 'TessDialPick', {
         img.style.setProperty('--n', i);
         return img;
       });
-      for (const n of [...sleeves.children]) if (!next.includes(n)) n.remove();
+      for (const n of [...sleeves.children]) {
+        if (next.includes(n)) continue;
+        if (still() || !n.isConnected || !n.checkVisibility()) { n.remove(); continue; }
+        n.classList.add('out');
+        n.onanimationend = () => n.remove();
+      }
       for (const n of next) if (n.parentNode !== sleeves) sleeves.append(n);
       djCard.querySelector('.dj-record i').style.backgroundImage = covers[0] ? `url("${covers[0]}")` : '';
     }

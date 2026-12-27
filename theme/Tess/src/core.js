@@ -1249,8 +1249,10 @@
   const afterSeek = () => soon(() => hooks.afterSeek?.());
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
-  q(bar, '.tb-prev').onclick = () => P.back();
-  q(bar, '.tb-next').onclick = () => P.next();
+  const previousSong = () => window.TessDJ?.step(-1) || P.back();
+  const nextSong = () => window.TessDJ?.step(1) || P.next();
+  q(bar, '.tb-prev').onclick = previousSong;
+  q(bar, '.tb-next').onclick = nextSong;
   q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-heart').onclick = toggleSave;
@@ -1969,6 +1971,8 @@
   // The one place the running order is read. Spotify 1.3.14 has no Spicetify.Queue, so the player itself is asked:
   // what has played from its state, what is coming from its queue (songs added by hand play first).
   function queueNow() {
+    const set = window.TessDJ?.view();
+    if (set) return set;
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     const st = safe(() => api.getState()) || {};
     const { current, queued, nextUp } = window.TessLink.queue.snapshot();
@@ -2067,6 +2071,7 @@
 
   function playFromQueue(t, when, context) {
     if (when === 'now') { if (!isPlaying()) P.play(); return; }
+    if (t.djPlay) return t.djPlay();
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     // The player can only skip forward to a given song. A song already played starts its list again from there; one
     // that was never part of the list (added by hand, or by Autoplay) plays on its own.
@@ -2164,6 +2169,7 @@
 
   // Out of sight, a cover keeps its place in the row but its picture and words cost nothing to style or lay out.
   const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
+  self.refreshQueue = () => renderFlow();
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
@@ -2175,7 +2181,7 @@
       return { t, when, key: `${id}#${n}` };
     });
     const note = coming.length ? '' : isDj(context) ? 'The DJ picks each song as it goes, so there is nothing lined up yet.' : 'Nothing queued. Spotify Autoplay picks what comes next.';
-    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url]), note, context?.uri]);
+    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url, s.t.djReason]), note, context?.uri]);
     if (sig === flowSig && !fresh) return;
     flowSig = sig;
     finishEntry();
@@ -2204,8 +2210,8 @@
       }
       const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(', ');
       q(c, 'b').textContent = t.name || t.metadata?.title || '';
-      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' · ') : who;
-      c.title = [q(c, 'b').textContent, who].filter(Boolean).join(' — ');
+      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' · ') : [who, t.djReason].filter(Boolean).join(' · ');
+      c.title = [q(c, 'b').textContent, who, t.djReason].filter(Boolean).join(' — ');
       c.onclick = () => playFromQueue(t, when, context);
       return c;
     });
@@ -2326,8 +2332,8 @@
   q(np, '.tn-lyr').onclick = () => setMode(np.classList.contains('mode-lyrics') ? 'none' : 'lyrics');
   q(np, '.tn-q').onclick = () => setMode(np.classList.contains('mode-queue') ? 'none' : 'queue');
   q(np, '.tn-play').onclick = () => P.togglePlay();
-  q(np, '.tn-prev').onclick = () => P.back();
-  q(np, '.tn-next').onclick = () => P.next();
+  q(np, '.tn-prev').onclick = previousSong;
+  q(np, '.tn-next').onclick = nextSong;
   q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); soon(syncState); later(150, syncState); };
   q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); soon(syncState); later(150, syncState); };
   q(np, '.tn-heart').onclick = toggleSave;
@@ -3052,8 +3058,8 @@
         </div>
       </div>`;
     const mq = (sel) => face.querySelector(sel);
-    mq('.m-prev').onclick = () => P.back();
-    mq('.m-next').onclick = () => P.next();
+    mq('.m-prev').onclick = previousSong;
+    mq('.m-next').onclick = nextSong;
     mq('.m-play').onclick = () => P.togglePlay();
     mq('.m-prog').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration())); afterSeek(); };
     mq('.m-art').ondblclick = () => { window.focus(); openNP('lyrics'); };

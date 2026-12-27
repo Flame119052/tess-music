@@ -5326,8 +5326,8 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   border-radius: 50%;
   background: repeating-radial-gradient(circle, #0e0e10 0 1.2px, #1b1b1e 1.2px 3px);
   box-shadow: 0 0 0 1px rgb(255 255 255 / .18), 0 16px 28px rgb(0 0 0 / .45);
-  transform: translateX(-12%);
-  transition: transform .6s var(--tess-spring);
+  transform: translateX(-42%) rotate(-90deg);
+  transition: transform .9s var(--tess-ease-out);
 }
 .dj-record i {
   position: absolute;
@@ -5335,7 +5335,7 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   border-radius: 50%;
   background: #333 center / cover;
 }
-#tess-dj:not([data-status="idle"]) .dj-record { transform: none; }
+#tess-dj:not([data-status="idle"]) .dj-record { transform: none; transition-delay: .15s; }
 html.tess-playing #tess-dj:not([data-status="idle"]) .dj-record i { animation: td-spin 6s steps(180) 2; }
 html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animation-name: td-spin-again; }
 #tess-dj.offscreen .dj-record i { animation-play-state: paused; }
@@ -5364,10 +5364,18 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
   transform-origin: 0 100%;
   transform: rotate(calc(var(--n) * -5deg)) scale(calc(1 - var(--n) * .05));
   transition: transform .5s var(--tess-spring);
-  animation: dj-sleeve .45s var(--tess-ease-out);
+  animation: dj-sleeve .7s var(--tess-ease-out);
 }
 @keyframes dj-sleeve {
-  from { opacity: 0; transform: translateX(-14px) scale(.96); }
+  from { opacity: 0; transform: scale(1.04); }
+}
+/* the leaving cover stays on top while it goes, so one picture turns into the next */
+.dj-sleeves img.out {
+  z-index: 4;
+  animation: dj-sleeve-out .7s var(--tess-ease-out) forwards;
+}
+@keyframes dj-sleeve-out {
+  to { opacity: 0; }
 }
 .dj-body { min-width: 0; flex: 1; }
 .dj-body h2 {
@@ -5393,6 +5401,18 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
   font: 500 13.5px/1.4 var(--tess-font);
   color: var(--tess-dim);
 }
+.dj-next {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 0;
+  font: 500 13.5px/1.4 var(--tess-font);
+  color: var(--tess-dim);
+  white-space: nowrap;
+}
+.dj-next[hidden] { display: none; }
+.dj-next b { flex: none; font-weight: 650; color: #fff; }
+.dj-next b::after { content: " \0000b7"; }
+.dj-next span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dj-actions {
   display: flex;
   gap: 8px;
@@ -5430,6 +5450,7 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
 }
 @media (prefers-reduced-motion: reduce) {
   #tess-dj .dj-record i, .dj-sleeves img { animation: none !important; }
+  .dj-record, #tess-dj::before { transition: none !important; }
 }
 
 /* ================= On this day ================= */

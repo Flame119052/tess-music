@@ -655,6 +655,18 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
   font: 500 13.5px/1.4 var(--tess-font);
   color: var(--tess-dim);
 }
+.dj-next {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 0;
+  font: 500 13.5px/1.4 var(--tess-font);
+  color: var(--tess-dim);
+  white-space: nowrap;
+}
+.dj-next[hidden] { display: none; }
+.dj-next b { flex: none; font-weight: 650; color: #fff; }
+.dj-next b::after { content: " ·"; }
+.dj-next span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dj-actions {
   display: flex;
   gap: 8px;

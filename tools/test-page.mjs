@@ -3072,6 +3072,52 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(`document.querySelector('.th-dj').textContent`),'Start Tess DJ');
       assert.equal(await page.run(writes + '.length'),1);
     }),
+    it('Tess DJ shares history across the bar, media keys, full screen and queue', 'layout', async page => {
+      await size(page,1440);
+      assert.ok(await page.until(homeRead,8000));
+      const writes = '__fake.logs.filter(x => x.startsWith("playUri")).map(x => x.split(" ").at(-1))';
+      const click = selector => page.run(`document.querySelector('${selector}').click()`);
+      const accept = async n => {
+        assert.ok(await page.until(writes + '.length === ' + n,2000), 'single play ' + n);
+        return page.run(`(() => {
+          const uri = ${writes}.at(-1);
+          __fake.setTrack({ ...__fake.tracks.t1, uri, name:'Song ${n}' }, {context:null, paused:true});
+          return uri;
+        })()`);
+      };
+      await page.run('__fake.setNativeQueue({queued:[],nextUp:[]})');
+      await click('.th-dj');
+      const first = await accept(1);
+      assert.match(await page.run("document.querySelector('.dj-next').textContent"),/^Next up.+/);
+      await page.run("document.querySelector('.th-why').scrollIntoView({block:'center'})");
+      await settle(page,350);
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS,'310-home.png'),await page.screenshot());
+      await click('.tb-next');
+      const second = await accept(2);
+      await click('.tb-prev');
+      assert.equal(await accept(3),first);
+      await page.run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'MediaTrackNext'}))");
+      assert.equal(await accept(4),second);
+      await openQueue(page);
+      assert.equal(await page.run("document.querySelectorAll('.tn-card[data-when=played]').length"),1);
+      assert.match(await page.run("document.querySelector('.tn-card[data-when=coming]').title"),/library|saved|played/);
+      await page.run(`document.querySelector('.tn-track').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))`);
+      assert.ok(await page.until("!!document.querySelector('.tn-card[data-centre][data-when=coming]')",2000));
+      await settle(page,500);
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS,'310-queue.png'),await page.screenshot());
+      await click('.tn-prev');
+      assert.equal(await accept(5),first);
+      await click('.tn-next');
+      assert.equal(await accept(6),second);
+      await click('.tn-card[data-when=played]');
+      assert.equal(await accept(7),first);
+      await click('.tn-card[data-when=coming]');
+      assert.equal(await accept(8),second);
+      await click('.th-dj');
+      await click('.tb-prev');
+      assert.equal(await page.run(`__fake.logs.filter(x => x === 'back').length`),1);
+      assert.deepEqual(await page.run(`__fake.logs.filter(x => /^(addToQueue|skipTo)/.test(x))`),[]);
+    }),
     it('Taste on Home: Spotify DJ keeps its own button and handler', 'normal', async page => {
       const writes = '__fake.logs.filter(x => x.startsWith("playUri") || x.startsWith("addToQueue"))';
       await page.run(`window.__stockDJ = document.querySelector('.dj-stock');
@@ -3158,6 +3204,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${card}.dataset.status === 'playing'`, 4000));
       assert.match(await page.run(`${card}.querySelector('.dj-song').textContent`), /^Playing nowPaper Planes/);
       assert.equal(await page.run(`${card}.querySelector('.th-next').hidden`), false);
+      await page.run(`__fake.setNativeQueue({ queued:[{ type:'track', uri:'spotify:track:qq', uid:'qq', name:'My Own Pick', artists:[{ name:'Me' }], metadata:{}, images:[{ url:'/art/2.svg' }], provider:'queue' }] })`);
+      assert.ok(await page.until(`${card}.querySelector('.dj-next span').textContent === 'My Own Pick · Me · From your queue'`, 3000), 'a song you queued is named as next');
       await shot('dj-playing.png');
       await page.run('Spicetify.Player.pause()');
       assert.ok(await page.until(`${card}.querySelector('.dj-song b').textContent === 'Paused'`, 3000));

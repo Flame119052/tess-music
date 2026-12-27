@@ -49,6 +49,17 @@ branch supplies the account and the shared listening tracker. Until those arrive
 Spotify's own choices and session-only feedback. See [the synthetic replay](algorithms.md#predicting-the-next-play).
 Real Mac timing, Spotify's queue transitions and the availability of related music are still open.
 Nothing here has been released.
+
+## Tess DJ history and continuing sets, 27 Dec 2026
+
+The #310 branch keeps the whole DJ session available through Previous,
+Next and the full-screen queue. Home previews the next song. The picker
+spaces out artists and learns from skips, replays and artist transitions.
+It also learns which discoveries work and brings promising tracks back over
+the next few days. See the [generated comparison](algorithms.md#tess-dj). The built theme ran
+on a stand-in Spotify page. Mac media keys, live metadata and song changes
+still need checking. This change has not shipped.
+
 ## Startup and live updates, 27 Dec 2026
 
 [Draft #290](https://github.com/Flame119052/tess-music/pull/290) brings the playing bar up with working controls
