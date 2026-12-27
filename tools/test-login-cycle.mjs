@@ -58,6 +58,9 @@ try {
     s.theme = join(s.config, 'Themes/Tess');
     for (const d of [s.apps, s.theme, s.home, s.tess]) mkdirSync(d, { recursive: true });
     for (const [file, bytes] of Object.entries(STOCK)) writeFileSync(join(s.apps, file), bytes);
+    // On a Mac the patcher reads Spotify's program to tell its build before it backs up.
+    mkdirSync(join(s.spotify, 'Contents/MacOS'));
+    writeFileSync(join(s.spotify, 'Contents/MacOS/Spotify'), '');
     writeFileSync(join(s.spotify, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.spotify.client</string><key>CFBundleShortVersionString</key><string>${VERSION}</string></dict></plist>`);
     writeFileSync(join(at, 'prefs'), `app.last-launched-version=${VERSION}\n`);
