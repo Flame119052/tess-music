@@ -4475,13 +4475,14 @@ window.TessSidebar = (() => {
   const markPeek = () => {
     const peek = document.querySelector('.Root__right-sidebar-peek');
     if (!peek) return;
-    // only the Now Playing view's title and artist get the end fade; never the Queue or Recently played rows,
-    // whose narrower subtitles it cut off ("Music video \u2022 Seafre")
-    peek.querySelectorAll('#queue-panel [data-tess-mask], #history-panel [data-tess-mask]').forEach((n) => n.removeAttribute('data-tess-mask'));
+    // only the Now Playing view's title and artist get the end fade; never a row of a list (Queue, Recently played,
+    // suggested songs), whose wrapper is only as wide as the name, so the fade ate its last letters with room to spare
+    const LISTS = '#queue-panel, #history-panel, [role="row"], li, [data-encore-id="listRow"]';
+    peek.querySelectorAll('[data-tess-mask]').forEach((n) => { if (n.closest(LISTS)) n.removeAttribute('data-tess-mask'); });
     markAbout(peek);
     for (const a of peek.querySelectorAll('a[href^="/album/"], a[href^="/artist/"], a[href^="/episode/"], a[href^="/show/"]')) {
       // the About card wraps its words; the end fade below would take its side edges off
-      if (a.closest('#queue-panel, #history-panel, [data-tess-about]')) continue;
+      if (a.closest(LISTS + ', [data-tess-about]')) continue;
       mark(a.parentElement?.parentElement, 'data-tess-mask');
       if (a.matches('a[href^="/artist/"]')) {
         mark(a.parentElement?.parentElement?.parentElement, 'data-tess-mask');
@@ -7097,7 +7098,8 @@ window.TessSidebar = (() => {
     }
   }
 
-  // The side panel normally wakes once a second. Only a visible, playing line needs an earlier wake-up.
+  // The side panel normally wakes once a second and full screen every 80 ms. The next line or word on screen needs a
+  // wake-up of its own, at the moment it is due.
   let wordTimer = 0;
   const stopWordTimer = () => { clearTimeout(wordTimer); wordTimer = 0; };
   onDispose(stopWordTimer);
@@ -7321,8 +7323,11 @@ window.TessSidebar = (() => {
     const t = ms + WORD_LEAD_MS;
     const i = lineAt(ms + LINE_LEAD_MS);
     pushMiniLyric(i >= 0 ? lyrics.lines[i].text : '');
+    // how long until something on screen is due to change
+    let due = Infinity, shown = false;
     for (const v of views) {
       if (!v.active()) { stopFill(v); continue; }
+      shown = true;
       const nodes = v.lines.children;
       if (i !== v.last) {
         v.last = i;
@@ -7361,13 +7366,7 @@ window.TessSidebar = (() => {
           // highlight each word/syllable as its time passes; only touch the spans that changed
           let k = 0;
           while (k < starts.length && starts[k] <= t) k++;
-          const next = starts[k] ?? lyrics.lines[i + 1]?.start;
-          if (!npOpen && !document.hidden && next > t && next - t < 1000 && isPlaying()) {
-            wordTimer = later(Math.max(16, Math.ceil(next - t)), () => {
-              wordTimer = 0;
-              if (!document.hidden && !npOpen && side.isConnected && isPlaying()) updateLyrics(progress());
-            });
-          }
+          if (starts[k] > t) due = Math.min(due, starts[k] - t);
           if (v.wordLine !== i || v.wordK !== k) {
             const ws = node._words;
             if (v.wordLine !== i) {
@@ -7382,6 +7381,15 @@ window.TessSidebar = (() => {
           }
         }
       }
+    }
+    // the next line is due its whole lead early, which a wake-up for the next word alone would miss
+    const nextLine = lyrics.lines[i + 1]?.start - ms - LINE_LEAD_MS;
+    if (nextLine > 0) due = Math.min(due, nextLine);
+    if (shown && due < 1100 && !document.hidden && isPlaying()) {
+      wordTimer = later(Math.max(16, Math.ceil(due)), () => {
+        wordTimer = 0;
+        if (!document.hidden && isPlaying()) updateLyrics(progress());
+      });
     }
   }
 

@@ -84,7 +84,7 @@ function measure(view, spec, region) {
     const text = (e.innerText || '').trim();
     const small = '[data-testid="PanelHeader_CloseButton"] button, [data-encore-id="chip"], [data-testid="chip"], [role="tab"], .tt-filter, .tn-look button, .tess-side-look button, .tn-sync button, .tess-hero-switch button, .Root__right-sidebar-peek [data-encore-id="buttonPrimary"]';
     // the full-screen player's transport is larger than the rest: it is the stage
-    const want = e.matches(small) ? 28
+    const want = e.matches('#global-nav-bar :is([aria-label="Home"], form[role="search"])') ? 44 : e.matches(small) ? 28
       : e.matches('#tess-np .tn-play') ? 68 : e.matches('#tess-np :is(.tn-prev, .tn-next)') ? 56 : e.matches('#tess-np :is(.tn-shuffle, .tn-repeat)') ? 36
       : e.matches('#tess-bar .tb-art') ? 72 : e.matches('#tess-bar .tb-play') ? 46 : e.matches('#tess-bar button') ? 34
         : e.matches('.tn-play') || (e.closest('[data-testid="action-bar-row"]') && /^(Play|Pause)\b/.test(e.getAttribute('aria-label') || '')) ? 40
