@@ -1603,3 +1603,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-218 · 27 Dec 2026 · Agent** — The library's 3D record turns for 3 s on a new song, not 12 (#200, changes D-52 for this
   record only), and stays still under the full-screen player. Every frame of its turn is a new drawing, about 700 of them
   per song, where the big record only has its label turned by the compositor. Considered: no turn at all; the full 12 s.
+- **D-219 · 27 Dec 2026 · Krish / Agent** — Spotify's sign-in screen gets the Tess look: a record lying flat, the sign-in
+  under it (#293; Krish picked it over a sleeve beside the form). It is one stylesheet, no script and no added element,
+  and it says nothing about Tess, so it cannot pass for Tess asking for a password. Every control, message and option is
+  Spotify's. Considered: a sleeve composition; a drawn element added to the page; keeping Spotify's blurred picture.
+- **D-220 · 27 Dec 2026 · Agent** — The sign-in stylesheet goes in only inside a checked folder switch (#293). `refresh`
+  writes it only when its folder is outside every app bundle, which is the updater's staged copy; a new flag was
+  rejected because the updater already on a Mac runs that first refresh and would not pass it. A page Tess does not
+  know is left alone; a failed write abandons the whole staged folder; a replacement without the sign-in app is refused.
+  The updater stages the theme once more after a newer patcher, since `reapply` only handles a stock Spotify.
