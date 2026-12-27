@@ -229,6 +229,23 @@ test('uninstall', { concurrency: 6 }, async (t) => {
         assert.equal(readFileSync(join(s.apps, 'xpui.spa'), 'utf8'), 'stock from backup');
         assert.ok(isClean(s.apps));
       })),
+    // Spotify's sign-in app (#293): a copy without it must not count, or nobody could sign in afterwards.
+    it('a safety copy without the sign-in app Spotify has: the backup that has it is used', async (s) => {
+      mkdirSync(join(s.apps, 'login'));
+      writeFileSync(join(s.apps, 'login/index.html'), 'sign in');
+      rmSync(join(s.original, 'login.spa'));
+      writeFileSync(join(s.backup, 'login.spa'), 'stock login from backup');
+      removed(s, await uninstall(s));
+      assert.equal(readFileSync(join(s.apps, 'xpui.spa'), 'utf8'), 'stock from backup');
+      assert.equal(readFileSync(join(s.apps, 'login.spa'), 'utf8'), 'stock login from backup');
+    }),
+    it('no copy with the sign-in app Spotify has: nothing is changed', async (s) => {
+      mkdirSync(join(s.apps, 'login'));
+      writeFileSync(join(s.apps, 'login/index.html'), 'sign in');
+      rmSync(join(s.original, 'login.spa'));
+      kept(s, await uninstall(s), /[Rr]einstall/);
+      assert.doesNotMatch(says(s), /swap-apps/);
+    }),
     it('a backup from another version is never used', async (s) => {
       writeFileSync(join(s.original, 'xpui.spa'), '');
       writeFileSync(join(s.config, 'config-xpui.ini'), '[Backup]\nversion = 1.3.9.2055\n');

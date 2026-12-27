@@ -121,6 +121,8 @@ wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; slee
 
 # Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
 stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
+# A copy that can restore this Spotify: without the sign-in app Spotify has, nobody could sign in to it again.
+whole() { stock "$1" && { [ ! -e "$APPS/login" ] && [ ! -e "$APPS/login.spa" ] || [ -s "$1/login.spa" ]; }; }
 
 LOADED=""; lock_owner=""; STAGED=""
 LOCK="$HOME_TESS/.installing"
@@ -242,9 +244,9 @@ if [ -n "$SPOTIFY" ] && ! stock "$APPS"; then
   # Files from another version would leave Spotify unable to start, so only an exact match is ever used.
   SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || SPV=""
   _from=""
-  if [ -n "$SPV" ] && stock "$HOME_TESS/original-$SPV"; then
+  if [ -n "$SPV" ] && whole "$HOME_TESS/original-$SPV"; then
     _from="$HOME_TESS/original-$SPV"
-  elif [ -n "$SPV" ] && stock "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
+  elif [ -n "$SPV" ] && whole "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
     STAGED=$(mktemp -d) && cp "$BACKUP"/*.spa "$STAGED/" && _from="$STAGED"
   fi
   [ -n "$_from" ] || stop "Tess has no copy of Spotify's own files for version ${SPV:-unknown}." "Reinstall Spotify from https://www.spotify.com/download/mac/ (or move it to the Trash if you no longer want it), then run this again."
