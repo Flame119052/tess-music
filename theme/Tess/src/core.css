@@ -66,13 +66,14 @@
 /* Spotify's green, replaced where Spotify itself keeps it: what is switched on or playing takes the playing cover's
    colour (white with nothing playing), and every main button is white with black in it */
 html.tess, html.tess .encore-dark-theme,
-html.tess .encore-dark-theme :is(.encore-base-set, .encore-inverted-dark-set, .encore-muted-accent-set, .encore-app-frame-set) {
+html.tess :is(.encore-base-set, .encore-inverted-dark-set, .encore-muted-accent-set, .encore-app-frame-set) {
   --text-bright-accent: var(--tess-accent, #fff);
   --text-positive: var(--tess-accent, #fff);
   --essential-bright-accent: var(--tess-accent, #fff);
   --essential-positive: var(--tess-accent, #fff);
 }
-html.tess :is(.encore-dark-theme, .encore-light-theme) :is(.encore-bright-accent-set, .encore-positive-set) {
+html.tess :is(.encore-bright-accent-set, .encore-positive-set) {
+  --text-base: #000;
   --background-base: #fff;
   --background-highlight: #ececee;
   --background-press: #d6d6d9;
