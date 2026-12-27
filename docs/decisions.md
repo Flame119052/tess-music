@@ -1611,4 +1611,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   writes it only when its folder is outside every app bundle, which is the updater's staged copy; a new flag was
   rejected because the updater already on a Mac runs that first refresh and would not pass it. A page Tess does not
   know is left alone; a failed write abandons the whole staged folder; a replacement without the sign-in app is refused.
-  The updater stages the theme once more after a newer patcher, since `reapply` only handles a stock Spotify.
+  The updater notes which theme and patcher were staged together and stages once when that pair changes, since an
+  older updater refreshes the live folder and `reapply` only handles a stock Spotify.
+- **D-221 · 27 Dec 2026 · Agent** — An archive counts as Spotify's only if it opens, has its page, and has every
+  script that page loads (#293). A backup is replaced only from a whole `xpui.spa`; restore and uninstall refuse a
+  broken copy and uninstall tries the other one. Considered: size alone; a list of known checksums per version, which
+  would refuse every Spotify not yet listed.
