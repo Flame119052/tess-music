@@ -354,7 +354,7 @@ try {
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     const apps = join(spotify, 'Contents/Resources/Apps');
     mkdirSync(join(apps, 'login'), { recursive: true });
-    writeFileSync(join(apps, 'login/index.html'), '<head></head><script src="/login.js"></script>');
+    writeFileSync(join(apps, 'login/index.html'), '<html><head></head><body><script src="/login.js"></script></body></html>');
     writeFileSync(join(apps, 'login/login.js'), '// sign in');
 
     const nextPatcher = join(home, 'next-patcher');

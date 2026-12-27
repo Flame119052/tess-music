@@ -127,6 +127,8 @@ sound() {  # <.spa>
   [ -f "$1" ] && unzip -tqq "$1" >/dev/null 2>&1 || return 1
   # Read as one line, so a tag split across lines is still found.
   _page=$(unzip -p "$1" index.html 2>/dev/null | LC_ALL=C tr '\n\r\t' '   ')
+  # Spotify's pages end with </html>. One that does not was cut off, however many scripts it had got through.
+  case ${_page%"${_page##*[![:space:]]}"} in *"</"[Hh][Tt][Mm][Ll]">") ;; *) return 1 ;; esac
   _own=""
   for _js in $(printf '%s\n' "$_page" | grep -o "<script[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"'][^\"']*[\"'][^>]*>" |
     sed "s/.*[[:space:]]src[[:space:]]*=[[:space:]]*[\"']//; s/[\"'].*//; s/[?#].*//"); do
@@ -134,7 +136,6 @@ sound() {  # <.spa>
     [ "$(unzip -p "$1" "${_js#/}" 2>/dev/null | wc -c)" -gt 0 ] || return 1
     _own=1
   done
-  # A page cut off before or inside its script tag names nothing.
   [ -n "$_own" ]
 }
 # A copy that can restore this Spotify: a whole player, and a whole sign-in app when there is one to put back.

@@ -2,6 +2,7 @@ package utils
 
 import (
 	"archive/zip"
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -20,6 +21,10 @@ func CheckApp(fsys fs.FS) error {
 	page, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {
 		return fmt.Errorf("no page: %w", err)
+	}
+	// Spotify's pages end with </html>. One that does not was cut off, however many scripts it had got through.
+	if !bytes.HasSuffix(bytes.ToLower(bytes.TrimSpace(page)), []byte("</html>")) {
+		return fmt.Errorf("the page is cut off")
 	}
 	own := 0
 	for _, found := range scriptSrc.FindAllSubmatch(page, -1) {
@@ -40,7 +45,6 @@ func CheckApp(fsys fs.FS) error {
 		}
 		own++
 	}
-	// A page cut off before or inside its script tag names nothing.
 	if own == 0 {
 		return fmt.Errorf("the page loads no script of its own")
 	}
