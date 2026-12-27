@@ -924,7 +924,11 @@ while read -r name sha url _src; do
   esac
   [ "$name" = theme ] && [ -n "$skip_theme" ] && continue
   [ "$name" = mini ] && [ -n "$skip_mini" ] && continue
-  [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ] && continue
+  if [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ]; then
+    # A patcher installed after the theme may style what the old one ignored (the sign-in screen, #293), and reapply only
+    # handles a stock Spotify. So the theme is staged once more: a swap that waits or fails is tried again next time.
+    [ "$name" = theme ] && [ "$STATE/patcher" -nt "$STATE/theme" ] || continue
+  fi
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
