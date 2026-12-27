@@ -1701,9 +1701,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   treats two quick clicks as a double click only when both landed on the same cover, and the Previous and Next
   drawings are centred by their outlines, not nudged by eye. Considered: a filled circle for "on"; an optical nudge
   for the two triangles.
-- **D-243 · 27 Dec 2026 · Agent (awaiting Krish)** — The welcome and What's New are one full-window tour: one idea per
-  screen, a live demonstration from the playing cover, one line of words. Demonstrations are CSS that runs a few times
-  and rests; no timers, no drawing loops. The release note's id is a name (`redesign-2026-12`), not a version: CI picks
-  the number at push and `tools/declare.mjs` copies that build unchanged. Considered: the old small sheet restyled; a
-  separate list of changes for existing users; screenshots or recorded clips of the app (heavy to ship, and not the
-  listener's music).
+- **D-243 · 27 Dec 2026 · Agent (awaiting Krish)** — The welcome and What's New are a record with two sides
+  (`src/tour.js`, read only when first opened). Side A is one record that stays on screen from the first moment to the
+  last and turns into each thing being taught: you drop its needle and the song's light opens from that point, flip it
+  into a cover, sing from a line, turn it as the Dial, skip on Tess DJ, carry the little player. Side B, optional, walks
+  round the real controls: one is lit, everything else is out of reach, and only the presses a step names get through,
+  so nothing can be played or saved. A control that is not there is passed over. Both sides come back from ⌘K by
+  typing "tess", because Tess's section in Spotify's Settings is missing on some Macs. The room's light follows the
+  cover in front of you, unlike Home, where the playing song keeps the window (D-229): here it is the lesson. The
+  release note's id is a name (`redesign-2026-12`), not a version: CI picks the number at push and `tools/declare.mjs`
+  copies that build unchanged. Considered: a list of slides (the first draft of #319); the whole tour on real controls
+  (a new listener's Home may still be loading); a sound when the needle lands (Tess never makes a sound of its own);
+  opening the real menu and search during side B (each has a button that plays); confetti.

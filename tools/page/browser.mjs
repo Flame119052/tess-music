@@ -169,7 +169,7 @@ export async function openBrowser(chromePath) {
     '/spotify.js': ['text/javascript', read('tools/page/spotify.js').replace('__RELEASE__', release)],
   };
   // TESS_ART=<folder of .jpg covers>: real pictures in place of the drawn ones, to judge a design by eye
-  const real = process.env.TESS_ART ? readdirSync(process.env.TESS_ART).filter((f) => f.endsWith('.jpg')).map((f) => readFileSync(join(process.env.TESS_ART, f))) : [];
+  const real = process.env.TESS_ART ? readdirSync(process.env.TESS_ART).filter((f) => f.endsWith('.jpg')).sort().map((f) => readFileSync(join(process.env.TESS_ART, f))) : [];
   const realArt = (name) => real[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % real.length];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
