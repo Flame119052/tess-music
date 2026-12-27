@@ -83,7 +83,9 @@ function measure(view, spec, region) {
     if (r.b < 0 || r.y > innerHeight) continue;
     const text = (e.innerText || '').trim();
     const small = '[data-testid="PanelHeader_CloseButton"] button, [data-encore-id="chip"], [data-testid="chip"], [role="tab"], .tt-filter, .tn-look button, .tess-side-look button, .tn-sync button, .tess-hero-switch button, .Root__right-sidebar-peek [data-encore-id="buttonPrimary"]';
+    // the full-screen player's transport is larger than the rest: it is the stage
     const want = e.matches('#global-nav-bar :is([aria-label="Home"], form[role="search"])') ? 44 : e.matches(small) ? 28
+      : e.matches('#tess-np .tn-play') ? 68 : e.matches('#tess-np :is(.tn-prev, .tn-next)') ? 56 : e.matches('#tess-np :is(.tn-shuffle, .tn-repeat)') ? 36
       : e.matches('#tess-bar .tb-art') ? 72 : e.matches('#tess-bar .tb-play') ? 46 : e.matches('#tess-bar button') ? 34
         : e.matches('.tn-play') || (e.closest('[data-testid="action-bar-row"]') && /^(Play|Pause)\b/.test(e.getAttribute('aria-label') || '')) ? 40
           : 32;
@@ -137,10 +139,10 @@ export function judge(m) {
     check(near(m.content.r - N.card.r, page), `playlist card right margin: ${n(m.content.r - N.card.r)} (want ${page})`);
   }
   if (N.bar) {
-    // the cover stands out of the glass at its left end; Play is on the bar's centre whatever the song is called
+    // the cover is the glass's left end; Play is on the bar's centre whatever the song is called
     check(near(N.bar.h, 64), `bar height: ${n(N.bar.h)} (want 64)`);
     const first = N.shuffle || N.prev, last = N.vol || N.more || N.mini || N.devices || N.queue;
-    check(near(N.art.x - N.bar.x, 14) && near(N.bar.r - last.r, 18), `bar end padding: ${n(N.art.x - N.bar.x)} and ${n(N.bar.r - last.r)} (want 14 and 18)`);
+    check(near(N.art.x - N.bar.x, 0) && near(N.bar.r - last.r, 18), `bar end padding: ${n(N.art.x - N.bar.x)} and ${n(N.bar.r - last.r)} (want 0 and 18)`);
     check(near((N.play.x + N.play.r) / 2, (N.bar.x + N.bar.r) / 2), `Play on the bar's centre: ${n((N.play.x + N.play.r) / 2 - (N.bar.x + N.bar.r) / 2)} away`);
     check(N.heart.r <= first.x - 7, `space between the song and the buttons: ${n(first.x - N.heart.r)} (want at least 8)`);
   }
