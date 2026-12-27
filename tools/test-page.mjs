@@ -298,6 +298,96 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
   await Promise.all([
+    it('startup: the first click works with the previous loader and optional APIs initialise only on demand', 'real-start', async (page) => {
+      assert.equal(await page.run('__clickedBeforeRest'), true, 'the test clicked before the rest of the player was built');
+      assert.ok(await page.until('document.querySelector("#tess-np.open") !== null'), 'the first click opened the player');
+      assert.equal(await page.run('__fake.logs.filter(s => s === "next").length'), 1, 'transport runs once');
+      assert.deepEqual(await page.run(`['TessListening', 'TessRecord3D'].map(name => {
+        const lazy = typeof Object.getOwnPropertyDescriptor(window, name)?.get === 'function';
+        const api = window[name];
+        return lazy && typeof api.create === 'function' && api === window[name];
+      })`), [true, true]);
+    }, { first: `window.__tessLoader = 1; window.__tessVersion = '0.1.0';
+      const firstBar = new MutationObserver(() => {
+        const bar = document.getElementById('tess-bar');
+        if (!bar) return;
+        firstBar.disconnect();
+        window.__clickedBeforeRest = !document.getElementById('tess-np');
+        bar.querySelector('.tb-next').click();
+        bar.querySelector('.tb-art').click();
+      });
+      firstBar.observe(document, { childList: true, subtree: true });` }),
+    it('live updates: song, pause and player events share one read before the next frame', 'normal', async page => {
+      const result = await page.run(`(async () => {
+        const reads = __fake.volumeReads || 0;
+        __fake.setTrack(__fake.tracks.t2, { paused: true });
+        __fake.emitPlayerEvent('update', {});
+        await Promise.resolve();
+        return [__fake.volumeReads - reads, ${title}, document.documentElement.classList.contains('tess-playing')];
+      })()`);
+      assert.deepEqual(result, [1, 'Paper Planes', false]);
+    }),
+    it('Home: returning to the same scroller releases the old page listener', 'normal', async page => {
+      const { result } = await page.send('Runtime.evaluate', {
+        expression: 'document.querySelector(".main-view-container__scroll-node")',
+      });
+      const scrollCount = async () => {
+        await page.run(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+        const { listeners } = await page.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+        return listeners.filter(event => event.type === 'scroll').length;
+      };
+      const count = await scrollCount();
+      assert.ok(count > 0);
+      for (let i = 0; i < 3; i++) {
+        await page.run("__fake.setPath('/search')");
+        assert.equal(await scrollCount(), count - 1);
+        await page.run("__fake.setPath('/')");
+        assert.equal(await scrollCount(), count);
+      }
+    }),
+    it('live updates: reloading Tess keeps one set of Spotify listeners', 'normal', async page => {
+      const counts = () => page.run(`(() => {
+        const s = __fake.state;
+        return [s.historyListeners.size, ...[Object.values(Spicetify.Player.eventListeners),
+          s.libEvents.values(), s.playlistEvents.values(), s.playerEvents.values()]
+          .map(lists => [...lists].reduce((sum, list) => sum + list.length, 0))];
+      })()`);
+      const before = await counts();
+      for (let i = 0; i < 2; i++) {
+        await page.run(`{
+          window.__tessReady = false;
+          const script = document.createElement('script');
+          script.onload = () => script.remove();
+          script.src = '/theme.js';
+          document.head.append(script);
+        }`);
+        assert.ok(await page.until('window.__tessReady', 14000));
+        assert.deepEqual(await counts(), before);
+      }
+    }),
+    it('library: changing one playing title checks only its row', 'normal', async page => {
+      const result = await page.run(`(async () => {
+        const list = document.createElement('div');
+        list.innerHTML = '<div data-encore-id="listRow"><span data-encore-id="listRowTitle">Song</span></div>'.repeat(1000);
+        document.getElementById('Desktop_LeftSidebar_Id').append(list);
+        await Promise.resolve();
+        await new Promise(requestAnimationFrame);
+        const row = list.children[500];
+        let calls = 0;
+        const query = Element.prototype.querySelector;
+        Element.prototype.querySelector = function(sel) {
+          if (this.parentElement === list && sel.includes('listRowTitle')) calls++;
+          return query.call(this, sel);
+        };
+        try {
+          row.firstChild.classList.add('bright-accent');
+          await Promise.resolve();
+          await new Promise(requestAnimationFrame);
+          return [calls, row.hasAttribute('data-tess-row-playing')];
+        } finally { Element.prototype.querySelector = query; }
+      })()`);
+      assert.deepEqual(result, [1, true]);
+    }),
     it('the side panel artist scrolls when it is too long', 'long-title', async (page) => {
       assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-marquee") && document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 4000), 'the long artist line becomes a scrolling marquee');
       const info = await page.run(`(() => {
