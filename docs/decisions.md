@@ -1701,3 +1701,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   treats two quick clicks as a double click only when both landed on the same cover, and the Previous and Next
   drawings are centred by their outlines, not nudged by eye. Considered: a filled circle for "on"; an optical nudge
   for the two triangles.
+- **D-243 · 27 Dec 2026 · Agent (awaiting Krish)** — The welcome and What's New are one full-window tour: one idea per
+  screen, a live demonstration from the playing cover, one line of words. Demonstrations are CSS that runs a few times
+  and rests; no timers, no drawing loops. The release note's id is a name (`redesign-2026-12`), not a version: CI picks
+  the number at push and `tools/declare.mjs` copies that build unchanged. Considered: the old small sheet restyled; a
+  separate list of changes for existing users; screenshots or recorded clips of the app (heavy to ship, and not the
+  listener's music).
