@@ -87,7 +87,7 @@
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
   const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
-  const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
+  const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-dj, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
   const fullChange = () => ({ full: true });
   const subtreeMatches = (nodes, selector) => {
@@ -1073,12 +1073,14 @@
   // The window takes its light from the cover that is playing: the cover is blurred once onto a tiny canvas, stretched
   // by the GPU and left alone, so it costs one paint per song and nothing in between. The panels are clear glass over
   // it and need no blur of their own, because what lies behind them is already soft.
-  // A page with a cover of its own (playlist, album) and the Dial can ask for their light instead: `self.light(url)`.
+  // A page with a cover of its own (playlist, album) can ask for its light instead: `self.light(url)`.
   // With no song at all the Dial's front cover lights it (`self.restLight(url)`): an empty player is no reason for a black window.
   let pageLight = '', restLight = '';
   const lightNow = () => pageLight || artUrl() || restLight;
   const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
   self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
+  // a cover's strongest deep colour, for Home's own patches of light
+  self.tintOf = (url) => loadArt(url).then((img) => img && `rgb(${paletteOf(img).lights[0]})`);
   self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
   const ambient = el(`<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="0" height="0" hidden></canvas><i></i></div>`);
   const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];

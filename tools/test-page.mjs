@@ -3124,6 +3124,47 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.deepEqual(await page.run('TessTaste.hides()'),[]);
       assert.equal(await page.run("document.querySelector('.th-restore').hidden"),true);
     }),
+    it('the song keeps the window while the Dial is browsed; the Dial tints itself, then lets go', 'normal', async (page) => {
+      await size(page, 1440);
+      assert.ok(await page.until('document.querySelectorAll("#tess-dial .td-cover").length >= 4 && document.querySelector("#tess-ambient canvas.on")', 8000));
+      await settle(page, 1300);
+      const light = `document.querySelector('#tess-ambient canvas.on').toDataURL()`;
+      const before = await page.run(light);
+      const glowing = `document.querySelector('#tess-dial .td-glow').classList.contains('on')`;
+      await page.run(`document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))`);
+      assert.ok(await page.until(glowing, 3000), 'the Dial takes a tint of the chosen cover');
+      await settle(page, 900);
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'dial-browsing.png'), await page.screenshot());
+      assert.equal(await page.run(light), before, 'the window stays lit by the song');
+      assert.ok(await page.until(`!${glowing}`, 7000), 'the tint leaves when browsing stops');
+    }),
+    it('Tess DJ has its own card on Home: calm when idle, alive with the set, nothing left running', 'normal', async (page) => {
+      await size(page, 1440);
+      const card = `document.querySelector('#tess-dj')`;
+      assert.ok(await page.until(`${card}?.querySelector('.dj-sleeves img')`, 8000), 'saved songs stand on the card at rest');
+      assert.equal(await page.run(`${card}.previousElementSibling.id + ' ' + ${card}.dataset.status`), 'tess-dial idle');
+      const shot = async (name) => {
+        if (!process.env.SHOTS) return;
+        await page.run(`${card}.scrollIntoView({ block:'center' })`);
+        await settle(page, 1200);
+        writeFileSync(join(process.env.SHOTS, name), await page.screenshot());
+      };
+      await shot('dj-idle.png');
+      await page.run(`__fake.setNativeQueue({queued:[]}); document.querySelector('.th-dj').click()`);
+      const writes = '__fake.logs.filter(x => x.startsWith("playUri"))';
+      assert.ok(await page.until(writes + '.length === 1', 6000));
+      await page.run(`__fake.setTrack({ ...__fake.tracks.t2, uri:${writes}[0].split(' ').at(-1) })`);
+      assert.ok(await page.until(`${card}.dataset.status === 'playing'`, 4000));
+      assert.match(await page.run(`${card}.querySelector('.dj-song').textContent`), /^Playing nowPaper Planes/);
+      assert.equal(await page.run(`${card}.querySelector('.th-next').hidden`), false);
+      await shot('dj-playing.png');
+      await page.run('Spicetify.Player.pause()');
+      assert.ok(await page.until(`${card}.querySelector('.dj-song b').textContent === 'Paused'`, 3000));
+      for (const width of [1100, 800]) { await size(page, width); await shot(`dj-${width}.png`); }
+      await page.run("document.querySelector('.th-dj').click()");
+      assert.equal(await page.run(`${card}.dataset.status + ' ' + ${card}.querySelector('.dj-song').hidden`), 'idle true');
+      assert.equal(await page.run(`document.getAnimations().filter(a => a.effect?.target?.closest?.('#tess-dj') && a.playState === 'running' && a.effect.getTiming().iterations === Infinity).length`), 0);
+    }),
     it('Taste on Home: empty music never claims a habit or starts a song', 'nothing-playing', async page => {
       await page.run(`Spicetify.Platform.LibraryAPI.getTracks = async () => ({items:[]});
         __fake.setNativeQueue({ queued:[], nextUp:[] });
