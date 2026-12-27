@@ -2594,7 +2594,9 @@ html.tess :is(#main-view, #Desktop_LeftSidebar_Id, .Root__right-sidebar-peek) [c
   color: #000 !important;
 }
 /* tooltips (e.g. hovering the collapsed library): one background, no coloured boxes behind lines of text */
-html.tess :is([role="tooltip"], .encore-tooltip, [data-tippy-root] [class*="tooltip"], [data-tippy-root] [class*="Tooltip"]) * {
+/* never "[class*=...] *" or "[class*=...] div": with one such rule, any class changing on any element makes Chrome work
+   out the style of everything inside it again (tools/build.mjs refuses it) */
+html.tess :is([role="tooltip"], .encore-tooltip) :is(div, span, p) {
   background: transparent !important;
   box-shadow: none !important;
 }
