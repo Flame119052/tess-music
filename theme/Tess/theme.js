@@ -1833,19 +1833,22 @@ Object.defineProperty(window, 'TessListening', {
       }
       // While open, freeze existing positions even across Spotify refreshes
       // that return new objects or a different input order. Append newcomers.
-      const locked = [], fresh = [], seen = new Set();
+      const locked = [], fresh = [], seen = new Map();
       let m;
       for (const item of list) {
         if (seen.has(item.uri)) continue;
-        seen.add(item.uri);
-        const old = side && sidebar.get(item.uri);
-        if (old) locked.push({ item, score: old.score, reason: old.reason });
-        else fresh.push(score(item, m ||= snapshot()));
+        seen.set(item.uri, item);
+        if (!side || !sidebar.has(item.uri)) fresh.push(score(item, m ||= snapshot()));
       }
       fresh.sort(descending);
       if (side) {
-        locked.sort((a, b) => sidebar.get(a.item.uri).index - sidebar.get(b.item.uri).index);
-        for (const row of fresh) sidebar.set(row.item.uri, { score: row.score, reason: row.reason, index: sidebar.size });
+        // Map insertion order is the frozen order. Stop after the visible picks instead of sorting the library.
+        for (const [uri, old] of sidebar) {
+          const item = seen.get(uri);
+          if (item) locked.push({ item, score: old.score, reason: old.reason });
+          if (locked.length >= limit) break;
+        }
+        for (const row of fresh) sidebar.set(row.item.uri, { score: row.score, reason: row.reason });
       }
       return explain(locked.concat(fresh).slice(0, limit));
     }
