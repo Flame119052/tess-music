@@ -6,8 +6,11 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spa } from './spa.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const withCommand = process.argv.includes('--command');
+// A real archive: the uninstaller only puts back a copy that opens and holds its page and script.
+const STOCK = spa('stock');
 const box = mkdtempSync(join(tmpdir(), 'tess-legacy-install-'));
 try {
   const home = join(box, 'home'), fixtures = join(box, 'fixtures'), bin = join(box, 'bin');
@@ -16,7 +19,7 @@ try {
   for (const dir of [home, fixtures, bin, join(source, 'Contents/Resources/Apps'), join(source, 'Contents/MacOS'), join(home, 'Library/Application Support/Spotify'), join(fixtures, 'p'), join(fixtures, 'theme/Tess')]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(home, 'Library/Application Support/Spotify/prefs'), '');
   writeFileSync(join(source, 'Contents/Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.3.9.2055</string></dict></plist>');
-  writeFileSync(join(source, 'Contents/Resources/Apps/xpui.spa'), 'fake stock Spotify');
+  writeFileSync(join(source, 'Contents/Resources/Apps/xpui.spa'), STOCK);
   cpSync(source, spotify, { recursive: true });
   const script = (path, text) => { writeFileSync(path, text); chmodSync(path, 0o755); };
   script(join(fixtures, 'p/tess-verify'), '#!/bin/sh\nexit 0\n');
@@ -61,7 +64,7 @@ esac
   for (const part of ['installer', 'uninstall', 'wake', ...(withCommand ? [] : ['command'])]) assert.ok(!existsSync(join(tess, 'state', part)), `${part} absent, no false installed state`);
   assert.equal(readFileSync(join(tess, 'tess'), 'utf8'), readFileSync(join(root, 'installer/tess-command.sh'), 'utf8'), 'installer installs signed command');
   assert.equal(readFileSync(join(tess, 'uninstall.sh'), 'utf8'), readFileSync(join(root, 'installer/uninstall.sh'), 'utf8'), 'built-in uninstaller stays current');
-  assert.equal(readFileSync(join(source, 'Contents/Resources/Apps/xpui.spa'), 'utf8'), 'fake stock Spotify');
+  assert.deepEqual(readFileSync(join(source, 'Contents/Resources/Apps/xpui.spa')), STOCK);
   const env = { ...process.env, HOME: home, TESS_TEST: '1', TESS_HOME: tess, TESS_CONFIG: config, TESS_SPOTIFY: spotify, FIXTURES: fixtures, PATH: `${bin}:${process.env.PATH}` };
   mkdirSync(join(tess, 'rescue'), { recursive: true });
   script(join(tess, 'rescue/rescue.sh'), '#!/bin/zsh\nhead -1 "$TMP/o" | grep -qx "tess-rescue 2" || exit 1\n');
@@ -80,7 +83,7 @@ esac
   const uninstall = execFileSync('/bin/sh', [join(tess, 'tess'), 'uninstall'], { env, encoding: 'utf8' });
   assert.match(uninstall, /Spotify is back to normal/);
   assert.ok(!existsSync(join(spotify, 'Contents/Resources/Apps/xpui')), 'Tess is out of Spotify');
-  assert.equal(readFileSync(join(spotify, 'Contents/Resources/Apps/xpui.spa'), 'utf8'), 'fake stock Spotify');
+  assert.deepEqual(readFileSync(join(spotify, 'Contents/Resources/Apps/xpui.spa')), STOCK);
   assert.match(readFileSync(join(fixtures, 'launchctl.log'), 'utf8'), /enable .*music.tess.rescue/, 'uninstall clears disabled state');
   assert.ok(!existsSync(tess), 'tess uninstall removes TESS_HOME');
   assert.ok(!existsSync(config), 'tess uninstall removes sandbox config');
