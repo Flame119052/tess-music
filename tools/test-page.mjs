@@ -3817,6 +3817,38 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           assert.ok(await page.until('document.querySelector("#tess-np.has-canvas .tn-text p").textContent.includes("Late album")'));
           assert.deepEqual(await page.run('[__film.src, __film.paused]'), [url, false]);
         }),
+        it('canvas: two players share one download and one cache entry', 'canvas', async page => {
+          assert.ok(await page.until('document.querySelector("#tess-np.has-canvas") && document.querySelector(".tess-side-cover.has-canvas")', 3000));
+          assert.ok(await page.run('!__fake.logs.includes("MediaSource.endOfStream")'), 'both start before the last segment');
+          assert.ok(await page.until('__fake.logs.filter(l => l === "MediaSource.endOfStream").length === 2', 4000));
+          assert.deepEqual(await page.run(`[${manifests}, ${segs}, __tess.debug.canvasCache()]`), [1, 5, {entries:1, bytes:5120}]);
+        }),
+        it('canvas: leaving a shared download stops only the last request', 'canvas', async page => {
+          assert.ok(await page.until('__fake.logs.filter(l => l === "MediaSource.endOfStream").length === 2', 4000));
+          await page.run(`(() => {
+            const fetch = window.fetch;
+            window.__signals = [];
+            window.fetch = (url, opts) => {
+              if (String(url).includes('/seg/')) __signals.push(opts.signal);
+              return fetch(url, opts);
+            };
+            __fake.failSegAt = __fake.segCount + 2;
+            __fake.holdFailure = true;
+            window.__a = document.createElement('video');
+            window.__b = document.createElement('video');
+            __tess.debug.playCanvas(__a, 'shared').then(ok => { window.__left = !ok; });
+          })()`);
+          assert.ok(await page.until('__fake.waiting() === 1'));
+          const appends = '__fake.logs.filter(l => l.startsWith("MediaSource.append")).length';
+          const before = await page.run(appends);
+          await page.run(`void __tess.debug.playCanvas(__b, 'shared').then(ok => { window.__last = !ok; })`);
+          assert.ok(await page.until(`${appends} > ${before} || __fake.waiting() > 1`));
+          await page.run('__tess.debug.playCanvas(__a, "")');
+          assert.deepEqual(await page.run('[__signals.length, __signals.at(-1).aborted, !!window.__left]'), [2, false, true]);
+          await page.run('__tess.debug.playCanvas(__b, "")');
+          assert.deepEqual(await page.run('[__signals.at(-1).aborted, !!window.__last]'), [true, true]);
+          await page.run('__fake.answer()');
+        }),
         it('canvas: the full-screen player and side panel start on the first segment and loop', 'canvas', async (page) => {
           assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && document.querySelector(".tess-side-cover.has-canvas")', 1200), 'both surfaces play');
           assert.ok(await page.until('__fake.logs.filter((l) => l === "MediaSource.endOfStream").length >= 2', 3000), 'both finish streaming');
