@@ -1612,8 +1612,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   rejected because the updater already on a Mac runs that first refresh and would not pass it. A page Tess does not
   know is left alone; a failed write abandons the whole staged folder; a replacement without the sign-in app is refused.
   The updater notes which theme and patcher were staged together and stages once when that pair changes, since an
-  older updater refreshes the live folder and `reapply` only handles a stock Spotify.
-- **D-221 · 27 Dec 2026 · Agent** — An archive counts as Spotify's only if it opens, has its page, and has every
-  script that page loads (#293). A backup is replaced only from a whole `xpui.spa`; restore and uninstall refuse a
-  broken copy and uninstall tries the other one. Considered: size alone; a list of known checksums per version, which
+  older updater refreshes the live folder and `reapply` only handles a stock Spotify. That note is written before the
+  switch and renamed after it, so one that cannot be written stops the switch instead of repeating it.
+- **D-221 · 27 Dec 2026 · Agent** — An archive counts as Spotify's only if it opens, has its page, the page names at
+  least one script of its own, and every such script is there (#293). A backup is replaced only from a whole `xpui.spa`
+  and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
+  tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
