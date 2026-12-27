@@ -3002,7 +3002,7 @@ window.TessSidebar = (() => {
 
   // Only keep the visible items and a little on either side. The spacers
   // preserve the full scroll range. A rename keeps the same focused node.
-  function viewport(host, horizontal, update) {
+  function viewport(host, horizontal, update, { release, coverOf } = {}) {
     const axis = horizontal ? 'scrollLeft' : 'scrollTop';
     const dimension = horizontal ? 'width' : 'height';
     const pad = () => {
@@ -3013,25 +3013,62 @@ window.TessSidebar = (() => {
     };
     const before = pad(), after = pad();
     host.replaceChildren(before, after);
-    let list = [], offsets = [0], nodes = new Map(), pos = 0, extent = horizontal ? 1440 : 960;
-    let last = -1, deferred;
+    let list = [], offsets = [0], nodes = new Map(), pos = 0, prevPos = 0, dir = 1, extent = horizontal ? 1440 : 960;
+    let last = -1, deferred, warmGen = 0;
+    const warmed = new Set(), warming = new Set();
+    const WARM_MAX = 4, WARM_LIMIT = 128, WARM_AHEAD = horizontal ? 10 : 16;
+    function warmAhead(first, end) {
+      if (!coverOf || document.hidden || !list.length) return;
+      const gen = warmGen;
+      const indices = [];
+      for (let k = 0; k < WARM_AHEAD; k++) {
+        const idx = dir > 0 ? end + k : first - 1 - k;
+        if (idx >= 0 && idx < list.length) indices.push(idx);
+      }
+      for (const idx of indices) {
+        if (warming.size >= WARM_MAX) break;
+        const url = coverOf(list[idx]);
+        if (!url || warmed.has(url) || warming.has(url)) continue;
+        warming.add(url);
+        const img = new Image();
+        img.decoding = 'async';
+        if ('fetchPriority' in img) img.fetchPriority = 'low';
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          warming.delete(url);
+          warmed.add(url);
+          if (warmed.size > WARM_LIMIT) warmed.delete(warmed.values().next().value);
+          if (gen === warmGen) warmAhead(first, end);
+        };
+        img.onload = img.onerror = finish;
+        img.src = url;
+        if (typeof img.decode === 'function') img.decode().then(finish, finish);
+      }
+    }
     // Keep the item under the pointer still when a play, pin or recommendation
     // would move it. Explicit searches and sort changes apply immediately.
     host.onpointerleave = () => {
       if (deferred) set(deferred, false, true);
     };
     function draw(force = false) {
+      if (pos !== prevPos) { dir = pos > prevPos ? 1 : -1; prevPos = pos; }
       let lo = 0, hi = list.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
         if (offsets[mid + 1] <= pos) lo = mid + 1;
         else hi = mid;
       }
-      const first = Math.max(0, lo - 4);
+      const first = Math.max(0, lo - (horizontal ? 4 : 6));
       if (!force && last === first) return;
       last = first;
       let end = first;
-      while (end < list.length && offsets[end] < pos + extent + (horizontal ? 960 : 280)) end++;
+      while (end < list.length && offsets[end] < pos + extent + (horizontal ? 1200 : 448)) end++;
+      const want = new Set();
+      for (let i = first; i < end; i++) want.add(list[i].key || list[i].uri);
+      // Release departing rows first so recycled nodes are immediately available for entering rows.
+      for (const [key, node] of nodes) if (!want.has(key)) { node.remove(); release?.(node); }
       const keep = new Map();
       for (let i = first; i < end; i++) {
         const item = list[i], key = item.key || item.uri;
@@ -3039,8 +3076,6 @@ window.TessSidebar = (() => {
         const row = old && !force ? old : update(old, item, i);
         keep.set(key, row);
       }
-      // A departing first row would make every following row look out of place.
-      for (const [key, node] of nodes) if (!keep.has(key)) node.remove();
       let anchor = before;
       for (const row of keep.values()) {
         if (row !== anchor.nextSibling) host.insertBefore(row, anchor.nextSibling);
@@ -3049,6 +3084,7 @@ window.TessSidebar = (() => {
       nodes = keep;
       before.style[dimension] = offsets[first] + 'px';
       after.style[dimension] = (offsets.at(-1) - offsets[end]) + 'px';
+      warmAhead(first, end);
     }
     const observer = new ResizeObserver(([entry]) => {
       if (!entry.contentRect[dimension]) return;
@@ -3103,6 +3139,8 @@ window.TessSidebar = (() => {
     return {
       set,
       dispose() {
+        warmGen++;
+        warming.clear();
         observer.disconnect();
         host.onscroll = host.onkeydown = host.onpointerleave = null;
         host.replaceChildren();
@@ -3394,7 +3432,7 @@ window.TessSidebar = (() => {
           mini.paint(week, week.segments.at(-1)?.cover);
         }
       }
-    });
+    }, { rootMargin: '240px' });
     function clearHistory() {
       seen.disconnect();
       for (const mini of miniatures.values()) mini.dispose();
@@ -3573,8 +3611,21 @@ window.TessSidebar = (() => {
       row.classList.toggle('playing', uri === (ctx.includes('local-files') ? 'spotify:local-files' : ctx));
       row.classList.toggle('here', libPath(uri) === route());
     }
+    const rowPool = [];
+    const releaseRow = (node) => {
+      if (node.classList.contains('tt-item') && !node.classList.contains('tt-pick') && rowPool.length < 24) rowPool.push(node);
+    };
+    const coverOf = (item) => {
+      if (!item || item.group) return '';
+      return libImage(item.pick ? item.pick.item : item);
+    };
     function sleeve(old, item, ms, peak, detail) {
       const row = old || template.cloneNode(true);
+      let parts = row._parts;
+      if (!parts) {
+        const s = row.firstElementChild, t = row.lastElementChild;
+        parts = row._parts = { disc: s.firstElementChild, art: s.lastElementChild, title: t.firstElementChild, sub: t.lastElementChild };
+      }
       const img = libImage(item);
       const sub = detail || (ms ? subOf(item).split(' \u00b7 ')[0] + ' \u00b7 ' + duration(ms) : subOf(item));
       const slide = ms ? Math.round(100 * ms / peak) : 0;
@@ -3583,16 +3634,16 @@ window.TessSidebar = (() => {
         row._sig = sig;
         row.dataset.uri = item.uri;
         row.dataset.name = row.title = item.name;
-        const art = q(row, '.tt-art');
-        art.style.backgroundImage = img ? `url("${img}")` : '';
+        const { art, disc, title, sub: subEl } = parts;
+        const bg = img ? `url("${img}")` : '';
+        art.style.backgroundImage = bg;
         art.classList.toggle('tt-local', !img);
-        const disc = q(row, '.tt-disc');
         disc.hidden = !ms;
-        disc.style.backgroundImage = art.style.backgroundImage;
-        disc.style.transform = `translateX(${ms ? 10 + slide * .44 : 0}%)`;
+        disc.style.backgroundImage = ms ? bg : '';
+        disc.style.transform = ms ? `translateX(${10 + slide * .44}%)` : '';
         row.classList.toggle('round', item.type === 'artist');
-        q(row, 'b').textContent = item.name;
-        q(row, 'small').textContent = sub;
+        title.textContent = item.name;
+        subEl.textContent = sub;
       }
       return row;
     }
@@ -3604,12 +3655,15 @@ window.TessSidebar = (() => {
       }
       const picked = item.pick;
       if (picked) item = picked.item;
-      const row = sleeve(picked && old ? q(old, '.tt-item') : old, item, times.get(item.uri), highest);
-      if (!old) {
-        row.classList.toggle('ts-sleeve', wide);
-        row.onclick = () => Spicetify.Platform.History.push(libPath(item.uri));
-        row.ondblclick = () => Spicetify.Player.playUri(item.uri);
+      const base = picked && old ? q(old, '.tt-item') : (old || (!picked && rowPool.pop()) || null);
+      const row = sleeve(base, item, times.get(item.uri), highest);
+      row._uri = item.uri;
+      if (!row._wired) {
+        row._wired = true;
+        row.onclick = () => Spicetify.Platform.History.push(libPath(row._uri));
+        row.ondblclick = () => Spicetify.Player.playUri(row._uri);
       }
+      if (row.classList.contains('ts-sleeve') !== !!wide) row.classList.toggle('ts-sleeve', !!wide);
       mark(row, item.uri);
       if (!picked) return row;
       const wrap = old || el('<div class="tt-pick"><button class="tt-hide" type="button">\u00d7</button></div>');
@@ -3632,7 +3686,7 @@ window.TessSidebar = (() => {
       const select = q(section, 'select');
       select.setAttribute('aria-label', 'Sort ' + label);
       select.value = sorts[label] || 'recent';
-      const rows = viewport(q(section, '.ts-shelfrow'), true, update);
+      const rows = viewport(q(section, '.ts-shelfrow'), true, update, { release: releaseRow, coverOf });
       const state = { section, rows };
       select.onchange = () => {
         sorts[label] = select.value;
@@ -3753,9 +3807,10 @@ window.TessSidebar = (() => {
         compact?.dispose();
         for (const state of shelves.values()) state.rows.dispose();
         shelves.clear();
+        rowPool.length = 0;
         list.replaceChildren();
         timeline.classList.toggle('shelves', wide);
-        compact = !wide && !rail ? viewport(list, false, update) : null;
+        compact = !wide && !rail ? viewport(list, false, update, { release: releaseRow, coverOf }) : null;
       }
       rendering = true;
       try { showWeek(items, wide, rail); } finally { rendering = false; }
@@ -3868,23 +3923,48 @@ window.TessSidebar = (() => {
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
   const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
   const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
-  const MAX_PENDING = 64;
+  const MAX_PENDING = 512;
   const fullChange = () => ({ full: true });
+  let otherSubtreeSel = '';
   const subtreeMatches = (nodes, selector) => {
+    if (!selector) return false;
+    if (selector === 'button') {
+      for (const n of nodes) {
+        if (n.tagName === 'BUTTON' || (n.firstElementChild && n.getElementsByTagName('button').length)) return true;
+      }
+      return false;
+    }
     for (const n of nodes) {
-      if (n.nodeType === 1 && (n.matches(selector) || (n.firstElementChild && n.querySelector(selector)))) return true;
+      if (n.matches(selector) || (n.firstElementChild && n.querySelector(selector))) return true;
     }
     return false;
   };
-  const matchesDeps = (deps, records) => {
-    for (const m of records) {
-      if (m.type === 'attributes' && !deps.attrs?.has(m.attributeName)) continue;
-      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (deps.roots && t?.closest(deps.roots)) return true;
-      if (deps.selectors && t?.matches(deps.selectors)) return true;
-      if (m.type === 'childList' && (subtreeMatches(m.addedNodes, deps.subtree) || subtreeMatches(m.removedNodes, deps.subtree))) return true;
+  const matchBatch = (batch) => {
+    const { childTargets, attrTargets, elNodes, hasOtherSubtree } = batch;
+    for (const step of placers) {
+      if (pendingSteps.has(step)) continue;
+      const deps = step.deps;
+      let hit = false;
+      if (deps.roots || deps.selectors) {
+        for (const t of childTargets) {
+          if ((deps.roots && t.closest(deps.roots)) || (deps.selectors && t.matches(deps.selectors))) { hit = true; break; }
+        }
+        if (!hit && deps.attrs) {
+          for (const attr of deps.attrs) {
+            const set = attrTargets.get(attr);
+            if (!set) continue;
+            for (const t of set) {
+              if ((deps.roots && t.closest(deps.roots)) || (deps.selectors && t.matches(deps.selectors))) { hit = true; break; }
+            }
+            if (hit) break;
+          }
+        }
+      }
+      if (!hit && elNodes.length && deps.subtree) {
+        if (deps.subtree === 'button' || hasOtherSubtree) hit = subtreeMatches(elNodes, deps.subtree);
+      }
+      if (hit) pendingSteps.add(step);
     }
-    return false;
   };
   const runStep = (step, change) => { try { step.fn(change); } catch {} };
   let placeQueued = false, pendingFull = false, flushes = 0, rafId = 0;
@@ -3980,27 +4060,43 @@ window.TessSidebar = (() => {
     rafId = requestAnimationFrame(flushPlacers);
   };
   const ownIcon = (n) => n.nodeType === 1 && n.matches('[data-tess-ico]');
-  const keepRecord = (m) => {
-    const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-    if (!t || t.closest(IGNORE)) return false;
-    // classList.add/setAttribute of a value already there still fires a record; ignore writes that changed nothing
-    if (m.type === 'attributes' && m.oldValue === t.getAttribute(m.attributeName)) return false;
-    if (m.type === 'childList') {
-      const nodes = [...m.addedNodes, ...m.removedNodes].filter((n) => n.nodeType === 1);
-      if (nodes.length && nodes.every((n) => n.matches(TESS_OWNED))) return false;
-      if (m.addedNodes.length && [...m.addedNodes].every(ownIcon) && [...m.removedNodes].every(ownIcon)) return false;
-    }
-    // buttons in Spotify's own bar still matter (DJ button, save, quality), but its clock ticking does not
-    if (t.closest('[data-testid="now-playing-bar"]')) {
-      const touched = t.closest('button') || [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && (n.matches('button') || (n.firstElementChild && n.querySelector('button'))));
-      return !!touched;
-    }
-    return true;
-  };
   const acceptRecords = (records) => {
     // Checking a handful of watched roots is cheaper than traversing a whole removed playlist.
     if (records.some((m) => m.removedNodes.length)) pruneStyleWatchers();
-    const kept = records.filter(keepRecord);
+    const ignoreCache = new Map(), barCache = new Map();
+    const kept = [];
+    for (const m of records) {
+      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      if (!t) continue;
+      let ignored = ignoreCache.get(t);
+      if (ignored === undefined) { ignored = !!t.closest(IGNORE); ignoreCache.set(t, ignored); }
+      if (ignored) continue;
+      if (m.type === 'attributes' && m.oldValue === t.getAttribute(m.attributeName)) continue;
+      if (m.type === 'childList') {
+        let allOwned = true, anyEl = false, allIcon = true;
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          anyEl = true;
+          if (allOwned && !n.matches(TESS_OWNED)) allOwned = false;
+          if (allIcon && !n.hasAttribute('data-tess-ico')) allIcon = false;
+        }
+        for (const n of m.removedNodes) {
+          if (n.nodeType !== 1) continue;
+          anyEl = true;
+          if (allOwned && !n.matches(TESS_OWNED)) allOwned = false;
+          if (allIcon && !n.hasAttribute('data-tess-ico')) allIcon = false;
+        }
+        if (anyEl && allOwned) continue;
+        if (m.addedNodes.length && allIcon && [...m.addedNodes].every(ownIcon) && [...m.removedNodes].every(ownIcon)) continue;
+      }
+      let inBar = barCache.get(t);
+      if (inBar === undefined) { inBar = !!t.closest('[data-testid="now-playing-bar"]'); barCache.set(t, inBar); }
+      if (inBar) {
+        const touched = t.closest('button') || [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && (n.tagName === 'BUTTON' || (n.firstElementChild && n.getElementsByTagName('button').length)));
+        if (!touched) continue;
+      }
+      kept.push(m);
+    }
     if (!kept.length) return;
     for (const m of kept) if (m.addedNodes.length) watchAttrsIn(m.addedNodes);
     if (pendingFull) return;
@@ -4009,10 +4105,22 @@ window.TessSidebar = (() => {
       pendingSteps.clear();
       pendingRecords.length = 0;
     } else {
-      // Remember the work for the frame. Don't walk every subtree a second time at paint.
-      for (const step of placers) {
-        if (!pendingSteps.has(step) && matchesDeps(step.deps, kept)) pendingSteps.add(step);
+      // Remember the work for the frame. Deduplicate targets and test non-button subtrees once per node.
+      const childTargets = new Set(), attrTargets = new Map(), elNodes = [];
+      for (const m of kept) {
+        const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+        if (m.type === 'childList') {
+          if (t) childTargets.add(t);
+          for (const n of m.addedNodes) if (n.nodeType === 1) elNodes.push(n);
+          for (const n of m.removedNodes) if (n.nodeType === 1) elNodes.push(n);
+        } else if (m.type === 'attributes' && t) {
+          let set = attrTargets.get(m.attributeName);
+          if (!set) attrTargets.set(m.attributeName, set = new Set());
+          set.add(t);
+        }
       }
+      const hasOtherSubtree = !!otherSubtreeSel && subtreeMatches(elNodes, otherSubtreeSel);
+      matchBatch({ childTargets, attrTargets, elNodes, hasOtherSubtree });
       if (!pendingSteps.size) return;
       pendingRecords.push(...kept);
     }
@@ -4027,10 +4135,12 @@ window.TessSidebar = (() => {
   // placers run the moment Spotify draws; one shared slow timer is the backup for all of them (it used to be one
   // timer per placer, a dozen of them waking the page several times a second between them)
   const onDraw = (fn, { roots = [], selectors = [], attrs }) => {
+    const subtree = [...roots, ...selectors].join(',');
     placers.push({ fn, deps: {
-      roots: roots.join(','), selectors: selectors.join(','), subtree: [...roots, ...selectors].join(','),
+      roots: roots.join(','), selectors: selectors.join(','), subtree,
       attrs: attrs && new Set(attrs),
     } });
+    if (subtree && subtree !== 'button') otherSubtreeSel = otherSubtreeSel ? `${otherSubtreeSel},${subtree}` : subtree;
   };
 
   const onVisibility = () => {
@@ -4081,14 +4191,18 @@ window.TessSidebar = (() => {
   const trackCanvasCache = new Map();
   function loadArt(url) {
     if (!url) return Promise.resolve(null);
-    if (!artImages.has(url)) {
-      // Spotify serves collages and small library covers from its own spotify: address, which refuses a request that
-      // asks for permission to read the pixels, and lets them be read without it. A few picture servers never give
-      // permission: their covers can still be painted, only not measured (see glowDim).
-      const load = (ask) => new Promise((r, no) => { const i = new Image(); if (ask) i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = no; i.src = url; });
-      artImages.set(url, (url.startsWith('spotify:') ? load(false) : load(true).catch(() => load(false).then((i) => { i.unreadable = true; return i; }))).catch(() => { artImages.delete(url); return null; }));
-      if (artImages.size > 6) artImages.delete(artImages.keys().next().value);
+    if (artImages.has(url)) {
+      const hit = artImages.get(url);
+      artImages.delete(url);
+      artImages.set(url, hit);
+      return hit;
     }
+    // Spotify serves collages and small library covers from its own spotify: address, which refuses a request that
+    // asks for permission to read the pixels, and lets them be read without it. A few picture servers never give
+    // permission: their covers can still be painted, only not measured (see glowDim).
+    const load = (ask) => new Promise((r, no) => { const i = new Image(); if (ask) i.crossOrigin = 'anonymous'; i.decoding = 'async'; i.onload = () => r(i); i.onerror = no; i.src = url; });
+    artImages.set(url, (url.startsWith('spotify:') ? load(false) : load(true).catch(() => load(false).then((i) => { i.unreadable = true; return i; }))).catch(() => { artImages.delete(url); return null; }));
+    if (artImages.size > 24) artImages.delete(artImages.keys().next().value);
     return artImages.get(url);
   }
   const GLOW_LAYERS = [[0.5, 0.5, 1.5, 0.85, 1 / 70], [0.7, 0.5, 1.1, 0.55, -1 / 95], [0.25, 0.75, 0.9, 0.45, 1 / 120]];
@@ -4330,7 +4444,15 @@ window.TessSidebar = (() => {
     car.setAttribute('data-tess-arrows', '');
     // measuring and marking are apart, so a pass over many shelves measures them all in one layout
     const measure = () => { const { scrollWidth: all, clientWidth: seen, scrollLeft: at } = sc; return [all > seen + 4, at <= 4, at + seen >= all - 4]; };
-    const show = ([over, start, end]) => { car.toggleAttribute('data-tess-overflow', over); car.toggleAttribute('data-at-start', start); car.toggleAttribute('data-at-end', end); };
+    let prev = null;
+    const show = (next) => {
+      if (prev && prev[0] === next[0] && prev[1] === next[1] && prev[2] === next[2]) return;
+      prev = next;
+      const [over, start, end] = next;
+      car.toggleAttribute('data-tess-overflow', over);
+      car.toggleAttribute('data-at-start', start);
+      car.toggleAttribute('data-at-end', end);
+    };
     const sync = () => show(measure());
     car.__tessArrows = { measure, show };
     sc.addEventListener('scroll', sync, { passive: true });
@@ -4574,6 +4696,7 @@ window.TessSidebar = (() => {
   // (reading the page's animations is not free).
   const markScrollHints = () => {
     if (typeof ScrollTimeline === 'undefined' || document.hidden) return;
+    if (!document.querySelector('[data-testid="component-shelf"], [data-tess-carousel]')) return;
     const found = [];
     for (const an of document.getAnimations()) {
       if (!(an.timeline instanceof ScrollTimeline)) continue;
@@ -5654,6 +5777,91 @@ window.TessSidebar = (() => {
   // accessibility and hit testing, even part way through a turn.
   let cards = [], focusIndex = 0, playingIndex = -1;
   let visibleCards = new Set(), entry = [];
+  // Cache track geometry so scrolling never forces synchronous layout reads (offsetWidth/offsetLeft/clientWidth).
+  let flowGeom = null, focusCard = null, lastFlowPos = NaN, flowDir = 1, flowGen = 0;
+  const FLOW_PREFETCH_MAX = 4, FLOW_AHEAD = 14, FLOW_BEHIND = 4, FLOW_EVICT_DIST = 54;
+  const flowPrefetching = new Set();
+  const flowDecoded = new WeakSet();
+  const flowResize = new ResizeObserver(() => { flowGeom = null; });
+  flowResize.observe(track);
+  onDispose(() => flowResize.disconnect());
+  function readFlowGeom() {
+    if (flowGeom) return flowGeom;
+    if (!cards.length) return null;
+    const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), width = track.clientWidth;
+    if (!size || !pitch || !width) return null;
+    return (flowGeom = { size, pitch, first, width });
+  }
+  function loadCardImg(c, priority) {
+    const img = c.firstElementChild;
+    const src = img?.dataset.src;
+    if (!src) return false;
+    if ('fetchPriority' in img && img.fetchPriority !== priority) img.fetchPriority = priority;
+    if (img.getAttribute('src') !== src) {
+      img.src = src;
+      if (typeof img.decode === 'function') img.decode().then(() => flowDecoded.add(img), () => {});
+      return true;
+    }
+    if (!flowDecoded.has(img) && typeof img.decode === 'function' && !img.complete) {
+      img.decode().then(() => flowDecoded.add(img), () => {});
+    }
+    return false;
+  }
+  function pumpFlowPrefetch() {
+    if (!flowShown() || !cards.length || document.hidden) return;
+    const geom = flowGeom;
+    if (!geom) return;
+    const reach = Math.ceil(geom.width / geom.size + 1);
+    const dir = flowDir;
+    const gen = flowGen;
+    // Build lookahead candidates biased 3:1 in the current scroll direction so fast flicks pre-decode ahead.
+    const order = [];
+    let a = reach + 1, b = reach + 1;
+    const aMax = reach + FLOW_AHEAD, bMax = reach + FLOW_BEHIND;
+    while (a <= aMax || b <= bMax) {
+      for (let k = 0; k < 3 && a <= aMax; k++, a++) {
+        const idx = focusIndex + dir * a;
+        if (idx >= 0 && idx < cards.length) order.push(idx);
+      }
+      if (b <= bMax) {
+        const idx = focusIndex - dir * b;
+        if (idx >= 0 && idx < cards.length) order.push(idx);
+        b++;
+      }
+    }
+    for (const idx of order) {
+      if (flowPrefetching.size >= FLOW_PREFETCH_MAX) break;
+      const c = cards[idx];
+      const img = c.firstElementChild;
+      const src = img?.dataset.src;
+      if (!src || flowPrefetching.has(img)) continue;
+      if (img.getAttribute('src') === src && (img.complete || flowDecoded.has(img))) continue;
+      if ('fetchPriority' in img) img.fetchPriority = 'low';
+      flowPrefetching.add(img);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        flowPrefetching.delete(img);
+        if (gen === flowGen && flowShown()) pumpFlowPrefetch();
+      };
+      img.addEventListener('load', finish, { once: true });
+      img.addEventListener('error', finish, { once: true });
+      if (img.getAttribute('src') !== src) img.src = src;
+      if (typeof img.decode === 'function') img.decode().then(() => { flowDecoded.add(img); finish(); }, finish);
+    }
+    // Keep memory bounded on very long queues by releasing images far from the viewport.
+    if (cards.length > FLOW_EVICT_DIST * 2) {
+      for (let i = 0; i < cards.length; i++) {
+        if (Math.abs(i - focusIndex) <= FLOW_EVICT_DIST) continue;
+        const c = cards[i], img = c.firstElementChild;
+        if (!visibleCards.has(c) && img.hasAttribute('src') && !flowPrefetching.has(img)) {
+          img.removeAttribute('src');
+          flowDecoded.delete(img);
+        }
+      }
+    }
+  }
   function finishEntry() {
     for (const a of entry) a.cancel();
     for (const [node, a] of moves) if (node.classList.contains('tn-card')) { a.cancel(); moves.delete(node); }
@@ -5694,25 +5902,42 @@ window.TessSidebar = (() => {
   }
   function layoutFlow(opening = false) {
     if (!flowShown() || !cards.length) return;
-    const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), mid = viewCentre();
-    if (!size || !pitch) return;
+    const geom = readFlowGeom();
+    if (!geom) return;
+    const { size, pitch, first, width } = geom;
+    const mid = track.scrollLeft + width / 2;
     const position = (mid - first) / pitch;
-    const reach = Math.ceil(track.clientWidth / size + 1);
+    if (Number.isFinite(lastFlowPos) && Math.abs(position - lastFlowPos) > 0.05) {
+      flowDir = position > lastFlowPos ? 1 : -1;
+    }
+    lastFlowPos = position;
+    const reach = Math.ceil(width / size + 1);
     const visible = new Set();
     focusIndex = Math.max(0, Math.min(cards.length - 1, Math.round(position)));
     const from = Math.max(0, focusIndex - reach), to = Math.min(cards.length - 1, focusIndex + reach);
-    for (let i = from; i <= to; i++) {
+    // Load visible covers center-outward (scroll direction first) so the cover under the user's eyes wins the network.
+    const nextFocus = cards[focusIndex];
+    if (focusCard !== nextFocus) {
+      if (focusCard) { focusCard.removeAttribute('data-centre'); focusCard.tabIndex = -1; }
+      if (nextFocus) { nextFocus.setAttribute('data-centre', ''); nextFocus.tabIndex = 0; }
+      focusCard = nextFocus;
+    }
+    const visOrder = [focusIndex];
+    for (let step = 1; step <= reach; step++) {
+      const fwd = focusIndex + flowDir * step, back = focusIndex - flowDir * step;
+      if (fwd >= from && fwd <= to) visOrder.push(fwd);
+      if (back >= from && back <= to) visOrder.push(back);
+    }
+    for (const i of visOrder) {
       const c = cards[i], d = i - position;
       visible.add(c);
       if (!visibleCards.has(c)) {
         c.style.visibility = c.style.contentVisibility = 'visible';
-        const img = c.firstElementChild;
-        if (img.dataset.src && !img.hasAttribute('src')) img.src = img.dataset.src;
+        loadCardImg(c, i === focusIndex ? 'high' : 'auto');
+      } else if (i === focusIndex) {
+        loadCardImg(c, 'high');
       }
       placeCard(c, d, size, pitch, reach);
-      c.toggleAttribute('data-centre', i === focusIndex);
-      const tab = i === focusIndex ? 0 : -1;
-      if (c.tabIndex !== tab) c.tabIndex = tab;
       if (opening && !reduced.matches && i !== focusIndex) {
         const behind = `translateX(${-d * pitch}px) perspective(${3.6 * size}px) translate3d(0px,0px,${-size * .4}px) rotateY(0deg)`;
         entry.push(c.animate([{ transform: behind }, { transform: poseAt(d, size, pitch) }], { duration: 540, easing: 'cubic-bezier(.2,.8,.2,1)' }));
@@ -5722,12 +5947,12 @@ window.TessSidebar = (() => {
       c.style.visibility = c.style.contentVisibility = 'hidden';
       placed.get(c)?.cancel();
       placed.delete(c);
-      c.removeAttribute('data-centre');
-      c.tabIndex = -1;
+      if (c === focusCard) { c.removeAttribute('data-centre'); c.tabIndex = -1; focusCard = null; }
     }
     visibleCards = visible;
     const near = playingIndex < 0 || Math.abs(playingIndex - position) < 1.2;
     if (backNow.hidden !== near) backNow.hidden = near;
+    pumpFlowPrefetch();
   }
   const moveFlow = () => {
     if (!flowShown() || flowFrame) return;
@@ -5735,7 +5960,7 @@ window.TessSidebar = (() => {
   };
 
   // Out of sight, a cover keeps its place in the row but its picture and words cost nothing to style or lay out.
-  const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
+  const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" decoding="async" draggable="false"><span><b></b><small></small></span></button>');
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
@@ -5747,9 +5972,18 @@ window.TessSidebar = (() => {
       return { t, when, key: `${id}#${n}` };
     });
     const note = coming.length ? '' : isDj(context) ? 'The DJ picks each song as it goes, so there is nothing lined up yet.' : 'Nothing queued. Spotify Autoplay picks what comes next.';
-    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url]), note, context?.uri]);
+    let sig = `${context?.uri || ''}\n${note}\n`;
+    for (const s of songs) {
+      const t = s.t;
+      const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(',');
+      const imgU = t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '';
+      sig += `${s.key}|${s.when}|${t.name || t.metadata?.title || ''}|${who}|${imgU}\n`;
+    }
     if (sig === flowSig && !fresh) return;
     flowSig = sig;
+    flowGen++;
+    flowPrefetching.clear();
+    flowGeom = null;
     finishEntry();
     const old = new Map(cards.map(c => [c.dataset.key, c]));
     // Where the person was looking, so a change of song does not pull the row away from what they scrolled to.
@@ -5768,9 +6002,10 @@ window.TessSidebar = (() => {
       c.dataset.key = key;
       c.dataset.when = when;
       c.setAttribute('aria-current', String(when === 'now'));
-      const img = q(c, 'img'), src = (when === 'now' && artUrl()) || imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
+      const img = c.firstElementChild, src = (when === 'now' && artUrl()) || imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
       if (img.dataset.src !== src) {
         img.dataset.src = src;
+        flowDecoded.delete(img);
         if (src && visibleCards.has(c)) img.src = src;
         else img.removeAttribute('src');
       }
@@ -5804,6 +6039,12 @@ window.TessSidebar = (() => {
     cancelAnimationFrame(flowFrame);
     flowFrame = 0;
     flowSig = '';
+    flowGen++;
+    flowPrefetching.clear();
+    flowGeom = null;
+    focusCard = null;
+    lastFlowPos = NaN;
+    flowDir = 1;
     cards = [];
     visibleCards.clear();
     unplace();
@@ -5866,7 +6107,7 @@ window.TessSidebar = (() => {
   });
   backNow.onclick = () => { finishEntry(); centreOn(nowCard(), 'smooth'); };
   listen(window, 'resize', () => {
-    if (flowShown()) { finishEntry(); centreOn(cards[focusIndex]); layoutFlow(); }
+    if (flowShown()) { flowGeom = null; finishEntry(); centreOn(cards[focusIndex]); layoutFlow(); }
   });
 
   // While the DJ plays, Spotify's side panel says there is no queue. When Spotify does hand over the DJ's next songs
@@ -7655,7 +7896,7 @@ window.TessSidebar = (() => {
   djSize.observe(bar);
   djSize.observe(q(bar, '.tb-tools'));
   onDispose(() => djSize.disconnect());
-  onDraw(alignDj, { selectors: ['[data-testid="now-playing-bar"]', '[data-testid="now-playing-bar"] *'], attrs: ['aria-label'] });
+  onDraw(alignDj, { roots: ['[data-testid="now-playing-bar"]'], selectors: ['[data-testid="now-playing-bar"]'], attrs: ['aria-label'] });
 
   // React must keep its original SVG so it can reconcile and remove it on the next render.
   const PLAY_BODY = '<path d="M7.6 4.3a1.3 1.3 0 0 0-2 1.1v13.2a1.3 1.3 0 0 0 2 1.1l10.4-6.6a1.3 1.3 0 0 0 0-2.2z"/>';
@@ -7683,7 +7924,24 @@ window.TessSidebar = (() => {
   const FILLED_ICONS = new Set(['Now playing view']);
   const stockSel = [...STOCK_ICONS.keys()].map((l) => `button[aria-label="${l}"]`).join(',')
     + ', button[aria-label^="Play"], button[aria-label^="Pause"], button[aria-label*="lyrics" i]';
+  const isStockButton = (b) => {
+    if (!b || b.tagName !== 'BUTTON') return false;
+    const l = b.getAttribute('aria-label');
+    return !!l && (STOCK_ICONS.has(l) || l.startsWith('Play') || l.startsWith('Pause') || /lyrics/i.test(l));
+  };
   const stockIcons = new Map();
+  const stockSvgTemplates = new Map();
+  const stockSvgFor = (key, w, body, fill) => {
+    const k = `${key}|${w}`;
+    let tmpl = stockSvgTemplates.get(k);
+    if (!tmpl) {
+      tmpl = el(ico(w, w, body, fill));
+      tmpl.dataset.tessIco = key;
+      tmpl.setAttribute('aria-hidden', 'true');
+      stockSvgTemplates.set(k, tmpl);
+    }
+    return tmpl.cloneNode(true);
+  };
   const dropStockButton = (b) => {
     const previous = stockIcons.get(b);
     if (!previous) return;
@@ -7695,7 +7953,7 @@ window.TessSidebar = (() => {
   const styleStockButton = (b, known = false) => {
     if (!b || !b.isConnected) { dropStockButton(b); return false; }
     const previous = stockIcons.get(b);
-    if (b.closest(TESS_OWNED) || (!known && !b.matches(stockSel))) { dropStockButton(b); return false; }
+    if (b.closest(TESS_OWNED) || (!known && !isStockButton(b))) { dropStockButton(b); return false; }
     const orig = b.querySelector('svg:not([data-tess-ico])');
     if (!orig) { dropStockButton(b); return false; }
     const label = b.getAttribute('aria-label');
@@ -7708,7 +7966,7 @@ window.TessSidebar = (() => {
     let icon = previous?.icon;
     if (icon && !icon.isConnected) icon = null;
     if (!icon || icon.dataset.tessIco !== key || icon.getAttribute('width') !== String(w)) {
-      const next = el(ico(w, w, body, fill));
+      const next = stockSvgFor(key, w, body, fill);
       if (icon) {
         for (const attr of icon.getAttributeNames()) icon.removeAttribute(attr);
         for (const { name, value } of next.attributes) icon.setAttribute(name, value);
@@ -7716,8 +7974,6 @@ window.TessSidebar = (() => {
       } else {
         icon = next;
       }
-      icon.dataset.tessIco = key;
-      icon.setAttribute('aria-hidden', 'true');
     }
     if (orig.getAttribute('data-tess-orig-ico') !== '1') orig.setAttribute('data-tess-orig-ico', '1');
     if (orig.nextElementSibling !== icon) orig.after(icon);
@@ -7734,20 +7990,22 @@ window.TessSidebar = (() => {
       return;
     }
     const candidates = new Set();
-    const addButton = (b) => { if (b && (b.matches(stockSel) || stockIcons.has(b))) candidates.add(b); };
-    for (const t of c.targets) {
+    const addButton = (b) => { if (b && (isStockButton(b) || stockIcons.has(b))) candidates.add(b); };
+    for (const t of new Set(c.targets)) {
       if (t.nodeType !== 1) continue;
-      addButton(t.closest('button'));
-      if (t.matches('button')) addButton(t);
+      if (t.tagName === 'BUTTON') addButton(t);
+      else addButton(t.closest('button'));
     }
     for (const n of c.added) {
-      if (n.matches?.('button')) addButton(n);
-      const near = n.closest?.('button'); if (near) addButton(near);
-      if (n.firstElementChild) for (const b of n.querySelectorAll('button')) addButton(b);
+      if (n.tagName === 'BUTTON') addButton(n);
+      else {
+        const near = n.closest?.('button'); if (near) addButton(near);
+        if (n.firstElementChild) for (const b of n.getElementsByTagName('button')) addButton(b);
+      }
     }
     for (const n of c.removed) {
-      if (n.matches?.('button')) dropStockButton(n);
-      if (n.firstElementChild) for (const b of n.querySelectorAll('button')) dropStockButton(b);
+      if (n.tagName === 'BUTTON') dropStockButton(n);
+      else if (n.firstElementChild) for (const b of n.getElementsByTagName('button')) dropStockButton(b);
     }
     for (const b of candidates) styleStockButton(b);
   }
@@ -8204,8 +8462,8 @@ window.TessSidebar = (() => {
   const libImage = (it) => {
     const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
     if (u.startsWith('spotify:mosaic:')) return 'https://mosaic.scdn.co/300/' + u.split(':').slice(2).join('');
-    if (u.startsWith('spotify:image:')) return imageUrl(u);
-    return u.startsWith('http') ? u : '';
+    if (u.startsWith('spotify:image:')) return imageUrl(u).replace(/(scdn\.co\/image\/ab67616d)0000b273/, '$100001e02');
+    return u.startsWith('http') ? u.replace(/(scdn\.co\/image\/ab67616d)0000b273/, '$100001e02') : '';
   };
   const libPathCache = new Map();
   const libPath = (uri) => {
@@ -9124,7 +9382,7 @@ window.TessSidebar = (() => {
       self.light(source.currentSrc || source.src);
     } catch {}
   }
-  let heroStall = 0;
+  let heroStall = 0, heroHeightPx = 600;
   onDispose(() => { clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
   function setHeroHeight() {
     if (!html.classList.contains('tess-artist')) return;
@@ -9135,13 +9393,14 @@ window.TessSidebar = (() => {
     const hdr = page?.querySelector('.main-entityHeader-container');
     const bar = document.getElementById('tess-bar')?.getBoundingClientRect();
     const r = mv.getBoundingClientRect();
-    if (!hdr) return html.style.setProperty('--tess-hero-h', Math.round(r.height) + 'px');
+    if (!hdr) { heroHeightPx = Math.round(r.height) || 600; return html.style.setProperty('--tess-hero-h', heroHeightPx + 'px'); }
     let scroller = hdr.parentElement;
     while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
     const top0 = hdr.getBoundingClientRect().top + (scroller?.scrollTop || 0);
     const limit = (bar ? bar.top : r.bottom - 80) - 12;
     const actions = page.querySelector('[data-testid="action-bar"]')?.getBoundingClientRect().height || 104;
-    html.style.setProperty('--tess-hero-h', Math.round(limit - actions - top0) + 'px');
+    heroHeightPx = Math.round(limit - actions - top0) || 600;
+    html.style.setProperty('--tess-hero-h', heroHeightPx + 'px');
   }
   onDispose(() => {
     html.style.removeProperty('--tess-hero-h');
@@ -9311,8 +9570,8 @@ window.TessSidebar = (() => {
   }
   function heroScroll(scroller) {
     if (!html.classList.contains('tess-artist') || !scroller?.contains(document.querySelector('[data-testid="artist-page"]'))) return;
-    const hero = parseInt(getComputedStyle(html).getPropertyValue('--tess-hero-h')) || 600;
-    html.classList.toggle('tess-hero-past', scroller.scrollTop > hero - 160);
+    const past = scroller.scrollTop > heroHeightPx - 160;
+    if (html.classList.contains('tess-hero-past') !== past) html.classList.toggle('tess-hero-past', past);
     if (!heroVideo?.isConnected) return;
     heroVisible = heroVideo.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top;
     syncHero();
@@ -9334,16 +9593,39 @@ window.TessSidebar = (() => {
     if (!scroller.closest?.('.main-view-container, #main-view') && !scroller.querySelector?.('.main-view-container')) return;
     const band = document.querySelector('.main-topBar-container');
     if (!band) return;
+    const top = scroller.scrollTop;
+    if (top <= 0) {
+      if (band.hasAttribute('data-tess-titled') && (scroller.matches('.main-view-container__scroll-node, [data-overlayscrollbars-viewport]') || scroller.scrollHeight > scroller.clientHeight)) {
+        band.removeAttribute('data-tess-titled');
+      }
+      return;
+    }
     const title = scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
-    const past = title ? title.getBoundingClientRect().bottom < band.getBoundingClientRect().bottom + 4 : scroller.scrollTop > 240;
-    band.toggleAttribute('data-tess-titled', past && scroller.scrollTop > 0);
+    const past = title ? title.getBoundingClientRect().bottom < band.getBoundingClientRect().bottom + 4 : top > 240;
+    if (band.hasAttribute('data-tess-titled') !== past) band.toggleAttribute('data-tess-titled', past);
   }
-  listen(document, 'scroll', (e) => {
-    if (!(e.target instanceof Element) || e.target.closest('#tess-timeline, #tess-np, .Root__right-sidebar-peek')) return;
-    heroScroll(e.target);
-    bandTitle(e.target);
+  let scrollFrame = 0;
+  const scrollTargets = new Set();
+  const flushScroll = () => {
+    scrollFrame = 0;
+    if (stale()) { scrollTargets.clear(); return; }
+    for (const target of scrollTargets) {
+      if (!target.isConnected) continue;
+      heroScroll(target);
+      bandTitle(target);
+    }
+    scrollTargets.clear();
     if (setNav) markSettingsNav();
+  };
+  listen(document, 'scroll', (e) => {
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest('#tess-timeline, #tess-np, .Root__right-sidebar-peek')) return;
+    // Pure horizontal scrollers (Home shelves, carousels) never change vertical scrollTop.
+    if (!t.scrollTop && t.scrollLeft) return;
+    scrollTargets.add(t);
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(flushScroll);
   }, { capture: true, passive: true });
+  onDispose(() => { cancelAnimationFrame(scrollFrame); scrollFrame = 0; scrollTargets.clear(); });
   const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
   listen(window, 'resize', () => {
@@ -9394,7 +9676,8 @@ window.TessSidebar = (() => {
   await nextTurn();
   if (stale()) return;
   startWatch();
-  every(3000, () => runPlacers());
+  queueScrollHints();
+  every(15000, () => runPlacers());
   alignDj();
   onRoute();
   onboarding();
@@ -11313,7 +11596,8 @@ Object.defineProperty(window, 'TessDialPick', {
     else header.removeAttribute('data-tess-empty-cover');
   }
   const markSoon = () => {
-    const run = () => { if (!gone && !document.hidden) { markAddSongs(); markEmptyCover(); } };
+    if (!route().startsWith('/playlist/')) return;
+    const run = () => { if (!gone && !document.hidden && route().startsWith('/playlist/')) { markAddSongs(); markEmptyCover(); } };
     Promise.resolve().then(run);
     setTimeout(run, 0);
     setTimeout(run, 250);
@@ -11413,7 +11697,7 @@ Object.defineProperty(window, 'TessDialPick', {
       <section id="tess-shelf" aria-label="The records in this playlist">
         <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the records" aria-valuemin="1">
           <canvas aria-hidden="true"></canvas>
-          <div class="sh-pull" aria-hidden="true"><img alt="" draggable="false"></div>
+          <div class="sh-pull" aria-hidden="true"><img alt="" decoding="async" draggable="false"></div>
         </div>
         <p class="sh-say" role="status"></p>
       </section>`);
@@ -11648,14 +11932,20 @@ Object.defineProperty(window, 'TessDialPick', {
     function draw() {
       frame = 0;
       if (gone || !root.isConnected || !width) return;
+      if (scrollFind) { scrollFind = false; if (pointer) find(pointer); }
       const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = (WAVE + WAVE_FOOT) * dpr, from = stage.scrollLeft;
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, WAVE + WAVE_FOOT);
       ctx.translate(-from, 0);
       const head = now >= 0 ? songs[now].x + songs[now].w * nowAt : -1;
+      const lookBefore = from - width * 0.5, lookAfter = from + width * 1.5;
       songs.forEach((s, k) => {
-        if (s.x + s.w + JOIN < from || s.x - JOIN > from + width) return;
+        if (s.x + s.w + JOIN < from || s.x - JOIN > from + width) {
+          // Pre-warm cover images & extracted wave colours just outside the viewport so fast scrolls stay coloured.
+          if (s.x + s.w >= lookBefore && s.x <= lookAfter && s.cover) art(s.cover);
+          return;
+        }
         const pic = art(s.cover), hue = colours.get(s.cover) || '30 8%';
         const strong = k === at && !joint ? 1 : at >= 0 && !joint ? 0.4 : now < 0 ? 0.78 : k === now ? 1 : 0.5;
         const paint = (scale, alpha, light, over) => {
@@ -11709,7 +11999,7 @@ Object.defineProperty(window, 'TessDialPick', {
     }
     // a join is two songs that touch in Spotify's own list, with nothing Tess left out between them
     const joins = (k) => songs[k + 1]?.row === songs[k].row + 1;
-    let pointer = null; // where the mouse rests: the wave can scroll away under it
+    let pointer = null, scrollFind = false; // where the mouse rests: the wave can scroll away under it
     function find(e) {
       if (!songs.length) return;
       const box = stage.getBoundingClientRect(), x = e.clientX - box.left + stage.scrollLeft, y = e.clientY - box.top;
@@ -11751,7 +12041,7 @@ Object.defineProperty(window, 'TessDialPick', {
     stage.onblur = () => point(-1);
     // what is under the pointer now, not what was there when it last moved
     stage.onclick = (e) => { if (e.detail) find(e); if (joint) openJoin(at); else playSong(at); };
-    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); if (pointer) find(pointer); ask(); };
+    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); if (pointer) scrollFind = true; ask(); };
     stage.onkeydown = (e) => {
       pointer = null; // the keys have taken over: scrolling must not hand the choice back to a resting mouse
       const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: songs.length - 1 }[e.key];
