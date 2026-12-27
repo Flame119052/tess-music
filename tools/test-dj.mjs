@@ -138,3 +138,20 @@ test('late answers, failed playback, missing queue and remote playback cannot re
     assert.equal(dj.active(),false,mode);
   }
 });
+
+test('only reads the native queue and immediately yields to Spotify DJ', async () => {
+  const { dj, link, s, accept, tick, change, writes, events } = rig();
+  const calls = [];
+  for (const method of ['add','remove','clear','set','setQueue','addToQueue','removeFromQueue','skipToNext'])
+    link.queue[method] = () => calls.push(method);
+  const native = Object.freeze({ queued:Object.freeze([]), nextUp:Object.freeze([Object.freeze(song(88))]) });
+  s.q = native;
+  dj.start(); await flush(); accept(); tick(6000); dj.next(); accept();
+  s.context = 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq';
+  change(native.nextUp[0]); tick(180000); dj.next(); dj.stop();
+  assert.deepEqual(calls,[]);
+  assert.equal(writes.length,2);
+  assert.equal(s.q,native);
+  assert.equal(events.size,0);
+  assert.equal(dj.active(),false);
+});

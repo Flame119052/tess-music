@@ -110,10 +110,9 @@ test('hides beat pins, Dial and session constraints, survive reload and clear wi
   brain.hide('row:mix', [b.uri]);
   brain.hide('show');
   const second = create();
-  for (const surface of ['home','dial']) {
+  for (const surface of ['home','dial','sidebar']) {
     assert.deepEqual(second.order([{ ...a, pinned:true }, b, { ...c, kind:'show' },d], { surface }).map(x => x.item.uri), [d.uri]);
   }
-  assert.equal(second.order([b], { surface:'sidebar' }).length, 1, 'a hidden shelf leaves its albums in the library');
   assert.equal(second.session({ pool:[a,b] }).length, 0);
   second.unhide(a.uri);
   assert.equal(second.session({ pool:[a,b] })[0].uri, a.uri);
@@ -205,6 +204,19 @@ test('cost per request, including fresh scores for every library row and every D
   const dial = time(() => brain.order(library, { surface:'dial' }));
   const dj = time(() => brain.session({ pool:songs }));
   console.log({ home, sidebar, dial, dj });
+  // Charge the first call for rebuilding both the song and context
+  // weights. Advance the clock beyond the cached minute on each request.
+  const plays = Array.from({ length:800 }, (_,i) => ({
+    uri:songs[i%48].uri, context:'spotify:album:' + (i%48),
+    at:start - (800-i)*300000, ms:180000, durationMs:180000,
+  }));
+  for (const useModel of [false,true]) {
+    let at = start;
+    const instance = window.TessTaste.create({ listening:{ recent:() => plays }, now:() => at, useModel });
+    const rebuild = time(() => { at += 60000; instance.order(library); });
+    const warm = time(() => instance.order(library));
+    console.log({ useModel, rebuild, warm });
+  }
   if (process.platform === 'darwin') {
     for (const surface of [home, sidebar, dial]) assert.ok(+surface.median < 2);
     assert.ok(+dj.median < 10);
@@ -224,9 +236,44 @@ test('the arc uses measured energy, respects collaborators and will not end on r
 test('the model is optional for sparse accounts and never leaks through a hide', () => {
   const { brain, hear, advance } = rig();
   for (let i=0; i<30; i++) { hear(i%2 === 0 ? a : b); advance(hour); }
+  advance(2 * day);
   const pool = [a,b,c];
-  assert.ok(brain.order(pool)[0].score > 10);
+  assert.ok([a,b].includes(brain.order(pool)[0].item));
   brain.hide(a.uri); brain.hide(b.uri);
   assert.deepEqual(brain.order(pool).map(x => x.item.uri),[c.uri]);
   assert.deepEqual(brain.session({pool}).map(x => x.uri),[c.uri]);
+});
+
+test('first day, feedback, hide, reload and a clean start agree across all four surfaces', async () => {
+  const { brain, create, listening, hear, advance, storage } = rig();
+  const pool = [a,b,{ ...c,pinned:true },d];
+  function check(api, first, reason, absent = []) {
+    api.refreshSidebar(); // equivalent to closing and reopening the sidebar
+    const views = ['sidebar','home','dial'].map(surface => api.order(pool,{ surface })
+      .map(row => ({ uri:row.item.uri, reason:row.reason })));
+    views.push(api.session({ pool }));
+    for (const view of views) {
+      assert.equal(view[0].uri,first.uri);
+      assert.equal(view[0].reason,reason);
+      assert.ok(view.every(row => !absent.includes(row.uri)));
+    }
+  }
+  check(brain,c,'Pinned in your library');
+  brain.feedback({ type:'save', uri:b.uri });
+  check(brain,b,'You saved this');
+  brain.feedback({ type:'queue', uri:a.uri });
+  brain.feedback({ type:'queue', uri:a.uri });
+  check(brain,a,'You queued this');
+  brain.feedback({ type:'skip', uri:a.uri });
+  check(brain,b,'You saved this');
+  brain.hide('pick:' + b.uri,[b.uri]);
+  const reloaded = create();
+  check(reloaded,c,'Pinned in your library',[b.uri]);
+  hear(d); advance(2 * hour);
+  check(reloaded,d,'You played most of this',[b.uri]);
+  await listening.erase();
+  assert.equal(storage.data.size,0);
+  assert.equal(reloaded.explain(d.uri),'');
+  check(reloaded,c,'Pinned in your library');
+  check(create(),c,'Pinned in your library');
 });
