@@ -89,6 +89,19 @@
     return 'night';
   }
 
+  // Library events often refresh exactly the same candidates.
+  let tieDay;
+  const ties = new Map();
+  function dailyTie(uri, day) {
+    if (day !== tieDay || ties.size >= 2048) { ties.clear(); tieDay = day; }
+    let tie = ties.get(uri);
+    if (tie === undefined) {
+      tie = hash(uri + '|' + day) / 4294967296;
+      ties.set(uri, tie);
+    }
+    return tie;
+  }
+
   const titles = new Map();
   function titleSignals(title) {
     if (titles.has(title)) return titles.get(title);
@@ -172,6 +185,7 @@
           pinned: !!c.pinned,
           sources: [source],
           isDj: c.source === 'dj',
+          signals: null, family: '', score: 0, flags: null, historyPlayed: false, why: undefined, tie: 0,
         });
         continue;
       }
@@ -359,7 +373,7 @@
 
       // Round to whole points, then nudge within the point by a stable, per-day
       // hash. Small changes in recency therefore rarely reshuffle the ring.
-      const tie = hash(item.uri + '|' + env.daySeed) / 4294967296;
+      const tie = dailyTie(item.uri, env.daySeed);
       const score = Math.round(raw / SCORE_QUANTUM) * SCORE_QUANTUM + tie * DAY_TIE;
 
       const flags = classify(item, env.now, signals);

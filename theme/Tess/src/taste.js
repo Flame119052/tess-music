@@ -47,16 +47,23 @@
       if (id === undefined) { previous = null; continue; }
       const inputs = features(event.date);
       if (previous && event.at - end < 40 * 60000) inputs.push(previous);
-      const vectors = inputs.map(vector);
+      // A single gradient per choice updates all active features. This
+      // loop can run 36,864 times on the first request after a new play.
+      const bias = vector(inputs[0]), hour = vector(inputs[1]), day = vector(inputs[2]);
+      const prior = inputs.length > 3 && vector(inputs[3]);
       let sum = 0;
       for (let j = 0; j < size; j++) {
-        let v = 0;
-        for (const w of vectors) v += w[j];
+        const v = bias[j] + hour[j] + day[j] + (prior ? prior[j] : 0);
         sum += logits[j] = Math.exp(v);
       }
       const rate = (event.skip ? -0.07 : 0.13) * half(now - event.at, 14);
-      for (const w of vectors) for (let j = 0; j < size; j++)
-        w[j] = 0.995 * w[j] + rate * (+(j === id) - logits[j] / sum);
+      for (let j = 0; j < size; j++) {
+        const step = rate * (+(j === id) - logits[j] / sum);
+        bias[j] = 0.995 * bias[j] + step;
+        hour[j] = 0.995 * hour[j] + step;
+        day[j] = 0.995 * day[j] + step;
+        if (prior) prior[j] = 0.995 * prior[j] + step;
+      }
       previous = event.uri;
       end = event.end;
     }
@@ -248,12 +255,12 @@
       why.clear();
       save();
     }
-    function hidden(item, library = false) {
+    function hidden(item) {
       if (!item || !valid(item.uri)) return true;
       if (!hides.size) return false;
       return hides.has(item.uri) || hides.has(item.kind) || (!item.kind && hides.has(item.uri.split(':')[1])) ||
         hides.has(item.source) || hides.has(item.shelf) || hides.has(item.album) ||
-        (!library && members.has(item.uri) && item.source !== 'dj');
+        (members.has(item.uri) && item.source !== 'dj');
     }
     function feedback(e) {
       if (closed || !valid(e?.uri)) return;
@@ -299,7 +306,7 @@
       const { surface = 'home', limit = surface === 'dial' ? 12 : items.length } = options;
       if (!(limit > 0)) return [];
       const side = surface === 'sidebar';
-      const list = items.filter(item => !hidden(item, side));
+      const list = items.filter(item => !hidden(item));
       if (surface === 'dial' && window.TessDialPick) {
         const m = snapshot();
         const ring = window.TessDialPick.pickDialItems(list, {

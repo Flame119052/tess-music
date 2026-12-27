@@ -1461,16 +1461,23 @@
       if (id === undefined) { previous = null; continue; }
       const inputs = features(event.date);
       if (previous && event.at - end < 40 * 60000) inputs.push(previous);
-      const vectors = inputs.map(vector);
+      // A single gradient per choice updates all active features. This
+      // loop can run 36,864 times on the first request after a new play.
+      const bias = vector(inputs[0]), hour = vector(inputs[1]), day = vector(inputs[2]);
+      const prior = inputs.length > 3 && vector(inputs[3]);
       let sum = 0;
       for (let j = 0; j < size; j++) {
-        let v = 0;
-        for (const w of vectors) v += w[j];
+        const v = bias[j] + hour[j] + day[j] + (prior ? prior[j] : 0);
         sum += logits[j] = Math.exp(v);
       }
       const rate = (event.skip ? -0.07 : 0.13) * half(now - event.at, 14);
-      for (const w of vectors) for (let j = 0; j < size; j++)
-        w[j] = 0.995 * w[j] + rate * (+(j === id) - logits[j] / sum);
+      for (let j = 0; j < size; j++) {
+        const step = rate * (+(j === id) - logits[j] / sum);
+        bias[j] = 0.995 * bias[j] + step;
+        hour[j] = 0.995 * hour[j] + step;
+        day[j] = 0.995 * day[j] + step;
+        if (prior) prior[j] = 0.995 * prior[j] + step;
+      }
       previous = event.uri;
       end = event.end;
     }
@@ -1662,12 +1669,12 @@
       why.clear();
       save();
     }
-    function hidden(item, library = false) {
+    function hidden(item) {
       if (!item || !valid(item.uri)) return true;
       if (!hides.size) return false;
       return hides.has(item.uri) || hides.has(item.kind) || (!item.kind && hides.has(item.uri.split(':')[1])) ||
         hides.has(item.source) || hides.has(item.shelf) || hides.has(item.album) ||
-        (!library && members.has(item.uri) && item.source !== 'dj');
+        (members.has(item.uri) && item.source !== 'dj');
     }
     function feedback(e) {
       if (closed || !valid(e?.uri)) return;
@@ -1713,7 +1720,7 @@
       const { surface = 'home', limit = surface === 'dial' ? 12 : items.length } = options;
       if (!(limit > 0)) return [];
       const side = surface === 'sidebar';
-      const list = items.filter(item => !hidden(item, side));
+      const list = items.filter(item => !hidden(item));
       if (surface === 'dial' && window.TessDialPick) {
         const m = snapshot();
         const ring = window.TessDialPick.pickDialItems(list, {
@@ -8267,6 +8274,19 @@
     return 'night';
   }
 
+  // Library events often refresh exactly the same candidates.
+  let tieDay;
+  const ties = new Map();
+  function dailyTie(uri, day) {
+    if (day !== tieDay || ties.size >= 2048) { ties.clear(); tieDay = day; }
+    let tie = ties.get(uri);
+    if (tie === undefined) {
+      tie = hash(uri + '|' + day) / 4294967296;
+      ties.set(uri, tie);
+    }
+    return tie;
+  }
+
   const titles = new Map();
   function titleSignals(title) {
     if (titles.has(title)) return titles.get(title);
@@ -8350,6 +8370,7 @@
           pinned: !!c.pinned,
           sources: [source],
           isDj: c.source === 'dj',
+          signals: null, family: '', score: 0, flags: null, historyPlayed: false, why: undefined, tie: 0,
         });
         continue;
       }
@@ -8537,7 +8558,7 @@
 
       // Round to whole points, then nudge within the point by a stable, per-day
       // hash. Small changes in recency therefore rarely reshuffle the ring.
-      const tie = hash(item.uri + '|' + env.daySeed) / 4294967296;
+      const tie = dailyTie(item.uri, env.daySeed);
       const score = Math.round(raw / SCORE_QUANTUM) * SCORE_QUANTUM + tie * DAY_TIE;
 
       const flags = classify(item, env.now, signals);
@@ -9186,17 +9207,31 @@
   }
   currentCard.onclick = () => window.TessLink.player.togglePlay();
 
+  // The same album art can arrive as different sizes from the player,
+  // Home and the library. Spotify's image IDs share the final 24 digits.
+  function coverKey(url) {
+    const path = (url || '').split('?')[0];
+    return path.match(/scdn\.co\/image\/ab67616d[0-9a-f]{8}([0-9a-f]{24})$/i)?.[1] ||
+      path.replace(/mosaic\.scdn\.co\/\d+\//, 'mosaic.scdn.co/');
+  }
   function showPicks(candidates) {
     const current = P.data?.item?.uri, context = P.data?.context?.uri;
-    const covers = new Set([currentCard.hidden ? '' : currentCard.querySelector('img').getAttribute('src')]);
+    const covers = new Set([currentCard.hidden ? '' : coverKey(currentCard.querySelector('img').src)]);
     const rows = taste.order([...candidates, ...savedSongs].filter(x =>
-      x.img && x.title && ![current, context, DJ_URI].includes(x.uri)), { surface:'home', limit:12 })
-      .filter(({ item }) => !covers.has(item.img) && covers.add(item.img)).slice(0, 3);
-    const key = JSON.stringify(rows.map(({ item, reason }) => [item.uri,item.title,item.img,reason]));
+      x.img && x.title && ![current, context, DJ_URI].includes(x.uri)), { surface:'home' });
+    const distinct = [];
+    for (const row of rows) {
+      const cover = coverKey(row.item.img);
+      if (covers.has(cover)) continue;
+      covers.add(cover);
+      distinct.push(row);
+      if (distinct.length === 3) break;
+    }
+    const key = JSON.stringify(distinct.map(({ item, reason }) => [item.uri,item.title,item.img,reason]));
     if (lastPicks === key) return;
     lastPicks = key;
     shortcuts.querySelectorAll('.th-choice').forEach(button => button.remove());
-    for (const { item, reason } of rows) {
+    for (const { item, reason } of distinct) {
       const holder = el(`<div class="th-choice">
         <button class="th-pick"><img alt=""><span><b></b><small></small></span></button>
         <button class="th-less" title="Less like this"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><path d="M7 12h10"/></svg></button>
@@ -9780,6 +9815,7 @@
   const onHomeVisible = () => {
     if (gone || document.hidden || !isHome()) return;
     showCurrent();
+    if (homeDirty) showPicks([...shelfCandidates(), ...catalogue]);
     if (homeDirty) { homeDirty = false; scheduleLibRefresh(true, true); }
     render();
   };
@@ -9796,8 +9832,12 @@
     const playing = isPlaying() && P.data?.item?.uri;
     if (playing && playing !== turningFor) dial.classList.toggle('new-song');
     turningFor = playing;
-    if (shortcuts.isConnected && shortcuts.querySelector('.th-choice [data-uri="' + CSS.escape(P.data?.item?.uri || '') + '"]'))
-      showPicks([...shelfCandidates(), ...catalogue]);
+    if (shortcuts.isConnected) {
+      const cover = coverKey(currentCard.querySelector('img').src);
+      if ([...shortcuts.querySelectorAll('.th-choice .th-pick')].some(card =>
+        card.dataset.uri === P.data?.item?.uri || coverKey(card.querySelector('img').src) === cover))
+        showPicks([...shelfCandidates(), ...catalogue]);
+    }
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
     const at = items.findIndex((i) => i.uri === cur);

@@ -114,17 +114,31 @@
   }
   currentCard.onclick = () => window.TessLink.player.togglePlay();
 
+  // The same album art can arrive as different sizes from the player,
+  // Home and the library. Spotify's image IDs share the final 24 digits.
+  function coverKey(url) {
+    const path = (url || '').split('?')[0];
+    return path.match(/scdn\.co\/image\/ab67616d[0-9a-f]{8}([0-9a-f]{24})$/i)?.[1] ||
+      path.replace(/mosaic\.scdn\.co\/\d+\//, 'mosaic.scdn.co/');
+  }
   function showPicks(candidates) {
     const current = P.data?.item?.uri, context = P.data?.context?.uri;
-    const covers = new Set([currentCard.hidden ? '' : currentCard.querySelector('img').getAttribute('src')]);
+    const covers = new Set([currentCard.hidden ? '' : coverKey(currentCard.querySelector('img').src)]);
     const rows = taste.order([...candidates, ...savedSongs].filter(x =>
-      x.img && x.title && ![current, context, DJ_URI].includes(x.uri)), { surface:'home', limit:12 })
-      .filter(({ item }) => !covers.has(item.img) && covers.add(item.img)).slice(0, 3);
-    const key = JSON.stringify(rows.map(({ item, reason }) => [item.uri,item.title,item.img,reason]));
+      x.img && x.title && ![current, context, DJ_URI].includes(x.uri)), { surface:'home' });
+    const distinct = [];
+    for (const row of rows) {
+      const cover = coverKey(row.item.img);
+      if (covers.has(cover)) continue;
+      covers.add(cover);
+      distinct.push(row);
+      if (distinct.length === 3) break;
+    }
+    const key = JSON.stringify(distinct.map(({ item, reason }) => [item.uri,item.title,item.img,reason]));
     if (lastPicks === key) return;
     lastPicks = key;
     shortcuts.querySelectorAll('.th-choice').forEach(button => button.remove());
-    for (const { item, reason } of rows) {
+    for (const { item, reason } of distinct) {
       const holder = el(`<div class="th-choice">
         <button class="th-pick"><img alt=""><span><b></b><small></small></span></button>
         <button class="th-less" title="Less like this"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><path d="M7 12h10"/></svg></button>
@@ -708,6 +722,7 @@
   const onHomeVisible = () => {
     if (gone || document.hidden || !isHome()) return;
     showCurrent();
+    if (homeDirty) showPicks([...shelfCandidates(), ...catalogue]);
     if (homeDirty) { homeDirty = false; scheduleLibRefresh(true, true); }
     render();
   };
@@ -724,8 +739,12 @@
     const playing = isPlaying() && P.data?.item?.uri;
     if (playing && playing !== turningFor) dial.classList.toggle('new-song');
     turningFor = playing;
-    if (shortcuts.isConnected && shortcuts.querySelector('.th-choice [data-uri="' + CSS.escape(P.data?.item?.uri || '') + '"]'))
-      showPicks([...shelfCandidates(), ...catalogue]);
+    if (shortcuts.isConnected) {
+      const cover = coverKey(currentCard.querySelector('img').src);
+      if ([...shortcuts.querySelectorAll('.th-choice .th-pick')].some(card =>
+        card.dataset.uri === P.data?.item?.uri || coverKey(card.querySelector('img').src) === cover))
+        showPicks([...shelfCandidates(), ...catalogue]);
+    }
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
     const at = items.findIndex((i) => i.uri === cur);

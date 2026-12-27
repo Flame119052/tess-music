@@ -53,7 +53,8 @@ function online(pool) {
   };
 }
 
-function replay(person, seed) {
+function replay(person, seed, compareOnly = false) {
+  let delta = 0;
   const rand = random(seed), day = 86400000;
   let time, previous;
   const pool = Array.from({ length:32 }, (_, id) => ({
@@ -88,31 +89,37 @@ function replay(person, seed) {
       const match = person === 'Explorer' || x.album === target.album || x === target;
       return rand() < (match ? 0.04 : 0.25) + likes[j]*0.22;
     }).map(x => x.uri));
-    const model = fit(date, previous);
+    const model = !compareOnly && fit(date, previous);
     if (i >= start) {
       assert.ok(plays.every(p => p.at + p.ms <= time));
-      const predictions = [
+      const predictions = compareOnly ? [] : [
         rank(pool, x => x.lastPlayedAt || 0),
         rank(pool, x => x.count),
         window.TessDialPick.pickDialItems(pool, { now:time, dialHistory:history }),
         model.order,
+      ];
+      predictions.push(
         rules.order(pool, { surface:'home', limit:12 }).map(r => r.item),
         brain.order(pool, { surface:'home', limit:12 }).map(r => r.item),
-      ];
-      predictions.forEach((list,k) => {
-        assert.equal(list.slice(0,12).length, 12);
-        measure(methods[k], list, truth, skipped, prior[k]);
-      });
-      const p = profiles.get(person) || [0,0,0,0,0];
-      p[0]++;
-      const rankOf = predictions.at(-1).indexOf(truth);
-      if (rankOf >= 0) {
-        p[1] += +(rankOf === 0);
-        p[2] += +(rankOf < 5);
-        p[3]++;
-        p[4] += 1/(rankOf+1);
+      );
+      const hit = list => +list.slice(0,5).includes(truth);
+      delta += hit(predictions.at(-1)) - hit(predictions.at(-2));
+      if (!compareOnly) {
+        predictions.forEach((list,k) => {
+          assert.equal(list.slice(0,12).length, 12);
+          measure(methods[k], list, truth, skipped, prior[k]);
+        });
+        const p = profiles.get(person) || [0,0,0,0,0];
+        p[0]++;
+        const rankOf = predictions.at(-1).indexOf(truth);
+        if (rankOf >= 0) {
+          p[1] += +(rankOf === 0);
+          p[2] += +(rankOf < 5);
+          p[3]++;
+          p[4] += 1/(rankOf+1);
+        }
+        profiles.set(person,p);
       }
-      profiles.set(person,p);
     }
     const skip = skipped.has(truth.uri);
     const ms = skip ? 8000 : 180000;
@@ -121,9 +128,10 @@ function replay(person, seed) {
     history.push({ uri:truth.uri, playedAt:time });
     truth.lastPlayedAt = time;
     truth.count++;
-    model.observe(truth,skip);
+    if (model) model.observe(truth,skip);
     previous = truth;
   }
+  return delta;
 }
 for (const [j,person] of people.entries()) {
   for (let n=0; n<(person === 'New' ? 480 : 4); n++)
@@ -139,3 +147,25 @@ for (const [name,r] of total) {
 }
 console.log('\n| Taste by listener | Hit 1 | Hit 5 | Hit 12 | MRR@12 |\n| --- | ---: | ---: | ---: | ---: |');
 for (const [name,[n,a,b,c,rr]] of profiles) console.log('| ' + [name,pct(a/n),pct(b/n),pct(c/n),(rr/n).toFixed(3)].join(' | ') + ' |');
+
+// Pair predictions for the same people. Plays by one person are correlated,
+// so resample whole listeners within each pattern, never individual songs.
+const runs = 32;
+const deltas = people.map((person,j) => Array.from({length:runs}, (_,i) => {
+  const seed = 89103639 + j * 813151 + i * 6317;
+  if (person !== 'New') return replay(person,seed,true) * 100 / 120;
+  // No past events. Both predictors see exactly the same cold-start inputs.
+  assert.equal(replay(person,seed,true),0);
+  return 0;
+}));
+const mean = a => a.reduce((x,y) => x+y) / a.length;
+const rand = random(174229);
+const sample = () => mean(deltas.map(row => mean(row.map(() => row[Math.floor(rand()*row.length)]))));
+const boot = Array.from({length:5000},sample).sort((x,y) => x-y);
+console.log(`
+| Pattern | Mean | Min | Max | Wins | Ties | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |`);
+for (const [j,row] of deltas.entries())
+  console.log('| ' + [people[j],mean(row).toFixed(2),Math.min(...row).toFixed(2),Math.max(...row).toFixed(2),
+    row.filter(d => d>0).length,row.filter(d => !d).length,row.filter(d => d<0).length].join(' | ') + ' |');
+console.log('Equal-weight mean and paired 95% interval in points', ...[mean(deltas.flat()),boot[125],boot[4874]].map(x => x.toFixed(2)));
