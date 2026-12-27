@@ -1451,6 +1451,32 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const full = await litAt('#tess-np');
       assert.ok(full > 19700 && full < 19870, `full screen: lit at ${Math.round(full)} ms for a line sung at 20000`);
     }),
+    it('the side card fills the sung word gradually, one at a time, and rests when out of sight', 'lyrics-gap', async (page) => {
+      const card = 'document.querySelector(".tess-side-lyrics")';
+      const words = `[...${card}.querySelectorAll('.tn-line.on .tn-word')]`;
+      const fills = () => page.run(`${words}.map((w) => Math.round(100 - parseFloat(getComputedStyle(w).backgroundPositionX)))`);
+      const running = () => page.run(`${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word') && a.playState === 'running').length`);
+      assert.ok(await page.until(`${card}.querySelectorAll('.tn-line').length === 2`, 4000), 'the side card has the words');
+      await page.run('Spicetify.Player.seek(400); Spicetify.Player.pause()');
+      assert.ok(await page.until(`${words}[0]?.getAnimations().length === 1`, 4000));
+      const early = await fills();
+      assert.ok(early[0] > 0 && early[0] < 100 && early[3] === 0, 'the first word is part way filled: ' + early);
+      assert.equal(await page.run(`getComputedStyle(${words}[0]).color`), 'rgba(0, 0, 0, 0)', 'the gradient is what shows, also once the word counts as sung');
+      await page.run('Spicetify.Player.seek(100); Spicetify.Player.play()');
+      assert.ok(await page.until(`${words}[2].getAnimations()[0]?.playState === 'running'`, 8000), 'later words start by themselves');
+      assert.equal(await running(), 1, 'only the word being sung moves');
+      // out of sight: nothing is left animating
+      await page.run(`Spicetify.Player.seek(100); ${card}.style.display = 'none'`);
+      assert.ok(await page.until(`${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word')).length === 0`, 4000), 'hidden, the fill is dropped');
+      await page.run(`${card}.style.display = ''`);
+      assert.ok(await page.until(`${words}[0].getAnimations().length === 1`, 4000), 'back again');
+      // paused in full screen and closed: the card shows how far the line got, though no clock is ticking
+      await openPlayer(page);
+      await page.run('Spicetify.Player.seek(5000); Spicetify.Player.pause()');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      assert.ok(await page.until(`!document.documentElement.classList.contains('tess-np-open') && ${words}[3].getAnimations().length === 1`, 4000));
+      assert.deepEqual(await fills(), [100, 100, 100, 100]);
+    }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np .tn-q").click(); __fake.arrive()');
