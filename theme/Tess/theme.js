@@ -10445,15 +10445,13 @@ Object.defineProperty(window, 'TessDialPick', {
   }
 
   // ---------- placement ----------
-  // Spotify's pinned filter row, once per page. Found in the next frame, when the browser works the styles out anyway:
-  // asking while Spotify is still building the page made it work them out twice.
-  function markPinned() {
-    if (gone || !isHome() || document.querySelector('.tess-home-sticky')) return;
-    const chip = document.querySelector('#main-view [data-encore-id="chip"]');
-    let row = chip;
-    while (row && row.style?.position !== 'sticky') row = row.parentElement;
-    if (!row) for (row = chip; row && getComputedStyle(row).position !== 'sticky';) row = row.parentElement;
-    row?.classList.add('tess-home-sticky');
+  // Spotify's pinned filter row, once per page: the block that holds the filters, beside the one that holds the shelves.
+  // Found by where it stands. Asking which one is sticky made the browser lay the half-built page out twice.
+  function markPinned(content) {
+    if (document.querySelector('.tess-home-sticky')) return;
+    let row = document.querySelector('#main-view [data-encore-id="chip"]');
+    while (row?.parentElement && !row.parentElement.contains(content)) row = row.parentElement;
+    if (row && !row.contains(content) && !content.contains(row)) row.classList.add('tess-home-sticky');
   }
   function render() {
     if (gone || window.__tessHome !== self) return;
@@ -10463,12 +10461,12 @@ Object.defineProperty(window, 'TessDialPick', {
     if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
     if (!page) return;
-    requestAnimationFrame(markPinned);
     masthead.querySelector('.thm-title').textContent = firstName ? `${greeting()}, ${firstName}` : greeting();
+    const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
+    if (content) markPinned(content);
     if (dial.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
     markShelves();
     showCurrent();
-    const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
     if (content && (content.firstElementChild !== masthead || masthead.nextElementSibling !== dial || dial.nextElementSibling !== shortcuts)) {
       content.prepend(masthead, dial, shortcuts); // the greeting scrolls away with the page; only the filters stay
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
