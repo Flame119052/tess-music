@@ -92,7 +92,9 @@ const run = async (expression) => {
 };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const until = async (expression, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await run(expression).catch(() => false)) return true; await wait(60); } return false; };
-const picture = async (height, width) => (await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } })).data;
+// Only a page that scrolls is captured beyond the window: that call shifts a right-to-left page sideways.
+const picture = async (height, width, scrolls) => (await send('Page.captureScreenshot', { format: 'png',
+  ...(scrolls ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } } : {}) })).data;
 await send('Page.enable'); await send('Runtime.enable'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
 await send('Page.addScriptToEvaluateOnNewDocument', { source: BRIDGE });
 
@@ -210,10 +212,10 @@ try {
     await wait(process.env.REDUCE ? 500 : 1500);
     const layout = await run(LAYOUT);
     const tall = height + Math.max(0, layout.scrollY);
-    writeFileSync(join(out, name + '.png'), Buffer.from(await picture(tall, width), 'base64'));
+    writeFileSync(join(out, name + '.png'), Buffer.from(await picture(tall, width, tall > height), 'base64'));
     const texts = await run(TEXTS);
     await run(HIDE);
-    const low = await run(contrast(texts, await picture(tall, width)));
+    const low = await run(contrast(texts, await picture(tall, width, tall > height)));
     await run(`document.getElementById('shoot-hide').remove()`);
     console.log(name, JSON.stringify({ contrast: low, ...layout, errors: errors.length }));
     if (process.env.FOCUS) console.log(name, 'tab stops', JSON.stringify(await tabStops(name)));
