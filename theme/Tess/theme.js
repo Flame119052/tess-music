@@ -4554,13 +4554,14 @@ window.TessSidebar = (() => {
   const markPeek = () => {
     const peek = document.querySelector('.Root__right-sidebar-peek');
     if (!peek) return;
-    // only the Now Playing view's title and artist get the end fade; never the Queue or Recently played rows,
-    // whose narrower subtitles it cut off ("Music video \u2022 Seafre")
-    peek.querySelectorAll('#queue-panel [data-tess-mask], #history-panel [data-tess-mask]').forEach((n) => n.removeAttribute('data-tess-mask'));
+    // only the Now Playing view's title and artist get the end fade; never a row of a list (Queue, Recently played,
+    // suggested songs), whose wrapper is only as wide as the name, so the fade ate its last letters with room to spare
+    const LISTS = '#queue-panel, #history-panel, [role="row"], li, [data-encore-id="listRow"]';
+    peek.querySelectorAll('[data-tess-mask]').forEach((n) => { if (n.closest(LISTS)) n.removeAttribute('data-tess-mask'); });
     markAbout(peek);
     for (const a of peek.querySelectorAll('a[href^="/album/"], a[href^="/artist/"], a[href^="/episode/"], a[href^="/show/"]')) {
       // the About card wraps its words; the end fade below would take its side edges off
-      if (a.closest('#queue-panel, #history-panel, [data-tess-about]')) continue;
+      if (a.closest(LISTS + ', [data-tess-about]')) continue;
       mark(a.parentElement?.parentElement, 'data-tess-mask');
       if (a.matches('a[href^="/artist/"]')) {
         mark(a.parentElement?.parentElement?.parentElement, 'data-tess-mask');
