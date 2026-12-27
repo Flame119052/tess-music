@@ -342,6 +342,32 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.equal(await scrollCount(), count);
       }
     }),
+    it('shelf arrows follow scrolling after Tess reloads on the same page', 'normal', async page => {
+      await page.run(`(() => {
+        const shelf = window.__shelf = document.createElement('section');
+        shelf.dataset.testid = 'component-shelf';
+        shelf.innerHTML = '<div style="width:160px;overflow:auto"><div style="width:800px;height:20px"></div></div><button>Next</button>';
+        document.querySelector('#main-view').append(shelf);
+        const timeline = new ScrollTimeline({ source: shelf.firstChild, axis: 'inline' });
+        shelf.lastChild.animate({ opacity: [1, 0] }, { timeline });
+      })()`);
+      assert.ok(await page.until('__shelf.hasAttribute("data-at-start")', 4000));
+      await page.run(`{
+        __tess.dispose();
+        window.__clean = !__shelf.hasAttribute('data-tess-arrows') && !__shelf.__tessArrows;
+        window.__tessReady = false;
+        const script = document.createElement('script');
+        script.onload = () => script.remove();
+        script.src = '/theme.js';
+        document.head.append(script);
+      }`);
+      assert.ok(await page.until('window.__tessReady && __shelf.hasAttribute("data-tess-arrows")', 5000));
+      assert.deepEqual(await page.run(`(() => {
+        __shelf.firstChild.scrollLeft = 1000;
+        __shelf.firstChild.dispatchEvent(new Event('scroll'));
+        return {clean:__clean, end:__shelf.hasAttribute('data-at-end'), start:__shelf.hasAttribute('data-at-start')};
+      })()`), {clean:true, end:true, start:false});
+    }),
     it('live updates: reloading Tess keeps one set of Spotify listeners', 'normal', async page => {
       const counts = () => page.run(`(() => {
         const s = __fake.state;
