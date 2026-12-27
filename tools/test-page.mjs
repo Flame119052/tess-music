@@ -929,12 +929,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const resting = await sample();
       const [x,y] = await page.run(`(() => { const r = ${button}.getBoundingClientRect();return [r.left + r.width*.91, r.top + r.height*.5]; })()`);
       await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x,y });
-      assert.ok(await page.until(`${text} === 'Test Playlist'`), 'the outer groove selects the first day');
-      assert.deepEqual(await page.run(`[...document.querySelectorAll('.tw-tracks b')].map(n => n.textContent)`), ['Test Playlist', 'Loose song'], 'songs from one playlist are one sitting');
-      assert.ok(await page.until(`document.querySelector('.tw-tracks small').textContent.includes(' · ')`));
+      const firstDay = await page.run(`new Intl.DateTimeFormat(undefined,{weekday:'long'}).format(__tessListening.store.week().days[0].start)`);
+      assert.ok(await page.until(`document.querySelector('.tw-line span').textContent === ${JSON.stringify(firstDay)}`), 'the outer groove names the first day');
+      assert.ok(await page.run('document.querySelector(".tt-list").checkVisibility() && document.querySelector(".tw-detail").hidden'), 'pointing at the record leaves the library where it is');
       await settle(page, 300);
       assert.notEqual(await sample() === resting, true, 'the other grooves dim');
       await clickAt(page,x,y);
+      assert.ok(await page.until(`${text} === 'Test Playlist'`), 'a click opens that day');
+      assert.deepEqual(await page.run(`[...document.querySelectorAll('.tw-tracks b')].map(n => n.textContent)`), ['Test Playlist', 'Loose song'], 'songs from one playlist are one sitting');
+      assert.ok(await page.until(`document.querySelector('.tw-tracks small').textContent.includes(' · ')`));
       await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:680,y:400 });
       assert.equal(await page.run(`${button}.getAttribute('aria-pressed')`), 'true');
       await page.press('ArrowRight');
@@ -951,6 +954,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }, { reduced: true, first: `window.Worker=undefined;
       const context=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(kind,...args) {return kind.startsWith('webgl') ? null : context.call(this,kind,...args)};` }),
+
+    it('a playlist Spotify mixed shows as one wave: real loudness when there is some, songs and joins to click', 'layout', async page => {
+      await page.run(`(() => {
+        const songs = [1,2,3,4].map(i => ({ type:'track', uid:'m'+i, uri:'spotify:track:m'+i, name:'Mixed '+i, artists:[{name:'Artist '+i}], album:{images:[{url:location.origin+'/art/m'+i+'.svg'}]}, duration:{milliseconds:i*60000},
+          threeBandWaveform: i === 1 ? undefined : { lows:Array.from({length:200},(_,n)=>n%50), mids:Array(200).fill(20), highs:Array(200).fill(9) } }));
+        const api = Spicetify.Platform.PlaylistAPI;
+        window.__played = []; window.__asked = [];
+        api.getMetadata = async () => ({ formatListData:{ attributes:{ mix: window.__unmixed ? 'false' : 'true' } } });
+        api.getContents = async (uri, options) => { __asked.push(options.trackExtensions || null); return { items: options.offset ? [] : songs, totalLength:4 }; };
+        Spicetify.Platform.PlayerAPI.play = async (...args) => { __played.push(args[2].skipTo.uid); };
+        __fake.setPath('/playlist/pl1');
+      })()`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "mix" && __tessPlaylist.debug.shelf().width > 100'));
+      assert.deepEqual(await page.run('[__tessPlaylist.debug.shelf().songs, __tessPlaylist.debug.shelf().shaped, __asked.at(-1)]'), [4, 3, [237]]);
+      assert.equal(await page.run('document.querySelectorAll("#tess-shelf").length'), 0);
+      const box = await page.run('(() => { const r = document.querySelector(".mx-stage").getBoundingClientRect(); return [r.left, r.top, r.width]; })()');
+      await clickAt(page, box[0] + box[2] * 0.2, box[1] + 70); // 1, 2, 3 and 4 minutes: the second song runs from 10% to 30%
+      assert.deepEqual(await page.run('__played'), ['m2']);
+      await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x: box[0] + box[2] * 0.3, y: box[1] + 70 });
+      assert.ok(await page.until('document.querySelector("#tess-mix .sh-say").textContent === "Mixed 2 into Mixed 3"'));
+      await page.run('window.__unmixed = true; __fake.setPath("/playlist/pl2")');
+      assert.ok(await page.until('document.querySelector("#tess-shelf") && !document.querySelector("#tess-mix")'), 'an ordinary playlist gets the shelf');
+    }),
 
     it('listening record: nothing draws while the window is hidden, and the new total lands on return', 'layout', async page => {
       assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));

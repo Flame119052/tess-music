@@ -10719,14 +10719,21 @@ Object.defineProperty(window, 'TessDialPick', {
   document.addEventListener('click', markSoon, true);
   onDispose(() => document.removeEventListener('click', markSoon, true));
 
+  const THREE_BAND_WAVEFORMS = 237; // Spotify's own number for the waveform extension
   async function fetchPlaylist(uri) {
     let items = [];
+    const api = Spicetify.Platform.PlaylistAPI;
+    // Spotify marks a playlist it mixes on the list itself; its waveforms come with the songs when asked for by number
+    const meta = await Promise.resolve(safe(() => api.getMetadata?.(uri))).catch(() => null);
+    const mixed = meta?.formatListData?.attributes?.mix === 'true';
     for (let off = 0; off < 10000; off += 500) {
-      const r = await Spicetify.Platform.PlaylistAPI.getContents(uri, { limit: 500, offset: off });
+      const r = await api.getContents(uri, mixed ? { limit: 500, offset: off, trackExtensions: [THREE_BAND_WAVEFORMS] } : { limit: 500, offset: off });
       items = items.concat(r.items || []);
       if (!r.items || r.items.length < 500) break;
     }
-    return items.filter((t) => t.type === 'track' || t.uri?.startsWith('spotify:track:'));
+    const tracks = items.filter((t) => t.type === 'track' || t.uri?.startsWith('spotify:track:'));
+    tracks.mixed = mixed;
+    return tracks;
   }
   function loadPlaylist(uri, force = false) {
     if (!force && cache.has(uri)) return cache.get(uri).p;
@@ -11023,6 +11030,249 @@ Object.defineProperty(window, 'TessDialPick', {
     return [`${artists.size} artist${artists.size === 1 ? '' : 's'}`, n > 1 && artists.size > 1 && `most of all ${most}`, decade && m / dated >= 0.4 && `mostly the ${decade}s`].filter(Boolean).join(', ');
   }
 
+  // ---------- a mixed playlist: one long wave ----------
+  // Spotify's Mix plays the songs into each other. Here they are one set: each song in its cover's colour, as long as
+  // it lasts, running into the next where Spotify joins them. Clicking a song plays it; clicking a join opens
+  // Spotify's own editor for it.
+  const WAVE = 148, WAVE_FOOT = 58, NARROWEST = 76, JOIN = 22;
+  const colours = new Map();
+  function colourOf(img) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 12;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0, 12, 12);
+    const d = x.getImageData(0, 0, 12, 12).data;
+    let best = null, top = 0.12;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+      const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c1 = hi - lo, l = (hi + lo) / 2, score = c1 * (1 - Math.abs(l - 0.55));
+      if (score <= top) continue;
+      top = score;
+      const h = hi === r ? ((g - b) / c1 + 6) % 6 : hi === g ? (b - r) / c1 + 2 : (r - g) / c1 + 4;
+      best = `${Math.round(h * 60)} ${Math.round(Math.min(0.62, Math.max(0.34, c1 / (1 - Math.abs(2 * l - 1)))) * 100)}%`;
+    }
+    return best || '30 8%';
+  }
+  function buildMix() {
+    const root = el(`
+      <section id="tess-mix" aria-label="This mix as one wave">
+        <div class="mx-stage" role="slider" tabindex="0" aria-label="Look through the mix" aria-valuemin="1">
+          <canvas aria-hidden="true"></canvas><div class="mx-long" aria-hidden="true"></div>
+        </div>
+        <p class="sh-say" role="status"></p>
+      </section>`);
+    const stage = root.querySelector('.mx-stage'), canvas = root.querySelector('canvas'), long = root.querySelector('.mx-long'), say = root.querySelector('.sh-say');
+    const ctx = canvas.getContext('2d');
+    const arts = new Map();
+    let uri = '', songs = [], total = 0, width = 0, full = 0, shown = '', at = -1, joint = false, frame = 0, summary = '', now = -1, nowAt = 0, followed = false;
+
+    function art(url) {
+      if (!url) return null;
+      let a = arts.get(url);
+      if (!a) {
+        a = new Image();
+        a.crossOrigin = 'anonymous'; // the picture is read for its colour
+        a.decoding = 'async';
+        a.onload = () => { if (!colours.has(url)) colours.set(url, safe(() => colourOf(a), '30 8%')); ask(); };
+        a.src = sized(url, 64);
+        arts.set(url, a);
+      }
+      return a.complete && a.naturalWidth ? a : null;
+    }
+    // how loud the song is along its length, 0 to 1; without Spotify's waveform it is a plain even band, never a made-up one
+    function shape(w) {
+      const { lows = [], mids = [], highs = [] } = w || {};
+      const n = Math.max(lows.length, mids.length, highs.length);
+      if (n < 8) return null;
+      const bars = 160, out = new Float32Array(bars);
+      let most = 1;
+      for (let i = 0; i < n; i++) {
+        const v = (lows[i] || 0) + (mids[i] || 0) + (highs[i] || 0), k = Math.min(bars - 1, Math.floor((i * bars) / n));
+        if (v > out[k]) out[k] = v;
+        if (v > most) most = v;
+      }
+      for (let k = 0; k < bars; k++) out[k] = 0.12 + 0.88 * Math.pow(out[k] / most, 0.8);
+      return out;
+    }
+    function lay() {
+      if (!width || !songs.length) return;
+      full = Math.max(width, songs.length * NARROWEST);
+      let left = 0;
+      for (const s of songs) { s.x = left; s.w = (s.ms / total) * full; left += s.w; }
+      long.style.width = full + 'px';
+      root.classList.toggle('mx-scrolls', full > width);
+      if (!followed && now >= 0) { followed = true; stage.scrollLeft = songs[now].x - width * 0.3; }
+      ask();
+    }
+    const level = (s, t) => {
+      if (!s.shape) return 0.6;
+      const p = t * (s.shape.length - 1), i = Math.floor(p), k = p - i;
+      return s.shape[i] + ((s.shape[Math.min(s.shape.length - 1, i + 1)] - s.shape[i]) * k);
+    };
+    function outline(s, scale, over = 1) {
+      // each song reaches a little into its neighbours and thins out there, so two meet like closing fingers
+      const first = songs[0] === s, end = songs[songs.length - 1] === s;
+      const reach = Math.min(JOIN, s.w * 0.3), a = s.x - (first ? 0 : reach * over), b = s.x + s.w + (end ? 0 : reach * over);
+      const mid = WAVE / 2, steps = Math.max(12, Math.round((b - a) / 3)), top = [];
+      for (let i = 0; i <= steps; i++) {
+        const x = a + ((b - a) * i) / steps;
+        const inn = Math.min(1, (x - a) / (reach * 2)), out = Math.min(1, (b - x) / (reach * 2));
+        const ease = (v) => v * v * (3 - 2 * v);
+        top.push([x, level(s, Math.max(0, Math.min(1, (x - s.x) / s.w))) * ease(inn) * ease(out) * mid * scale]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(a, mid);
+      for (const [x, h] of top) ctx.lineTo(x, mid - h);
+      for (let i = top.length - 1; i >= 0; i--) ctx.lineTo(top[i][0], mid + top[i][1]);
+      ctx.closePath();
+    }
+    function draw() {
+      frame = 0;
+      if (gone || !root.isConnected || !width) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = (WAVE + WAVE_FOOT) * dpr, from = stage.scrollLeft;
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, WAVE + WAVE_FOOT);
+      ctx.translate(-from, 0);
+      const head = now >= 0 ? songs[now].x + songs[now].w * nowAt : -1;
+      songs.forEach((s, k) => {
+        if (s.x + s.w + JOIN < from || s.x - JOIN > from + width) return;
+        const pic = art(s.cover), hue = colours.get(s.cover) || '30 8%';
+        const strong = k === at && !joint ? 1 : at >= 0 && !joint ? 0.4 : now < 0 ? 0.78 : k === now ? 1 : 0.5;
+        const paint = (scale, alpha, light, over) => {
+          const g = ctx.createLinearGradient(0, 0, 0, WAVE);
+          g.addColorStop(0, `hsl(${hue} ${light - 14}% / ${alpha * 0.55})`);
+          g.addColorStop(0.5, `hsl(${hue} ${light}% / ${alpha})`);
+          g.addColorStop(1, `hsl(${hue} ${light - 14}% / ${alpha * 0.55})`);
+          ctx.fillStyle = g;
+          outline(s, scale, over);
+          ctx.fill();
+        };
+        ctx.globalCompositeOperation = 'screen';
+        paint(1, 0.72 * strong, 60);
+        paint(0.52, 0.42 * strong, 70, -0.15);
+        ctx.globalCompositeOperation = 'source-over';
+        const size = 38, x = s.x + s.w / 2 - size / 2, y = WAVE + 12;
+        ctx.globalAlpha = strong < 0.6 ? 0.72 : 1;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, y, size, size, 6);
+        ctx.clip();
+        if (pic) ctx.drawImage(pic, x, y, size, size); else { ctx.fillStyle = '#34343a'; ctx.fillRect(x, y, size, size); }
+        ctx.restore();
+        ctx.globalAlpha = 1;
+      });
+      if (joint && at >= 0) {
+        const s = songs[at], x = s.x + s.w;
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(x, WAVE / 2, 5, 0, 7); ctx.fill();
+        ctx.fillRect(x - 0.75, WAVE / 2 - 34, 1.5, 68);
+      }
+      if (head >= 0) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(head - 1, 4, 2, WAVE - 8, 1); ctx.fill(); }
+    }
+    function ask() { if (!frame && width && !document.hidden) frame = requestAnimationFrame(draw); }
+    function tell() {
+      const s = songs[at], next = songs[at + 1];
+      say.replaceChildren();
+      const bold = (text) => { const b = document.createElement('b'); b.textContent = text; return b; };
+      if (s && joint && next) say.append(bold(s.title), ' into ', bold(next.title));
+      else if (s) say.append(bold(s.title), ' ' + s.artist);
+      else say.textContent = summary;
+      stage.setAttribute('aria-valuenow', String(Math.max(1, at + 1)));
+      stage.setAttribute('aria-valuetext', s ? `${s.title} by ${s.artist}` : summary);
+      stage.classList.toggle('on-join', joint);
+    }
+    function point(k, j = false) {
+      if (k === at && j === joint) return;
+      at = k; joint = j;
+      tell(); ask();
+    }
+    function find(e) {
+      const x = e.clientX - stage.getBoundingClientRect().left + stage.scrollLeft, y = e.clientY - stage.getBoundingClientRect().top;
+      let k = songs.findIndex((s) => x < s.x + s.w);
+      if (k < 0) k = songs.length - 1;
+      const s = songs[k], near = Math.min(12, s.w * 0.2);
+      if (y < WAVE && k > 0 && x - s.x < near) return point(k - 1, true);
+      if (y < WAVE && k < songs.length - 1 && s.x + s.w - x < near) return point(k, true);
+      point(k);
+    }
+    function playSong(k) {
+      const s = songs[k];
+      if (s) Spicetify.Platform.PlayerAPI.play({ uri }, {}, { skipTo: s.uid ? { uid: s.uid, uri: s.uri } : { uri: s.uri } }).catch(() => Spicetify.Player.playUri(s.uri));
+    }
+    // Spotify keeps its editor behind the button that sits between two rows, and only draws the rows in view
+    async function openJoin(k) {
+      const list = document.querySelector('[data-testid="playlist-page"] [data-testid="playlist-tracklist"], [data-testid="playlist-page"] [role="grid"]');
+      const scroller = document.querySelector('#main-view .main-view-container__scroll-node, #main-view [data-overlayscrollbars-viewport]');
+      const row = (n) => list?.querySelector(`[aria-rowindex="${n + 2}"]`);
+      const any = list?.querySelector('[role="row"][aria-rowindex]:not([aria-rowindex="1"])');
+      if (!any || !scroller) return;
+      if (!row(k)) {
+        const step = any.getBoundingClientRect().height + (list.querySelector('[data-testid="tracklist-transition-gap"]')?.getBoundingClientRect().height || 0);
+        scroller.scrollTop += any.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 240 + (k - (Number(any.getAttribute('aria-rowindex')) - 2)) * step;
+      }
+      for (let i = 0; i < 20 && !row(k); i++) await new Promise((r) => setTimeout(r, 50));
+      const from = row(k), to = row(k + 1);
+      if (!from || gone) return;
+      from.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
+      const top = from.getBoundingClientRect().top, end = to ? to.getBoundingClientRect().bottom : top + 160;
+      const gap = [...list.querySelectorAll('[data-testid="tracklist-transition-gap"]')].find((n) => { const r = n.getBoundingClientRect(); return r.top + r.height / 2 > top && r.top + r.height / 2 < end; });
+      [...(gap?.querySelectorAll('button') || [])].at(-1)?.click();
+    }
+    stage.onpointermove = find;
+    stage.onpointerleave = () => point(-1);
+    stage.onblur = () => point(-1);
+    stage.onclick = () => (joint ? openJoin(at) : playSong(at));
+    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); ask(); };
+    stage.onkeydown = (e) => {
+      const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: songs.length - 1 }[e.key];
+      if (to !== undefined) {
+        e.preventDefault();
+        const k = Math.max(0, Math.min(songs.length - 1, to)), s = songs[k];
+        if (s.x < stage.scrollLeft || s.x + s.w > stage.scrollLeft + width) stage.scrollLeft = s.x - width / 3;
+        point(k);
+      } else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); playSong(at); }
+      else if (e.key === 'Escape') point(-1);
+    };
+    // the white line moves about a point a second at most, so a slow clock is enough
+    function follow() {
+      if (gone || document.hidden || !songs.length) return;
+      const data = Spicetify.Player.data, item = data?.item;
+      const here = (data?.context?.uri || data?.context_uri) === uri && item;
+      const k = here ? songs.findIndex((s) => (item.uid && s.uid === item.uid) || (!item.uid && s.uri === item.uri)) : -1;
+      const p = k < 0 ? 0 : Math.max(0, Math.min(1, safe(() => Spicetify.Player.getProgress(), 0) / songs[k].ms));
+      if (k === now && Math.abs(p - nowAt) * (songs[k]?.w || 0) < 0.5) return;
+      now = k; nowAt = p;
+      if (!followed && full) lay(); else ask();
+    }
+    const clock = setInterval(follow, 1000);
+    const size = new ResizeObserver(([entry]) => { const w = Math.round(entry.contentRect.width); if (w && w !== width) { width = w; lay(); } });
+    size.observe(stage);
+    return {
+      root, kind: 'mix',
+      update(listUri, tracks) {
+        const key = listUri + tracks.map((t) => (t.uid || t.uri) + (t.threeBandWaveform?.lows?.length || '')).join();
+        if (key === shown) return;
+        shown = key;
+        if (uri !== listUri) followed = false;
+        uri = listUri;
+        songs = tracks.map((t) => ({
+          uri: t.uri, uid: t.uid, title: t.name || '', artist: t.artists?.[0]?.name || '', cover: img(t.album?.images?.[0]?.url),
+          ms: Math.max(1000, t.duration?.milliseconds || t.duration_ms || 180000), shape: shape(t.threeBandWaveform),
+        }));
+        total = songs.reduce((n, s) => n + s.ms, 0);
+        const min = Math.round(total / 60000), h = Math.floor(min / 60);
+        summary = `${songs.length} songs mixed into one, ${h ? h + ' h ' : ''}${min % 60} min`;
+        for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
+        stage.setAttribute('aria-valuemax', String(songs.length));
+        at = -1; now = -1;
+        lay(); tell(); follow();
+      },
+      dispose() { clearInterval(clock); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
+      debug: () => ({ mode: 'mix', songs: songs.length, full, width, now, at, joint, shaped: songs.filter((s) => s.shape).length }),
+    };
+  }
+
   let shelf = null;
   const dropShelf = () => { shelf?.dispose(); shelf = null; builtUri = ''; };
   onDispose(() => dropShelf());
@@ -11039,8 +11289,8 @@ Object.defineProperty(window, 'TessDialPick', {
     placeDisc();
     if (tracks.length < 3) return dropShelf();
     // a page Spotify drew again has no shelf in it: the old one's node went with the old page
-    if (shelf && !page.contains(shelf.root)) dropShelf();
-    if (!shelf) { shelf = buildShelf(); actionBar.after(shelf.root); }
+    if (shelf && (!page.contains(shelf.root) || !!tracks.mixed !== (shelf.kind === 'mix'))) dropShelf();
+    if (!shelf) { shelf = tracks.mixed ? buildMix() : buildShelf(); actionBar.after(shelf.root); }
     shelf.update(uri, tracks);
     builtUri = uri;
     markAddSongs();
@@ -11140,7 +11390,7 @@ Object.defineProperty(window, 'TessDialPick', {
     updatePlaylist(uri, tracks);
   }
   onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header')));
-  onDispose(() => document.querySelectorAll('#tess-shelf, .tp-disc').forEach((n) => n.remove()));
+  onDispose(() => document.querySelectorAll('#tess-shelf, #tess-mix, .tp-disc').forEach((n) => n.remove()));
   self.debug = { shelf: () => shelf?.debug() };
   onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
   onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));

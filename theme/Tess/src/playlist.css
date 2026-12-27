@@ -209,3 +209,38 @@ button.sh-label:focus-visible {
   font-weight: 600;
   color: var(--tess-text);
 }
+
+/* ================= a mixed playlist: one long wave ================= */
+#tess-mix {
+  margin: 18px var(--tess-margin) 26px;
+  font-family: var(--tess-font);
+}
+.mx-stage {
+  position: relative;
+  height: 206px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  cursor: pointer;
+  outline: none;
+}
+.mx-stage::-webkit-scrollbar { display: none; }
+.mx-stage.on-join { cursor: pointer; }
+.mx-stage canvas {
+  position: sticky;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 206px;
+}
+.mx-long { height: 1px; margin-top: -1px; }
+.mx-scrolls .mx-stage canvas { mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.mx-scrolls .mx-past canvas { mask-image: linear-gradient(90deg, transparent, #000 36px calc(100% - 36px), transparent); }
+.mx-stage:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 6px; }
+#tess-mix .sh-say { margin-top: 6px; text-align: left; }
+/* Spotify's row between two songs says how they join: quiet words in line with the titles, not a chip */
+html.tess [data-testid="tracklist-transition-gap"] button {
+  border-radius: 999px !important;
+  font-size: 12.5px !important;
+  color: var(--tess-dim) !important;
+}
+html.tess [data-testid="tracklist-transition-gap"] button:is(:hover, :focus-visible) { color: #fff !important; }
