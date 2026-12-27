@@ -113,16 +113,19 @@ window.TessSidebar = (() => {
       let end = first;
       while (end < list.length && offsets[end] < pos + extent + (horizontal ? 960 : 280)) end++;
       const keep = new Map();
-      let anchor = before;
       for (let i = first; i < end; i++) {
         const item = list[i], key = item.key || item.uri;
         const old = nodes.get(key);
         const row = old && !force ? old : update(old, item, i);
         keep.set(key, row);
+      }
+      // A departing first row would make every following row look out of place.
+      for (const [key, node] of nodes) if (!keep.has(key)) node.remove();
+      let anchor = before;
+      for (const row of keep.values()) {
         if (row !== anchor.nextSibling) host.insertBefore(row, anchor.nextSibling);
         anchor = row;
       }
-      for (const [key, node] of nodes) if (!keep.has(key)) node.remove();
       nodes = keep;
       before.style[dimension] = offsets[first] + 'px';
       after.style[dimension] = (offsets.at(-1) - offsets[end]) + 'px';
@@ -312,7 +315,7 @@ window.TessSidebar = (() => {
     const time = at => (clock ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })).format(at);
     const songCount = n => n ? n.toLocaleString() + (n === 1 ? ' song' : ' songs') : '';
     let store, unsubscribe, loaded, current, selected, focused, pinned, days = [];
-    let view, width, pixelRatio, historyKey, detailList, library = new Map(), peak = 0;
+    let view, width, pixelRatio, historyKey, detailList, detailDay, library = new Map(), peak = 0;
     let wide, rail, dirty, spin, disposed, queued, lastProgress = -Infinity;
     const miniatures = new Map();
 
@@ -342,13 +345,18 @@ window.TessSidebar = (() => {
       const ranked = current.contexts.filter(row => library.has(row.uri)).sort((a,b) => b.ms - a.ms).slice(0, 5);
       const episodes = !current.totalMs && current.podcasts.totalMs;
       const entries = ranked.length ? ranked : store.top(current, episodes ? 'episode' : 'track', 5);
+      const old = new Map([...tracks.children].map(row => [row.dataset.uri, row]));
       const nodes = entries.map(({uri, ms, plays, name, cover, artist}) => {
         const item = library.get(uri) || { uri, name: name || artist || 'Track', image: imageUrl(cover) };
-        const row = sleeve(null, item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '));
+        const row = sleeve(old.get(uri), item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '));
+        old.delete(uri);
         row.onclick = () => library.has(uri) ? Spicetify.Platform.History.push(libPath(uri)) : Spicetify.Player.playUri(uri);
         return row;
       });
-      tracks.replaceChildren(...nodes);
+      for (const row of old.values()) row.remove();
+      for (const [i, row] of nodes.entries()) {
+        if (tracks.children[i] !== row) tracks.insertBefore(row, tracks.children[i] || null);
+      }
     }
     function describe() {
       const day = days[focused];
@@ -379,8 +387,10 @@ window.TessSidebar = (() => {
       board.classList.toggle('tw-empty', !ms);
       allDays.hidden = !(day && pinned);
       detail.hidden = !open && !(wide && ms);
-      detailList?.dispose();
-      detailList = null;
+      if (detailList && (!open || detailDay !== day.start)) {
+        detailList.dispose();
+        detailList = null;
+      }
       const count = q(detail, 'small');
       count.textContent = day && !pinned ? songCount(day.songs) : '';
       if (open) {
@@ -388,12 +398,14 @@ window.TessSidebar = (() => {
         const rows = sittings(store.day(day.start).segments);
         peak = 0;
         for (const row of rows) peak = Math.max(peak, row.ms);
-        detailList = viewport(tracks, false, playRow);
-        detailList.set(rows.map((row, i) => ({ ...row, key: i + 1 })), true);
+        detailDay = day.start;
+        detailList ??= viewport(tracks, false, playRow);
+        // Sittings have their own keys, so skip the library's URI-based hover deferral.
+        detailList.set(rows.map((row, i) => ({ ...row, key: i + 1 })), false, true);
       } else {
-        tracks.replaceChildren();
         q(detail, 'h3').textContent = 'Most played';
         if (!detail.hidden) mostPlayed();
+        else if (tracks.firstChild) tracks.replaceChildren();
       }
     }
     function preview(index, pin = false) {
