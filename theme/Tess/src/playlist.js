@@ -72,7 +72,8 @@
     else header.removeAttribute('data-tess-empty-cover');
   }
   const markSoon = () => {
-    const run = () => { if (!gone && !document.hidden) { markAddSongs(); markEmptyCover(); } };
+    if (!route().startsWith('/playlist/')) return;
+    const run = () => { if (!gone && !document.hidden && route().startsWith('/playlist/')) { markAddSongs(); markEmptyCover(); } };
     Promise.resolve().then(run);
     setTimeout(run, 0);
     setTimeout(run, 250);
@@ -172,7 +173,7 @@
       <section id="tess-shelf" aria-label="The records in this playlist">
         <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the records" aria-valuemin="1">
           <canvas aria-hidden="true"></canvas>
-          <div class="sh-pull" aria-hidden="true"><img alt="" draggable="false"></div>
+          <div class="sh-pull" aria-hidden="true"><img alt="" decoding="async" draggable="false"></div>
         </div>
         <p class="sh-say" role="status"></p>
       </section>`);
@@ -407,14 +408,20 @@
     function draw() {
       frame = 0;
       if (gone || !root.isConnected || !width) return;
+      if (scrollFind) { scrollFind = false; if (pointer) find(pointer); }
       const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = (WAVE + WAVE_FOOT) * dpr, from = stage.scrollLeft;
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, WAVE + WAVE_FOOT);
       ctx.translate(-from, 0);
       const head = now >= 0 ? songs[now].x + songs[now].w * nowAt : -1;
+      const lookBefore = from - width * 0.5, lookAfter = from + width * 1.5;
       songs.forEach((s, k) => {
-        if (s.x + s.w + JOIN < from || s.x - JOIN > from + width) return;
+        if (s.x + s.w + JOIN < from || s.x - JOIN > from + width) {
+          // Pre-warm cover images & extracted wave colours just outside the viewport so fast scrolls stay coloured.
+          if (s.x + s.w >= lookBefore && s.x <= lookAfter && s.cover) art(s.cover);
+          return;
+        }
         const pic = art(s.cover), hue = colours.get(s.cover) || '30 8%';
         const strong = k === at && !joint ? 1 : at >= 0 && !joint ? 0.4 : now < 0 ? 0.78 : k === now ? 1 : 0.5;
         const paint = (scale, alpha, light, over) => {
@@ -468,7 +475,7 @@
     }
     // a join is two songs that touch in Spotify's own list, with nothing Tess left out between them
     const joins = (k) => songs[k + 1]?.row === songs[k].row + 1;
-    let pointer = null; // where the mouse rests: the wave can scroll away under it
+    let pointer = null, scrollFind = false; // where the mouse rests: the wave can scroll away under it
     function find(e) {
       if (!songs.length) return;
       const box = stage.getBoundingClientRect(), x = e.clientX - box.left + stage.scrollLeft, y = e.clientY - box.top;
@@ -510,7 +517,7 @@
     stage.onblur = () => point(-1);
     // what is under the pointer now, not what was there when it last moved
     stage.onclick = (e) => { if (e.detail) find(e); if (joint) openJoin(at); else playSong(at); };
-    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); if (pointer) find(pointer); ask(); };
+    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); if (pointer) scrollFind = true; ask(); };
     stage.onkeydown = (e) => {
       pointer = null; // the keys have taken over: scrolling must not hand the choice back to a resting mouse
       const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: songs.length - 1 }[e.key];
