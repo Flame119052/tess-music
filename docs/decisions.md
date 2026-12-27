@@ -1298,6 +1298,19 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   *Replaces* D-134's tint.
 - **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
+- **D-153 · 25 Dec 2026 · Agent** — Wait for Spotify to create its preferences before attempting to put Tess back (#243). A fresh Spotify is stock and usable; consuming the retry before its first launch prevents recovery on the same version. Older failed attempts get one new attempt; known permission blocks keep their original cooldown. The doctor explains when Spotify or its preferences storage is missing.
+- **D-154 · 25 Dec 2026 · Agent** — Use the verified downloaded patcher to check Spotify write permissions before asking for ownership (#244). App Management denial is actionable in System Settings; only files owned by another account may enter the signed-bundle ownership path.
+
+- **D-155 · 25 Dec 2026 · Agent** — The health check looks for both stylesheets as well as the wrapper and loader (#228). Missing styles request a signed theme refresh. Stock xpui beside a patched xpui is reported as mixed and can be reapplied by the updater. Without a Spotify location the doctor records absence and does not attempt repairs.
+
+- **D-156 · 25 Dec 2026 · Agent** — One lock rule for installing, updating and removing (#229). `.installing` holds one line naming the run that owns it (`<kind>:<pid>:<start>:<random>`); a run takes it only when that owner is gone, and only the owner removes it. The updater keeps a kernel lock on `.installing.guard` for its whole run, which survives sleep and is released when the last process holding it exits; the installer and the uninstaller take that same lock only for the moment they take the marker, so two runs can never both decide they own it. Before it takes the marker the install waits up to five minutes for a running update to finish, then stops the update helper and the wake check and waits until they are gone, so nothing new starts; if something of Tess's is still running after that, it stops and nothing has been changed. A run notices an updater started by hand, or one that has only just started, by probing that kernel lock and by looking for Tess's own programs, and it never waits on itself or on the shell that started it: the rescue line and `tess repair` run the installer from a shell whose own command line names it. Markers that older versions left are respected without wedging: a three-field line (`<kind>:<pid>:<nonce>`) counts as held while that process is alive and the marker is younger than half an hour, and an empty marker names nobody, so the install and the removal go by the process check and the kernel lock; the updater, which has no process check, still leaves an empty marker alone for half an hour. *Why:* an install could overwrite a live update's marker and delete it on exit, an update could start beside an install, and a person pasting the install line should not be turned away because a routine background check is running. *Trade-off:* a run killed half way is taken over at once, and an older updater started by hand that writes an empty marker and cannot be seen is not noticed.
+
+- **D-157 · 25 Dec 2026 · Agent** — The App Management advice names the terminal app first, then tess-patcher if it is listed (#244). macOS judges the program that asks, so the app the person ran is the one they must turn on; tess-patcher only appears on Macs that already allowed it. The install test again checks, read only, that the exact signing requirement Tess uses accepts the real /Applications/Spotify.app when one is installed.
+
+- **D-158 · 25 Dec 2026 · Agent** — `tess doctor` lets a mixed Spotify try again too (#228). Stock interface files beside Tess's own now clear the reapply marker for that Spotify version and check whether the patcher may write, exactly as a stock Spotify does, so the next update check really repairs it and App Management is named when it is in the way. Only the person's own `tess doctor` run does this; the runs the updater makes leave the marker alone. *Why:* a mixed Spotify was reported as a problem but nothing ever gave the helper a new attempt.
+
+- **D-159 · 25 Dec 2026 · Agent** — A stop order lets an update go cleanly (#229). The updater now cleans up on INT, TERM and HUP: it removes `.installing` only when the line is still its own, and it waits for the patcher that is switching Spotify's interface before it leaves. The patcher runs with those signals ignored, so a stop order sent to the whole process group cannot cut a folder swap in half. *Why:* launchd stops a job by signalling it, and a marker left behind or a swap cut off would leave the next run guessing.
+
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
   `tools/check-safety.sh` now checks `installer/install.sh` against an approved SHA-256 pin (`check_install_pin`, using
   `shasum -a 256` or `sha256sum`, failing closed on missing files or failed/malformed hash output) and refuses any
@@ -1443,15 +1456,100 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
   Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
-- **D-179 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
+- **26 Dec 2026 · Shared listening score (#191, #181).** Replay a bounded tail of the existing account's
+  listening store on demand. A small online predictor improved reciprocal rank from 0.404 to 0.415 in
+  the generated holdout. Keep explicit hides and DJ limits outside it, and freeze the sidebar between
+  intentional refreshes. The phone retains its standalone shelf rules. Desktop adds the same evidence
+  to every surface before the Dial balances its covers. Clearing the listening record keeps hides, because
+  they are choices and not history. See [measurements](algorithms.md#predicting-the-next-play).
+- **26 Dec 2026 · Keep the Tess DJ set local (#191).** Spotify can expose a queue without a reliable way
+  to remove exactly one occurrence of a song. Plan locally and play one track at a time. Yield to personal
+  additions, a manual selection or Spotify DJ. If the native queue cannot be checked, stop. The related
+  artist lookup can use the player’s current artist and Spotify’s own results only. Test native transitions,
+  autoplay and optional related artist data in Spotify before shipping.
+- **27 Dec 2026 · Keep the bounded predictor for this draft (#191).** An extra 32 generated listeners per
+  pattern improved top-five hits by 2.94 percentage points on average. Playlist hoppers lost 1.43 points.
+  Measure real behaviour before expanding it. There is no fit at launch or before 24 choices.
+- **27 Dec 2026 · Keep the playing song visible on Home (#191).** Start with a player shortcut even without
+  a context. Skip duplicate pictures down the ranked list, including other sizes of the same Spotify cover.
+  Apply direct and row hides across all four recommendations. Store these decisions by account.
+  Clearing listening history does not reset them. The sidebar owns the one shared tracker.
+- **D-160 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
+- **D-161 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
+- **D-169 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
+- **D-147 · 25 Dec 2026 · Agent** — Health report intake and display share their text filter outside Support (#56). Table fields are flattened to one line while the report body retains its structure.
+- **D-146 · 25 Dec 2026 · Agent** — Stopping rescue checks the recorded order window and matches the Tess path literally (#116). If the process record cannot be verified, the command leaves the process group alone.
+- **D-135 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
+  CI and the existing review gates still apply. A review by a different provider arranged by the
+  coordinating agent counts during the pause. The repository owner decides merges. The shared hub owns hosted jobs and machine watcher routing (D-120).
+- **D-170 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts`
+  Static Assets project on `updates.janus.ing` (#248). Release jobs upload one complete snapshot after publishing to
+  GitHub, with uploads off until enabled. The upload contains only allowlisted files named by content hash.
+  Channel lists stay on GitHub because their signatures cover release contents while GitHub controls promotion.
+  *Why.* Direct file requests leave the inbox's Free Worker quota available for reports and rescue. Cloudflare
+  can cache each immutable file for a year. A hostname-specific security rule makes the public address GET-only.
+- **D-171 · 26 Dec 2026 · Agent** — Build the entire player beside Spotify and flush its files before switching (#229).
+  Apply, restore and the signed swap command share the directory lock and exchange. Missing destinations use a
+  no-replace rename. Only explicit lack of support permits the older two-step swap, whose recovery still runs first.
+  This keeps the original available during an interrupted copy or a rejected overlay.
+- **D-172 · 26 Dec 2026 · Agent** — Compare lock start times in UTC with a fixed locale, check for playback again
+  after waiting, and keep the previous helpers until replacements are ready (#229). The updater can recover the
+  previous verifier even if a process died while moving the patcher. A failed safety copy leaves the retry available.
+- **D-173 · 26 Dec 2026 · Agent** — Leave temporary and quarantined Spotify bundles alone (#51). A working player
+  keeps its existing health result and continues receiving helper updates. The installer checks both Resources
+  and an existing Apps folder before deciding whether ownership is relevant (#244). The runner tests real write
+  denials without changing ownership or using elevated privileges (#28).
+- **D-174 · 26 Dec 2026 · Agent** — Filter encoded home paths and email addresses before storing health fields (#112).
+  Search a bounded decoded copy and retain the original safe text so versions, counters and hashes survive.
+  Support intake remains closed. The change only applies to incoming reports.
+- **D-175 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
+  scripts in a scratch home (#227). Theme selection and release policy stay with the release work.
+- **D-176 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
+  Check both patcher executables before replacement, keep the current verifier on failure and leave the updater
+  in place until its replacement has passed syntax checks. Validation alone never downloads a replacement.
+- **D-177 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
+  Check the staged loader and stylesheet against the downloaded copies. A refresh can return success while leaving
+  the old files behind, so a baseline marker alone cannot prove this update was installed.
+- **D-178 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
+  byte-identical stylesheets (#229). This makes it possible to spot a partial player by comparing every file
+  with the original and the complete replacement during interruption tests.
+- **D-179 · 26 Dec 2026 · Agent** — Check Spotify again after a long copy and before rollback (#229).
+  Its updater can replace the app or the player at the same path. Compare the version and folder identities
+  and check quarantine again. If Spotify changed, leave the new player in place and keep the retry available.
+- **D-180 · 26 Dec 2026 · Agent** — Apply the same file checks to installed verification tools as to the
+  downloaded replacements (#228). A zero-length file can still have its executable bit, so the doctor should
+  diagnose it and every update or repair should stop before trusting a release list.
+- **D-181 · 26 Dec 2026 · Agent** — Recover an interrupted fallback swap even when the drive also lacks
+  exclusive rename (#229). Only a reported lack of support permits a plain rename after an absence check
+  under the same directory lock. A denied write or an occupied destination still stops the operation.
+- **D-182 · 26 Dec 2026 · Agent** — A manual doctor can clear a dead or empty install marker after acquiring
+  the updater's kernel guard (#229). A live writer keeps its marker. Linked Mini or theme directories are
+  logged and skipped so the updater can still repair and update unrelated parts. In Terminal, give the listener
+  three minutes to pause Spotify and continue as soon as playback stops.
+- **D-183 · 26 Dec 2026 · Agent** — Read order start times in the C locale in the command, as launchd does
+  for rescue (#116). Keep the installed rescue line unchanged. Preserve standalone numeric percentages in
+  incoming health reports without relaxing the handling of malformed encoded paths (#112).
+- **D-179 · 27 Dec 2026 · Agent** — Keep one signed script and stylesheet for older loaders (#200, #58).
+  Escape non-ASCII text in the build so the cached JSON can use one byte per character. Leave the sources
+  readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
+  and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
+  when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
+- **D-180 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
+  placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
+  title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
+  for missed events and leave visible animations running. The CI page and loader suites count work directly.
+- **D-181 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
+  page change or Home row replacement, including a pending animation frame. Holding a cleanup for every
+  visit until theme unload retained 30 old rows and about 2,000 DOM nodes across 120 page changes.
+- **D-190 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
   After first paint it publishes `window.__tessListening = { store, account }` and emits `tess:listening-ready`
   on window. Read the pair again on this event, including after sign-out when it is absent. Await `store.ready`
   before reading totals. Only this owner starts the tracker and disposes it on account changes or theme unload.
   Settings asks for confirmation before erasing the current account’s weeks on this Mac.
-- **D-180 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
+- **D-191 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
   record stays inside its own item. Keep just the visible rows and a short buffer mounted, with a spacer for
   the rest of the scroll range. Search and sorting always operate on the full library.
-- **D-181 · 26 Dec 2026 · Agent** — The weekly record is the exception to the neutral chart rule (#181).
+- **D-192 · 26 Dec 2026 · Agent** — The weekly record is the exception to the neutral chart rule (#181).
   Only the grooves take colour from the songs’ covers. Missing colours fall back to grey. The current cover
   is the label. Each turn represents an hour of music heard on this Mac. Podcasts keep their own time.
   The list and the selected week use the same period so a sleeve always explains a part of that record.

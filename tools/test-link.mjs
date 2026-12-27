@@ -430,6 +430,7 @@ test('queue functions: normal, missing, throwing, and late', async () => {
   const miss = loadLink({ Spicetify: undefined });
   try {
     assert.equal(miss.link.has('queue'), false);
+    assert.equal(miss.link.queue.playback(), null);
     assert.deepEqual(plain(miss.link.queue.nextTracks()), []);
     assert.equal(await miss.link.queue.add([{ uri: 'spotify:track:t2' }]), false);
     miss.ctx.Spicetify = makeFakeSpicetify().Spicetify;
@@ -440,6 +441,7 @@ test('queue functions: normal, missing, throwing, and late', async () => {
   const bad = loadLink({ Spicetify: makeThrowingSpicetify() });
   try {
     assert.deepEqual(plain(bad.link.queue.nextTracks()), []);
+    assert.equal(bad.link.queue.playback(), null);
     assert.equal(await bad.link.queue.add([{ uri: 'spotify:track:t2' }]), false);
   } finally { bad.close(); }
 });
@@ -750,6 +752,7 @@ test('queue (#259): Spotify PlayerAPI.getQueue first (queued before nextUp), Spi
   try {
     assert.equal(env.link.has('queue'), true);
     assert.equal(env.link.debug.sources().queue, 'spotify');
+    assert.equal(env.link.queue.playback().queued[0], currentQueue.queued[0]);
     const items = plain(env.link.queue.nextTracks());
     assert.deepEqual(items, [
       { uri: 'spotify:track:q1', uid: 'u1', title: 'User Queued', artist: 'Artist A, Artist B', image: 'https://img/q1', queued: true },

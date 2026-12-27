@@ -35,10 +35,11 @@ const legacy = async (version, { ready = true } = {}) => {
 };
 const bundle = (version, js, sigJs = 'x') => ({ version, channel: 'stable', rev: 0, js, css: '', sigJs, sigCss: sigJs });
 
-async function runLoader({ served, cdnServed = served, mirror, githubPart, store = {}, channel = 'stable', fetchDelay = 0, onFetch = null, dieOnRun = false }) {
+async function runLoader({ served, cdnServed = served, mirror, githubPart, store = {}, channel = 'stable', fetchDelay = 0, onFetch = null, dieOnRun = false, full = null, onYield = null }) {
   const initStore = channel !== 'stable' ? { 'tess:settings': { channel }, ...store } : store;
   const saved = new Map(Object.entries(initStore).map(([k, v]) => [k, JSON.stringify(v)]));
   const events = [], requests = [], writes = [];
+  const checks = { verify: 0, digest: 0 };
   const headChildren = [];
   const stockLinks = [{ href: 'https://xpui.app.spotify.com/user.css', disabled: false }];
   const CRASH = Symbol('page-died');
@@ -50,7 +51,11 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     clearTimeout,
     AbortController,
     atob, btoa,
-    crypto: webcrypto,
+    crypto: { subtle: {
+      importKey: (...args) => webcrypto.subtle.importKey(...args),
+      verify: (...args) => { checks.verify++; return webcrypto.subtle.verify(...args); },
+      digest: (...args) => { checks.digest++; return webcrypto.subtle.digest(...args); },
+    } },
     TextEncoder,
     Uint8Array,
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
@@ -77,7 +82,11 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     },
     localStorage: {
       getItem: (k) => (saved.has(k) ? saved.get(k) : null),
-      setItem: (k, v) => { writes.push(k); saved.set(k, String(v)); },
+      setItem: (k, v) => {
+        if (full?.(k, String(v))) throw new Error('QuotaExceededError');
+        writes.push(k);
+        saved.set(k, String(v));
+      },
       removeItem: (k) => saved.delete(k),
     },
     document: {
@@ -87,7 +96,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
       createElement: () => ({}),
       head: { appendChild: () => {} },
     },
-    window: { Spicetify: { Player: { data: {} } } },
+    window: { Spicetify: { Player: { data: {} } }, scheduler: onYield && { yield: () => onYield(saved, checks) } },
   });
   // the loader's script tag runs the bundle; in the test the "blob" is the script text
   ctx.document.createElement = (tag) => {
@@ -120,7 +129,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   } catch (err) {
     if (err !== CRASH) throw err;
   }
-  return { ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks };
+  return { ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks, checks };
 }
 const toStore = (saved) => Object.fromEntries([...saved.entries()].map(([k, v]) => [k, JSON.parse(v)]));
 
@@ -429,6 +438,29 @@ r = await runLoader({ served, store: { 'tess:bundle': cached, 'tess:rev:stable':
 assert.deepEqual(r.ran, ['v6']);
 assert.equal(r.requests.length, 1, 'a verified up-to-date cache needs only the GitHub manifest');
 assert.ok(!r.writes.includes('tess:bundle'), 'the verified cache is not rewritten at a normal start');
+assert.deepEqual(r.checks, { verify: 4, digest: 2 }, 'verify both files and envelope, hash both files, then verify the matching manifest once');
+const phases = [];
+r = await runLoader({
+  served, store: { 'tess:bundle': cached, 'tess:rev:stable': 6 },
+  onYield: (saved, checks) => {
+    phases.push({ ...checks });
+    if (checks.digest === 2) saved.set('tess:rev:stable', '7');
+  },
+});
+assert.deepEqual(phases, [{ verify: 0, digest: 0 }, { verify: 0, digest: 0 }, { verify: 3, digest: 2 }]);
+assert.deepEqual(r.ran, ['baseline'], 'a release overtaken during verification never runs');
+r = await runLoader({
+  served, store: { 'tess:bundle': cached }, onYield: () => Promise.reject(new Error('cancelled')),
+});
+assert.deepEqual(r.ran, ['v6']);
+assert.deepEqual(r.checks, { verify: 4, digest: 2 }, 'failed scheduling never bypasses verification');
+// A partial write from another window between startup and the update must still be repaired.
+r = await runLoader({
+  served, store: { 'tess:bundle': cached, 'tess:rev:stable': 6 },
+  onFetch: (url, saved) => { if (url.includes('manifest.json')) saved.set('tess:bundle', '{"js":'); },
+});
+assert.deepEqual(JSON.parse(r.saved.get('tess:bundle')), cached, 'a truncated cache is downloaded and verified again');
+assert.deepEqual(r.checks, { verify: 6, digest: 4 }, 'replacement bytes always pass both file signatures and hashes');
 
 r = await runLoader({
   served: { manifestText: null, files: {} },
@@ -512,6 +544,21 @@ for (const mirrorHasFile of [true, false]) {
   });
   assert.deepEqual(r.ran, [mirrorHasFile ? 'v6' : 'old']);
   assert.equal(floor(r.saved), mirrorHasFile ? 6 : 3);
+}
+
+// A full localStorage must not freeze a Mac on an old release: when the background update cannot be stored, the next
+// start downloads and runs it directly instead of running the old copy for ever.
+{
+  const oldRelease = await release(3, 'full-v3');
+  const newRelease = await release(4, 'full-v4');
+  const full = (k, v) => k === 'tess:bundle' && v.includes('full-v4');
+  const seeded = await runLoader({ served: await serve(oldRelease) });
+  const first = await runLoader({ served: await serve(newRelease), store: toStore(seeded.saved), full });
+  assert.deepEqual(first.ran, ['full-v3'], 'the stored copy still starts at once');
+  const second = await runLoader({ served: await serve(newRelease), store: toStore(first.saved), full });
+  assert.deepEqual(second.ran, ['full-v4'], 'the update that could not be stored runs on the next start');
+  const offline = await runLoader({ served: { manifestText: null, files: {} }, store: toStore(first.saved), full });
+  assert.deepEqual(offline.ran, ['full-v3'], 'with no network the last good copy still runs');
 }
 
 console.log('loader mirror tests passed (12 cases)');

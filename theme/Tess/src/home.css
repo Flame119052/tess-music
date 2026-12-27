@@ -25,6 +25,143 @@ html.tess [data-testid="home-ads-container"] {
   color: #fff;
 }
 
+/* One line for the greeting and controls, with the DJ's reason just below. */
+.th-heading, .th-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.th-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+.th-buttons {
+  flex-wrap: wrap;
+}
+.th-buttons button, .th-hide, .th-less {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  height: 32px;
+  padding-inline: 14px;
+  border-radius: 999px;
+  background: var(--tess-pill);
+  color: var(--tess-text);
+  font: 600 13px/1 var(--tess-font);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color .16s, color .16s, transform .14s var(--tess-spring);
+}
+.th-buttons .th-next, .th-less {
+  padding: 0;
+  width: 32px;
+}
+.th-buttons .th-restore, .th-hide {
+  height: 28px;
+  padding-inline: 10px;
+  color: var(--tess-dim);
+  background: transparent;
+}
+.th-why {
+  text-align: right;
+  font: 500 13px/1.35 var(--tess-font);
+  color: var(--tess-dim);
+}
+.th-why:empty, .th-buttons [hidden], #tess-home-picks [hidden], #tess-dial[hidden], #tess-otd [hidden],
+html.tess [data-testid="home-page"] [data-tess-home-hidden] {
+  display: none !important;
+}
+#tess-home-picks {
+  flex: 0 0 100%;
+  width: 100%;
+  container-type: inline-size;
+  display: flex;
+  gap: 12px;
+  padding-block: 16px 4px;
+}
+.th-choice, .th-current {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  min-width: 0;
+  position: relative;
+}
+.th-pick {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  padding: 8px;
+  gap: 12px;
+  min-height: 64px;
+  border: none;
+  border-radius: var(--tess-radius, 14px);
+  background: rgb(255 255 255 / .055);
+  cursor: pointer;
+  color: var(--tess-text);
+  transition: background-color .16s, transform .14s var(--tess-spring);
+}
+.th-pick img {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.th-pick span { min-width: 0; }
+.th-pick b, .th-pick small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 650 14px/1.4 var(--tess-font);
+}
+.th-pick small {
+  font: 500 12.5px/1.4 var(--tess-font);
+  color: var(--tess-dim);
+}
+.th-less {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  margin-top: -16px;
+  background: var(--tess-panel);
+  color: var(--tess-dim);
+  opacity: 0;
+  pointer-events: none;
+}
+.th-choice:is(:hover, :focus-within) .th-less {
+  opacity: 1;
+  pointer-events: auto;
+}
+.th-choice:is(:hover, :focus-within) .th-pick { padding-right: 44px; }
+.th-choice:nth-child(4) { display: none; }
+.th-current[hidden] ~ .th-choice:nth-child(4) { display: block; }
+@container (max-width: 690px) {
+  #tess-home-picks .th-current:not([hidden]) ~ .th-choice:nth-child(n + 3),
+  #tess-home-picks .th-choice:nth-child(4) { display: none; }
+}
+@container (max-width: 450px) {
+  #tess-home-picks .th-current:not([hidden]) ~ .th-choice,
+  #tess-home-picks .th-choice:nth-child(n + 3) { display: none; }
+}
+.th-hide {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+}
+[data-testid="home-page"] [data-testid="component-shelf"] > h2 { display: inline-block; }
+:is(.th-pick, .th-buttons button, .th-hide, .th-less):hover {
+  color: var(--tess-text);
+  background-color: rgb(255 255 255 / .16);
+}
+:is(.th-pick, .th-buttons button, .th-hide, .th-less):active { transform: scale(.96); }
+:is(.th-pick, .th-buttons button, .th-hide, .th-less):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 /* ================= The Dial ================= */
 #tess-dial {
   position: relative;
@@ -97,10 +234,10 @@ html.tess [data-testid="home-ads-container"] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 20px;
+  height: 32px;
+  padding: 0 16px;
   border-radius: 999px;
-  font: 700 14px/1 var(--tess-font);
+  font: 650 13px/1 var(--tess-font);
   transition: transform 0.25s var(--tess-spring), background 0.2s;
 }
 .td-play {
@@ -209,11 +346,10 @@ html.tess [data-testid="home-ads-container"] {
   background: repeating-radial-gradient(circle, #121214 0 1.5px, #1c1c20 1.5px 3.5px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   /* 30 steps a second: looks the same on a turning record, half the redraws of 60 */
-  animation: td-spin 5.5s steps(165) infinite;
+  animation: td-spin 6s steps(180) 2 both;
   animation-play-state: paused;
 }
-/* While music plays the record spins. A fully hidden window draws no frames, so a covered or hidden Spotify
-   costs nothing anyway. */
+/* Two turns on play. Scrolling the record out of view pauses it. */
 html.tess-playing .td-record {
   animation-play-state: running;
 }
@@ -232,6 +368,11 @@ html.tess-playing .td-record {
   inset: 0;
   border-radius: 50%;
   background: conic-gradient(from 30deg, transparent, rgba(255, 255, 255, 0.13), transparent 25%, transparent 50%, rgba(255, 255, 255, 0.09), transparent 75%);
+}
+/* Changing the name restarts a finished turn without forcing a page layout. */
+#tess-dial.new-song .td-record { animation-name: td-spin-again; }
+@keyframes td-spin-again {
+  to { transform: rotate(360deg); }
 }
 @keyframes td-spin {
   to { transform: rotate(360deg); }
@@ -253,7 +394,7 @@ html.tess-playing .td-record {
 }
 @media (prefers-reduced-motion: reduce) {
   .td-ring, .td-cover { transition: none; }
-  .td-record { animation: none; }
+  #tess-dial .td-record, #tess-dial.new-song .td-record { animation: none; }
 }
 
 /* shortcut tiles: one rounded tile, the artwork rounded inside it */
@@ -368,7 +509,7 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 }
 .otd-head small {
   font: 13px/1.2 var(--tess-font);
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--tess-dim);
 }
 .otd-row {
   display: flex;
@@ -482,4 +623,4 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 }
 
 /* the record rests while the Dial is scrolled out of view (home.js) */
-#tess-dial.offscreen .td-record,
+#tess-dial.offscreen .td-record { animation-play-state: paused; }

@@ -156,7 +156,7 @@ func clearBackup() {
 func Restore() {
 	CheckStates()
 	spinner, _ := utils.Spinner.Start("Restoring Spotify")
-	if err := swapApps(func(dir string) error { return utils.Copy(backupFolder, dir, false, []string{".spa"}) }); err != nil {
+	if err := swapApps(func(dir string) error { return copyInterface(backupFolder, dir, true) }); err != nil {
 		spinner.Fail("Failed to restore Spotify")
 		utils.Fatal(err)
 	}
