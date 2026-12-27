@@ -133,7 +133,7 @@ and structure, so a new Spotify dialog or menu gets the look without being named
 | Add to playlist | Glass | No header band or grey footer, pill search, ticked circle in the cover's colour |
 | Edit playlist details, who can edit, share, language, save a sound preset, delete and other confirms, song credits, Jam | Glass | One dialog design, one main button, Escape always closes (Spotify's) |
 | Pop-overs and nudges | Glass | As menus |
-| Tooltips | Glass | Small glass label |
+| Tooltips and hover cards (collapsed sidebar rows, library tiles, cards, buttons, cut-off names) | Glass | One box, the whole name, no fade. Text given only as a `title` shows as the Mac's own tooltip, which cannot be styled |
 | Small messages ("Added to…") | Glass | One glass pill; where it sits is still Spotify's |
 | Tess's own right-click menu, the bar's More menu, search box, What's New card | Glass | The same material |
 | Scrollbars inside all of these | Own | Thin pill that shows while you scroll (unchanged) |

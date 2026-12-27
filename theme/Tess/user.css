@@ -91,7 +91,8 @@ html.tess :is(.encore-bright-accent-set, .encore-positive-set) {
    What Tess repaints dark gets light text. Spotify draws some things dark on light (its confirmations, the Add, Mix
    and Name & details pills), and repainting only the surface left dark text on dark glass. So inside Tess's surfaces
    its light colour sets get dark values, and every such button follows, not only the ones known by name. */
-html.tess :is(#main-view, [role="dialog"], .GenericModal, [data-tess-pop]) :is(.encore-light-theme, .encore-inverted-light-set) {
+html.tess :is(#main-view, [role="dialog"], .GenericModal, [data-tess-pop], [data-tess-tip]) :is(.encore-light-theme, .encore-inverted-light-set),
+html.tess [data-tess-tip]:is(.encore-light-theme, .encore-inverted-light-set) {
   --text-base: #fff;
   --text-subdued: #b3b3b8;
   --background-base: rgba(255, 255, 255, 0.12);
@@ -4077,6 +4078,45 @@ html.tess :is([role="tooltip"], .encore-tooltip, [data-tippy-root] [class*="tool
   backdrop-filter: blur(20px);
   border-radius: 9px !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* hover cards and tooltips (a collapsed sidebar row, a card, a button, a cut-off name): one box and nothing inside
+   it. Spotify fills them with the row's own title and artist line, scroll fade and all, which ate the first letter. */
+html.tess [data-tess-tip][data-tess-tip] {
+  box-sizing: border-box;
+  max-width: 320px;
+  padding: 7px 11px !important;
+  color: #fff !important;
+  font-family: var(--tess-font);
+  background: color-mix(in srgb, var(--tess-pop-light) 8%, rgba(34, 34, 37, 0.96)) !important;
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 0 !important;
+  border-radius: 10px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+}
+html.tess [data-tess-tip][data-tess-tip] :is(div, span, p, a, ul, li, h1, h2, h3, h4) {
+  max-width: 100% !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  /* the whole name: it wraps, it is never cut or scrolled */
+  white-space: normal !important;
+  text-overflow: clip !important;
+  overflow: visible !important;
+  overflow-wrap: anywhere;
+  transform: none !important;
+  animation: none !important;
+}
+html.tess [data-tess-tip][data-tess-tip] :is(div, span, p, a)::before,
+html.tess [data-tess-tip][data-tess-tip] :is(div, span, p, a)::after {
+  background: none !important;
+  box-shadow: none !important;
 }
 
 /* small messages ("Added to ..."): one glass pill. Encore's own class names, matched on the element itself */

@@ -4500,7 +4500,7 @@ window.TessSidebar = (() => {
   // ---------------- pop-ups: menus, dialogs, pickers and pop-overs share one glass ----------------
   // Spotify's class names are hashed, so the box is found by role and structure and marked data-tess-pop. Whatever
   // inside it paints a band of its own (a header, a footer, a scroll fade) is marked data-tess-flat and cleared.
-  const POP_ROOTS = ['[data-tippy-root]', '#context-menu', '[role="dialog"]', '[role="alertdialog"]', 'dialog', '.GenericModal'];
+  const POP_ROOTS = ['[data-tippy-root]', '#context-menu', '[role="dialog"]', '[role="alertdialog"]', '[role="tooltip"]', 'dialog', '.GenericModal'];
   const POP_KEEP = 'button, a, input, textarea, select, img, svg, video, canvas, hr, [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="row"], [role="switch"], [role="slider"], [role="progressbar"], [role="separator"]';
   const popSeen = new WeakSet();
   const clear = (colour) => colour === 'transparent' || /(,|\/)\s*0\)$/.test(colour);
@@ -4550,7 +4550,13 @@ window.TessSidebar = (() => {
     for (const box of document.querySelectorAll('[data-tippy-root] > :first-child, #context-menu')) {
       // deeper inside a tippy box, that box is the surface; as its first child it is the surface itself
       if (box.id === 'context-menu' && !box.parentElement.matches('[data-tippy-root]') && box.closest('[data-tippy-root]')) continue;
-      if (box.closest('[id^="tess-"]') || box.matches('[role="tooltip"], .encore-tooltip') || (box.querySelector('[role="tooltip"], .encore-tooltip') && !box.querySelector('button, input, a'))) continue;
+      if (box.closest('[id^="tess-"]')) continue;
+      // a tooltip or hover card holds nothing to press: it is read, not used
+      if (!box.querySelector('button, input, textarea, [role="menu"], [role="listbox"], [role="dialog"]')) {
+        if (box.textContent.trim()) mark(box, 'data-tess-tip');
+        continue;
+      }
+      box.removeAttribute('data-tess-tip');
       if (!box.querySelector('button, input, a, [role="menu"], [role="listbox"], [role="dialog"], h1, h2, p')) continue;
       pops.add(box);
     }
@@ -4562,6 +4568,10 @@ window.TessSidebar = (() => {
       const scrim = d.parentElement;
       if (scrim && scrim !== document.body && scrim.offsetWidth >= innerWidth * 0.98 && scrim.offsetHeight >= innerHeight * 0.98) mark(scrim, 'data-tess-scrim');
       pops.add(box);
+    }
+    // tooltips drawn without tippy; one in the page itself is part of the page
+    for (const tip of document.querySelectorAll('[role="tooltip"]')) {
+      if (!tip.closest('[data-tippy-root], [data-tess-tip], [data-tess-pop], #main-view, [id^="tess-"]')) mark(tip, 'data-tess-tip');
     }
     for (const pop of pops) { mark(pop, 'data-tess-pop'); dressPop(pop); }
   };
