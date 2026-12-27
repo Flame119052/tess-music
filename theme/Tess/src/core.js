@@ -743,7 +743,8 @@
       for (const b of panel.querySelectorAll('[data-encore-id="buttonPrimary"]')) {
         mark(b.parentElement, 'data-tess-jam-btn-host');
         const card = b.parentElement?.parentElement;
-        if (card && !card.querySelector('ul')) mark(card, 'data-tess-jam-card');
+        // an empty queue has the same shape, but it is the whole panel and gets no box
+        if (card && !card.querySelector('ul') && panel.querySelector('li[role="row"]')) mark(card, 'data-tess-jam-card');
       }
     }
   };
@@ -876,11 +877,11 @@
   // where you are and jumps on click), and turns each section into a rounded glass card.
   const SET_GROUPS = [
     ['Tess Music', 'sparkle', '#e0457b', ['Tess Music']],
-    ['General', 'gear', '#8e8e93', ['Account', 'Language', 'Explicit content', 'Autoplay']],
-    ['Playback', 'play', '#ff9f0a', ['Audio quality', 'Playback', 'Shuffle', 'Crossfade']],
-    ['Library & display', 'stack', '#0a84ff', ['Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Zoom level']],
-    ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Social', 'Privacy']],
-    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Compatibility', 'Local Files']],
+    ['General', 'gear', '#8e8e93', ['Account', 'Language', 'Explicit content', 'Content preferences', 'Parental controls', 'Autoplay']],
+    ['Playback', 'play', '#ff9f0a', ['Audio output', 'Audio quality', 'Playback', 'Shuffle', 'Crossfade', 'Volume controls', 'Listening controls', 'Track transitions']],
+    ['Library & display', 'stack', '#0a84ff', ['Display preferences', 'Library preferences', 'Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Video and Canvas', 'Zoom level']],
+    ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Listening visibility', 'Profile visibility', 'Social', 'Privacy']],
+    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
   ];
   let setNav = null;
   function buildSettingsNav() {
@@ -899,6 +900,7 @@
     if (page.querySelector('.tess-set-nav')) return;
     const groups = [];
     const placed = new Set();
+    // Spotify mixes these sections, so a group starts at whichever of its sections comes first on the page
     for (const [name, icon, colour, titles] of SET_GROUPS) {
       const items = secs.filter((sct) => titles.includes(sct.querySelector('h2').textContent.trim()));
       if (!items.length) continue;
@@ -916,9 +918,10 @@
       nav.appendChild(b);
     }
     page.prepend(nav);
+    page.setAttribute('data-tess-set', '');
     setNav = groups;
     markSettingsNav();
-    onDispose(() => nav.remove());
+    onDispose(() => { nav.remove(); page.removeAttribute('data-tess-set'); });
   }
   // the group you're looking at is highlighted
   function markSettingsNav() {

@@ -2115,16 +2115,26 @@ html.tess :is(#queue-panel, #history-panel) [data-encore-id="listRowSubtitle"] {
 html.tess :is(#queue-panel, #history-panel) li[role="row"] + li[role="row"] {
   border-top: 1px solid rgba(255, 255, 255, 0.04);
 }
-/* the Jam invite: a quiet glass card with a small white pill instead of a big green slab */
+/* the Jam invite, and the button of an empty queue: quiet glass instead of a big green slab */
 html.tess #queue-panel [data-tess-jam-card] {
   background: rgba(255, 255, 255, 0.045) !important;
   border-radius: var(--tess-radius) !important;
   box-shadow: inset 0 0 0 1px var(--tess-hairline);
 }
+html.tess #queue-panel [data-encore-id="buttonPrimary"] {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #fff !important;
+}
+html.tess #queue-panel [data-encore-id="buttonPrimary"]:hover {
+  background: rgba(255, 255, 255, 0.17) !important;
+}
+/* the id twice: the panel's other main buttons carry their glass on this inner layer */
+html.tess .Root__right-sidebar-peek #queue-panel#queue-panel [data-encore-id="buttonPrimary"] > span:first-child {
+  background: transparent !important;
+  color: inherit !important;
+}
 html.tess #queue-panel [data-encore-id="buttonPrimary"] > span,
 html.tess #queue-panel [data-encore-id="buttonPrimary"] {
-  background: #fff !important;
-  color: #111 !important;
   border-radius: 999px !important;
   min-block-size: 28px !important;
   padding-block: 0 !important;
@@ -3339,14 +3349,14 @@ html.tess [data-testid="settings-page"] [role="radiogroup"] *:not(input):not([cl
 }
 
 /* ================= Settings: section list on the left, every section a glass card ================= */
-html.tess [data-testid="settings-page"] {
+html.tess [data-testid="settings-page"][data-tess-set] {
   display: grid !important;
   grid-template-columns: 216px minmax(0, 1fr);
   column-gap: 32px;
   max-width: 1120px;
   margin: 0 auto;
 }
-html.tess [data-testid="settings-page"] > :not(.tess-set-nav) {
+html.tess [data-testid="settings-page"][data-tess-set] > :not(.tess-set-nav) {
   grid-column: 2;
   min-width: 0;
 }
@@ -3875,6 +3885,53 @@ html.tess .Root__right-sidebar .main-nowPlayingView-headerContainer {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ================= Search: Browse all =================
+   Spotify's flat blocks with a tipped-over cover. Here the cover stands upright against the right edge and melts into
+   the tile's own colour, calmed so that a page of them is not a paint chart. The words sit at the foot. */
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"] {
+  border-radius: 14px;
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+}
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"]::before,
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"]::before {
+  background: rgba(15, 15, 17, 0.4);
+}
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"]::after {
+  background: linear-gradient(transparent 30%, rgba(15, 15, 17, 0.6));
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"] > img {
+  inset: 0 0 0 auto;
+  width: auto;
+  height: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 60%);
+  mask-image: linear-gradient(to right, transparent, #000 60%);
+  transition: transform 0.45s var(--tess-ease-out);
+}
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"]:hover > img {
+  transform: scale(1.05);
+}
+html.tess #searchPage [role="listitem"] > a > div[style*="background-color"] > span {
+  z-index: 1;
+  bottom: 0;
+  padding: 14px 34% 13px 16px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.35);
 }
 
 .tw-confirm {
