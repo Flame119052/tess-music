@@ -4026,7 +4026,8 @@
       } });
     }
     const resize = new ResizeObserver(([e]) => { size = e.contentRect.width; update(); });
-    const seen = new IntersectionObserver(([e]) => { visible = e.isIntersecting; update(); });
+    // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
+    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
     resize.observe(disc);
     seen.observe(disc);
     if (!full) {
@@ -9430,7 +9431,7 @@
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
-  const seen = new IntersectionObserver(([e]) => dial.classList.toggle('offscreen', !e.isIntersecting));
+  const seen = new IntersectionObserver((news) => dial.classList.toggle('offscreen', !news.at(-1).isIntersecting));
   seen.observe(dial);
   onDispose(() => seen.disconnect());
   // Place the Dial in the exact same frame Spotify mounts Home (synchronously in the MutationObserver microtask

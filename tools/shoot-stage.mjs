@@ -37,7 +37,10 @@ const move = (name, ...rest) => { if (wanted(name)) jobs.push(() => shootMove(na
 async function shootStill(name, scenario, size, steps, options) {
   const page = await open(scenario, size, options);
   for (const s of steps) { await page.run(s + ';0'); await wait(900); }
-  await wait(500);
+  // Until the drawn record is ready a plain one stands in for it, for seconds on a machine with no graphics card.
+  const drawn = `[...document.querySelectorAll(document.getElementById('tess-np')?.checkVisibility() ? '#tess-np .tn-wax' : '.tess-cover-wrap .tn-wax')].every(w => !w.checkVisibility({ opacityProperty: true }) || w.parentElement.classList.contains('pressed'))`;
+  if (!await page.until(drawn, 25000)) console.log(name, 'THE RECORD WAS NEVER DRAWN');
+  await wait(1000);
   writeFileSync(join(out, name + '.png'), await page.screenshot());
   console.log(name, page.errors.length ? page.errors : '');
   page.close();
