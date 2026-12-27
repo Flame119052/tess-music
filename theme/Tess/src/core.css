@@ -3727,7 +3727,6 @@ html.tess #main-view .main-entityHeader-contentWrapper > div:empty {
   display: none;
 }
 html.tess #main-view .contentSpacing,
-#tess-home-masthead,
 html.tess #main-view [data-testid="playlist-page"] .main-entityHeader-contentWrapper,
 html.tess #main-view [data-testid="album-page"] .main-entityHeader-contentWrapper {
   padding-inline: var(--tess-margin) !important;
