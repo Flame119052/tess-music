@@ -1217,6 +1217,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 700);
       assert.ok(await page.until(`${face} > 0.8`, 4000), 'and again at a new size');
     }, { first: `for (const C of [HTMLCanvasElement, OffscreenCanvas]) { const get = C.prototype.getContext; C.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : get.call(this, t, ...a); }; } window.Worker = undefined;` }),
+    it('a page too busy to report in time still gets its record on the deck', 'long-queue', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-platter.pressed")', 6000), 'the record is drawn');
+      assert.ok(await page.run('__batched > 0'), 'the old and new reports came together');
+    }, { first: `window.__batched = 0; window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(f, o) {
+        const held = new Map();
+        // Each element's reports wait for the first "visible" one, then arrive together, as they do after a long task.
+        super((news, me) => { for (const e of news) {
+          const all = [...held.get(e.target) || [], e];
+          if (!e.isIntersecting) { held.set(e.target, all); continue; }
+          held.delete(e.target);
+          if (all.length > 1) __batched++;
+          f(all, me);
+        } }, o);
+      }
+    };` }),
     it('losing WebGL while the player is open keeps a whole record on the deck', 'long-queue', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');

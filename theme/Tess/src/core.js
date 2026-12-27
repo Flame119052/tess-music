@@ -1593,7 +1593,8 @@
       } });
     }
     const resize = new ResizeObserver(([e]) => { size = e.contentRect.width; update(); });
-    const seen = new IntersectionObserver(([e]) => { visible = e.isIntersecting; update(); });
+    // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
+    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
     resize.observe(disc);
     seen.observe(disc);
     if (!full) {

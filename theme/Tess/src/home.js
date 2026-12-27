@@ -573,7 +573,7 @@
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
-  const seen = new IntersectionObserver(([e]) => dial.classList.toggle('offscreen', !e.isIntersecting));
+  const seen = new IntersectionObserver((news) => dial.classList.toggle('offscreen', !news.at(-1).isIntersecting));
   seen.observe(dial);
   onDispose(() => seen.disconnect());
   // Place the Dial in the exact same frame Spotify mounts Home (synchronously in the MutationObserver microtask
