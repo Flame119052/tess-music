@@ -10,6 +10,6 @@ record 0789c558bf17e3ffa2cc28f8c6bfaf93f44483723df4fff230a41ad9352f0283 https://
 support-kit 1e4edab95d09b355572a9be62e5a48c42a1baddc2d3e6ee2488f02757c4d2070 https://github.com/Flame119052/tess-music/releases/download/v0.2.60/tess-support-kit.tar.gz fca0848aaafb3f96d08d2b56d6b3d41216ad85297796e265faaf60e6kit1
 invite 6d26ecec488879c8ba3d61842fc6d8baa8def1e61537e0d4a642d391e85fa116 https://github.com/Flame119052/tess-music/releases/download/v0.2.60/tess-invite 79eba618e41ae20f5c02f38ccdccbad31a6a623422db6062492de4a6sig1
 theme 149b34fc47b40ba2c6e4a5e08f02b29e22f66ef90579a63d938dd2f79721fa29 https://github.com/Flame119052/tess-music/releases/download/v0.2.74/tess-theme.tar.gz 49fc8bcfb2fe1154eddd38d105e4ed6a7b4b39eebd17a49d9dc470601efb18ad
-version 0.2.74
-rev 43
+version 0.2.75
+rev 44
 support-install ab9b55831ce57b86e892acd5780c186df78e65dcd0f6556839211a395531d8d9
