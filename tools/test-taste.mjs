@@ -104,11 +104,12 @@ test('weekend and weekday choices diverge at the same hour', () => {
   assert.ok(mon > difference());
 });
 
-test('hides beat pins, Dial and session constraints, survive reload and clear with listening data', async () => {
+test('hides beat pins, Dial and session constraints, survive reload and outlive cleared listening data', async () => {
   const { brain, create, storage, listening } = rig();
   brain.hide(a.uri);
   brain.hide('row:mix', [b.uri]);
   brain.hide('show');
+  brain.dispose();
   const second = create();
   for (const surface of ['home','dial','sidebar']) {
     assert.deepEqual(second.order([{ ...a, pinned:true }, b, { ...c, kind:'show' },d], { surface }).map(x => x.item.uri), [d.uri]);
@@ -116,9 +117,16 @@ test('hides beat pins, Dial and session constraints, survive reload and clear wi
   assert.equal(second.session({ pool:[a,b] }).length, 0);
   second.unhide(a.uri);
   assert.equal(second.session({ pool:[a,b] })[0].uri, a.uri);
+  second.feedback({ type:'save', uri:c.uri });
   await listening.erase();
-  assert.equal(storage.data.size, 0);
-  assert.equal(second.hides().length, 0);
+  assert.deepEqual(second.hides(), ['row:mix', 'show']);
+  const third = create();
+  assert.deepEqual(third.hides(), ['row:mix', 'show'], 'hides survive a cleared history and a restart');
+  third.dispose();
+  assert.ok(![...storage.data.values()].join().includes(c.uri), 'what was learned is gone');
+  second.unhide('row:mix'); second.unhide('show');
+  await listening.erase();
+  assert.equal(storage.data.size, 0, 'nothing is kept when nothing is hidden');
   second.dispose();
   second.hide(a.uri);
   assert.deepEqual(second.order([a]), []);
@@ -272,8 +280,7 @@ test('first day, feedback, hide, reload and a clean start agree across all four 
   hear(d); advance(2 * hour);
   check(reloaded,d,'You played most of this',[b.uri]);
   await listening.erase();
-  assert.equal(storage.data.size,0);
   assert.equal(reloaded.explain(d.uri),'');
-  check(reloaded,c,'Pinned in your library');
-  check(create(),c,'Pinned in your library');
+  check(reloaded,c,'Pinned in your library',[b.uri]);
+  check(create(),c,'Pinned in your library',[b.uri]);
 });

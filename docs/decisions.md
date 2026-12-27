@@ -1460,7 +1460,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   listening store on demand. A small online predictor improved reciprocal rank from 0.404 to 0.415 in
   the generated holdout. Keep explicit hides and DJ limits outside it, and freeze the sidebar between
   intentional refreshes. The phone retains its standalone shelf rules. Desktop adds the same evidence
-  to every surface before the Dial balances its covers. See [measurements](algorithms.md#predicting-the-next-play).
+  to every surface before the Dial balances its covers. Clearing the listening record keeps hides, because
+  they are choices and not history. See [measurements](algorithms.md#predicting-the-next-play).
 - **26 Dec 2026 · Keep the Tess DJ set local (#191).** Spotify can expose a queue without a reliable way
   to remove exactly one occurrence of a song. Plan locally and play one track at a time. Yield to personal
   additions, a manual selection or Spotify DJ. If the native queue cannot be checked, stop. The related
@@ -1471,8 +1472,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Measure real behaviour before expanding it. There is no fit at launch or before 24 choices.
 - **27 Dec 2026 · Keep the playing song visible on Home (#191).** Start with a player shortcut even without
   a context. Skip duplicate pictures down the ranked list, including other sizes of the same Spotify cover.
-  Apply direct and row hides across all four recommendations. Store these decisions by account and reset
-  them with listening history. The sidebar owns the one shared tracker.
+  Apply direct and row hides across all four recommendations. Store these decisions by account.
+  Clearing listening history does not reset them. The sidebar owns the one shared tracker.
 - **D-160 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
 - **D-161 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
 - **D-169 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
