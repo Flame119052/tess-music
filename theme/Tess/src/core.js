@@ -524,22 +524,26 @@
   // one shared resize listener + per-shelf passive scroll listener pruned when a shelf leaves the DOM,
   // so route changes never accumulate detached shelves or closures.
   const arrowSubs = new Set();
-  const pruneArrowSubs = () => {
-    for (const sub of arrowSubs) {
-      if (!sub.car.isConnected) {
-        sub.sc.removeEventListener('scroll', sub.sync);
-        arrowSubs.delete(sub);
-      }
+  function unwireCarouselArrows(sub) {
+    const { car, sc, sync } = sub;
+    sc.removeEventListener('scroll', sync);
+    arrowSubs.delete(sub);
+    car.removeAttribute('data-tess-arrows');
+    delete car.__tessArrows;
+    // The hint mark hides Spotify's scroll animation, which the next load needs to find the arrows.
+    for (const hint of car.querySelectorAll('[data-tess-scrollhint]')) {
+      hint.removeAttribute('data-tess-scrollhint');
+      hint.removeAttribute('data-tess-hint');
     }
+  }
+  const pruneArrowSubs = () => {
+    for (const sub of arrowSubs) if (!sub.car.isConnected) unwireCarouselArrows(sub);
   };
   listen(window, 'resize', () => {
     pruneArrowSubs();
     for (const sub of arrowSubs) sub.sync();
   });
-  onDispose(() => {
-    for (const sub of arrowSubs) sub.sc.removeEventListener('scroll', sub.sync);
-    arrowSubs.clear();
-  });
+  onDispose(() => arrowSubs.forEach(unwireCarouselArrows));
   function wireCarouselArrows(car, sc) {
     if (car.hasAttribute('data-tess-arrows')) return;
     pruneArrowSubs();
