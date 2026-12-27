@@ -4650,23 +4650,15 @@ window.TessSidebar = (() => {
   const spotifyButton = (sel) => document.querySelector(`[data-testid="now-playing-bar"] ${sel}`);
   const route = () => Spicetify.Platform.History.location?.pathname || '';
 
-  // The release note shown once after an update (see whatNew below). A new release edits only this object: change
-  // `id` and the text and every existing user sees the sheet once. Text between `backticks` is shown as code.
+  // The words for the tour shown once after an update (see `tour` below). A new release edits this object: change `id`
+  // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
+  // a build is pushed, and declaring a release copies that build unchanged.
   const WHATS_NEW = {
-    id: '0.2.43',
-    eyebrow: "What\u2019s New in Tess 0.2.43",
-    title: 'Safer, smoother, all yours',
-    subtitle: 'A major under-the-hood upgrade \u2014 faster recovery, verified updates, and refined polish throughout.',
-    highlights: [
-      { tint: 'green', title: 'Safe background updates', text: 'Updates now swap atomically in the background without interrupting playback or ever leaving Spotify blank.',
-        icon: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>' },
-      { tint: 'blue', title: 'Signed & verified', text: "Every release and cached theme is checked with Tess's signature before it runs.",
-        icon: '<path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/><path d="m8.5 12 2.3 2.3 4.7-5"/>' },
-      { tint: 'violet', title: 'Automatic Spotify recovery', text: 'When Spotify updates itself, Tess puts your look back automatically. Run `tess status` or `tess rescue off` anytime in Terminal for full control.',
-        icon: '<path d="M20 12a8 8 0 1 1-3-6.2M20 3v5h-5"/><path d="M12 8v4l2.5 2"/>' },
-      { tint: 'pink', title: 'Liquid Glass & Tess Mini', text: 'Tighter security, smoother defaults, and quick controls for Vinyl, Video, Synced Lyrics, and more in Settings \u2192 Theme.',
-        icon: '<rect x="4" y="5" width="16" height="14" rx="4.5"/><circle cx="10" cy="12" r="2.8"/><path d="M16 10.2h.01M16 13.8h.01"/>' },
-    ],
+    id: 'redesign-2026-12',
+    eyebrow: "What\u2019s New in Tess",
+    title: 'Tess, redesigned',
+    subtitle: 'A new look, lit by whatever is playing.',
+    also: 'Also new: a record with real weight, menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
 
   // ---------------- settings ----------------
@@ -6898,151 +6890,258 @@ window.TessSidebar = (() => {
   });
   listen(window, 'resize', fitMarquees);
 
-  // ---------------- first-run welcome ----------------
-  // A single glass sheet on first launch to pick the defaults; everything here is also in Settings \u2192 Theme.
-  function onboarding() {
-    let done = false;
-    try { done = !!localStorage.getItem('tess:onboarded'); } catch {}
-    if (done) return;
-    const sheet = mount(el(`
-      <div id="tess-welcome" role="dialog" aria-modal="true" aria-label="Welcome to Tess">
-        <div class="tw-card" tabindex="-1">
-          <div class="tw-step on" data-step="0">
-            <div class="tw-mark"></div>
-            <h1>Welcome to Tess</h1>
-            <p>Spotify, redesigned. Everything Spotify has is still here; it just looks and feels new. Pick a few things and you're set.</p>
-          </div>
-          <div class="tw-step" data-step="1">
-            <h2>Full-screen player</h2>
-            <p>What fills the left side when you open a song full screen.</p>
-            <div class="tw-choices" data-key="look">
-              <button data-v="cover"><i class="tw-ill tw-cover"></i>Artwork</button>
-              <button data-v="canvas"><i class="tw-ill tw-video"></i>Video</button>
-              <button data-v="vinyl"><i class="tw-ill tw-vinyl"></i>Vinyl</button>
-            </div>
-          </div>
-          <div class="tw-step" data-step="2">
-            <h2>The window</h2>
-            <div class="tw-toggles">
-              <label><span><b>Dimmer at night</b><small>The window gets a little darker after 8 pm.</small></span><input type="checkbox" data-key="circadian"></label>
-              <label><span><b>Moving artist pages</b><small>Artist pages open on a looping video when there is one.</small></span><input type="checkbox" data-key="artistVideo"></label>
-              <label><span><b>Live lyrics beside the music</b><small>Synced lyrics in the Now Playing panel.</small></span><input type="checkbox" data-key="sideLyrics"></label>
-            </div>
-          </div>
-          <div class="tw-step" data-step="3">
-            <h2>You're all set</h2>
-            <p>Press <kbd>\u2318</kbd><kbd>K</kbd> to search anything, drag the record arm in Vinyl mode, and use the miniplayer button in the bar for a player that floats over every app. Settings \u2192 Theme has everything else.</p>
-          </div>
-          <footer><span class="tw-dots"><i></i><i></i><i></i><i></i></span><button class="tw-skip">Skip</button><button class="tw-next">Continue</button></footer>
-        </div>
-      </div>`));
-    let step = 0;
-    const steps = sheet.querySelectorAll('.tw-step');
-    const show = () => {
-      steps.forEach((s, i) => s.classList.toggle('on', i === step));
-      sheet.querySelectorAll('.tw-dots i').forEach((d, i) => d.classList.toggle('on', i === step));
-      sheet.querySelector('.tw-next').textContent = step === steps.length - 1 ? 'Start listening' : 'Continue';
-    };
-    const look = () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover');
-    sheet.querySelectorAll('[data-key="look"] button').forEach((b) => {
-      b.setAttribute('aria-checked', String(b.dataset.v === look()));
-      b.onclick = () => {
-        settings.npStyle = b.dataset.v === 'vinyl' ? 'vinyl' : 'cover';
-        if (b.dataset.v !== 'vinyl') settings.coverVideo = b.dataset.v === 'canvas';
-        sheet.querySelectorAll('[data-key="look"] button').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
-      };
-    });
-    sheet.querySelectorAll('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
-    const onKey = (e) => {
-      if (e.key !== 'Escape' && e.key !== 'Tab') return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === 'Escape') return finish();
-      const order = [...sheet.querySelectorAll('.tw-step.on button, .tw-step.on input, footer button')];
-      const i = order.indexOf(document.activeElement);
-      order[i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
-    };
-    listen(document, 'keydown', onKey, true);
-    const previous = document.activeElement;
-    const finish = () => {
-      document.removeEventListener('keydown', onKey, true);
-      saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
-      // a brand-new user has just seen everything; don't greet them with this release's note straight after
-      try { localStorage.setItem('tess:onboarded', '1'); localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
-      sheet.classList.add('bye');
-      setTimeout(() => sheet.remove(), 400);
-      if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
-    };
-    sheet.querySelector('.tw-next').onclick = () => { if (step < steps.length - 1) { step++; show(); } else finish(); };
-    sheet.querySelector('.tw-skip').onclick = finish;
-    show();
-    sheet.querySelector('.tw-card').focus({ preventScroll: true });
-  }
-
-  // ---------------- what's new (once per release) ----------------
-  // Shown on launch for people who finished the welcome in an earlier release, until they close it once. Closing by
-  // any route (Continue, Open Settings, Escape, Enter, the backdrop) records the release id so it does not return.
+  // ---------------- the welcome and What's New: one tour ----------------
+  // New users and people updating into this release see the same screens, one idea each, with a small working
+  // demonstration built from the covers they are playing. Every demonstration is CSS that runs a few times and rests;
+  // there are no timers and no drawing loops, and closing the tour removes all of it.
   const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const richText = (t) => escapeHtml(t).replace(/`([^`]+)`/g, '<code>$1</code>');
-  function whatsNew(force = false) {
-    if (document.getElementById('tess-whatsnew') || document.getElementById('tess-welcome')) return;
-    if (!force) {
-      try {
-        if (localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
-      } catch { return; }
-    }
-    const previous = document.activeElement;
+  const COVER = '<img class="ob-art" alt="" draggable="false">';
+  const LINES = ['Every line arrives on time', 'word by word, as it plays', 'and if you loved that part', 'one click takes you back'];
+  const LINE_SECONDS = 2.4;
+  function tour(kind) {
+    const fresh = kind === 'new';
+    const release = () => { try { localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {} };
+    const lyricDemo = `<div class="ob-lyrics">${LINES.map((line, i) => `<button type="button" data-line="${i}">${
+      line.split(' ').map((word, w, all) => `<span style="--at:${(i * LINE_SECONDS + (w / all.length) * 1.9).toFixed(2)}s">${word}</span>`).join(' ')}</button>`).join('')}</div>`;
+    const pages = {
+      hello: {
+        demo: `<div class="ob-hero">${COVER}</div>`,
+        title: fresh ? 'Welcome to Tess' : WHATS_NEW.title,
+        text: fresh ? 'Your Spotify, lit by whatever is playing.' : WHATS_NEW.subtitle,
+      },
+      look: {
+        demo: `<div class="ob-look" data-look="cover">
+            <div class="ob-screen"><div class="ob-still">${COVER}<video muted playsinline aria-hidden="true"></video></div>
+              <div class="ob-deck"><div class="ob-record"><div class="ob-label">${COVER}</div></div>${armMarkup('tn-ob')}</div></div>
+          </div>`,
+        title: 'Three ways to watch it play',
+        text: 'Choose what fills the full-screen player.',
+        extra: `<div class="ob-choices" role="radiogroup" aria-label="Full-screen player">${[['cover', 'Artwork'], ['canvas', 'Video'], ['vinyl', 'Vinyl']]
+          .map(([v, name]) => `<button type="button" role="radio" data-v="${v}">${name}</button>`).join('')}</div>`,
+      },
+      lyrics: { demo: lyricDemo, title: 'Lyrics that move with you', text: 'Words light up as the song goes. Click a line to jump there.' },
+      run: {
+        demo: `<div class="ob-run"><div class="ob-strip">${'<i></i>'.repeat(44)}<b></b></div><p>${COVER}<span>Drag along. Let go to play.</span></p></div>`,
+        title: 'A whole playlist, at a glance',
+        text: 'Every song in one strip, sized by how long it runs.',
+      },
+      dj: {
+        demo: `<div class="ob-dj"><div class="ob-crate">${'<img class="ob-sleeve" alt="">'.repeat(3)}${COVER}</div><div class="ob-djname"><b>Tess DJ</b><span>Start Tess DJ</span></div></div>`,
+        title: 'Press once. Keep listening',
+        text: 'Tess DJ, on Home, picks from your library and what you play.',
+      },
+      mini: {
+        demo: `<div class="ob-desk"><div class="ob-win"><i></i><i></i><i></i><i></i></div><div class="ob-win"><i></i><i></i><i></i></div>
+            <div class="ob-mini">${COVER}<div><b class="ob-name"></b><small class="ob-by"></small><span class="ob-keys">${I.prev}${I.pause}${I.next}</span></div></div></div>`,
+        title: 'Keep it close',
+        text: 'A small player that floats over your other apps. Open it from the bar.',
+      },
+      window: {
+        demo: `<div class="ob-toggles">${[['circadian', 'Dimmer at night', 'A little darker after 8 pm.'], ['artistVideo', 'Moving artist pages', 'Artist pages open on a video when there is one.'], ['sideLyrics', 'Lyrics beside the music', 'In the Now Playing panel.']]
+          .map(([key, name, hint]) => `<label><span><b>${name}</b><small>${hint}</small></span><input type="checkbox" role="switch" data-key="${key}"></label>`).join('')}</div>`,
+        title: 'Make it yours',
+        text: 'Change these any time in Settings.',
+      },
+      done: {
+        demo: `<div class="ob-hero ob-end">${COVER}</div>`,
+        title: fresh ? 'You\u2019re all set' : 'That\u2019s the new Tess',
+        text: fresh ? 'Press <kbd>\u2318</kbd> <kbd>K</kbd> to search anything.' : WHATS_NEW.also,
+      },
+    };
+    const names = ['hello', 'look', 'lyrics', 'run', 'dj', 'mini', ...(fresh ? ['window'] : []), 'done'];
     const sheet = mount(el(`
-      <div id="tess-whatsnew" role="dialog" aria-modal="true" aria-labelledby="twn-title" aria-describedby="twn-sub">
-        <div class="twn-card" tabindex="-1">
-          <header class="twn-head">
-            <i class="twn-emblem" aria-hidden="true"></i>
-            <span class="twn-pill">${richText(WHATS_NEW.eyebrow)}</span>
-            <h1 id="twn-title">${richText(WHATS_NEW.title)}</h1>
-            <p id="twn-sub">${richText(WHATS_NEW.subtitle)}</p>
-          </header>
-          <ul class="twn-list" tabindex="0" aria-label="What's new highlights">${WHATS_NEW.highlights.map((h) => `
-            <li class="twn-row" data-tint="${escapeHtml(h.tint)}">
-              <span class="twn-well"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${h.icon}</svg></span>
-              <div><h2>${richText(h.title)}</h2><p>${richText(h.text)}</p></div>
-            </li>`).join('')}
-          </ul>
-          <footer class="twn-foot"><button class="twn-secondary" type="button">Open Settings</button><button class="twn-primary" type="button">Continue</button></footer>
+      <div id="tess-welcome" data-kind="${kind}" role="dialog" aria-modal="true" aria-label="${fresh ? 'Welcome to Tess' : escapeHtml(WHATS_NEW.eyebrow)}">
+        <div class="ob-light" aria-hidden="true"></div>
+        <div class="ob-top"><span>${fresh ? 'Tess Music' : escapeHtml(WHATS_NEW.eyebrow)}</span><button type="button" class="ob-skip">Skip</button></div>
+        <div class="ob-pages" tabindex="-1">${names.map((name) => `
+          <section class="ob-page" data-page="${name}">
+            <div class="ob-demo"${name === 'window' || name === 'lyrics' ? '' : ' aria-hidden="true"'}>${pages[name].demo}</div>
+            <h1>${pages[name].title}</h1>
+            <p>${pages[name].text}</p><div class="ob-under">${pages[name].extra || ''}</div>
+          </section>`).join('')}
         </div>
+        <footer>
+          <div class="ob-side">${fresh ? '' : '<button type="button" class="ob-settings">Open Settings</button>'}<button type="button" class="ob-back">Back</button></div>
+          <span class="ob-dots" aria-hidden="true">${'<i></i>'.repeat(names.length)}</span>
+          <div class="ob-side"><button type="button" class="ob-next">Continue</button></div>
+        </footer>
+        <p class="ob-say" role="status"></p>
       </div>`));
-    const card = sheet.querySelector('.twn-card');
-    const list = sheet.querySelector('.twn-list');
-    const [settingsBtn, continueBtn] = sheet.querySelectorAll('footer button');
-    let closing = false;
-    const close = (toSettings = false) => {
+    const all = (sel) => [...sheet.querySelectorAll(sel)];
+    const one = (sel) => sheet.querySelector(sel);
+    const lyricBox = one('.ob-lyrics'), stage = one('.ob-look'), video = one('.ob-still video');
+    let step = 0, closing = false, filmFor = '';
+
+    // the covers: the song playing now, and what comes after it
+    const paint = () => {
+      const art = artUrl();
+      const around = safe(() => [...(P.data?.nextItems || []), ...(P.data?.previousItems || [])], [])
+        .map((song) => imageUrl(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url)).filter((url) => url && url !== art);
+      const others = [...new Set(around)].slice(0, 8);
+      all('.ob-art').forEach((img) => setArt(img, art));
+      all('.ob-sleeve').forEach((img, i) => setArt(img, others[i] || art));
+      one('.ob-name').textContent = (item() && (meta().title || item().name)) || 'Your music';
+      one('.ob-by').textContent = (item() && meta().artist_name) || 'Tess Mini';
+      Promise.all([art, ...others.slice(0, 4)].map((url) => loadArt(url))).then((images) => {
+        if (!sheet.isConnected || artUrl() !== art) return;
+        const tones = images.map((img) => paletteOf(img));
+        tones[0].lights.forEach((rgb, i) => sheet.style.setProperty(`--ob-light-${i}`, `rgb(${rgb.map((v) => Math.min(255, Math.round(v * 1.5)))})`));
+        sheet.style.setProperty('--ob-accent', tones[0].accent);
+        const colours = tones.map((t) => t.accent).filter((c) => c !== '#fff');
+        all('.ob-strip i').forEach((bar, i) => {
+          const colour = colours.length ? colours[(i * 7 >> 2) % colours.length] : '#8e8e93';
+          bar.style.background = `color-mix(in srgb, ${colour} ${[100, 72, 52, 86][i % 4]}%, #1c1c1f)`;
+        });
+      });
+    };
+    // widths stand for song length, heights for how often an artist turns up
+    all('.ob-strip i').forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); bar.style.height = `${38 + ((i * 37) % 11) * 6}%`; });
+
+    const stopFilm = () => { filmFor = ''; video.onended = null; releaseCanvas(video); stage.classList.remove('has-film'); };
+    // the song's own video for the Video look, twice through and then it rests
+    const film = () => {
+      const uri = item()?.uri;
+      const wanted = names[step] === 'look' && stage.dataset.look === 'canvas' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!wanted || !uri) return stopFilm();
+      if (filmFor === uri) return;
+      stopFilm();
+      filmFor = uri;
+      songVideo(uri).then((id) => {
+        if (filmFor !== uri || !id) return;
+        let plays = 0;
+        video.onended = () => { if (++plays < 2) video.play().catch(() => {}); };
+        playCanvas(video, id, (ok) => {
+          if (!ok || filmFor !== uri) return;
+          video.loop = false;
+          video.play().catch(() => {});
+          stage.classList.add('has-film');
+        });
+      }).catch(() => {});
+    };
+
+    const look = () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover');
+    const showLook = () => {
+      stage.dataset.look = look();
+      all('.ob-choices button').forEach((b) => {
+        const on = b.dataset.v === look();
+        b.setAttribute('aria-checked', String(on));
+        b.tabIndex = on ? 0 : -1;
+      });
+      film();
+    };
+    const choose = (b) => {
+      settings.npStyle = b.dataset.v === 'vinyl' ? 'vinyl' : 'cover';
+      if (b.dataset.v !== 'vinyl') settings.coverVideo = b.dataset.v === 'canvas';
+      showLook();
+    };
+    all('.ob-choices button').forEach((b) => { b.onclick = () => choose(b); });
+    all('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
+
+    // the demonstration sings from any line that is clicked; Spotify's song is left where it is
+    const sing = (from) => {
+      lyricBox.classList.remove('singing');
+      void lyricBox.offsetWidth;
+      lyricBox.style.setProperty('--from', `${from * LINE_SECONDS}s`);
+      lyricBox.classList.add('singing');
+    };
+    all('.ob-lyrics button').forEach((b) => { b.onclick = () => sing(+b.dataset.line); });
+
+    const show = (to) => {
+      step = Math.max(0, Math.min(names.length - 1, to));
+      all('.ob-page').forEach((page, i) => { page.classList.toggle('on', i === step); page.inert = i !== step; });
+      all('.ob-dots i').forEach((dot, i) => dot.classList.toggle('on', i === step));
+      sheet.dataset.page = names[step];
+      one('.ob-back').hidden = step === 0;
+      if (!fresh) one('.ob-settings').hidden = step !== names.length - 1;
+      if (!fresh && step === names.length - 1) one('.ob-back').hidden = true;
+      one('.ob-skip').hidden = step === names.length - 1;
+      one('.ob-next').textContent = step < names.length - 1 ? 'Continue' : fresh ? 'Start listening' : 'Done';
+      one('.ob-say').textContent = `${step + 1} of ${names.length}. ${one('.ob-page.on h1').textContent}`;
+      if (names[step] === 'lyrics') sing(0);
+      film();
+    };
+
+    const controls = () => all('.ob-page.on button, .ob-page.on input, footer button, .ob-skip').filter((n) => !n.hidden && n.tabIndex >= 0);
+    // captured on the document so the keys work wherever focus is, and Spotify's own shortcuts don't also fire
+    const onKey = (e) => {
+      const arrow = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+      if (!['Escape', 'Tab', 'Enter', ' '].includes(e.key) && !arrow) return;
+      const at = document.activeElement, inside = sheet.contains(at);
+      e.stopPropagation();
+      // Space and Enter press the control that has the keyboard, as anywhere else
+      if ((e.key === 'Enter' || e.key === ' ') && inside && at.matches('button, input')) {
+        if (e.key === 'Enter' && at.matches('input')) { e.preventDefault(); at.click(); }
+        return;
+      }
+      e.preventDefault();
+      if (e.key === 'Escape') return finish();
+      if (e.key === 'Enter') return step < names.length - 1 ? show(step + 1) : finish();
+      if (arrow) {
+        if (inside && at.matches('[role="radio"]')) {
+          const radios = all('.ob-choices button');
+          const next = radios[(radios.indexOf(at) + arrow + radios.length) % radios.length];
+          choose(next);
+          next.focus();
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          show(step + arrow);
+          one('.ob-pages').focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (e.key === 'Tab') {
+        const order = controls(), i = order.indexOf(at);
+        order[i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
+      }
+    };
+    const onSong = () => { paint(); film(); };
+    const letGo = () => {
+      document.removeEventListener('keydown', onKey, true);
+      P.removeEventListener('songchange', onSong);
+      stopFilm();
+    };
+    document.addEventListener('keydown', onKey, true);
+    P.addEventListener('songchange', onSong);
+    onDispose(() => { if (!closing) letGo(); });
+    const previous = document.activeElement;
+    const finish = (toSettings = false) => {
       if (closing) return;
       closing = true;
-      try { localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
-      document.removeEventListener('keydown', onKey, true);
+      letGo();
+      saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
+      // a brand-new user has just seen everything; don't greet them with this release's note straight after
+      if (fresh) { try { localStorage.setItem('tess:onboarded', '1'); } catch {} }
+      release();
       sheet.classList.add('bye');
       setTimeout(() => sheet.remove(), 400);
       if (toSettings) openSettings();
       else if (previous?.isConnected && previous !== document.body) { try { previous.focus({ preventScroll: true }); } catch {} }
     };
-    // captured on the document so Escape/Enter work wherever focus is, and Spotify's own shortcuts don't also fire
-    function onKey(e) {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(document.activeElement === settingsBtn); }
-      else if (e.key === 'Tab') {
-        // keep focus inside the sheet (including the scrollable highlights list on short windows)
-        const order = [list, settingsBtn, continueBtn].filter(Boolean);
-        const i = order.indexOf(document.activeElement);
-        e.preventDefault();
-        const next = i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length;
-        order[next].focus();
-      }
+    one('.ob-next').onclick = () => (step < names.length - 1 ? show(step + 1) : finish());
+    one('.ob-back').onclick = () => { show(step - 1); if (one('.ob-back').hidden) one('.ob-next').focus(); };
+    one('.ob-skip').onclick = () => finish();
+    if (!fresh) one('.ob-settings').onclick = () => finish(true);
+    paint();
+    showLook();
+    show(0);
+    one('.ob-pages').focus({ preventScroll: true });
+  }
+
+  // first launch; everything it sets is also in Settings \u2192 Theme
+  function onboarding() {
+    let done = false;
+    try { done = !!localStorage.getItem('tess:onboarded'); } catch {}
+    if (!done && !document.getElementById('tess-welcome')) tour('new');
+  }
+
+  // once per release, for people who finished the welcome in an earlier one, until they close it by any route
+  function whatsNew(force = false) {
+    if (document.getElementById('tess-welcome')) return;
+    if (!force) {
+      try {
+        if (localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
+      } catch { return; }
     }
-    document.addEventListener('keydown', onKey, true);
-    onDispose(() => document.removeEventListener('keydown', onKey, true));
-    sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
-    settingsBtn.onclick = () => close(true);
-    continueBtn.onclick = () => close();
-    card.focus({ preventScroll: true });
+    tour('update');
   }
 
   // ---------------- layout by available room (#268) ----------------

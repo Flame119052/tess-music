@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Welcome and What's New, 27 Dec 2026
+
+Both are now one full-window tour built from the playing cover (D-243). A draft awaiting Krish's approval of the
+design. Checked on the stand-in page only; the real app's window buttons, the song's video and CPU are still to check.
+
 ## Tess DJ card and Home's light, 27 Dec 2026
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on

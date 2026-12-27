@@ -3869,20 +3869,101 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.getElementById("tess-welcome")'));
       const inside = 'document.getElementById("tess-welcome").contains(document.activeElement)';
       assert.ok(await page.run(inside), 'it has the keyboard from the start');
+      const pages = await page.run('document.querySelectorAll("#tess-welcome .ob-page").length');
+      assert.equal(pages, 8);
       const seen = new Set();
-      for (let step = 0; step < 4; step++) {
-        for (let n = 0; n < 7; n++) {
-          await page.press('Tab', n === 6);
-          assert.ok(await page.run(inside), `Tab ${n} on step ${step} stays inside`);
-          seen.add(await page.run('document.activeElement.className || document.activeElement.dataset.v || document.activeElement.dataset.key'));
+      for (let step = 0; step < pages; step++) {
+        for (let n = 0; n < 8; n++) {
+          await page.press('Tab', n === 7);
+          assert.ok(await page.run(inside), `Tab ${n} on screen ${step} stays inside`);
+          assert.ok(await page.run('document.activeElement.checkVisibility({ visibilityProperty: true })'), 'the keyboard is never on something unseen');
+          seen.add(await page.run('document.activeElement.className || document.activeElement.dataset.v || document.activeElement.dataset.key || document.activeElement.dataset.line'));
         }
-        if (step < 3) await page.run('document.querySelector("#tess-welcome .tw-next").click()');
+        if (step < pages - 1) await page.run('document.querySelector("#tess-welcome .ob-next").click()');
       }
-      for (const control of ['tw-skip', 'tw-next', 'vinyl', 'sideLyrics']) assert.ok(seen.has(control), `Tab reaches ${control}`);
-      await page.run('document.querySelector("#tess-welcome .tw-skip").focus()');
+      for (const control of ['ob-skip', 'ob-next', 'ob-back', 'canvas', 'sideLyrics', '2']) assert.ok(seen.has(control), `Tab reaches ${control}`);
       await page.press('Escape');
       assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
       assert.equal(await page.run('localStorage.getItem("tess:onboarded")'), '1');
+      assert.ok(await page.run('!!localStorage.getItem("tess:seen-release")'), 'a new user is not shown What\'s New next');
+    }),
+    it('the tour saves what is chosen in it, moves with the arrows and leaves nothing running', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      const on = 'document.querySelector("#tess-welcome .ob-page.on").dataset.page';
+      await page.press('ArrowRight');
+      assert.equal(await page.run(on), 'look');
+      await page.run('document.querySelector("#tess-welcome [data-v=vinyl]").click()');
+      assert.equal(await page.run('document.querySelector("#tess-welcome .ob-look").dataset.look'), 'vinyl');
+      await page.run('document.querySelector("#tess-welcome [data-v=vinyl]").focus()');
+      await page.press('ArrowLeft');
+      assert.equal(await page.run('document.activeElement.dataset.v'), 'canvas', 'arrows choose between the looks');
+      assert.equal(await page.run(on), 'look', 'and do not leave the screen');
+      await page.run('document.querySelector("#tess-welcome [data-v=vinyl]").click()');
+      await page.run('document.querySelector("#tess-welcome [data-key=circadian]").click()');
+      for (let n = 0; n < 7; n++) await page.run('document.querySelector("#tess-welcome .ob-next").click()');
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
+      const saved = await page.run('JSON.parse(localStorage.getItem("tess:settings"))');
+      assert.equal(saved.npStyle, 'vinyl');
+      assert.equal(saved.circadian, false);
+      assert.ok(await page.run('document.getElementById("tess-np").classList.contains("vinyl")'), 'the player took it');
+      // the keys are Spotify's again
+      assert.ok(await page.run('document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }))'));
+      assert.equal(await page.run('document.getAnimations().filter((a) => a.effect?.target?.closest?.("#tess-welcome")).length'), 0);
+    }),
+    it('the tour\'s demonstrations rest, and a clicked lyric line lights from there', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      const endless = `document.getAnimations().filter((a) => a.effect.target?.closest?.('#tess-welcome') && a.effect.getComputedTiming().iterations === Infinity).length`;
+      for (let n = 0; n < 8; n++) {
+        assert.equal(await page.run(endless), 0, `screen ${n} has nothing that moves for ever`);
+        if (await page.run('document.querySelector("#tess-welcome .ob-page.on").dataset.page === "lyrics"')) {
+          await page.run('document.querySelectorAll("#tess-welcome .ob-lyrics button")[2].click()');
+          await wait(900);
+          const lit = await page.run('[0, 2, 3].map((i) => +getComputedStyle(document.querySelectorAll("#tess-welcome .ob-lyrics button")[i].firstElementChild).opacity)');
+          assert.ok(lit[0] > 0.9 && lit[1] > 0.9 && lit[2] < 0.5, `lines before and at the click are lit, the next is not: ${lit}`);
+        }
+        if (n < 7) await page.run('document.querySelector("#tess-welcome .ob-next").click()');
+      }
+    }),
+    it('the tour fits a small window', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      for (const [width, height] of [[900, 640], [640, 520]]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        for (let n = 0; n < 8; n++) {
+          await page.run(n ? 'document.querySelector("#tess-welcome .ob-next").click()' : 'for (let i = 0; i < 8; i++) document.querySelector("#tess-welcome .ob-back").click()');
+          await wait(1800);
+          const bad = await page.run(`(() => {
+            const page = document.querySelector('#tess-welcome .ob-page.on'), foot = document.querySelector('#tess-welcome footer').getBoundingClientRect();
+            const words = page.querySelector('h1').getBoundingClientRect();
+            const over = [...page.querySelectorAll('.ob-demo *')].filter((n) => { const r = n.getBoundingClientRect(); return r.height && r.bottom > words.top + 1 && getComputedStyle(n).opacity !== '0' && !n.closest('.ob-deck'); });
+            const cut = [...page.querySelectorAll('h1, p, button')].filter((n) => { const r = n.getBoundingClientRect(); return r.width && (r.left < 0 || r.right > innerWidth || (!n.closest('.ob-demo') && r.bottom > foot.top + 1)); });
+            return [...over, ...cut].map((n) => page.dataset.page + ' ' + n.tagName + '.' + n.className);
+          })()`);
+          assert.deepEqual(bad, [], `${width}x${height}: nothing covers the words or is cut off`);
+        }
+      }
+    }),
+    it('the tour holds still when the Mac asks for less motion', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      for (let n = 0; n < 7; n++) {
+        assert.deepEqual(await page.run(`document.getAnimations().filter((a) => a.effect.target?.closest?.("#tess-welcome") && a.playState === "running").map((a) => a.effect.target.className + " " + (a.effect.pseudoElement || "") + " " + (a.animationName || a.transitionProperty))`), [], `screen ${n}`);
+        await page.run('document.querySelector("#tess-welcome .ob-next").click()');
+      }
+    }, { reduced: true }),
+    it('What\'s New is the tour, shown once', 'whatsnew-auto', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")?.dataset.kind === "update"'));
+      assert.equal(await page.run('document.querySelectorAll("#tess-welcome .ob-page").length'), 7);
+      for (let n = 0; n < 6; n++) await page.press('ArrowRight');
+      await page.run('document.querySelector("#tess-welcome .ob-next").click()');
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
+      await page.run('__tess.debug.whatsNew()');
+      assert.ok(await page.run('!!document.getElementById("tess-welcome")'), 'Settings can show it again');
+      await page.press('Escape');
+      const again = page.loaded();
+      await page.send('Page.navigate', { url: await page.run('location.href + "&keep=1"') });
+      await again;
+      assert.ok(await page.until('window.__tessReady', 14000));
+      await wait(500);
+      assert.ok(await page.run('!document.getElementById("tess-welcome")'), 'closed once, it does not come back');
     }),
 
     it('unloading Tess ends its wait for the account name', 'no-userapi', async (page) => {
