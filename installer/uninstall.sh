@@ -121,6 +121,29 @@ wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; slee
 
 # Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
 stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
+# An archive that opens, passes its checksums, and holds its page and the scripts that page loads. A cut-off one would
+# leave Spotify a blank window. unzip is on every Mac.
+sound() {  # <.spa>
+  [ -f "$1" ] && unzip -tqq "$1" >/dev/null 2>&1 || return 1
+  # Read as one line, so a tag split across lines is still found.
+  _page=$(unzip -p "$1" index.html 2>/dev/null | LC_ALL=C tr '\n\r\t' '   ')
+  # Spotify's pages end with </html>. One that does not was cut off, however many scripts it had got through.
+  case ${_page%"${_page##*[![:space:]]}"} in *"</"[Hh][Tt][Mm][Ll]">") ;; *) return 1 ;; esac
+  _own=""
+  for _js in $(printf '%s\n' "$_page" | grep -o "<script[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"'][^\"']*[\"'][^>]*>" |
+    sed "s/.*[[:space:]]src[[:space:]]*=[[:space:]]*[\"']//; s/[\"'].*//; s/[?#].*//"); do
+    case $_js in *://*|//*|*xpui-modules.js) continue ;; esac
+    [ "$(unzip -p "$1" "${_js#/}" 2>/dev/null | wc -c)" -gt 0 ] || return 1
+    _own=1
+  done
+  [ -n "$_own" ]
+}
+# A copy that can restore this Spotify: a whole player, and a whole sign-in app when there is one to put back.
+whole() {
+  stock "$1" && sound "$1/xpui.spa" || return 1
+  [ -e "$1/login.spa" ] || [ -e "$APPS/login" ] || [ -e "$APPS/login.spa" ] || return 0
+  sound "$1/login.spa"
+}
 
 LOADED=""; lock_owner=""; STAGED=""
 LOCK="$HOME_TESS/.installing"
@@ -242,9 +265,9 @@ if [ -n "$SPOTIFY" ] && ! stock "$APPS"; then
   # Files from another version would leave Spotify unable to start, so only an exact match is ever used.
   SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || SPV=""
   _from=""
-  if [ -n "$SPV" ] && stock "$HOME_TESS/original-$SPV"; then
+  if [ -n "$SPV" ] && whole "$HOME_TESS/original-$SPV"; then
     _from="$HOME_TESS/original-$SPV"
-  elif [ -n "$SPV" ] && stock "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
+  elif [ -n "$SPV" ] && whole "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
     STAGED=$(mktemp -d) && cp "$BACKUP"/*.spa "$STAGED/" && _from="$STAGED"
   fi
   [ -n "$_from" ] || stop "Tess has no copy of Spotify's own files for version ${SPV:-unknown}." "Reinstall Spotify from https://www.spotify.com/download/mac/ (or move it to the Trash if you no longer want it), then run this again."

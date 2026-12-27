@@ -11,6 +11,7 @@ import { createPrivateKey, sign, createPublicKey, createHash } from 'node:crypto
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { writeThemePart } from './theme-part.mjs';
 
 let [version, channel = 'stable'] = process.argv.slice(2);
 if (version === 'auto') {
@@ -90,11 +91,8 @@ writeFileSync(`${out}dist/manifest.json`, JSON.stringify({ ...envelope, channel,
 const loader = readFileSync(`${root}theme/loader/loader.js`, 'utf8').replace('__TESS_PUBLIC_KEY__', pub);
 const build = `${root}.build/out/`;
 rmSync(build, { recursive: true, force: true });
-mkdirSync(`${build}Tess`, { recursive: true });
-writeFileSync(`${build}Tess/theme.js`, `${loader}\nfunction TESS_BASELINE() {\n${stamped}\n}\n`);
-writeFileSync(`${build}Tess/user.css`, css);
-cpSync(`${root}theme/Tess/color.ini`, `${build}Tess/color.ini`);
-run('tar', ['-C', build, '-czf', `${build}tess-theme.tar.gz`, 'Tess']);
+const theme = writeThemePart({ root, build, loader, stamped, css });
+run('tar', ['-C', build, '-czf', theme.file, 'Tess']);
 
 // Tess Mini, universal
 const mini = `${build}Tess Mini.app/Contents/`;
@@ -218,7 +216,7 @@ const parts = {
     ]).slice(0, 56) + 'kit1',
   },
   invite: { file: `${build}tess-invite`, src: hashFiles([`${root}mini/TessInvite.swift`]).slice(0, 56) + 'sig1' },
-  theme: { file: `${build}tess-theme.tar.gz`, src: hashFiles([`${root}theme/loader/loader.js`]) },
+  theme,
 };
 const prev = {};
 try { for (const l of readFileSync(`${out}dist/components.txt`, 'utf8').split('\n')) { const [n, sha, url, src] = l.split(' '); if (src) prev[n] = { sha, url, src }; } } catch {}
