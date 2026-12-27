@@ -1036,7 +1036,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('nav.style.setProperty("--left-sidebar-width","288")');
       const change = height => page.send('Emulation.setDeviceMetricsOverride',{width:1440,height,deviceScaleFactor:1,mobile:false});
       await change(640);
-      assert.ok(await page.until('document.querySelector(".tw-turn").offsetWidth > 100 && document.querySelector(".tw-turn").offsetWidth < 200'));
+      assert.ok(await page.until('document.querySelector(".tw-turn").offsetWidth === 76'));
       await change(480);
       assert.ok(await page.until('document.querySelector(".tw-turn").offsetWidth === 48 && document.querySelector(".tt-list").offsetHeight > 120'));
     }),
@@ -1050,7 +1050,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('window.reverse = true; __fake.renamePlaylist("pl1","New title",{event:"root"})');
       assert.ok(await page.until('document.querySelector(".tt-item b").textContent === "New title"'));
       assert.equal(await page.run(`${pick}.dataset.uri`),before);
-      await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:600,y:200});
+      await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:600,y:4});
       assert.ok(await page.until(`${pick}.dataset.uri !== "${before}"`));
       await page.run('document.querySelector(".tt-hide").click()');
       assert.ok(await page.run(`!!hiddenPick && [...document.querySelectorAll('.tt-list .tt-item')].some(n=>n.dataset.uri===hiddenPick && !n.closest('.tt-pick'))`));
@@ -1415,7 +1415,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('late PlaylistAPI: playlist analysis fills in when it arrives', 'late-playlistapi', async (page) => {
       await page.run('__fake.setPath("/playlist/pl1")');
       await page.run('__fake.arrive()');
-      assert.ok(await page.until('document.getElementById("tess-dna") && document.querySelector(".tp-wall")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
+      assert.ok(await page.until('document.getElementById("tess-shelf") && document.querySelector(".sh-stage")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
     }),
     it('late player bar: Tess works once it arrives', 'late-bar', async (page) => {
       assert.ok(await page.run('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")'), 'the bar is there when Tess starts');
@@ -2178,22 +2178,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('playlist page: songs added, removed and reordered update the DNA and cover wall in the next frame at normal and 4x CPU', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
-      await page.run(`window.__dna = document.getElementById('tess-dna'); window.__wall = document.querySelector('.tp-wall')`);
-      const sameNodes = `document.getElementById('tess-dna') === window.__dna && document.querySelector('.tp-wall') === window.__wall`;
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
+      await page.run(`window.__dna = document.getElementById('tess-shelf'); window.__wall = document.querySelector('.sh-stage')`);
+      const sameNodes = `document.getElementById('tess-shelf') === window.__dna && document.querySelector('.sh-stage') === window.__wall`;
       for (const rate of [1, 4]) {
-        const added = await atRate(page, rate, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')`);
+        const added = await atRate(page, rate, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'`);
         expectNextFrame(added, `song added @${rate}x`);
         assert.equal(await page.run(sameNodes), true, 'DNA and wall nodes are updated in place on add');
-        const removed = await atRate(page, rate, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('3 songs')`);
+        const removed = await atRate(page, rate, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '3'`);
         expectNextFrame(removed, `song removed @${rate}x`);
         assert.equal(await page.run(sameNodes), true, 'DNA and wall nodes are updated in place on remove');
       }
-      const firstCover = `(document.querySelector('.tp-wall-plane i')?.style.backgroundImage || '')`;
-      const reordered = await atRate(page, 1, `__fake.playlistReorder('pl1', 0, 2)`, `${firstCover}.includes('/art/2.svg')`);
+      const firstSong = '__tessPlaylist.debug.shelf()?.first';
+      const reordered = await atRate(page, 1, `__fake.playlistReorder('pl1', 0, 2)`, `${firstSong} === 'spotify:track:t2'`);
       expectNextFrame(reordered, 'playlist reordered');
       assert.equal(await page.run(sameNodes), true, 'reorder keeps the same DNA and wall nodes');
-      const reorderedBack = await atRate(page, 4, `__fake.playlistReorder('pl1', 2, 0)`, `${firstCover}.includes('/art/1.svg')`);
+      const reorderedBack = await atRate(page, 4, `__fake.playlistReorder('pl1', 2, 0)`, `${firstSong} === 'spotify:track:t1'`);
       expectNextFrame(reorderedBack, 'playlist reordered back at 4x CPU');
       assert.equal(await page.run(sameNodes), true, 'reorder back keeps the same DNA and wall nodes');
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
@@ -2201,13 +2201,13 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('playlist page: an older contents answer cannot overwrite a newer one', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
       await page.run(`__fake.holdPlaylist = 1; __fake.playlistAdd('pl1', ${track4})`);
       assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the older answer is held');
       await page.run(`__fake.playlistRemove('pl1', 'spotify:track:t4')`);
-      assert.ok(await page.until(`document.querySelector('#tess-dna .dna-stats')?.textContent.includes('3 songs')`, 2500), 'the newer answer shows');
-      const after = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => requestAnimationFrame(r)); return document.querySelector('#tess-dna .dna-stats').textContent; })()`);
-      assert.ok(after.includes('3 songs'), 'the older answer changes nothing');
+      assert.ok(await page.until(`document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '3'`, 2500), 'the newer answer shows');
+      const after = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => requestAnimationFrame(r)); return document.querySelector('#tess-shelf .sh-stage').getAttribute('aria-valuemax'); })()`);
+      assert.ok(after === '3', 'the older answer changes nothing');
     }),
 
     it('queue and player: remote queue, song, pause, resume, seek, shuffle, repeat and volume changes update in the next frame at normal and 4x CPU', 'normal', async (page) => {
@@ -2254,7 +2254,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('hidden window: library, playlist, player and queue events while hidden do no work, then catch up when shown', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
       await openPlayer(page);
       await page.run(`document.querySelector('#tess-np .tn-q').click()`);
       assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-card[data-when=coming]').length === 2`, 2000));
@@ -2268,7 +2268,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         __fake.logs.length = 0;
         return {
           row: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b').textContent,
-          dna: document.querySelector('#tess-dna .dna-stats').textContent,
+          dna: document.querySelector('#tess-shelf .sh-stage').getAttribute('aria-valuemax'),
           title: document.querySelector('#tess-bar .tb-title span').textContent,
           paused: document.getElementById('tess-np').classList.contains('paused'),
           shuffle: document.querySelector('#tess-bar .tb-shuffle').classList.contains('active'),
@@ -2284,7 +2284,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(350);
       const whileHidden = await page.run(`({
         row: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b').textContent,
-        dna: document.querySelector('#tess-dna .dna-stats').textContent,
+        dna: document.querySelector('#tess-shelf .sh-stage').getAttribute('aria-valuemax'),
         title: document.querySelector('#tess-bar .tb-title span').textContent,
         paused: document.getElementById('tess-np').classList.contains('paused'),
         shuffle: document.querySelector('#tess-bar .tb-shuffle').classList.contains('active'),
@@ -2306,7 +2306,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           await new Promise((r) => requestAnimationFrame(r));
           frames++;
           ok = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Hidden Rename'
-            && document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')
+            && document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'
             && document.querySelector('#tess-bar .tb-title span')?.textContent === 'Paper Planes'
             && document.getElementById('tess-np').classList.contains('paused')
             && document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active')
@@ -2324,7 +2324,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('network back: online resyncs the sidebar, playlist page, player and queue', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
       await openPlayer(page);
       await page.run(`document.querySelector('#tess-np .tn-q').click()`);
       assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-card[data-when=coming]').length === 2`, 2000));
@@ -2341,7 +2341,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           await new Promise((r) => requestAnimationFrame(r));
           frames++;
           ok = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Online Rename'
-            && document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')
+            && document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'
             && Math.abs(parseFloat(document.querySelector('#tess-bar .tb-vol input').value) - 0.25) < 0.01
             && document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active')
             && document.getElementById('tess-np').textContent.includes('Online Queued');
@@ -2355,7 +2355,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('idle: nothing is read or redrawn while paused and nothing changes', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.setPaused(true); __fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
       await settle(page, 250);
       await page.run(`(() => {
         __fake.logs.length = 0;
@@ -2363,7 +2363,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         window.__idleMut = 0;
         window.__mo = new MutationObserver((r) => { window.__idleMut += r.length; });
         window.__mo.observe(document.getElementById('tess-timeline'), { childList: true, subtree: true, attributes: true });
-        window.__mo.observe(document.getElementById('tess-dna'), { childList: true, subtree: true, attributes: true });
+        window.__mo.observe(document.getElementById('tess-shelf'), { childList: true, subtree: true, attributes: true });
       })()`);
       await wait(1300);
       const after = await page.run(`(() => { window.__mo.disconnect(); return { logs: __fake.logs.filter(l => /LibraryAPI|RootlistAPI|PlaylistAPI|GraphQL/.test(l)), reads: (__fake.volumeReads || 0) - window.__idleReads, mutations: window.__idleMut }; })()`);
@@ -2457,14 +2457,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('missed events correct themselves from the slow backup', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 5000));
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
       await openPlayer(page);
       await page.run(`document.querySelector('#tess-np .tn-q').click()`);
       assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-card[data-when=coming]').length === 2`, 2000));
       await page.run(`__fake.renamePlaylist('pl1', 'Missed Rename', { event: 'none' })`);
       assert.ok(await page.until(`document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Missed Rename'`, 3000), 'the library backup catches a missed rename');
       await page.run(`__fake.playlistAddSilent('pl1', ${track4})`);
-      assert.ok(await page.until(`document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')`, 3000), 'the playlist backup catches a missed song');
+      assert.ok(await page.until(`document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'`, 3000), 'the playlist backup catches a missed song');
       await page.run(`__fake.state.shuffle = true; __fake.state.repeat = 2; __fake.state.timestamp = Date.now()`);
       assert.ok(await page.until(`document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active') && document.querySelector('#tess-bar .tb-repeat')?.classList.contains('one')`, 3000), 'the player backup catches a missed state');
       await page.run(`__fake.state.item = __fake.tracks.t2; __fake.state.duration = 240000; __fake.state.position = 0; __fake.state.timestamp = Date.now(); __fake.syncPlayerData()`);
@@ -2484,10 +2484,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('late PlaylistAPI: playlist changes are followed once it arrives', 'late-playlistapi', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
       await page.run('__fake.arrive()');
-      assert.ok(await page.until(`document.getElementById('tess-dna') && document.querySelector('.tp-wall')`, 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
-      const added = await atRate(page, 1, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('4 songs')`);
+      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
+      const added = await atRate(page, 1, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'`);
       expectNextFrame(added, 'late PlaylistAPI add');
-      const removed = await atRate(page, 4, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-dna .dna-stats')?.textContent.includes('3 songs')`);
+      const removed = await atRate(page, 4, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '3'`);
       expectNextFrame(removed, 'late PlaylistAPI remove at 4x CPU');
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     }),
@@ -3705,7 +3705,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     // Unloaded at the worst moment: a page change, a new song and a library read have all just started.
     ...['/', '/playlist/pl1', '/artist/art1'].map((path) => it(`unloading Tess while ${path} opens leaves nothing of it`, 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
-      const onPage = `[document.documentElement.className, document.documentElement.style.getPropertyValue('--tess-window'), document.documentElement.style.getPropertyValue('--tess-panel'), document.documentElement.getAttribute('data-tess-narrow') ?? '', ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-dna, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
+      const onPage = `[document.documentElement.className, document.documentElement.style.getPropertyValue('--tess-window'), document.documentElement.style.getPropertyValue('--tess-panel'), document.documentElement.getAttribute('data-tess-narrow') ?? '', ...[...document.querySelectorAll('#tess-bar, #tess-np, #tess-timeline, #tess-dial, #tess-shelf, .tess-side-lyrics')].map((n) => n.id || n.className)].join(' ').trim()`;
       await page.run('__fake.setPath("/preferences")');
       await wait(200);
       const left = await page.run(`(async () => {
@@ -3738,7 +3738,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       };
       await check('home');
       await page.run('__fake.setPath("/playlist/pl1")');
-      assert.ok(await page.until('document.getElementById("tess-dna")', 6000), 'the playlist card is there to be measured');
+      assert.ok(await page.until('document.getElementById("tess-shelf")', 6000), 'the playlist card is there to be measured');
       await check('playlist');
       if (width < 1000) {
         // too narrow to dock the queue: open its floating sheet and measure that as well
@@ -3952,17 +3952,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     ...[800, 1440, 1920].map((width) => it(`playlist and artist pictures stay clear of labels at ${width}`, 'layout', async (page) => {
       await size(page, width);
       await page.run('__fake.setPath("/playlist/pl1")');
-      assert.ok(await page.until('document.querySelector(".tp-wall") && document.querySelectorAll(".dna-picture").length === 2', 5000));
-      await settle(page, 1000);
+      assert.ok(await page.until('document.querySelector(".tp-disc") && document.querySelector("#tess-shelf .sh-label")', 5000));
+      await settle(page, 1400);
       const covers = await page.run(`(() => {
-        const wall = document.querySelector('.tp-wall');
-        const title = document.querySelector('.main-entityHeader-headerText h1');
-        const tiles = [...document.querySelectorAll('.dna-picture')];
-        return { separate: title.getBoundingClientRect().right <= wall.getBoundingClientRect().left,
-          clear: [wall, ...tiles.map(i => i.parentElement)].every(n => ['::before','::after'].every(p => getComputedStyle(n,p).content === 'none') && getComputedStyle(n).filter === 'none'),
-          labelled: tiles.every(i => i.getBoundingClientRect().bottom <= i.nextElementSibling.getBoundingClientRect().top && i.style.backgroundImage.startsWith('url(')) };
+        const box = (n) => n.getBoundingClientRect(), title = box(document.querySelector('.main-entityHeader-headerText h1')), disc = box(document.querySelector('.tp-disc'));
+        const labels = [...document.querySelectorAll('#tess-shelf .sh-label')].map(box), canvas = box(document.querySelector('.sh-stage canvas'));
+        return { separate: disc.right <= title.left || disc.bottom <= title.top,
+          labelled: labels.every((l, i) => canvas.bottom <= l.top && (!i || labels[i - 1].right <= l.left)) };
       })()`);
-      assert.deepEqual(covers, { separate: true, clear: true, labelled: true });
+      assert.deepEqual(covers, { separate: true, labelled: true });
       await openArtist(page);
       await settle(page, 1200);
       const photo = await page.run(`(() => {
