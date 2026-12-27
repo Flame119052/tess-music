@@ -4858,5 +4858,36 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 1800);
       await check('#tess-np .tn-', '#tess-np .tn-scrub', 'full screen');
     })),
+    it('full-screen Shuffle and Repeat switch, and show it, all the way round', 'normal', async (page) => {
+      await page.run(`document.querySelector('#tess-bar .tb-lyrics').click()`);
+      await settle(page, 900);
+      // what a person can see of one button: its colour against "off", the dot, and the "1" for one song
+      const look = (name) => page.run(`(() => {
+        const b = document.querySelector('#tess-np .tn-${name}');
+        const dot = getComputedStyle(b, '::before'), one = getComputedStyle(b, '::after');
+        // the dot is placed from the button's own box, so the button must be what it is placed in
+        return { color: getComputedStyle(b).color, dot: dot.content !== 'none' && parseFloat(dot.width) > 0 && getComputedStyle(b).position === 'relative', one: one.content === '"1"' };
+      })()`);
+      // a cover with a colour of its own, so "on" has one to show
+      await page.run(`document.documentElement.style.setProperty('--tess-accent', 'rgb(250, 80, 120)')`);
+      const press = async (name) => {
+        assert.deepEqual(await pressed(page, '#tess-np .tn-' + name), [name === 'shuffle' ? 'toggleShuffle' : 'toggleRepeat']);
+        // off the button, so the colour read is not the hover one
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 120 });
+        await settle(page, 1200);
+        return look(name);
+      };
+      const off = { shuffle: await look('shuffle'), repeat: await look('repeat') };
+      assert.deepEqual([off.shuffle.dot, off.repeat.dot, off.repeat.one], [false, false, false]);
+      const on = { color: 'rgb(250, 80, 120)', dot: true, one: false };
+      assert.deepEqual(await press('shuffle'), on, 'shuffle on');
+      assert.deepEqual(await press('shuffle'), off.shuffle, 'shuffle off again');
+      assert.deepEqual(await press('repeat'), on, 'repeat all');
+      assert.deepEqual(await press('repeat'), { ...on, one: true }, 'repeat one');
+      assert.deepEqual(await press('repeat'), off.repeat, 'repeat off again');
+      // Spotify changes it from somewhere else (its own menu, a phone): the buttons follow
+      await page.run(`Spicetify.Player.setShuffle(true); __fake.emitPlayerEvent('update', { data: Spicetify.Player.data })`);
+      assert.ok(await page.until(`document.querySelector('#tess-np .tn-shuffle').classList.contains('active')`, 4000), 'follows a change made elsewhere');
+    }),
   ]);
 });

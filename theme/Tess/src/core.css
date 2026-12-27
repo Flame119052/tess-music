@@ -824,7 +824,20 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   height: 40px;
 }
 .tn-btns svg { width: 18px; height: 18px; }
-#tess-np .tn-btns .tn-sm { color: var(--tess-dim); }
+#tess-np .tn-btns .tn-sm { position: relative; color: var(--tess-dim); }
+/* switched on: the song's colour, and a dot under it, since some covers give a colour as white as "off". The colour
+   rule above beats a plain .active one (same strength, later), which left Shuffle and Repeat looking off (D-225). */
+#tess-np .tn-btns .tn-sm.active { color: var(--tess-accent); }
+.tn-btns .tn-sm.active::before {
+  content: "";
+  position: absolute;
+  left: calc(50% - 2px);
+  bottom: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .tn-btns .tn-sm svg { width: 16px; height: 16px; }
 .tn-btns .tn-play svg { width: 22px; height: 22px; }
 
