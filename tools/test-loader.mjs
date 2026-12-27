@@ -35,7 +35,7 @@ const legacy = async (version, { ready = true } = {}) => {
 };
 const bundle = (version, js, sigJs = 'x') => ({ version, channel: 'stable', rev: 0, js, css: '', sigJs, sigCss: sigJs });
 
-async function runLoader({ served, cdnServed = served, mirror, githubPart, store = {}, channel = 'stable', fetchDelay = 0, onFetch = null, dieOnRun = false }) {
+async function runLoader({ served, cdnServed = served, mirror, githubPart, store = {}, channel = 'stable', fetchDelay = 0, onFetch = null, dieOnRun = false, full = null }) {
   const initStore = channel !== 'stable' ? { 'tess:settings': { channel }, ...store } : store;
   const saved = new Map(Object.entries(initStore).map(([k, v]) => [k, JSON.stringify(v)]));
   const events = [], requests = [], writes = [];
@@ -77,7 +77,11 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     },
     localStorage: {
       getItem: (k) => (saved.has(k) ? saved.get(k) : null),
-      setItem: (k, v) => { writes.push(k); saved.set(k, String(v)); },
+      setItem: (k, v) => {
+        if (full?.(k, String(v))) throw new Error('QuotaExceededError');
+        writes.push(k);
+        saved.set(k, String(v));
+      },
       removeItem: (k) => saved.delete(k),
     },
     document: {
@@ -512,6 +516,21 @@ for (const mirrorHasFile of [true, false]) {
   });
   assert.deepEqual(r.ran, [mirrorHasFile ? 'v6' : 'old']);
   assert.equal(floor(r.saved), mirrorHasFile ? 6 : 3);
+}
+
+// A full localStorage must not freeze a Mac on an old release: when the background update cannot be stored, the next
+// start downloads and runs it directly instead of running the old copy for ever.
+{
+  const oldRelease = await release(3, 'full-v3');
+  const newRelease = await release(4, 'full-v4');
+  const full = (k, v) => k === 'tess:bundle' && v.includes('full-v4');
+  const seeded = await runLoader({ served: await serve(oldRelease) });
+  const first = await runLoader({ served: await serve(newRelease), store: toStore(seeded.saved), full });
+  assert.deepEqual(first.ran, ['full-v3'], 'the stored copy still starts at once');
+  const second = await runLoader({ served: await serve(newRelease), store: toStore(first.saved), full });
+  assert.deepEqual(second.ran, ['full-v4'], 'the update that could not be stored runs on the next start');
+  const offline = await runLoader({ served: { manifestText: null, files: {} }, store: toStore(first.saved), full });
+  assert.deepEqual(offline.ran, ['full-v3'], 'with no network the last good copy still runs');
 }
 
 console.log('loader mirror tests passed (12 cases)');
