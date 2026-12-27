@@ -34,7 +34,12 @@ html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page
   overflow-wrap: anywhere;
 }
 html.tess #main-view .tp-header .main-entityHeader-contentWrapper {
-  gap: calc(var(--cover) * 0.36 + 32px);
+  gap: calc(var(--cover) * 0.36 + 32px) !important;
+}
+/* the cover's shadow falls behind the buttons under it, never on them */
+html.tess #main-view .tp-header ~ * {
+  position: relative;
+  z-index: 1;
 }
 /* the record: slides out once as the page opens, then stays */
 .tp-disc {

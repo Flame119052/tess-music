@@ -5112,6 +5112,7 @@
     try {
       const d = pixels(source, 1);
       html.classList.toggle('tess-hero-light', luma(d) > 150);
+      self.light(source.currentSrc || source.src);
     } catch {}
   }
   let heroStall = 0;

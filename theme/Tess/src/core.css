@@ -1194,8 +1194,8 @@ html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-contentWrap
   flex: none;
   justify-content: center;
   text-align: center;
-  padding: 72px var(--tess-margin, 24px) 12px;
-  background: linear-gradient(transparent, rgba(15, 15, 17, 0.72)) !important;
+  padding: 10px var(--tess-margin, 24px) 8px;
+  background: transparent !important;
 }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText h1 { margin: 0; }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText {
@@ -1223,7 +1223,7 @@ html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText 
 }
 /* the photo falls into the page's floor behind the name and the play row */
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar"] {
-  background: linear-gradient(rgba(15, 15, 17, 0.72), var(--tess-floor)) !important;
+  background: linear-gradient(transparent, var(--tess-floor)) !important;
 }
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"] {
   justify-content: center;
@@ -3977,9 +3977,10 @@ html.tess [data-testid="settings-zoom"] *, html.tess #desktop\.settings\.zoom ~ 
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  box-shadow: 0 1px 0 var(--tess-hairline);
+  /* the photo has no lower edge: it melts into the page above the name */
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 170px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 170px), transparent);
 }
-.tess-hero-light .tess-hero-made { box-shadow: none; }
 .tess-hero-made .tess-hero-bg {
   position: absolute;
   inset: 0;
