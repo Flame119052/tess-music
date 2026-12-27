@@ -64,6 +64,8 @@ a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
   centre exactly at the song's end). Modes: lyrics (time-synced, "Back to now" after scrolling), queue (cover flow),
   none. No lyrics → the visual takes the stage, a small note sits in the corner. It sleeps (out of rendering) when
   closed.
+- **Listening record**: the week as a record above the library, its total beneath it. Pointing at a day lights
+  its grooves and lists that day’s sittings. Its grooves are the only colour and come from the covers (D-181).
 - **Panels**: left library (timeline / full-size Glass Shelves), main view, right panel (side cover, live lyrics card,
   queue). Each is one glass surface; inner layers are transparent (`data-tess-clear*` marks).
 - **Top strip** on pages: appears together with the page's name once the page title scrolls under it.

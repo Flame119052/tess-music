@@ -825,6 +825,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const days = store.week().days;
         for (let i=0; i<2; i++) store.note({uri:'spotify:track:day'+i, name:'Song '+i, context:'spotify:playlist:pl'+(i+1),
           cover:location.origin + '/art/demo'+i+'.svg', at:days[i].start + 3600000, ms:(2-i)*3600000});
+        // A second song from the same playlist, straight after: one sitting.
+        store.note({uri:'spotify:track:next', name:'Next song', context:'spotify:playlist:pl1', at:days[0].start + 3 * 3600000, ms:60000});
+        // A song played from nowhere in the library keeps its own name.
+        store.note({uri:'spotify:track:loose', name:'Loose song', at:days[0].start + 6 * 3600000, ms:60000});
       })()`);
       assert.ok(await page.until(`document.querySelector('.tw-line b').textContent.includes('3')`));
       const button = 'document.querySelector(".tw-turn")';
@@ -835,7 +839,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const resting = await sample();
       const [x,y] = await page.run(`(() => { const r = ${button}.getBoundingClientRect();return [r.left + r.width*.91, r.top + r.height*.5]; })()`);
       await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x,y });
-      assert.ok(await page.until(`${text} === 'Song 0'`), 'the outer groove selects the first day');
+      assert.ok(await page.until(`${text} === 'Test Playlist'`), 'the outer groove selects the first day');
+      assert.deepEqual(await page.run(`[...document.querySelectorAll('.tw-tracks b')].map(n => n.textContent)`), ['Test Playlist', 'Loose song'], 'songs from one playlist are one sitting');
       assert.ok(await page.until(`document.querySelector('.tw-tracks small').textContent.includes(' · ')`));
       await settle(page, 300);
       assert.notEqual(await sample() === resting, true, 'the other grooves dim');
@@ -843,7 +848,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:680,y:400 });
       assert.equal(await page.run(`${button}.getAttribute('aria-pressed')`), 'true');
       await page.press('ArrowRight');
-      assert.ok(await page.until(`${text} === 'Song 1'`));
+      assert.ok(await page.until(`${text} === 'Saved Mix'`));
       assert.ok(await page.run(`${button}.getAttribute('aria-label').includes(new Intl.DateTimeFormat(undefined,{weekday:'long'}).format(__tessListening.store.week().days[1].start))`));
       await page.press('Escape');
       assert.ok(await page.until('!document.querySelector(".tw-day") && document.querySelector(".tt-list").checkVisibility()'));
@@ -856,6 +861,31 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }, { reduced: true, first: `window.Worker=undefined;
       const context=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(kind,...args) {return kind.startsWith('webgl') ? null : context.call(this,kind,...args)};` }),
+
+    it('listening record: nothing draws while the window is hidden, and the new total lands on return', 'layout', async page => {
+      assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
+      assert.ok(await page.run('document.getElementById("tess-timeline").classList.contains("tw-new")'), 'a library with no record gives each name the whole row');
+      await page.run(`__tessListening.store.note({uri:'spotify:track:a', context:'spotify:playlist:pl1', cover:location.origin + '/art/a.svg', at:__tessListening.store.week().start + 500, ms:3600000})`);
+      assert.ok(await page.until(`document.querySelector('.tw-line b').textContent.includes('1') && !document.getElementById('tess-timeline').classList.contains('tw-new')`));
+      await settle(page, 600);
+      await page.run(`(() => {
+        window.__draws = 0;
+        const draw = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+          if (this.canvas.closest?.('#tess-timeline')) __draws++;
+          return draw.apply(this, args);
+        };
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        const { store } = __tessListening;
+        store.note({uri:'spotify:track:b', context:'spotify:playlist:pl2', cover:location.origin + '/art/b.svg', at:store.week().start + 7200000, ms:3600000});
+        document.querySelector('.tw-turn').dispatchEvent(new PointerEvent('pointerenter'));
+      })()`);
+      await wait(600);
+      assert.equal(await page.run('__draws'), 0, 'a hidden window draws nothing');
+      await page.run(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
+      assert.ok(await page.until(`__draws > 0 && document.querySelector('.tw-line b').textContent.includes('2')`), 'the record catches up once shown');
+    }),
 
     it('listening record: independent shelf sorts, past weeks, rail and short windows', 'layout', async page => {
       assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
@@ -1975,10 +2005,20 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const afterCover = await page.run(`({ same: ${rowSel(id)} === window.__liveRow${rate}, hover: ${rowSel(id)}.matches(':hover') })`);
         assert.equal(afterCover.same, true, 'cover change keeps the row node');
         assert.equal(afterCover.hover, true, 'cover change keeps hover on the row');
+        const position = `(() => {
+          const row = ${rowSel(id)}, box = row.getBoundingClientRect();
+          return [${groupOfRow(id)}, box.x, box.y, row.matches(':hover'), row === window.__liveRow${rate}];
+        })()`;
+        const beforePin = await page.run(position);
+        assert.notEqual(beforePin[0], 'Pinned');
+        const pinned = await atRate(page, rate, `__fake.pin('spotify:playlist:${id}', true)`,
+          `__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:${id}')?.pinned === true`);
+        expectNextFrame(pinned, `pin saved @${rate}x`);
+        await page.run(oneFrame);
+        assert.deepEqual(await page.run(position), beforePin, 'the pinned row stays under the pointer');
         await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 650, y: 120 });
-        const pinned = await atRate(page, rate, `__fake.pin('spotify:playlist:${id}', true)`, `(${groupOfRow(id)} === 'Pinned')`);
-        expectNextFrame(pinned, `pinned @${rate}x`);
-        assert.equal(await page.run(`__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:${id}')?.pinned`), true, 'pinned state kept');
+        const moved = await atRate(page, rate, '', `${groupOfRow(id)} === 'Pinned' && ${rowSel(id)} === window.__liveRow${rate}`);
+        expectNextFrame(moved, `row joins Pinned on pointer leave @${rate}x`);
         const unpinned = await atRate(page, rate, `__fake.pin('spotify:playlist:${id}', false)`, `(${groupOfRow(id)} !== null && ${groupOfRow(id)} !== 'Pinned')`);
         expectNextFrame(unpinned, `unpinned @${rate}x`);
         assert.equal(await page.run(`__tess.debug.libItems().find(i => i.uri === 'spotify:playlist:${id}')?.pinned`), false, 'unpinned state kept');

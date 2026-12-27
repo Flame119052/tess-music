@@ -1455,5 +1455,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Only the grooves take colour from the songs’ covers. Missing colours fall back to grey. The current cover
   is the label. Each turn represents an hour of music heard on this Mac. Podcasts keep their own time.
   The list and the selected week use the same period so a sleeve always explains a part of that record.
+  A day reads as sittings (one row for songs played in a row from the same saved item, split after half an
+  hour of silence), as in the approved mock-up: a list of three-minute songs buried what the evening was.
   The native collapsed rail remains available. The optional For you now group uses the account’s shared
   TessTaste ranking. Background changes wait for the pointer to leave before changing the order.
