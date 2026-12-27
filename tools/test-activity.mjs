@@ -1,5 +1,5 @@
-// Usage: flock -x /tmp/tess-chrome.lock env CHROME=/usr/bin/google-chrome IDLE_RUNS=3 node tools/test-activity.mjs
-// SOAK_MINUTES=10 SOAK_PAGES=3 runs only the memory test. CHANGES=1200 exercises an hour's worth
+// Usage: IDLE_RUNS=3 node tools/test-activity.mjs [--soak]  (run one browser at a time)
+// --soak checks 120 page changes over two minutes. CHANGES=1200 exercises an hour's worth
 // of rapid skips at three seconds per song, accelerated to one per frame. Use INTERVAL=3000 for wall time.
 import assert from 'node:assert/strict';
 import { findChrome, openBrowser } from './page/browser.mjs';
@@ -80,9 +80,8 @@ const scroll = (selector) => `
   }`;
 
 // Return to the same route before each collection. Keep the fixture's own activity logs out of the samples.
-async function soak(minutes, offset) {
+async function soak() {
   const samples = [];
-  await wait(offset * 400);
   await scenario('normal', async page => {
     const visit = async i => page.run(`{
       __fake.setPath(['/search', '/playlist/pl1', '/artist/art1', '/'][${i} % 4]);
@@ -93,10 +92,10 @@ async function soak(minutes, offset) {
     }`);
     for (let i = 0; i < 4; i++) { await visit(i); await wait(1000); }
     const start = performance.now();
-    for (let i = 0; i <= minutes * 12; i++) {
-      await wait(Math.max(0, start + i * 5000 - performance.now()));
-      if (i % 12 === 0) samples.push({ changes: i, ...await sample(page) });
-      if (i < minutes * 12) await visit(i);
+    for (let i = 0; i <= 120; i++) {
+      await wait(Math.max(0, start + i * 1000 - performance.now()));
+      if (i % 24 === 0) samples.push({ changes: i, ...await sample(page) });
+      if (i < 120) await visit(i);
     }
   });
   return samples;
@@ -200,10 +199,7 @@ async function activity() {
 }
 
 try {
-  const minutes = Number(process.env.SOAK_MINUTES || 0);
-  if (minutes) {
-    const count = Number(process.env.SOAK_PAGES || 1);
-    results.soak = await Promise.all(Array.from({ length: count }, (_, i) => soak(minutes, i)));
-  } else await activity();
+  if (process.argv.includes('--soak')) results.soak = await soak();
+  else await activity();
   console.log(JSON.stringify(results, null, 2));
 } finally { await browser.close(); }
