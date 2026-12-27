@@ -112,8 +112,12 @@
     const cover = header?.querySelector('.main-entityHeader-imageContainer img, img.main-entityHeader-image');
     if (!header) return;
     let disc = header.querySelector('.tp-disc');
+    const album = !!header.closest('[data-testid="album-page"]');
     header.classList.toggle('tp-header', !!cover);
+    header.classList.toggle('tp-record', !!cover && album);
     if (!cover) { disc?.remove(); return; }
+    window.__tess?.light?.(cover.currentSrc || cover.src); // the window takes its light from the page you are on
+    if (!album) { disc?.remove(); return; } // one idea a page: a playlist has its shelf, an album its record
     if (!disc) { disc = el('<div class="tp-disc" aria-hidden="true"><i></i></div>'); header.prepend(disc); }
     const src = `url("${cover.currentSrc || cover.src}")`;
     if (disc.dataset.art !== src) { disc.dataset.art = src; disc.firstElementChild.style.backgroundImage = src; }
@@ -123,47 +127,33 @@
       const c = cover.getBoundingClientRect(), h = header.getBoundingClientRect();
       if (c.height) disc.style.cssText = `top:${Math.round(c.top - h.top + c.height * 0.03)}px;left:${Math.round(c.left - h.left)}px;bottom:auto`;
     });
-    window.__tess?.light?.(cover.currentSrc || cover.src); // the window takes its light from the page you are on
   }
 
   // ---------- the shelf ----------
-  const STAGE = 150, PULLED = 158, GAP = 7, THINNEST = 4;
-  // Spotify serves every cover at 640, 300 and 64 points; a spine is a few points wide, so the smallest is enough for it
+  const STAGE = 112, PULLED = 124, GAP = 3;
+  // Spotify serves every cover at 640, 300 and 64 points
   const sized = (url, size) => url.replace(/(scdn\.co\/image\/ab67616d)0000[0-9a-f]{4}/, '$1' + (size === 64 ? '00004851' : '00001e02'));
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const shade = (() => {
-    const c = document.createElement('canvas');
-    c.width = 32; c.height = 1;
-    const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 32, 0);
-    g.addColorStop(0, 'rgba(255,255,255,.34)'); g.addColorStop(0.28, 'rgba(255,255,255,0)');
-    g.addColorStop(0.6, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.46)');
-    x.fillStyle = g; x.fillRect(0, 0, 32, 1);
-    return c;
-  })();
-  const MODES = [['artist', 'Artist'], ['year', 'Year'], ['order', 'Your order']];
-  let mode = safe(() => localStorage.getItem('tess:shelf'), '') || 'artist';
-  if (!MODES.some(([m]) => m === mode)) mode = 'artist';
+  const MIN_SPINE = 16;
 
+  // One record per album, the ones with most songs first, and nothing else at rest: no labels, no switch, no numbers.
+  // Pointing pulls a record out and names it.
   function buildShelf() {
     const root = el(`
-      <section id="tess-shelf" aria-label="The songs of this playlist on a shelf">
-        <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the shelf" aria-valuemin="1">
+      <section id="tess-shelf" aria-label="The records in this playlist">
+        <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the records" aria-valuemin="1">
           <canvas aria-hidden="true"></canvas>
           <div class="sh-pull" aria-hidden="true"><img alt="" draggable="false"></div>
         </div>
-        <div class="sh-labels"></div>
-        <div class="sh-foot">
-          <div class="sh-modes" role="radiogroup" aria-label="Arrange the shelf">${MODES.map(([m, label]) => `<button type="button" role="radio" data-m="${m}">${label}</button>`).join('')}</div>
-          <p class="sh-say" role="status"></p>
-        </div>
+        <p class="sh-say" role="status"></p>
       </section>`);
     const stage = root.querySelector('.sh-stage'), canvas = root.querySelector('canvas'), pull = root.querySelector('.sh-pull');
-    const pulled = pull.firstElementChild, labels = root.querySelector('.sh-labels'), say = root.querySelector('.sh-say');
+    const pulled = pull.firstElementChild, say = root.querySelector('.sh-say');
     const ctx = canvas.getContext('2d');
     const thumbs = new Map();
-    let uri = '', songs = [], order = [], groups = [], spines = [], width = 0, summary = '', shownList = '';
+    let uri = '', first = '', count = 0, records = [], shown = [], width = 0, shownList = '';
     // where the row is open: `x` and `open` chase their targets, so the records swing apart instead of jumping
-    let at = -1, x = 0, open = 0, frame = 0, last = 0, sharp = 0;
+    let at = -1, x = 0, open = 0, frame = 0, last = 0;
 
     const thumb = (url) => {
       if (!url) return null;
@@ -172,111 +162,53 @@
         t = new Image();
         t.decoding = 'async';
         t.onload = () => ask();
-        t.src = sized(url, 64);
+        t.src = sized(url, 300);
         thumbs.set(url, t);
       }
       return t.complete && t.naturalWidth ? t : null;
     };
-    const groupName = (s) => (mode === 'artist' ? s.artist : mode === 'year' ? s.band : '');
-    function arrange() {
-      order = songs.slice();
-      if (mode === 'artist') {
-        const n = new Map();
-        for (const s of songs) n.set(s.artist, (n.get(s.artist) || 0) + 1);
-        order.sort((a, b) => n.get(b.artist) - n.get(a.artist) || a.artist.localeCompare(b.artist) || a.n - b.n);
-      } else if (mode === 'year') order.sort((a, b) => (a.year || 9999) - (b.year || 9999) || a.n - b.n);
-      groups = [];
-      order.forEach((s, k) => {
-        const name = groupName(s);
-        if (!groups.length || groups[groups.length - 1].name !== name) groups.push({ name, from: k, n: 0, uri: s.artistUri });
-        groups[groups.length - 1].n++;
-      });
-      at = -1; open = 0;
-      for (const b of root.querySelectorAll('.sh-modes button')) {
-        const on = b.dataset.m === mode;
-        b.setAttribute('aria-checked', String(on));
-        b.tabIndex = on ? 0 : -1;
-      }
-      stage.setAttribute('aria-valuemax', String(order.length));
-      lay();
-      tell();
-    }
-    // A long playlist has more songs than the shelf has room for: then one spine stands for a few songs next to each
-    // other, and pointing still finds each of them.
+    // a record is as wide as its share of the playlist, never thinner than a spine; what does not fit is in the list below
     function lay() {
-      if (!width || !order.length) return;
-      const gap = mode === 'order' ? 0 : Math.min(GAP, (width * 0.25) / groups.length);
-      const unit = (width - gap * (groups.length - 1)) / order.length;
-      spines = [];
+      if (!width || !records.length) return;
+      shown = records.slice(0, Math.max(3, Math.floor((width + GAP) / (MIN_SPINE + GAP))));
+      const room = width - GAP * (shown.length - 1), all = shown.reduce((n, r) => n + r.songs.length, 0), spare = room - shown.length * MIN_SPINE;
       let left = 0;
-      for (const g of groups) {
-        const w = g.n * unit, count = Math.max(1, Math.min(g.n, Math.floor(w / THINNEST)));
-        g.x = left; g.w = w;
-        for (let k = 0; k < count; k++) spines.push({ x: left + (k * w) / count, w: w / count, song: order[g.from + Math.floor((k * g.n) / count)] });
-        left += w + gap;
+      for (const r of shown) {
+        r.x = left;
+        r.w = MIN_SPINE + (spare * r.songs.length) / all;
+        left += r.w + GAP;
       }
-      // songs of one album that stand together share its cover: each spine shows its own upright slice, so the
-      // picture comes together across them
-      for (let k = 0; k < spines.length;) {
-        let n = 1;
-        while (k + n < spines.length && spines[k + n].song.cover === spines[k].song.cover) n++;
-        for (let i = 0; i < n; i++) spines[k + i].slice = (i + 0.5) / n;
-        k += n;
-      }
-      drawLabels();
+      stage.setAttribute('aria-valuemax', String(shown.length));
+      if (at >= shown.length) at = -1;
       ask();
     }
-    function drawLabels() {
-      let end = -99;
-      const out = [];
-      const add = (left, top, sub, g, right) => {
-        const n = el(g?.uri && mode === 'artist' ? '<button type="button" class="sh-label"><b></b><small></small></button>' : '<div class="sh-label"><b></b><small></small></div>');
-        n.firstElementChild.textContent = top;
-        n.lastElementChild.textContent = sub;
-        if (right) n.classList.add('right'); else n.style.left = left.toFixed(0) + 'px';
-        if (n.matches('button')) n.onclick = () => Spicetify.Platform.History.push('/artist/' + g.uri.split(':')[2]);
-        out.push(n);
-      };
-      if (mode === 'order') {
-        add(0, order[0].title, 'First');
-        if (width > 420) add(0, order[order.length - 1].title, 'Last', null, true);
-      } else for (const g of groups) {
-        const count = `${g.n} song${g.n === 1 ? '' : 's'}`, name = g.name || 'Year unknown';
-        const w = Math.min(170, Math.max(name.length * 7.3, count.length * 6.4));
-        if (g.x < end || g.x + w > width) continue;
-        end = g.x + w + 16;
-        add(g.x, name, count, g);
-      }
-      labels.replaceChildren(...out);
-    }
-    const songAt = (px) => {
-      const g = groups.findLast((q) => px >= q.x) || groups[0];
-      return Math.max(0, Math.min(order.length - 1, g.from + Math.min(g.n - 1, Math.floor(((px - g.x) / g.w) * g.n))));
-    };
-    const middle = (k) => { const g = groups.findLast((q) => k >= q.from); return g.x + ((k - g.from + 0.5) / g.n) * g.w; };
+    const middle = (k) => shown[k].x + shown[k].w / 2;
     function draw() {
       const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = STAGE * dpr;
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, STAGE);
-      // the pulled cover's place, and the room left on either side of it
       const hole = (PULLED + 16) * open, cover = Math.max(PULLED / 2, Math.min(width - PULLED / 2, x));
       const leftEnd = Math.max(0, cover - hole / 2), rightStart = Math.min(width, cover + hole / 2);
-      for (const s of spines) {
-        const mid = s.x + s.w / 2;
-        let a = s.x, w = s.w;
+      for (const r of shown) {
+        const mid = r.x + r.w / 2;
+        let a = r.x, w = r.w;
         if (open > 0.002) {
           const k = mid < x ? leftEnd / Math.max(1, x) : (width - rightStart) / Math.max(1, width - x);
-          a = mid < x ? s.x * k : width - (width - s.x) * k;
+          a = mid < x ? r.x * k : width - (width - r.x) * k;
           w *= k;
         }
-        const seam = w > 5 ? 1 : w > 2.4 ? 0.5 : 0, t = thumb(s.song.cover);
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(a, 0, w, STAGE, Math.min(5, w / 3));
+        ctx.clip();
+        const t = thumb(r.cover);
         if (t) {
-          const cut = Math.max(1, t.naturalWidth * Math.min(0.3, s.w / STAGE));
-          ctx.drawImage(t, Math.max(0, Math.min(t.naturalWidth - cut, t.naturalWidth * s.slice - cut / 2)), 0, cut, t.naturalHeight, a, 0, w - seam, STAGE);
-        }
-        else { ctx.fillStyle = '#34343a'; ctx.fillRect(a, 0, w - seam, STAGE); }
-        if (w > 1.6) ctx.drawImage(shade, 0, 0, 32, 1, a, 0, w - seam, STAGE);
+          // the cover at its true shape, cut to the record's width; a record wider than its cover shows the middle of it
+          const side = Math.min(t.naturalWidth, t.naturalHeight), scale = Math.max(STAGE, w) / side;
+          ctx.drawImage(t, a + w / 2 - (side * scale) / 2, STAGE / 2 - (side * scale) / 2, side * scale, side * scale);
+        } else { ctx.fillStyle = '#2c2c30'; ctx.fillRect(a, 0, w, STAGE); }
+        ctx.restore();
       }
       pull.style.transform = `translateX(${(cover - PULLED / 2).toFixed(1)}px) scale(${(0.86 + 0.14 * open).toFixed(3)})`;
       pull.style.opacity = Math.min(1, open * 1.6).toFixed(2);
@@ -297,52 +229,40 @@
       if (k === at) return;
       if (at < 0 && k >= 0 && open < 0.02) x = middle(k);
       at = k;
-      const s = order[k];
-      if (s) {
-        // a sweep along the shelf passes many covers: the small one shows at once, the sharp one when you stay
-        pulled.src = s.cover ? sized(s.cover, 64) : '';
-        clearTimeout(sharp);
-        if (s.cover) sharp = setTimeout(() => { if (at === k) pulled.src = sized(s.cover, 300); }, 90);
-      }
+      const r = shown[k];
+      if (r) pulled.src = r.cover ? sized(r.cover, 300) : '';
       tell();
       ask();
     }
     function tell() {
-      const s = order[at];
+      const r = shown[at], n = r?.songs.length;
+      const text = r ? `${r.artist} · ${n} song${n === 1 ? '' : 's'}` : '';
       say.replaceChildren();
-      if (s) { const b = document.createElement('b'); b.textContent = s.title; say.append(b, ' ' + [s.artist, s.year].filter(Boolean).join(' · ')); }
-      else say.textContent = summary;
+      if (r) { const b = document.createElement('b'); b.textContent = r.name; say.append(b, ' ' + text); }
       stage.setAttribute('aria-valuenow', String(Math.max(1, at + 1)));
-      stage.setAttribute('aria-valuetext', s ? `${s.title} by ${s.artist}` : summary);
+      stage.setAttribute('aria-valuetext', r ? `${r.name}, ${text}` : `${records.length} records`);
     }
-    function playSong(k) {
-      const s = order[k];
+    function playRecord(k) {
+      const s = shown[k]?.songs[0];
       if (!s) return;
       Spicetify.Platform.PlayerAPI.play({ uri }, {}, { skipTo: s.uid ? { uid: s.uid, uri: s.uri } : { uri: s.uri } }).catch(() => Spicetify.Player.playUri(s.uri));
     }
-    const local = (e) => e.clientX - stage.getBoundingClientRect().left;
-    // over the open cover the pointer is over that song, not over the squeezed neighbours beneath it
-    const under = (px) => (at >= 0 && open > 0.9 && Math.abs(px - x) < 9 ? at : songAt(px));
-    stage.onpointermove = (e) => show(under(local(e)));
+    const under = (e) => {
+      const px = e.clientX - stage.getBoundingClientRect().left;
+      // over the open cover the pointer is over that record, not over the squeezed neighbours beneath it
+      if (at >= 0 && open > 0.9 && Math.abs(px - x) < Math.max(9, shown[at].w / 2)) return at;
+      const k = shown.findIndex((r) => px < r.x + r.w + GAP / 2);
+      return k < 0 ? shown.length - 1 : k;
+    };
+    stage.onpointermove = (e) => { if (shown.length) show(under(e)); };
     stage.onpointerleave = () => show(-1);
     stage.onblur = () => show(-1);
-    stage.onclick = () => playSong(at);
+    stage.onclick = () => playRecord(at);
     stage.onkeydown = (e) => {
-      const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: order.length - 1, PageUp: at + 10, PageDown: at - 10 }[e.key];
-      if (to !== undefined) { e.preventDefault(); show(Math.max(0, Math.min(order.length - 1, to))); }
-      else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); playSong(at); }
+      const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: shown.length - 1 }[e.key];
+      if (to !== undefined) { e.preventDefault(); show(Math.max(0, Math.min(shown.length - 1, to))); }
+      else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); playRecord(at); }
       else if (e.key === 'Escape') show(-1);
-    };
-    const modes = [...root.querySelectorAll('.sh-modes button')];
-    const choose = (m) => { mode = m; safe(() => localStorage.setItem('tess:shelf', m)); arrange(); };
-    for (const b of modes) b.onclick = () => choose(b.dataset.m);
-    root.querySelector('.sh-modes').onkeydown = (e) => {
-      const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-      if (!d) return;
-      e.preventDefault();
-      const next = modes[(modes.findIndex((b) => b.dataset.m === mode) + d + modes.length) % modes.length];
-      choose(next.dataset.m);
-      next.focus();
     };
     const size = new ResizeObserver(([entry]) => {
       const w = Math.round(entry.contentRect.width);
@@ -356,39 +276,22 @@
         const key = listUri + tracks.map((t) => t.uid || t.uri).join();
         if (key === shownList) return;
         shownList = key;
-        uri = listUri;
-        const years = new Set(tracks.map(yearOf).filter(Boolean)), decades = years.size > 12;
-        songs = tracks.map((t, n) => {
-          const cover = img(t.album?.images?.[0]?.url), year = yearOf(t);
-          return {
-            n, uri: t.uri, uid: t.uid, title: t.name || '', artist: t.artists?.[0]?.name || 'Unknown artist', artistUri: t.artists?.[0]?.uri || '',
-            cover, year, band: !year ? '' : decades ? `${Math.floor(year / 10) * 10}s` : String(year),
-          };
-        });
-        summary = describe(tracks);
-        for (const url of thumbs.keys()) if (!songs.some((s) => s.cover === url)) thumbs.delete(url);
-        arrange();
+        uri = listUri; first = tracks[0]?.uri; count = tracks.length;
+        const albums = new Map();
+        for (const t of tracks) {
+          const cover = img(t.album?.images?.[0]?.url), id = t.album?.uri || cover || t.uri;
+          if (!albums.has(id)) albums.set(id, { name: t.album?.name || t.name || '', artist: t.artists?.[0]?.name || '', cover, songs: [] });
+          albums.get(id).songs.push({ uri: t.uri, uid: t.uid });
+        }
+        records = [...albums.values()].sort((a, b) => b.songs.length - a.songs.length);
+        for (const url of thumbs.keys()) if (!records.some((r) => r.cover === url)) thumbs.delete(url);
+        at = -1; open = 0;
+        lay();
+        tell();
       },
-      dispose() { size.disconnect(); cancelAnimationFrame(frame); clearTimeout(sharp); root.remove(); },
-      debug: () => ({ mode, first: songs[0]?.uri, songs: order.length, spines: spines.length, groups: groups.map((g) => [g.name, g.n]), at, moving: !!frame }),
+      dispose() { size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
+      debug: () => ({ mode: 'records', first, songs: count, records: records.length, shown: shown.length, at, moving: !!frame }),
     };
-  }
-  const yearOf = (t) => {
-    const y = t.release?.isoString ? new Date(t.release.isoString).getUTCFullYear() : 0;
-    return y > 1900 ? y : 0;
-  };
-  // what the shelf says while nobody points at it
-  function describe(tracks) {
-    const artists = new Map(), decades = new Map();
-    let dated = 0;
-    for (const t of tracks) {
-      const a = t.artists?.[0]?.name, y = yearOf(t);
-      if (a) artists.set(a, (artists.get(a) || 0) + 1);
-      if (y) { dated++; const d = Math.floor(y / 10) * 10; decades.set(d, (decades.get(d) || 0) + 1); }
-    }
-    const [most, n] = [...artists].sort((p, q) => q[1] - p[1])[0] || [];
-    const [decade, m] = [...decades].sort((p, q) => q[1] - p[1])[0] || [];
-    return [`${artists.size} artist${artists.size === 1 ? '' : 's'}`, n > 1 && artists.size > 1 && `most of all ${most}`, decade && m / dated >= 0.4 && `mostly the ${decade}s`].filter(Boolean).join(', ');
   }
 
   // ---------- a mixed playlist: one long wave ----------
@@ -513,8 +416,9 @@
         paint(1, 0.72 * strong, 60);
         paint(0.52, 0.42 * strong, 70, -0.15);
         ctx.globalCompositeOperation = 'source-over';
+        if (k !== now && k !== at) return; // a cover for what plays and what you point at; a row of them was one row too many
         const size = 38, x = s.x + s.w / 2 - size / 2, y = WAVE + 12;
-        ctx.globalAlpha = strong < 0.6 ? 0.72 : 1;
+        ctx.globalAlpha = 1;
         ctx.save();
         ctx.beginPath();
         ctx.roundRect(x, y, size, size, 6);
@@ -750,7 +654,7 @@
     if (route() !== '/playlist/' + m[1]) return;
     updatePlaylist(uri, tracks);
   }
-  onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header')));
+  onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header', 'tp-record')));
   onDispose(() => document.querySelectorAll('#tess-shelf, #tess-mix, .tp-disc').forEach((n) => n.remove()));
   self.debug = { shelf: () => shelf?.debug() };
   onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
