@@ -4779,9 +4779,12 @@ window.TessSidebar = (() => {
   // by the GPU and left alone, so it costs one paint per song and nothing in between. The panels are clear glass over
   // it and need no blur of their own, because what lies behind them is already soft.
   // A page with a cover of its own (playlist, album) and the Dial can ask for their light instead: `self.light(url)`.
-  let pageLight = '';
-  const relight = () => { const url = pageLight || artUrl(); loadArt(url).then((img) => { if (url === (pageLight || artUrl())) paintAmbient(url, img); }); };
+  // With no song at all the Dial's front cover lights it (`self.restLight(url)`): an empty player is no reason for a black window.
+  let pageLight = '', restLight = '';
+  const lightNow = () => pageLight || artUrl() || restLight;
+  const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
   self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
+  self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
   const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
   const AMBIENT_LAYERS = [[0.5, 0.42, 1.7, 1, 0], [0.16, 0.2, 1, 0.5, 0], [0.86, 0.3, 0.9, 0.4, 0]];
   let ambientArt = null;
@@ -10271,6 +10274,8 @@ Object.defineProperty(window, 'TessDialPick', {
     if (dial.isConnected && !document.hidden) noteShown([items[(index + n - 1) % n], items[index], items[(index + 1) % n]].filter(Boolean));
     if (instant) turns = index;
     if (!drag) moveRing(instant);
+    // the DJ's picture can be shown but not read, so the light comes from the nearest cover that can
+    if (instant) window.__tess?.restLight?.([...items.slice(index), ...items].find((o) => o.img && o.kind !== 'dj')?.img);
     [...ring.children].forEach((c, k) => c.classList.toggle('on', k === index));
     const it = items[index];
     dial.querySelector('.td-title').textContent = it.title;

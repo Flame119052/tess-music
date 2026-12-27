@@ -528,6 +528,8 @@
     if (dial.isConnected && !document.hidden) noteShown([items[(index + n - 1) % n], items[index], items[(index + 1) % n]].filter(Boolean));
     if (instant) turns = index;
     if (!drag) moveRing(instant);
+    // the DJ's picture can be shown but not read, so the light comes from the nearest cover that can
+    if (instant) window.__tess?.restLight?.([...items.slice(index), ...items].find((o) => o.img && o.kind !== 'dj')?.img);
     [...ring.children].forEach((c, k) => c.classList.toggle('on', k === index));
     const it = items[index];
     dial.querySelector('.td-title').textContent = it.title;
