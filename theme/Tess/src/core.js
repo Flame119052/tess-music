@@ -3369,14 +3369,28 @@
     </div>`);
   const sideCover = q(coverWrap, '.tess-side-cover');
   const film = q(np, '.tn-cover video'), preview = q(sideCover, 'video');
+  let previewVisible = false, heroVisible = false, heroVideo = null;
+  function setFilmPlaying(video, wanted) {
+    if (!video?.dataset.fileId) return;
+    if (wanted) { if (video.paused) video.play().catch(() => {}); }
+    else if (!video.paused) video.pause();
+  }
+  // The artist header moves independently of the song, but never behind the player.
+  function syncHero() {
+    setFilmPlaying(heroVideo, heroVisible && heroVideo?.isConnected && !npOpen && !document.hidden);
+  }
   function syncFilms() {
     const playing = isPlaying() && !document.hidden;
-    for (const [video, shown] of [[film, npOpen && filmShows()], [preview, !npOpen && sideCover.isConnected && sideCover.classList.contains('has-canvas')]]) {
-      if (!video.dataset.fileId) continue;
-      if (playing && shown) { if (video.paused) video.play().catch(() => {}); }
-      else video.pause();
-    }
+    setFilmPlaying(film, playing && npOpen && filmShows());
+    setFilmPlaying(preview, playing && !npOpen && previewVisible && sideCover.isConnected && sideCover.classList.contains('has-canvas'));
+    syncHero();
   }
+  const previewObserver = new IntersectionObserver(entries => {
+    previewVisible = entries.at(-1).isIntersecting;
+    syncFilms();
+  });
+  previewObserver.observe(sideCover);
+  onDispose(() => previewObserver.disconnect());
   listen(document, 'visibilitychange', syncFilms);
   // Spotify offers its miniplayer on the cover this one replaces, and on the bar Tess hides (#174)
   const sideMini = q(coverWrap, '.tess-side-mini');
@@ -3554,12 +3568,9 @@
         video.loop = true;
         video.muted = true;
         video.playsInline = true;
-        // the full-screen player's video plays only while the player is open (openNP starts it)
-        const wanted = video === film ? npOpen && !flowShown() && isPlaying() && !document.hidden
-          : video === preview ? !npOpen && isPlaying() && !document.hidden : true;
-        video.autoplay = wanted;
-        // don't wait on play(): it can sit unresolved while the window is in the background
-        if (wanted) video.play().catch(() => {});
+        // The player and preview start through syncFilms once marked, the header once placed.
+        // Never leave autoplay set on a reused element while a new clip loads out of view.
+        if (video !== film && video !== preview && video !== heroVideo) video.play().catch(() => {});
         onState?.(true);
         settle(true);
       };
@@ -3723,7 +3734,7 @@
         const show = ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl';
         if (npOpen && show !== np.classList.contains('has-canvas')) changeStage(() => np.classList.toggle('has-canvas', show));
         else np.classList.toggle('has-canvas', show);
-        if (!ok || !npOpen || np.classList.contains('mode-queue') || document.hidden || !isPlaying()) video.pause();
+        syncFilms();
       };
       playCanvas(video, fileId, markCanvas).then(markCanvas);
     });
@@ -5288,7 +5299,6 @@
     } catch {}
   }
   let heroStall = 0;
-  let heroVideo = null;
   onDispose(() => { clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
   function setHeroHeight() {
     if (!html.classList.contains('tess-artist')) return;
@@ -5378,6 +5388,7 @@
       v.muted = true;
       v.loop = true;
       v.playsInline = true;
+      heroVisible = false;
       heroVideo = v;
       const ok = await playCanvas(v, fileId, (on) => {
         if (on || !fresh() || heroVideo !== v) return;
@@ -5450,7 +5461,7 @@
       return;
     }
     bg.appendChild(v);
-    if (v.paused) v.play().catch(() => {});
+    heroScroll(artistScroller());
     const showStill = () => { v.classList.remove('ready'); bg.classList.remove('video-ready'); };
     const showVideo = () => {
       if (!fresh() || !v.isConnected || !v._tessUrl || !v.dataset.fileId) return;
@@ -5476,11 +5487,9 @@
     if (!html.classList.contains('tess-artist') || !scroller?.contains(document.querySelector('[data-testid="artist-page"]'))) return;
     const hero = parseInt(getComputedStyle(html).getPropertyValue('--tess-hero-h')) || 600;
     html.classList.toggle('tess-hero-past', scroller.scrollTop > hero - 160);
-    const v = document.querySelector('video.tess-hero-video.ready');
-    if (!v) return;
-    const offscreen = v.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top;
-    if (offscreen || document.hidden) { if (!v.paused) v.pause(); }
-    else if (v.paused) v.play().catch(() => {});
+    if (!heroVideo?.isConnected) return;
+    heroVisible = heroVideo.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top;
+    syncHero();
   }
   const artistScroller = () => {
     let e = document.querySelector('[data-testid="artist-page"]');

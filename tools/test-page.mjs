@@ -3754,6 +3754,69 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           await page.run(startHero);
           assert.ok(await page.until('window.__m.play != null', 1500), 'asks again once GraphQL arrives');
         }),
+        it('artist-video: only the uncovered, visible header plays', 'artist-video', async page => {
+          await openPlayer(page);
+          await page.run(startHero);
+          assert.ok(await page.until('document.querySelector(".tess-hero-video")?.src', 3000));
+          const close = 'document.querySelector("#tess-np .tn-close").click()';
+          await page.run(`window.__hero = document.querySelector('.tess-hero-video');
+            window.__scroller = __hero.closest('.main-view-container__scroll-node')`);
+          assert.ok(await page.run('__hero.paused'), 'opening the artist under the player never starts playback');
+          await page.run(close);
+          assert.ok(await page.until('__hero.readyState >= 2 && !__hero.paused'));
+          await openPlayer(page);
+          assert.ok(await page.run('__hero.paused'), 'opening full screen pauses a running header');
+          await page.run('__scroller.scrollTop = 1600');
+          assert.ok(await page.until('document.documentElement.classList.contains("tess-hero-past")'));
+          await page.run(close);
+          assert.ok(await page.run('__hero.paused'), 'closing the player leaves a scrolled-away header paused');
+          await page.run('__scroller.scrollTop = 0');
+          assert.ok(await page.until('!__hero.paused'));
+          await page.run(`Object.defineProperty(document, 'hidden', { value:true, configurable:true });
+            document.dispatchEvent(new Event('visibilitychange'))`);
+          assert.ok(await page.run('__hero.paused'));
+          await page.run('delete document.hidden; document.dispatchEvent(new Event("visibilitychange"))');
+          assert.ok(await page.until('!__hero.paused'));
+        }),
+        it('canvas: the last visibility report decides whether the side preview plays', 'canvas', async page => {
+          await sideReady(page);
+          await page.run(`window.__preview = document.querySelector('.tess-side-cover video');
+            window.__wrap = __preview.closest('.tess-cover-wrap');
+            __wrap.style.setProperty('display', 'none', 'important')`);
+          assert.ok(await page.until('document.querySelector(".tess-side-cover.has-canvas")', 3000));
+          assert.ok(await page.run('__preview.paused'), 'an invisible preview stays paused on its first segment');
+          await page.run('__wrap.style.removeProperty("display")');
+          assert.ok(await page.until('!__preview.paused'));
+          await page.run('__wrap.style.transform = "translateY(200vh)"');
+          assert.ok(await page.until('__preview.paused'), 'scrolling away stops the preview');
+          await page.run('__wrap.style.transform = ""');
+          assert.ok(await page.until('!__preview.paused'));
+          await openPlayer(page);
+          assert.ok(await page.run('__preview.paused'));
+          await page.run('document.querySelector("#tess-np .tn-close").click()');
+          assert.ok(await page.until('!__preview.paused'));
+        }, {first:`window.IntersectionObserver = class extends IntersectionObserver {
+          constructor(callback, options) {
+            super((entries, observer) => {
+              const last = entries.at(-1);
+              if (last.target.matches('.tess-side-cover, .tess-video')) {
+                callback([{target:last.target, isIntersecting:!last.isIntersecting}, last], observer);
+              } else callback(entries, observer);
+            }, options);
+          }
+        }`}),
+        it('canvas: late details for the same song leave the full-screen video playing', 'canvas', async page => {
+          await openPlayer(page);
+          await page.run('window.__film = document.querySelector("#tess-np .tn-cover video")');
+          assert.ok(await page.until('__film.readyState >= 2 && !__film.paused', 3000));
+          const url = await page.run('__film.src');
+          await page.run(`(() => {
+            const t = __fake.state.item;
+            __fake.setTrack({...t, metadata:{...t.metadata, album_title:'Late album'}});
+          })()`);
+          assert.ok(await page.until('document.querySelector("#tess-np.has-canvas .tn-text p").textContent.includes("Late album")'));
+          assert.deepEqual(await page.run('[__film.src, __film.paused]'), [url, false]);
+        }),
         it('canvas: the full-screen player and side panel start on the first segment and loop', 'canvas', async (page) => {
           assert.ok(await page.until('document.getElementById("tess-np").classList.contains("has-canvas") && document.querySelector(".tess-side-cover.has-canvas")', 1200), 'both surfaces play');
           assert.ok(await page.until('__fake.logs.filter((l) => l === "MediaSource.endOfStream").length >= 2', 3000), 'both finish streaming');
