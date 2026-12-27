@@ -1614,8 +1614,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   The updater notes which theme and patcher were staged together and stages once when that pair changes, since an
   older updater refreshes the live folder and `reapply` only handles a stock Spotify. That note is written before the
   switch and renamed after it, so one that cannot be written stops the switch instead of repeating it.
-- **D-221 · 27 Dec 2026 · Agent** — An archive counts as Spotify's only if it opens, has its page, the page names at
-  least one script of its own, and every such script is there (#293). A backup is replaced only from a whole `xpui.spa`
+- **D-221 · 27 Dec 2026 · Agent** — An archive counts as Spotify's only if it opens, its page ends with `</html>` and
+  names at least one script of its own, and every such script is there (#293). A backup is replaced only from a whole `xpui.spa`
   and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
   tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
