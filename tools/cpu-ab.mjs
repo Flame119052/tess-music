@@ -2,7 +2,7 @@
 // Usage: node tools/cpu-ab.mjs "<css>" [seconds per window]
 import { execFileSync } from 'node:child_process';
 const [css = '', s = '5'] = process.argv.slice(2); const secs = Number(s);
-const targets = await (await fetch('http://[::1]:9222/json')).json();
+const targets = await (await fetch('http://localhost:9222/json')).json();
 const page = targets.find((t) => t.type === 'page' && t.url.includes('xpui'));
 const ws = new WebSocket(page.webSocketDebuggerUrl); let id = 0; const pending = new Map();
 ws.onmessage = (e) => { const m = JSON.parse(e.data); pending.get(m.id)?.(m); pending.delete(m.id); };

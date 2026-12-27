@@ -109,6 +109,17 @@ process.stdout.write(JSON.stringify([{ results, success: true }]));
       return { status: err.status ?? 1, stdout: String(err.stdout || ''), stderr: String(err.stderr || '') };
     }
   };
+  const multiLine = 'first\r\nsecond\u2028third\u2029fourth\tend';
+  const invisible = 'safe\u034f\ufe0f';
+  execFileSync('sqlite3', [db, `INSERT INTO reports (at, install, kind, tess, status, body) VALUES
+    (1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'problem', '${invisible}', '${multiLine}', 'line one
+line two')`]);
+  const healthList = reportsRun(['latest']);
+  assert.equal(healthList.status, 0, healthList.stderr);
+  assert.equal(healthList.stdout.trimEnd().split('\n').length, 1, 'one health report prints one line');
+  assert.match(healthList.stdout, /tess safe .*first second third fourth end/);
+  assert.match(reportsRun(['show', '1']).stdout, /line one\nline two/, 'the report body keeps line breaks');
+
   const added = reportsRun(['support', 'token', 'add', 'Ada (Mac)']);
   assert.equal(added.status, 0, added.stderr);
   assert.match(added.stdout, /tess_[0-9a-f]{64}/);

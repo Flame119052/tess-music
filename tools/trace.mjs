@@ -1,7 +1,7 @@
 // Record a rendering trace of the running Spotify for N seconds; print where main-thread time goes.
 // Usage: node tools/trace.mjs [seconds]
 const secs = Number(process.argv[2] || 4);
-const { webSocketDebuggerUrl } = await (await fetch('http://[::1]:9222/json/version')).json();
+const { webSocketDebuggerUrl } = await (await fetch('http://localhost:9222/json/version')).json();
 const ws = new WebSocket(webSocketDebuggerUrl);
 let id = 0; const pending = new Map(); const events = [];
 let done;

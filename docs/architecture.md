@@ -29,21 +29,33 @@ Inside Spotify (`Spotify.app/Contents/Resources/Apps/xpui`): Spicetify's wrapper
 
 ## Two update paths
 
-1. **Look and features** (the theme): on every Spotify start the loader fetches `dist/manifest.json` for its channel
-   (`tess:settings.channel` in Spotify's localStorage; default `stable`) from GitHub's API, falling back to jsDelivr;
-   checks the signed envelope (`version`, `js`, `css`, `jsSha`, `cssSha`, `rev`) and the Ed25519 signatures of `theme.js` and
-   `user.css`, and refuses a part name that is not one file inside `dist/`; runs it. `rev` only goes up per channel: a correctly signed but older release served by a mirror is
-   refused. The cached copy is verified again on every read, so writing `tess:bundle` by hand no longer runs code. If a
-   new release fails to start (`window.__tessReady` not set within 20 s), it's marked bad and the last good one (or the
-   baseline) runs.
+1. **Look and features** (the theme). The loader verifies the stored copy for the chosen channel before each use.
+   It checks the signed envelope, both file signatures, the hashes and the highest revision already started on that
+   channel. A valid copy starts immediately. A background check stages an update for the next launch.
+   GitHub's channel manifest selects the release, with jsDelivr as a fallback. Once the signature and single-file
+   names pass, a 750 ms request for the same files by hash can race those downloads on the update mirror.
+   The same byte checks apply to both sources.
+
+   First launches, channel changes, invalid copies and interrupted starts check for a release first for up to three
+   seconds. The loader records the version and channel in `tess:starting` before execution. If startup was interrupted,
+   it prefers a fix or another verified good version. An early quit alone never marks a release bad. A running theme
+   that misses its readiness deadline falls back to the last verified good copy or the installed baseline.
 2. **Everything else** (updater, patcher, Tess Mini, doctor, loader theme): `updater.sh` reads the signed
    `dist/components.txt` for its channel (`name sha256 url source-hash` per line, plus `version` and `rev`), verifies
    the signature with `tess-verify`, refuses a lower `rev` than the channel has already installed, downloads only parts
    whose sha changed, checks each sha, installs. A new patcher triggers a
    re-apply check. The updater updates itself first. A theme part is staged as a complete `Apps` copy in a temp folder
    and switched in by `tess-patcher swap-apps`: macOS's App Management protection denies `/usr/bin/ditto` when launchd
-   starts a script under `/bin/zsh`, so a background update cannot copy into Spotify itself. The swap (copy beside
-   `Apps`, check it, two renames, restore on any failure) lives in the signed patcher; the scripts only call it.
+   starts a script under `/bin/zsh`. The signed patcher builds a complete replacement beside `Apps`, verifies its
+   files, flushes it to disk and exchanges the two directory names in one operation. It checks the live folder before
+   discarding the previous one. When `Apps` is missing, the patcher uses a rename that refuses to overwrite a new
+   arrival. A filesystem that explicitly lacks exchange support uses two renames. A kill between those two can
+   leave `Apps` missing until the next swap recovers `Apps.tess-old`. Permission failures never take that fallback.
+
+The install, update and removal paths share one marker. The owner's process start time uses UTC and the C locale,
+so changing time zones while asleep cannot make a live run appear dead. The updater also holds a kernel lock.
+A new run recovers a missing patcher from `patcher.old` before using its verifier. A failed rollback copy stops
+the affected update. The doctor distinguishes stock, mixed, missing and working player files.
 
 ## Rescue line
 
@@ -55,7 +67,7 @@ uninstaller). An order's header is `tess-rescue 2`, a serial, an expiry, an opti
 is stopped at its limit, and the stop and the limit go in the log. An action runs in a process group of its own, so the
 limit stops the action and every process it started (the patcher, `ditto`, `curl`), not just the shell that started them;
 the group's id and the time it started are written to `Tess/rescue/order.pid` while it runs, which is how `tess rescue off` stops a mistake that
-already started (a number that no longer leads a group of Tess's own processes, or whose start time has changed, is ignored, then removed). `rescue off` writes `off` to the order's stop file before the signal, so the log and the report name it;
+already started (a number that no longer leads a group of Tess's own processes, whose start time has changed, or whose remaining members are older than any order can run, is ignored, then removed). `rescue off` writes `off` to the order's stop file before the signal, so the log and the report name it;
 nothing of the order is still running when the line is logged. The report sent afterwards covers only the lines that
 order wrote (the log's size is noted before it starts) and passes through the same privacy filter as every other report.
 Rescue lines installed from this release on download nothing from `main`; `repair` runs the installer

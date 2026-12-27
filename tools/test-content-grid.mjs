@@ -1,4 +1,5 @@
-// Run after tools/build.mjs with Spotify's DevTools port open. The fixtures never change the live grid.
+// Run after tools/build.mjs. Use --stand-in to check all four fixtures in a separate Chrome process.
+// Without the flag the fixtures run in an isolated frame on the Spotify DevTools page.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -34,7 +35,18 @@ function measure(css) {
 
 const css = readFileSync(new URL('../theme/Tess/user.css', import.meta.url), 'utf8');
 const script = '(' + measure.toString() + ')(' + JSON.stringify(css) + ')';
-const sizes = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('cdp.mjs', import.meta.url)), 'eval', script], {encoding:'utf8'}));
+let sizes;
+if (process.argv.includes('--stand-in')) {
+  const { openBrowser, findChrome } = await import('./page/browser.mjs');
+  const browser = await openBrowser(findChrome());
+  try {
+    const page = await browser.open('layout');
+    sizes = await page.run(script);
+    page.close();
+  } finally { await browser.close(); }
+} else {
+  sizes = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('cdp.mjs', import.meta.url)), 'eval', script], { encoding: 'utf8' }));
+}
 assert.equal(sizes.length, 4);
 for (const result of sizes) {
   console.log(result);

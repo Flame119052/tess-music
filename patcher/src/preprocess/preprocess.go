@@ -215,7 +215,7 @@ func Start(version string, spotifyBasePath string, extractedAppsPath string, fla
 
 		switch extension {
 		case ".js":
-			utils.ModifyFile(path, func(content string) string {
+			utils.MustModifyFile(path, func(content string) string {
 				if flags.DisableSentry && (fileName == "xpui.js" || fileName == "xpui-snapshot.js") {
 					content = disableSentry(content)
 				}
@@ -278,7 +278,7 @@ func Start(version string, spotifyBasePath string, extractedAppsPath string, fla
 				return content
 			})
 		case ".css":
-			utils.ModifyFile(path, func(content string) string {
+			utils.MustModifyFile(path, func(content string) string {
 				content = cssMapCSSReplacer.Replace(content)
 				if flags.RemoveRTL {
 					content = removeRTL(content)
@@ -301,7 +301,7 @@ func Start(version string, spotifyBasePath string, extractedAppsPath string, fla
 			})
 
 		case ".html":
-			utils.ModifyFile(path, func(content string) string {
+			utils.MustModifyFile(path, func(content string) string {
 				var tags string
 				tags += "<link rel='stylesheet' class='userCSS' href='colors.css'>\n"
 				tags += "<link rel='stylesheet' class='userCSS' href='user.css'>\n"
@@ -373,7 +373,7 @@ func StartCSS(extractedAppsPath string) {
 		go func(path string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			utils.ModifyFile(path, colorVariableReplace)
+			utils.MustModifyFile(path, colorVariableReplace)
 		}(path)
 	}
 	wg.Wait()

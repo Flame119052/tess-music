@@ -2,7 +2,7 @@
 // (dropdowns, right-click menus). Coordinates are CSS pixels.
 // Usage: node tools/cdp-input.mjs click X Y | rclick X Y | type "text" | key Escape
 const [cmd, a, b] = process.argv.slice(2);
-const targets = await (await fetch('http://[::1]:9222/json')).json();
+const targets = await (await fetch('http://localhost:9222/json')).json();
 const page = targets.find((t) => t.type === 'page' && t.url.includes('xpui'));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0;
