@@ -1008,6 +1008,10 @@ while read -r name sha url _src; do
       require_update_lock
       [ ! -f "$APPS/xpui.spa" ] && [ "$theme_build" = "$(spotify_build)" ] && [ "$theme_player" = "$(player_id)" ] || continue
       if spotify_running && spotify_playing; then continue; fi
+      # Written before the switch and renamed after it: a record that cannot be written must stop the switch, not leave
+      # it to be made again every 20 minutes (#293).
+      [ ! -d "$STATE/theme-staged" ] && echo "$sha $(cat "$STATE/patcher" 2>/dev/null)" > "$STATE/theme-staged.new" ||
+        { problem "theme: could not record the install"; continue; }
       mkdir -p "$CONF/Themes" && copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || { problem "theme: could not save settings"; continue; }
       require_update_lock
       if [ "$theme_build" != "$(spotify_build)" ] || [ "$theme_player" != "$(player_id)" ] ||
@@ -1032,7 +1036,7 @@ while read -r name sha url _src; do
   fi
   require_update_lock
   echo "$sha" > "$STATE/$name.new" && mv -f "$STATE/$name.new" "$STATE/$name" || continue
-  [ "$name" != theme ] || echo "$sha $(cat "$STATE/patcher" 2>/dev/null)" > "$STATE/theme-staged"
+  [ "$name" != theme ] || mv -f "$STATE/theme-staged.new" "$STATE/theme-staged"
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"

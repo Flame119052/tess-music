@@ -823,6 +823,25 @@ esac
   }
 
   {
+    // #293: a theme whose install cannot be recorded is not switched in, or it would be switched in again every run.
+    const s = sandbox();
+    const theme = join(s.fixtures, 'Tess');
+    mkdirSync(theme);
+    writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE unrecorded theme');
+    writeFileSync(join(theme, 'user.css'), 'body { color: red; }');
+    const archive = join(s.fixtures, 'theme.tgz');
+    execFileSync('tar', ['-czf', archive, '-C', s.fixtures, 'Tess']);
+    writeFileSync(join(s.fixtures, 'components.txt'), `theme ${sha(readFileSync(archive))} test://installer source\n`);
+    // A folder where the record goes: it cannot be written.
+    mkdirSync(join(s.state, 'theme-staged'), { recursive: true });
+    s.run({ TESS_ASSET: archive });
+    s.run({ TESS_ASSET: archive });
+    assert.equal(readFileSync(join(s.apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE\n', 'Spotify was not switched');
+    assert.ok(!existsSync(join(s.state, 'theme')), 'and the theme is not recorded');
+    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /theme: could not record the install/);
+  }
+
+  {
     // #108: a theme swap that tess-patcher cannot do leaves Spotify exactly as it was and is not recorded as installed.
     const s = sandbox();
     const theme = join(s.fixtures, 'Tess');
