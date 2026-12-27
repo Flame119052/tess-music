@@ -2,6 +2,12 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Buttons that did the wrong thing (27 Dec 2026, in review)
+
+The plus could press Spotify's "Hide in this playlist" and skip the song; full-screen Shuffle and Repeat never looked
+switched on; a quick second click on the Dial could play a different cover; Previous and Next sat off-centre.
+Fixed and tested on the stand-in page; not yet checked in real Spotify.
+
 ## Five layout fixes, 27 Dec 2026
 
 Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
