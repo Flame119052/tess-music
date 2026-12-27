@@ -1,4 +1,5 @@
-// Run under the same exclusive Chrome lock as test-startup. CHANGES=1200 exercises an hour's worth
+// Usage: flock -x /tmp/tess-chrome.lock env CHROME=/usr/bin/google-chrome IDLE_RUNS=3 node tools/test-activity.mjs
+// SOAK_MINUTES=10 SOAK_PAGES=3 runs only the memory test. CHANGES=1200 exercises an hour's worth
 // of rapid skips at three seconds per song, accelerated to one per frame. Use INTERVAL=3000 for wall time.
 import assert from 'node:assert/strict';
 import { findChrome, openBrowser } from './page/browser.mjs';
@@ -78,16 +79,54 @@ const scroll = (selector) => `
     list.scrollTop += 280;
   }`;
 
-try {
+// Return to the same route before each collection. Keep the fixture's own activity logs out of the samples.
+async function soak(minutes, offset) {
+  const samples = [];
+  await wait(offset * 400);
+  await scenario('normal', async page => {
+    const visit = async i => page.run(`{
+      __fake.setPath(['/search', '/playlist/pl1', '/artist/art1', '/'][${i} % 4]);
+      __fake.setTrack(${i} % 2 ? __fake.tracks.t1 : __fake.tracks.t2);
+      __fake.logs.length = 0;
+      __fake.apiCalls.length = 0;
+      __fake.state.history.length = 0;
+    }`);
+    for (let i = 0; i < 4; i++) { await visit(i); await wait(1000); }
+    const start = performance.now();
+    for (let i = 0; i <= minutes * 12; i++) {
+      await wait(Math.max(0, start + i * 5000 - performance.now()));
+      if (i % 12 === 0) samples.push({ changes: i, ...await sample(page) });
+      if (i < minutes * 12) await visit(i);
+    }
+  });
+  return samples;
+}
+
+async function activity() {
   await scenario('normal', async page => {
     await measure(page, 'playPause', `for (let i = 0; i < 5; i++) {
       start(); document.querySelector('#tess-bar .tb-play').click(); await frame(); await frame();
     }`);
     await wait(800);
-    await measure(page, 'paused', 'start()', 3400);
+    const idle = async name => {
+      const samples = [];
+      for (let i = 0; i < Number(process.env.IDLE_RUNS || 1); i++) {
+        await measure(page, name, 'start()', 3400);
+        samples.push(results[name]);
+      }
+      results[name] = samples;
+    };
+    await idle('paused');
     await page.run('__fake.setPaused(false)');
     await wait(1000);
-    await measure(page, 'playing', 'start()', 3400);
+    await idle('playing');
+    // Simulate Spotify minimising without freezing the renderer, so even stray timers count.
+    await page.run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'))`);
+    await wait(500);
+    await idle('hidden');
+    await page.run(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))`);
+    await wait(1200);
     await measure(page, 'songs', `for (let i = 0; i < 10; i++) {
       start();
       __fake.setTrack(i % 2 ? __fake.tracks.t1 : __fake.tracks.t2);
@@ -158,5 +197,13 @@ try {
     await wait(1000);
     await measure(page, 'libraryScroll', scroll('#tess-timeline .tt-list'));
   });
+}
+
+try {
+  const minutes = Number(process.env.SOAK_MINUTES || 0);
+  if (minutes) {
+    const count = Number(process.env.SOAK_PAGES || 1);
+    results.soak = await Promise.all(Array.from({ length: count }, (_, i) => soak(minutes, i)));
+  } else await activity();
   console.log(JSON.stringify(results, null, 2));
 } finally { await browser.close(); }
