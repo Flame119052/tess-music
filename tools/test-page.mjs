@@ -1360,6 +1360,39 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.match(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-vol")).backgroundImage'), /linear-gradient/);
       assert.deepEqual([scrub !== 'rgba(255, 255, 255, 0.88)', look !== 'rgba(255, 255, 255, 0.92)'], [true, true]);
     }),
+    // ---- the things that should feel real ----
+    it('the record has weight, catches the light, and turns under the hand on the progress line', 'long-queue', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      const spin = 'document.querySelector("#tess-np .tn-rotor").getAnimations()[0]';
+      assert.ok(await page.until(`${spin}?.playbackRate === 1`, 6000), 'up to speed');
+      assert.equal(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-sheen")).animationPlayState'), 'running', 'the light moves on it');
+      assert.ok(await page.run('!!document.querySelector("#tess-np .tn-rotor .tn-dust")'), 'and there is dust to see it turn by');
+      await page.run('__fake.setPaused(true)');
+      await wait(400);
+      const slowing = await page.run(`${spin}.playbackRate`);
+      assert.ok(slowing > 0 && slowing < 1, `switched off it runs down (${slowing})`);
+      assert.ok(await page.until('!document.querySelector("#tess-np .tn-platter").classList.contains("turning")', 3000), 'and stops');
+      const at = (f, type) => `(() => { const s = document.querySelector('#tess-np .tn-scrub'), r = s.getBoundingClientRect();
+        s.dispatchEvent(new PointerEvent('${type}', { button: 0, pointerId: 1, clientX: r.left + r.width * ${f}, bubbles: true })); })()`;
+      await page.run(at(0.2, 'pointerdown'));
+      await wait(700);
+      const before = await page.run(`${spin}.currentTime`);
+      await page.run(at(0.3, 'pointermove'));
+      const turned = await page.run(`${spin}.currentTime`) - before;
+      assert.ok(Math.abs(turned - 0.1 * 3 * 8000) < 60, `a tenth of the song turns it a tenth of three turns (${turned})`);
+      const line = () => page.run(`(() => { const s = document.querySelector('#tess-np .tn-scrub'), w = s.getBoundingClientRect().width; return [s.querySelector('i').getBoundingClientRect().width / w, s.querySelector('b').style.left, s.classList.contains('held'), s.classList.contains('settling')]; })()`);
+      const [width, knob, held, settling] = await line();
+      assert.ok(Math.abs(width - 0.3) < 0.01, `the line is under the pointer at once (${width})`);
+      assert.deepEqual([parseFloat(knob), held, settling], [30, true, false]);
+      await page.run(at(1.2, 'pointermove'));
+      assert.match(await page.run('document.querySelector("#tess-np .tn-scrub").style.transform'), /scaleX\(1\.0/, 'pulled past the end it gives');
+      await page.run(at(0.5, 'pointerup'));
+      assert.equal(await page.run('document.querySelector("#tess-np .tn-scrub").style.transform'), '', 'and springs back');
+      // the words ease to the new place first
+      await settle(page, 900);
+      assert.deepEqual(await page.run('document.querySelector("#tess-np").getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.animationName !== "tess-marquee" && a.animationName !== "tess-drift").map((a) => a.animationName || a.transitionProperty)'), [], 'paused and let go, nothing moves');
+    }),
     it('a line lights a fifth of a second before it is sung, in the side panel and full screen', 'lyrics-gap', async (page) => {
       // where the song is when the second line (sung at 20 s) lights up
       const litAt = async (list) => {
@@ -1540,7 +1573,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await page.run('document.getElementById("tess-np").classList.contains("mode-lyrics") || __acts.lyrics()');
         const rest = `(() => {
           const np = document.getElementById('tess-np'), d = np.querySelector('.tn-disc').getBoundingClientRect(), b = np.querySelector('.tn-body').getBoundingClientRect();
-          const moving = np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && !['tn-spin', 'tess-marquee', 'tess-drift'].includes(a.animationName));
+          const moving = np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && !['tn-spin', 'tn-sheen', 'tess-marquee', 'tess-drift'].includes(a.animationName));
           return { moving: moving.map((a) => (a.effect.target.className.baseVal ?? a.effect.target.className) + ' ' + (a.transitionProperty || a.animationName || 'move')), old: np.querySelectorAll('.tn-old-label').length,
             faces: np.querySelectorAll('.tn-wax canvas').length, stray: [...np.classList].filter((c) => ['asleep', 'nowhere', 'cover-home', 'cover-back', 'landing'].includes(c)),
             cards: np.querySelectorAll('.tn-card, .tn-words-leaving').length, onDeck: Math.abs(d.left - b.left) + Math.abs(d.width - b.width) < 1,
