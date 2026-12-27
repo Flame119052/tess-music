@@ -1,7 +1,7 @@
 // CPU-profile the running Spotify page for N seconds and print the functions using the most time.
 // Usage: node tools/profile.mjs [seconds]
 const secs = Number(process.argv[2] || 5);
-const targets = await (await fetch('http://[::1]:9222/json')).json();
+const targets = await (await fetch('http://localhost:9222/json')).json();
 const page = targets.find((t) => t.type === 'page' && t.url.includes('xpui'));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0; const pending = new Map();
