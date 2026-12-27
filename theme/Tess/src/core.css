@@ -1585,22 +1585,28 @@ html.tess {
   width: 100%;
   height: 100%;
   opacity: 0;
+  transform: scale(1.3);
   transition: opacity 0.9s ease;
+}
+#tess-ambient canvas[hidden] {
+  display: none;
 }
 #tess-ambient canvas.on {
   opacity: 1;
 }
-/* the light drifts: drawn once, then only moved by the compositor */
-#tess-ambient canvas,
+/* the light drifts: drawn once, then only moved by the compositor. Attach the animation only while actively
+   drifting on the visible canvas so resting and hidden canvases hold no animated GPU compositor layers. */
 .tn-glow,
 .tn-previous {
-  /* about ten steps a second, each under a point on this soft light: the window is redrawn a sixth as often */
-  animation: tess-drift 38s steps(100) infinite;
-  animation-play-state: paused;
+  transform: scale(1.3);
 }
-#tess-ambient.moving canvas,
-#tess-np.open:not(.paused) :is(.tn-glow, .tn-previous) {
-  animation-play-state: running;
+#tess-ambient.moving canvas.on {
+  /* one seamless 16 s drift back to scale(1.3), ~3 steps/s on a blurry 96x60 field so Liquid Glass re-blurs 3.5x less */
+  animation: tess-drift 16s steps(12) 1;
+}
+#tess-np.open:not(.paused) .tn-glow,
+#tess-np.open:not(.paused) .tn-previous:not([hidden]) {
+  animation: tess-drift 38s steps(45) infinite;
 }
 @keyframes tess-drift {
   0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1.3); }

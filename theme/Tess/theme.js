@@ -4174,12 +4174,18 @@ window.TessSidebar = (() => {
       ctx.fillRect(0, 0, w, h);
     });
   }
+  let sampleCanvas = null, sampleCtx = null;
   function pixels(img, size) {
-    const c = document.createElement('canvas');
-    c.width = c.height = size;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(img, 0, 0, size, size);
-    return x.getImageData(0, 0, size, size).data;
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (sampleCanvas.width !== size || sampleCanvas.height !== size) {
+      sampleCanvas.width = sampleCanvas.height = size;
+    }
+    sampleCtx.clearRect(0, 0, size, size);
+    sampleCtx.drawImage(img, 0, 0, size, size);
+    return sampleCtx.getImageData(0, 0, size, size).data;
   }
   const item = () => P.data?.item;
   const progress = () => (item() ? safe(() => P.getProgress(), 0) : 0);
@@ -4854,25 +4860,46 @@ window.TessSidebar = (() => {
   const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
   self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
   self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
-  const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
+  const ambient = el(`<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="0" height="0" hidden></canvas><i></i></div>`);
   const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];
-  let ambientArt = null, ambientRest = 0;
+  let ambientArt = null, ambientRest = 0, ambientHide = 0, ambientSuppressed = false;
   // The window's light drifts for a while after a new song or a press of play, then holds still: a window that never
-  // stops drawing costs about a third of a processor core.
+  // stops drawing costs about a third of a processor core. Never animate while full screen completely covers it.
+  function stopAmbient() {
+    ambient.classList.remove('moving');
+    clearTimeout(ambientRest);
+    ambientRest = 0;
+  }
   function stirAmbient() {
+    if (ambientSuppressed || document.hidden) return stopAmbient();
+    ambient.classList.remove('moving');
+    // Restart the one-shot drift cleanly on a new song/play without keeping a paused animation at rest.
+    void ambient.offsetWidth;
     ambient.classList.add('moving');
     clearTimeout(ambientRest);
-    ambientRest = later(20000, () => ambient.classList.remove('moving'));
+    ambientRest = later(16200, () => { ambientRest = 0; ambient.classList.remove('moving'); });
   }
+  onDispose(() => { clearTimeout(ambientRest); clearTimeout(ambientHide); });
   function paintAmbient(url, img) {
     if (stale() || ambientArt === url) return;
     ambientArt = url;
     const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
     const first = !ambient.querySelector('canvas.on');
     const canvas = ambient.children[first ? shown : spare];
-    if (img) paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
+    const other = ambient.children[first ? spare : shown];
+    if (img) {
+      if (canvas.width !== 96 || canvas.height !== 60) { canvas.width = 96; canvas.height = 60; }
+      canvas.hidden = false;
+      paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
+    }
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
+    // Once the 0.9 s crossfade settles, hide & release the inactive spare canvas so it holds no GPU layer or surface.
+    clearTimeout(ambientHide);
+    ambientHide = later(1000, () => {
+      ambientHide = 0;
+      if (other && !other.classList.contains('on')) { other.hidden = true; other.width = other.height = 0; }
+    });
     stirAmbient();
   }
   function paintWindow() {
@@ -5087,7 +5114,7 @@ window.TessSidebar = (() => {
     </svg>`;
   const np = mount(el(`
     <div id="tess-np" class="mode-lyrics" aria-hidden="true">
-      <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas></div>
+      <div class="tn-bg"><canvas class="tn-glow" width="0" height="0"></canvas></div>
       <div class="tn-pill tl">
         <button class="tn-close" aria-label="Close">${I.close}</button>
         <button class="tn-mini" aria-label="Open Miniplayer">${I.mini}</button>
@@ -5178,6 +5205,8 @@ window.TessSidebar = (() => {
     const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
     const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
+    ambientSuppressed = true;
+    stopAmbient();
     np.classList.remove('asleep');
     np.classList.toggle('landing', asleep);
     np.classList.remove('nowhere', 'cover-home');
@@ -5214,7 +5243,9 @@ window.TessSidebar = (() => {
     } else np.classList.toggle('nowhere', !target.width);
     if (target.width) travelTo(npDisc, from, target);
     npOpen = false;
+    ambientSuppressed = false;
     runClock();
+    views.forEach(stopFill);
     refreshRecords();
     np.classList.remove('open');
     syncFilms();
@@ -5229,6 +5260,9 @@ window.TessSidebar = (() => {
       fade?.cancel();
       fade = null;
       previousGlow.hidden = true;
+      previousGlow.width = previousGlow.height = 0;
+      glow.width = glow.height = 0;
+      paintedArt = undefined;
     });
   }
   onDispose(() => { cancelAnimationFrame(openingFrame); clearTimeout(flowSleep); });
@@ -5450,7 +5484,7 @@ window.TessSidebar = (() => {
     // are fixed in the room. Only the spiral and paper turn. Composite that
     // centre from one real draw instead of rerunning a full Retina shader at 60 Hz.
     const face = el('<div class="tn-wax" aria-hidden="true"></div>');
-    const spiral = el('<canvas class="tn-runout" aria-hidden="true"></canvas>');
+    const spiral = el('<canvas class="tn-runout" width="0" height="0" aria-hidden="true"></canvas>');
     const pin = el('<i class="tn-pin" aria-hidden="true"></i>');
     disc.prepend(face);
     disc.append(pin);
@@ -5644,6 +5678,18 @@ window.TessSidebar = (() => {
   // not. The rest comes from two places: the list being played (when it is in its own order), and every window of
   // played songs seen so far, joined where they overlap.
   const idOf = (t) => t?.uid || t?.uri;
+  // Keep only the handful of fields renderFlow reads so long playlists don't retain megabytes of raw Spotify objects.
+  const slimSong = (t) => {
+    const cover = t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '';
+    return {
+      uid: t.uid,
+      uri: t.uri,
+      name: t.name || t.metadata?.title || '',
+      artists: (t.artists || []).map((a) => ({ name: a.name })),
+      images: cover ? [{ url: cover }] : [],
+      provider: t.provider,
+    };
+  };
   let trail = { context: '', songs: [] };
   let source = { uri: '', songs: null };
   async function sourceSongs(uri) {
@@ -5651,20 +5697,22 @@ window.TessSidebar = (() => {
     const link = window.TessLink;
     if (/:playlist:/.test(uri)) {
       const api = Spicetify.Platform.PlaylistAPI;
-      let songs = [];
+      const songs = [];
       for (let off = 0; off < 10000; off += 500) {
         const r = await within(8000, api.getContents(uri, { limit: 500, offset: off }));
-        songs = songs.concat(r?.items || []);
-        if ((r?.items?.length || 0) < 500) break;
+        const chunk = r?.items || [];
+        for (const t of chunk) if (isSong(t)) songs.push(slimSong(t));
+        if (chunk.length < 500) break;
       }
       return songs;
     }
     if (/collection(:tracks)?$/.test(uri)) {
-      let songs = [];
+      const songs = [];
       for (let off = 0; off < 10000; off += 500) {
         const r = await within(8000, Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
-        songs = songs.concat(r?.items || []);
-        if ((r?.items?.length || 0) < 500) break;
+        const chunk = r?.items || [];
+        for (const t of chunk) if (isSong(t)) songs.push(slimSong(t));
+        if (chunk.length < 500) break;
       }
       return songs;
     }
@@ -5682,14 +5730,15 @@ window.TessSidebar = (() => {
     if (!uri || !first || isDj(context)) return [];
     if (trail.context !== uri) trail = { context: uri, songs: [] };
     const overlap = trail.songs.findIndex((t) => idOf(t) === idOf(first));
-    trail.songs = [...(overlap > 0 ? trail.songs.slice(0, overlap) : []), ...played, ...(current ? [current] : [])];
+    const nextTrail = [...(overlap > 0 ? trail.songs.slice(0, overlap) : []), ...played.map(slimSong), ...(current ? [slimSong(current)] : [])];
+    trail.songs = nextTrail.length > 500 ? nextTrail.slice(-500) : nextTrail;
     const remembered = trail.songs.slice(0, Math.max(0, overlap));
     if (safe(() => P.getShuffle(), false)) return remembered;
     if (source.uri !== uri) {
       const asked = source = { uri, songs: null };
       sourceSongs(uri).then((songs) => {
         if (stale() || source !== asked) return;
-        asked.songs = songs.filter(isSong);
+        asked.songs = songs;
         renderFlow();
       }).catch(() => {});
     }
@@ -5881,6 +5930,7 @@ window.TessSidebar = (() => {
     cancelAnimationFrame(flowFrame);
     flowFrame = 0;
     flowSig = '';
+    source = { uri: '', songs: null };
     cards = [];
     visibleCards.clear();
     unplace();
@@ -5990,7 +6040,8 @@ window.TessSidebar = (() => {
   };
   const showScrub = (f) => {
     const all = duration();
-    q(np, '.tn-scrub i').style.width = `${(f * 100).toFixed(2)}%`;
+    lastBarFillPct = `${(f * 100).toFixed(2)}%`;
+    q(np, '.tn-scrub i').style.width = lastBarFillPct;
     q(np, '.tn-cur').textContent = fmt(f * all);
     q(np, '.tn-rem').textContent = '-' + fmt((1 - f) * all);
   };
@@ -7006,16 +7057,17 @@ window.TessSidebar = (() => {
       stopFill(v);
       v.fillLine = node;
       v.fill = node._words.map((w, i) => {
+        const end = Math.max(80, node._ends[i] - node._starts[i]);
         const a = w.animate([{ backgroundPositionX: '100%' }, { backgroundPositionX: '0%' }],
-          { delay: node._starts[i] - from, duration: Math.max(80, node._ends[i] - node._starts[i]), fill: 'both' });
+          { delay: node._starts[i] - from, duration: end, fill: 'both' });
+        a._end = (node._starts[i] - from) + end;
         a.pause();
         return a;
       });
     }
     const at = ms - from;
     for (const a of v.fill) {
-      const end = a.effect.getComputedTiming().endTime;
-      const run = playing && at < end;
+      const run = playing && at < a._end;
       // left alone while it agrees with the player, so a tick never makes it stutter
       if (!run || a.playState !== 'running' || Math.abs(a.currentTime - at) > 80) a.currentTime = at;
       if (run && a.playState !== 'running') a.play();
@@ -7969,6 +8021,7 @@ window.TessSidebar = (() => {
   const checkBarDrift = animateBarProgress;
 
   const barFill = q(np, '.tn-scrub i'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
+  let lastBarFillPct = '';
   function syncProgress() {
     const ms = progress();
     if (npOpen) {
@@ -7976,7 +8029,9 @@ window.TessSidebar = (() => {
       npArm.place(ms);
       markRibbon(ms);
       if (npHeld === null) {
-        barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
+        // Quantize to ~0.2% (~1 px on a 500 px bar) so 80 ms ticks don't force 12 layouts/sec.
+        const pct = (Math.round(Math.min(100, (ms / (dur || 1)) * 100) * 5) / 5).toFixed(2) + '%';
+        if (pct !== lastBarFillPct) { lastBarFillPct = pct; barFill.style.width = pct; }
         const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
         if (elapsed.textContent !== cur) elapsed.textContent = cur;
         if (remaining.textContent !== rem) remaining.textContent = rem;
@@ -8010,22 +8065,25 @@ window.TessSidebar = (() => {
   previousGlow.hidden = true;
   glow.after(previousGlow);
   function setBackdrop(img, blend) {
-    if (img === paintedArt) return;
-    if (blend && paintedArt && !reduced.matches && !document.hidden) {
+    if (img === paintedArt && glow.width > 0) return;
+    if (blend && paintedArt && glow.width > 0 && !reduced.matches && !document.hidden) {
       // On another skip, start at the colour on screen, even halfway through a fade.
+      previousGlow.width = 128; previousGlow.height = 72;
       const ctx = previousGlow.getContext('2d');
       ctx.globalAlpha = fade ? 1 - Number(getComputedStyle(previousGlow).opacity) : 1;
       ctx.drawImage(glow, 0, 0);
       fade?.cancel();
       previousGlow.hidden = false;
       fade = previousGlow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)' });
-      fade.onfinish = () => { previousGlow.hidden = true; fade = null; };
+      fade.onfinish = () => { previousGlow.hidden = true; previousGlow.width = previousGlow.height = 0; fade = null; };
     } else {
       fade?.cancel();
       previousGlow.hidden = true;
+      previousGlow.width = previousGlow.height = 0;
       fade = null;
     }
     paintedArt = img;
+    if (glow.width !== 128 || glow.height !== 72) { glow.width = 128; glow.height = 72; }
     paintField(glow, paletteOf(img), [[0.3, 0.3, 0.55], [0.74, 0.36, 0.5], [0.52, 0.76, 0.46]]);
   }
 
