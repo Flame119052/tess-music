@@ -2,6 +2,15 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Listening on Home, 27 Dec 2026
+
+The `next/taste` draft on top of `next/all` adds a current-song shortcut, distinct covers, lasting Home
+hides and an optional Tess DJ (#191, #181). It offers one ordering API to the sidebar. The sidebar
+branch supplies the account and the shared listening tracker. Until those arrive, this branch uses
+Spotify's own choices and session-only feedback. See [the synthetic replay](algorithms.md#predicting-the-next-play).
+Real Mac timing, Spotify's queue transitions and the availability of related music are still open.
+Nothing here has been released.
+
 ## Theme integration, 26 Dec 2026
 
 [Draft #287](https://github.com/Flame119052/tess-music/pull/287) combines the verified cached start, live Spotify

@@ -172,7 +172,7 @@
       remember(id, context ? value : {
         uri: value.uri, name: clean(value.name), artist: clean(value.artist),
         cover: clean(value.cover), album: clean(value.album),
-        durationMs: value.durationMs > 0 && value.durationMs < 60000 ? value.durationMs : undefined,
+        durationMs: value.durationMs > 0 && value.durationMs <= DAY ? value.durationMs : undefined,
       });
       dirty.add(-1 - Math.floor(id / LABELS));
       return id;
@@ -341,6 +341,32 @@
         }
       }
     }
+    // Read only the tail, in play order. A pause can span two pages. Keep
+    // both elapsed endpoints so a long pause cannot look like a quick skip.
+    function recent(limit = 1024) {
+      const out = [];
+      let id, row, scanned = 0;
+      for (let k = lastPage; k >= 0 && scanned++ < 32; k--) {
+        const page = pages.get(k);
+        if (!page) continue;
+        const { data, used } = page;
+        for (let i = used - WIDTH; i >= 0; i -= WIDTH) {
+          const ms = data[i + 2], play = data[i + 5];
+          if (!ms) continue;
+          const at = data[i] + data[i + 1] * WORD;
+          if (id !== play) {
+            if (out.length >= limit) return out.reverse();
+            id = play;
+            row = { ...labels.get(data[i + 3]), context: labels.get(data[i + 4]), at, end: at + ms, ms: 0 };
+            out.push(row);
+          }
+          row.at = at;
+          row.ms += ms;
+        }
+      }
+      return out.reverse();
+    }
+
     function summary(date, count) {
       const start = midnight(date), end = midnight(date + count * DAY);
       const days = Array.from({ length: count }, (_, i) => ({ start: midnight(date + i * DAY), ms: 0, songs: 0 }));
@@ -508,7 +534,7 @@
       return closing;
     }
     const api = {
-      note, week, day, weeks, contexts, top,
+      note, week, day, weeks, contexts, top, recent,
       current: () => active || null, subscribe, erase, dispose, ready,
       [control]: {
         now, flush,

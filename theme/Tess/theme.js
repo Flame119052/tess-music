@@ -388,6 +388,13 @@
 
   const queue = {
     snapshot: queueSnapshot,
+    // Empty and unavailable mean different things before starting a song.
+    // Only the native queue separates personal additions unambiguously.
+    playback: () => safe(() => {
+      const q = getPlayerAPI()?.getQueue?.();
+      if (!Array.isArray(q?.queued) || !Array.isArray(q?.nextUp)) return null;
+      return { queued: q.queued, nextUp: q.nextUp };
+    }, null),
     nextTracks: readQueueTracks,
     add: (uris) => safeAsync(async () => {
       const api = getPlayerAPI();
@@ -885,7 +892,7 @@
       remember(id, context ? value : {
         uri: value.uri, name: clean(value.name), artist: clean(value.artist),
         cover: clean(value.cover), album: clean(value.album),
-        durationMs: value.durationMs > 0 && value.durationMs < 60000 ? value.durationMs : undefined,
+        durationMs: value.durationMs > 0 && value.durationMs <= DAY ? value.durationMs : undefined,
       });
       dirty.add(-1 - Math.floor(id / LABELS));
       return id;
@@ -1054,6 +1061,32 @@
         }
       }
     }
+    // Read only the tail, in play order. A pause can span two pages. Keep
+    // both elapsed endpoints so a long pause cannot look like a quick skip.
+    function recent(limit = 1024) {
+      const out = [];
+      let id, row, scanned = 0;
+      for (let k = lastPage; k >= 0 && scanned++ < 32; k--) {
+        const page = pages.get(k);
+        if (!page) continue;
+        const { data, used } = page;
+        for (let i = used - WIDTH; i >= 0; i -= WIDTH) {
+          const ms = data[i + 2], play = data[i + 5];
+          if (!ms) continue;
+          const at = data[i] + data[i + 1] * WORD;
+          if (id !== play) {
+            if (out.length >= limit) return out.reverse();
+            id = play;
+            row = { ...labels.get(data[i + 3]), context: labels.get(data[i + 4]), at, end: at + ms, ms: 0 };
+            out.push(row);
+          }
+          row.at = at;
+          row.ms += ms;
+        }
+      }
+      return out.reverse();
+    }
+
     function summary(date, count) {
       const start = midnight(date), end = midnight(date + count * DAY);
       const days = Array.from({ length: count }, (_, i) => ({ start: midnight(date + i * DAY), ms: 0, songs: 0 }));
@@ -1221,7 +1254,7 @@
       return closing;
     }
     const api = {
-      note, week, day, weeks, contexts, top,
+      note, week, day, weeks, contexts, top, recent,
       current: () => active || null, subscribe, erase, dispose, ready,
       [control]: {
         now, flush,
@@ -1377,6 +1410,439 @@
   }
 
   window.TessListening = { create, track };
+})();
+
+// One listener, one local ranking. No work on load. The caller supplies the
+// account's store, a Web Storage adapter and a clock. Never fetch a seed.
+(function () {
+  'use strict';
+  const DAY = 86400000, HOUR = DAY / 24;
+  const half = (age, days) => Math.pow(0.5, Math.max(0, age) / (days * DAY));
+  const when = v => typeof v === 'number' ? v : v ? Date.parse(v.isoString || v) : NaN;
+  const weekend = d => d.getDay() % 6 === 0;
+  const artistOf = x => x?.artists?.[0]?.name || x?.artist || (typeof x?.artists?.[0] === 'string' ? x.artists[0] : '');
+  const isTrack = uri => typeof uri === 'string' && uri.startsWith('spotify:track:');
+  function sameArtist(a, b) {
+    if (!a || !b) return false;
+    const artist = x => typeof x === 'string' ? x : x?.name;
+    if (artistOf(a) === artistOf(b)) return true;
+    const others = x => Array.isArray(x.artists) ? x.artists : [artistOf(x)];
+    if (a.artists?.length > 1 || b.artists?.length > 1)
+      return others(a).some(x => artist(x) && others(b).some(y => artist(x) === artist(y)));
+    return false;
+  }
+  const valid = s => typeof s === 'string' && s.length > 0;
+  const descending = (a, b) => b.score - a.score;
+  const clamp = x => Math.min(1, Math.max(0, x));
+
+  // A small online multinomial model over the most recent choices. Replay
+  // a bounded tail so erase, restarts and account switches all give the same
+  // answer without keeping a second copy of listening history. Fit songs and
+  // contexts separately: a 12-song album is one decision to open that album.
+  function predict(sequence, date, now) {
+    const n = sequence.length;
+    const ids = new Map(), weights = new Map(), result = new Map();
+    if (n < 24) return result;
+    for (let i = n - 1; i >= 0 && ids.size < 48; i--) {
+      const uri = sequence[i].uri;
+      if (!ids.has(uri)) ids.set(uri, ids.size);
+    }
+    const size = ids.size;
+    if (size < 2) return result;
+    const features = d => [0, 1 + d.getHours(), weekend(d) ? 25 : 26];
+    const vector = key => {
+      if (!weights.has(key)) weights.set(key, new Float64Array(size));
+      return weights.get(key);
+    };
+    const logits = new Float64Array(size);
+    let previous, end = -Infinity;
+    for (let i = Math.max(0, n - 384); i < n; i++) {
+      const event = sequence[i], id = ids.get(event.uri);
+      if (id === undefined) { previous = null; continue; }
+      const inputs = features(event.date);
+      if (previous && event.at - end < 40 * 60000) inputs.push(previous);
+      // A single gradient per choice updates all active features. This
+      // loop can run 36,864 times on the first request after a new play.
+      const bias = vector(inputs[0]), hour = vector(inputs[1]), day = vector(inputs[2]);
+      const prior = inputs.length > 3 && vector(inputs[3]);
+      let sum = 0;
+      for (let j = 0; j < size; j++) {
+        const v = bias[j] + hour[j] + day[j] + (prior ? prior[j] : 0);
+        sum += logits[j] = Math.exp(v);
+      }
+      const rate = (event.skip ? -0.07 : 0.13) * half(now - event.at, 14);
+      for (let j = 0; j < size; j++) {
+        const step = rate * (+(j === id) - logits[j] / sum);
+        bias[j] = 0.995 * bias[j] + step;
+        hour[j] = 0.995 * hour[j] + step;
+        day[j] = 0.995 * day[j] + step;
+        if (prior) prior[j] = 0.995 * prior[j] + step;
+      }
+      previous = event.uri;
+      end = event.end;
+    }
+    const inputs = features(date);
+    if (previous && now - end < 40 * 60000) inputs.push(previous);
+    const vectors = inputs.map(vector);
+    const confidence = Math.min(1, n / 80);
+    for (const [uri, id] of ids)
+      result.set(uri, confidence * vectors.reduce((sum, w) => sum + w[id], 0));
+    return result;
+  }
+
+  function learn(plays, events, now, useModel) {
+    const rows = new Map(), pairs = new Map(), date = new Date(now);
+    const hour = date.getHours();
+    const tracks = [], contexts = [];
+    let last, context, end = -Infinity;
+    function stats(uri) {
+      let r = rows.get(uri);
+      if (!r) {
+        r = { heard: 0, habit: 0, days: 0, short: 0, skipped: -Infinity, recent: 0,
+          last: -Infinity, today: 0, save: 0, queue: 0, full: 0 };
+        rows.set(uri, r);
+      }
+      return r;
+    }
+    function pair(from, to, w) {
+      if (!from || !to || from === to) return;
+      if (!pairs.has(from)) pairs.set(from, new Map());
+      const m = pairs.get(from);
+      m.set(to, (m.get(to) || 0) + w);
+    }
+    for (let i = 0; i < plays.length; i++) {
+      const p = plays[i];
+      if (!isTrack(p.uri) || p.at > now || !(p.ms > 0)) { last = context = null; continue; }
+      const age = now - p.at;
+      if (age > 90 * DAY) continue;
+      const to = p.end ?? p.at + p.ms;
+      const next = plays[i + 1];
+      // A tiny last span can be a pause, losing Connect, or quitting the
+      // app. Only infer a skip if a different song immediately followed.
+      const skip = p.ms < Math.min(25000, (p.durationMs || 180000) / 3) &&
+        next && next.uri !== p.uri && next.at <= now && next.at >= to && next.at - to < 15000;
+      const fraction = clamp(p.ms / (p.durationMs || 180000));
+      const weight = half(age, 14);
+      const value = skip ? 0 : weight * (0.6 * fraction + 0.4 * clamp(p.ms / 150000));
+      const then = new Date(p.at);
+      const diff = Math.abs(hour - then.getHours());
+      const sameHour = Math.min(diff, 24 - diff) <= 1;
+      const sameDays = weekend(then) === weekend(date);
+      const queued = p.context === 'spotify:queue';
+      const source = queued ? null : p.context;
+      if (useModel && (skip || fraction >= 0.25)) {
+        const sample = { at:p.at, end:to, date:then, uri:p.uri, skip };
+        tracks.push(sample);
+        if (source && (source !== contexts.at(-1)?.uri || p.at - end >= 40 * 60000))
+          contexts.push({ ...sample, uri:source });
+      }
+      function credit(uri) {
+        if (!uri) return;
+        const r = stats(uri);
+        if (skip) {
+          r.short += half(age, 5);
+          r.skipped = Math.max(r.skipped, to);
+        } else {
+          r.heard += value;
+          if (sameHour) r.habit += value;
+          if (sameDays) r.days += value;
+          if (p.durationMs && fraction >= 0.85) r.full += weight;
+          r.recent += value * half(age, 2);
+          if (fraction >= 0.5 || p.ms >= 30000) {
+            r.last = to;
+            if (age < DAY) r.today++;
+          }
+        }
+      }
+      credit(p.uri);
+      if (source !== p.uri) credit(source);
+      if (p.album !== source && p.album !== p.uri) credit(p.album);
+      if (queued && !p.automatic) stats(p.uri).queue += weight;
+      if (p.at - end < 40 * 60000 && value > 0) {
+        pair(last, p.uri, value);
+        pair(context, source, value);
+      }
+      if (!skip && fraction >= 0.25) { last = p.uri; context = source; end = to; }
+    }
+    const skips = [];
+    for (const e of events) {
+      const age = now - e.at;
+      if (age < 0 || age > 90 * DAY) continue;
+      const r = stats(e.uri);
+      if (e.type === 'skip') {
+        if (Math.abs(e.at - r.skipped) > 15000) r.short += half(age, 5);
+        r.skipped = Math.max(r.skipped, e.at);
+        if (age < 40 * 60000) skips.push(e);
+      } else if (e.type === 'save') r.save = half(age, 21);
+      else if (e.type === 'unsave') r.save = 0;
+      else if (e.type === 'queue') r.queue += half(age, 7);
+      else if (e.type === 'finish') skips.length = 0;
+    }
+    if (now - end >= 40 * 60000) last = context = null;
+    const predictions = predict(contexts, date, now);
+    for (const [uri, value] of predict(tracks, date, now)) predictions.set(uri, value);
+    return { rows, pairs, last, context, skips, now, predictions };
+  }
+
+  function score(item, model, prior = false) {
+    const { rows, now, pairs, last, context } = model;
+    const r = rows.get(item.uri);
+    const played = when(item.lastPlayedAt), added = when(item.addedAt);
+    const age = now - played, sinceAdded = now - added;
+    const saved = item.saved || item.source === 'library';
+    let score = 0, reason;
+    if (age >= 0) {
+      score += 14 * Math.exp(-age / (7 * DAY));
+      if (age < 7 * DAY) reason = 'Played in the last week';
+    }
+    if (sinceAdded >= 0 && sinceAdded < 14 * DAY) {
+      score += sinceAdded < 3 * DAY ? 7 : 3;
+      if (saved) reason = 'Recently saved';
+    }
+    if (item.pinned) { score += 9; reason = 'Pinned in your library'; }
+    if (!prior) {
+      if (saved) score += 4;
+      if (item.source === 'recent') score += 7;
+      if (item.shelfIndex >= 0 && item.shelfIndex != null) score += 7 / (1 + item.shelfIndex / 5);
+      if (item.position >= 0 && item.position != null) score += 3 / (1 + item.position / 8);
+    }
+    if (r && r.points == null) {
+      const follow = pairs.get(last)?.get(item.uri) || pairs.get(context)?.get(item.uri) || 0;
+      r.points = 9 * Math.log1p(r.heard) + 10 * Math.log1p(r.recent) +
+        12 * Math.log1p(r.habit) + 5 * Math.log1p(r.days) + 22 * Math.log1p(follow) +
+        12 * r.save + 7 * Math.min(2, r.queue) - 24 * Math.log1p(r.short);
+      // A log-odds step carries the weight of a strong follow-on pair.
+      // Keep direct choices and fatigue outside of the learned adjustment.
+      const prediction = model.predictions.get(item.uri);
+      if (prediction !== undefined) r.points += 22 * Math.max(-3, Math.min(3, prediction));
+      if (isTrack(item.uri)) {
+        if (now - r.last < 40 * 60000) r.points -= 24;
+        if (r.today >= 3) r.points -= 25 * (r.today - 2);
+        if (now - r.skipped < DAY) r.points -= 60;
+      }
+      if (follow >= 0.5) r.reason = 'You’ve played this next';
+      else if (r.habit >= 1.3) r.reason = 'You listen around this hour';
+      else if (r.days >= 1.5 && r.days > 0.8 * r.heard) r.reason = weekend(new Date(now)) ? 'A weekend listen' : 'A weekday listen';
+      else if (r.heard > 1.1) r.reason = 'You keep coming back to this';
+      else if (r.full >= 0.5) r.reason = 'You played most of this';
+      else if (r.queue >= 0.4) r.reason = 'You queued this';
+      else if (r.save > 0) r.reason = 'You saved this';
+      else if (r.last > now - 7 * DAY) r.reason = 'Played in the last week';
+    }
+    if (r) {
+      score += r.points;
+      if (r.reason) reason = r.reason;
+    }
+    if (!prior && !reason) {
+      reason = saved ? 'From your library' : item.source === 'recent' ? 'Recently played'
+        : item.source === 'radio' ? 'From Spotify Radio' : item.source === 'related' ? 'Related on Spotify'
+        : item.source === 'listening' ? 'You played this before' : item.source ? 'From Spotify Home' : 'From Spotify';
+    }
+    return { item, score, reason };
+  }
+
+  function create({ listening, storage, now = Date.now, account = '', useModel = true } = {}) {
+    const key = 'tess:taste:1:' + account;
+    let hides = new Map(), members = new Set(), events = [], model, closed;
+    const why = new Map(), sidebar = new Map();
+    function load() {
+      try {
+        const data = JSON.parse(storage?.getItem(key) || '{}');
+        if (Array.isArray(data.hides)) hides = new Map(data.hides.filter(x => valid(x?.[0]) && Array.isArray(x[1])));
+        if (Array.isArray(data.events)) events = data.events.filter(e => valid(e?.uri) && Number.isFinite(e.at)).slice(-400);
+      } catch {}
+      members = new Set([...hides.values()].flat());
+    }
+    function save() {
+      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events })); } catch {}
+    }
+    function hide(key, uris = []) {
+      if (closed || !valid(key)) return;
+      hides.set(key, uris.filter(valid).slice(0, 100));
+      changed();
+    }
+    function unhide(key) {
+      if (!closed && hides.delete(key)) changed();
+    }
+    function changed() {
+      members = new Set([...hides.values()].flat());
+      why.clear();
+      save();
+    }
+    function hidden(item) {
+      if (!item || !valid(item.uri)) return true;
+      if (!hides.size) return false;
+      return hides.has(item.uri) || hides.has(item.kind) || (!item.kind && hides.has(item.uri.split(':')[1])) ||
+        hides.has(item.source) || hides.has(item.shelf) || hides.has(item.album) ||
+        (members.has(item.uri) && item.source !== 'dj');
+    }
+    function feedback(e) {
+      if (closed || !valid(e?.uri)) return;
+      if (e.type === 'hide') return hide(e.uri);
+      if (e.type === 'unhide') return unhide(e.uri);
+      if (!['save', 'unsave', 'queue', 'skip', 'finish'].includes(e.type)) return;
+      events.push({ type: e.type, uri: e.uri, at: Number.isFinite(e.at) ? e.at : now(),
+        artist: e.artist, genre: e.genre, album: e.album });
+      if (events.length > 400) events.shift();
+      model = null;
+      save();
+    }
+    function erase() {
+      if (closed) return;
+      events = [];
+      model = null;
+      sidebar.clear();
+      hides.clear();
+      why.clear();
+      members.clear();
+      try { storage?.removeItem(key); } catch {}
+    }
+    load();
+    const off = listening?.subscribe?.(({ type }) => {
+      if (type === 'erase') erase();
+      else if (type !== 'progress') model = null;
+    });
+    function snapshot() {
+      const time = now();
+      if (!model || time < model.now || time - model.now >= 60000 ||
+          new Date(time).getHours() !== new Date(model.now).getHours()) {
+        model = learn(listening?.recent?.(1536) || [], events, time, useModel);
+      }
+      return model;
+    }
+    function explain(rows) {
+      for (const { item, reason } of rows) why.set(item.uri, reason);
+      while (why.size > 4096) why.delete(why.keys().next().value);
+      return rows;
+    }
+    function order(items, options = {}) {
+      if (closed || !Array.isArray(items)) return [];
+      const { surface = 'home', limit = surface === 'dial' ? 12 : items.length } = options;
+      if (!(limit > 0)) return [];
+      const side = surface === 'sidebar';
+      const list = items.filter(item => !hidden(item));
+      if (surface === 'dial' && window.TessDialPick) {
+        const m = snapshot();
+        const ring = window.TessDialPick.pickDialItems(list, {
+          now: m.now, currentUri: options.currentUri, slots: limit, dialHistory: options.dialHistory,
+          personalize: item => score(item, m, true),
+        });
+        return explain(ring.map(item => ({ item, score: item.score, reason: item.reason })));
+      }
+      // While open, freeze existing positions even across Spotify refreshes
+      // that return new objects or a different input order. Append newcomers.
+      const locked = [], fresh = [], seen = new Set();
+      let m;
+      for (const item of list) {
+        if (seen.has(item.uri)) continue;
+        seen.add(item.uri);
+        const old = side && sidebar.get(item.uri);
+        if (old) locked.push({ item, score: old.score, reason: old.reason });
+        else fresh.push(score(item, m ||= snapshot()));
+      }
+      fresh.sort(descending);
+      if (side) {
+        locked.sort((a, b) => sidebar.get(a.item.uri).index - sidebar.get(b.item.uri).index);
+        for (const row of fresh) sidebar.set(row.item.uri, { score: row.score, reason: row.reason, index: sidebar.size });
+      }
+      return explain(locked.concat(fresh).slice(0, limit));
+    }
+    function session({ seed, pool = [], mood, length = 12, offset = 0, landing } = {}) {
+      if (closed || !Array.isArray(pool) || !(length > 0)) return [];
+      const m = snapshot(), own = [], radio = [];
+      const seedUri = typeof seed === 'string' ? seed : seed?.uri;
+      const used = new Set([seedUri]);
+      const skips = m.skips.slice(-2);
+      let prev = typeof seed === 'string' ? pool.find(t => t.uri === seed) : seed;
+      for (const item of pool) {
+        if (!isTrack(item?.uri) || used.has(item.uri) || hidden(item) || !artistOf(item)) continue;
+        const r = m.rows.get(item.uri);
+        if (r && (r.today >= 3 || m.now - r.skipped < DAY || m.now - r.last < 40 * 60000)) continue;
+        if (skips.some(e => e.artist && e.artist === artistOf(item))) continue;
+        const row = score(item, m);
+        if (skips.length === 2 && skips.some(e => (e.genre && e.genre === item.genre) ||
+          (e.album && e.album === item.album))) row.score -= 60;
+        const discovery = item.source === 'radio' || item.source === 'related';
+        (discovery ? radio : own).push(row);
+      }
+      own.sort(descending);
+      radio.sort(descending);
+      // Without genres or eras, take the second skip as a request to
+      // leave the current cluster of favourites for a different one.
+      if (skips.length === 2 && own.length > 2 && !skips.some(e => e.genre)) {
+        const pivot = Math.min(12, Math.floor(own.length / 2));
+        for (let i = 0; i < pivot; i++) own[i].score -= 35;
+        own.sort(descending);
+      }
+      const picks = [];
+      const count = Math.min(100, Math.floor(length));
+      const close = own.find(r => r.item.uri === landing)?.item ||
+        (count >= 5 && own.length >= count ? own[1]?.item : null);
+      for (let i = 0; i < count; i++) {
+        const slot = i + offset;
+        const land = i === count - 1;
+        const target = (mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42) +
+          Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
+        const follows = m.pairs.get(prev?.uri || seedUri || m.last);
+        function choose(list) {
+          let best, max = -Infinity, tried = 0;
+          for (const row of list) {
+            const x = row.item;
+            if (used.has(x.uri) || sameArtist(x,prev)) continue;
+            // Keep a deep library cheap. Look beyond a run of ineligible
+            // artists, but smooth only among the strongest viable songs.
+            if (++tried > 64) break;
+            let fit = row.score + 16 * Math.log1p(follows?.get(x.uri) || 0);
+            if (Number.isFinite(x.energy)) fit -= 16 * Math.abs(x.energy - target);
+            if (prev?.tempo && x.tempo) fit -= Math.min(9, Math.abs(x.tempo - prev.tempo) / 5);
+            if (prev?.year && x.year) fit -= Math.min(5, Math.abs(x.year - prev.year) / 4);
+            if (prev?.genre && x.genre === prev.genre) fit += skips.length === 2 ? -12 : 4;
+            if (land || !slot) fit += (m.rows.get(x.uri)?.heard || x.saved) ? 8 : 0;
+            if (close && x.uri === close.uri) fit += land ? 50 : -50;
+            if (close && i === count - 2 && sameArtist(close,x)) fit -= 20;
+            if (fit > max) { best = row; max = fit; }
+          }
+          return best;
+        }
+        const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
+        const discovery = surprise && choose(radio);
+        const best = discovery && own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
+          ? discovery : choose(own);
+        if (!best) break;
+        used.add(best.item.uri);
+        const reason = follows?.get(best.item.uri) >= 0.5 ? 'You’ve played this next' : best.reason;
+        picks.push({ uri: best.item.uri, reason });
+        why.set(best.item.uri, reason);
+        prev = best.item;
+      }
+      return picks;
+    }
+    return {
+      order, session, feedback, hide, unhide, hidden, hides: () => [...hides.keys()],
+      explain: uri => why.get(uri) || '', refreshSidebar: () => sidebar.clear(), erase,
+      dispose() { closed = true; off?.(); model = null; sidebar.clear(); why.clear(); },
+    };
+  }
+
+  // One shared instance per signed-in account. Before identity arrives the
+  // fallback is in memory only. There is no shared anonymous history on disk.
+  let current, bound;
+  function active() {
+    const pair = window.__tessListening;
+    if (!current || bound !== pair) {
+      current?.dispose();
+      bound = pair;
+      let storage;
+      if (pair?.account) { try { storage = window.localStorage; } catch {} }
+      current = create({ listening: pair?.store, storage, account: pair?.account });
+    }
+    return current;
+  }
+  window.TessTaste?.dispose?.();
+  const api = { create, dispose() { current?.dispose(); current = bound = null; } };
+  for (const name of ['order', 'session', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
+    api[name] = (...args) => active()[name](...args);
+  window.TessTaste = api;
 })();
 
 // Tess Music · a listening week, a black LP and a sleeve. Plain script, no network.
@@ -7739,6 +8205,8 @@
 
 (function () {
   'use strict';
+  // Keep the hot loop local even in a wrapper with proxied globals.
+  const { Math, Date, Number, Array, Map, Set, String } = globalThis;
 
   // ---------------- tuning knobs ----------------
 
@@ -7806,7 +8274,23 @@
     return 'night';
   }
 
+  // Library events often refresh exactly the same candidates.
+  let tieDay;
+  const ties = new Map();
+  function dailyTie(uri, day) {
+    if (day !== tieDay || ties.size >= 2048) { ties.clear(); tieDay = day; }
+    let tie = ties.get(uri);
+    if (tie === undefined) {
+      tie = hash(uri + '|' + day) / 4294967296;
+      ties.set(uri, tie);
+    }
+    return tie;
+  }
+
+  const titles = new Map();
   function titleSignals(title) {
+    if (titles.has(title)) return titles.get(title);
+    if (titles.size >= 2048) titles.clear();
     const t = String(title || '').toLowerCase();
     let weekday = -1;
     for (let i = 0; i < 7; i += 1) {
@@ -7816,13 +8300,16 @@
       : t.includes('afternoon') ? 'afternoon'
         : t.includes('evening') ? 'evening'
           : t.includes('night') ? 'night' : null;
-    return {
+    const signals = {
+      family: familyOf(title),
       weekday,
       bucket,
       daylist: t.includes('daylist'),
       discoverWeekly: t.includes('discover weekly'),
       releaseRadar: t.includes('release radar'),
     };
+    titles.set(title, signals);
+    return signals;
   }
 
   // "Daily Mix 1" and "Daily Mix 2" share a family; "Your Top Songs 2023" and
@@ -7883,6 +8370,7 @@
           pinned: !!c.pinned,
           sources: [source],
           isDj: c.source === 'dj',
+          signals: null, family: '', score: 0, flags: null, historyPlayed: false, why: undefined, tie: 0,
         });
         continue;
       }
@@ -7903,7 +8391,10 @@
       current.pinned = current.pinned || !!c.pinned;
       current.isDj = current.isDj || c.source === 'dj';
     }
-    for (const item of byUri.values()) item.family = familyOf(item.title) || item.uri;
+    for (const item of byUri.values()) {
+      item.signals = titleSignals(item.title);
+      item.family = item.signals.family || item.uri;
+    }
     return Array.from(byUri.values());
   }
 
@@ -7971,21 +8462,21 @@
   }
 
   function reasonFor(item, signals, flags, env, historyPlayed) {
-    if (historyPlayed) return 'You play this from the dial';
-    if (item.isDj) return 'Your DJ, ready right now';
+    if (historyPlayed) return 'You played this before';
+    if (item.isDj) return 'Spotify DJ';
     if (signals.discoverWeekly && env.weekday === 1) return 'Your Monday discovery';
     if (signals.releaseRadar && env.weekday === 5) return 'New releases for Friday';
-    if (signals.daylist) return 'Your ' + titleCase(WEEKDAYS[env.weekday]) + ' ' + env.bucket + ' daylist';
+    if (signals.daylist) return 'Spotify’s daylist';
     if (item.source === 'timeOfDay') {
       if (signals.bucket === env.bucket && signals.weekday === env.weekday) {
         return 'Your ' + titleCase(WEEKDAYS[env.weekday]) + ' ' + env.bucket + ' mix';
       }
-      return 'Picked for this ' + env.bucket;
+      return 'From Spotify’s soundtrack shelf';
     }
     if (item.pinned) return 'Pinned in your library';
-    if (flags.comfort && flags.agePlayedDays <= 7) return 'Played most this week';
-    if (flags.discovery) return signals.discoverWeekly ? 'Fresh discoveries for you' : 'Something new for you';
-    if (flags.comfort && item.source === 'jumpBackIn') return 'Right where you left off';
+    if (flags.comfort && flags.agePlayedDays <= 7) return 'Played in the last week';
+    if (flags.discovery) return signals.discoverWeekly ? 'Discover Weekly' : 'From Spotify Home';
+    if (flags.comfort && item.source === 'jumpBackIn') return 'From Jump back in';
     if (flags.comfort && item.source === 'library') return 'From your library';
     if (item.source === 'madeFor') return 'From your Made For shelf';
     if (item.source === 'topMixes') return 'From your top mixes';
@@ -7993,17 +8484,17 @@
     if (item.source === 'jumpBackIn') return 'Jump back in';
     if (item.source === 'library') return 'From your library';
     if (item.kind === 'episode' || item.kind === 'show') return 'From a show for you';
-    return 'Picked for you';
+    return 'From Spotify Home';
   }
 
   // ---------------- score every candidate ----------------
 
-  function scoreAll(merged, hist, env) {
+  function scoreAll(merged, hist, env, personalize) {
     const currentHourBucket = env.bucket;
     const currentWeekday = env.weekday;
 
-    return merged.map((item) => {
-      const signals = titleSignals(item.title);
+    for (const item of merged) {
+      const signals = item.signals;
       const base = SOURCE_BASE[item.source] !== undefined ? SOURCE_BASE[item.source] : SOURCE_BASE.other;
       let raw = base;
 
@@ -8024,21 +8515,28 @@
       if (signals.discoverWeekly) raw += currentWeekday === 1 ? FRESHNESS : 3;
       if (signals.releaseRadar) raw += currentWeekday === 5 ? FRESHNESS : 3;
 
-      if (item.addedAt !== null) {
-        const age = Math.max(0, env.now - item.addedAt);
-        if (age < 3 * DAY) raw += NEW_ADDITION;
-        else if (age < 14 * DAY) raw += NEW_ADDITION * 0.45;
-      }
-
-      if (item.lastPlayedAt !== null) {
-        const age = Math.max(0, env.now - item.lastPlayedAt);
-        raw += RECENCY * Math.exp(-age / RECENCY_TAU);
-        if (hourBucket(item.lastPlayedAt) === currentHourBucket) raw += HABIT;
-      }
-
+      // On desktop TessTaste supplies the same library and listening
+      // signals as on Home and in the DJ. The standalone phone picker
+      // still has just Spotify's own dates and pins.
       if (item.shelfIndex !== null) raw += SHELF_PULL * Math.exp(-item.shelfIndex / 5);
       if (item.position !== null) raw += POSITION_PULL * Math.exp(-item.position / 8);
-      if (item.pinned) raw += PINNED;
+      let personal;
+      if (personalize) {
+        personal = personalize(item);
+        raw += personal.score;
+      } else {
+        if (item.addedAt !== null) {
+          const age = Math.max(0, env.now - item.addedAt);
+          if (age < 3 * DAY) raw += NEW_ADDITION;
+          else if (age < 14 * DAY) raw += NEW_ADDITION * 0.45;
+        }
+        if (item.lastPlayedAt !== null) {
+          const age = Math.max(0, env.now - item.lastPlayedAt);
+          raw += RECENCY * Math.exp(-age / RECENCY_TAU);
+          if (hourBucket(item.lastPlayedAt) === currentHourBucket) raw += HABIT;
+        }
+        if (item.pinned) raw += PINNED;
+      }
 
       // What the ring taught us about this exact item.
       const learned = hist.byUri.get(item.uri);
@@ -8060,35 +8558,19 @@
 
       // Round to whole points, then nudge within the point by a stable, per-day
       // hash. Small changes in recency therefore rarely reshuffle the ring.
-      const tie = hash(item.uri + '|' + env.daySeed) / 4294967296;
+      const tie = dailyTie(item.uri, env.daySeed);
       const score = Math.round(raw / SCORE_QUANTUM) * SCORE_QUANTUM + tie * DAY_TIE;
 
       const flags = classify(item, env.now, signals);
       const historyPlayed = !!learned && learned.played > 0.08;
 
-      return {
-        uri: item.uri,
-        title: item.title,
-        subtitle: item.subtitle,
-        img: item.img,
-        kind: item.kind,
-        source: item.source,
-        sources: item.sources,
-        family: item.family,
-        shelfIndex: item.shelfIndex,
-        position: item.position,
-        lastPlayedAt: item.lastPlayedAt,
-        addedAt: item.addedAt,
-        ownerIsSpotify: item.ownerIsSpotify,
-        pinned: item.pinned,
-        score: Math.round(score * 100) / 100,
-        flags,
-        signals,
-        historyPlayed,
-        isDj: item.isDj,
-        tie,
-      };
-    });
+      item.score = Math.round(score * 100) / 100;
+      item.flags = flags;
+      item.historyPlayed = historyPlayed;
+      item.why = personal?.reason;
+      item.tie = tie;
+    }
+    return merged;
   }
 
   // ---------------- pick a balanced set ----------------
@@ -8331,7 +8813,7 @@
     const merged = mergeCandidates(list);
     if (!merged.length) return [];
 
-    const meta = new Map(merged.map((item) => [item.uri, item]));
+    const meta = ctx.dialHistory?.length ? new Map(merged.map((item) => [item.uri, item])) : null;
     const hist = buildHistory(ctx.dialHistory, now, meta);
     const env = {
       now,
@@ -8340,7 +8822,7 @@
       daySeed: hash(new Date(now).toDateString()),
     };
 
-    const scored = scoreAll(merged, hist, env);
+    const scored = scoreAll(merged, hist, env, ctx.personalize);
     scored.sort((a, b) => b.score - a.score || b.tie - a.tie || (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0));
 
     const chosen = selectItems(scored, slots, currentUri);
@@ -8361,16 +8843,257 @@
       ownerIsSpotify: item.ownerIsSpotify,
       pinned: item.pinned,
       score: item.score,
-      reason: reasonFor(item, item.signals, item.flags, env, item.historyPlayed),
+      reason: item.why || reasonFor(item, item.signals, item.flags, env, item.historyPlayed),
     }));
   }
 
   window.TessDialPick = { pickDialItems };
 })();
 
+// The set stays here. Sending individual plays leaves no Tess queue entries
+// to move, identify or remove when the listener adds a song or stops the DJ.
+(function () {
+  'use strict';
+  const spotifyDJ = context => context?.startsWith('spotify:playlist:37i9dQZF1EYkqdzj');
+  const track = uri => /^spotify:track:[a-zA-Z0-9]+$/.test(uri);
+  const queued = item => item?.provider === 'queue' || item?.metadata?.is_queued === 'true';
+  const occurrence = (a,b) => a && b && a.uri === b.uri && (!a.uid || !b.uid || a.uid === b.uid);
+  const artistUri = item => item?.artists?.[0]?.uri || item?.metadata?.artist_uri;
+  const artistName = item => item?.artists?.[0]?.name || item?.artists?.items?.[0]?.profile?.name ||
+    item?.artist || item?.metadata?.artist_name;
+  function candidate(item, source) {
+    if (!track(item?.uri) || item.isPlayable === false || item.playability?.playable === false ||
+        item.metadata?.is_narration === 'true' || item.metadata?.is_advertisement === 'true') return;
+    const artist = artistName(item);
+    if (!artist) return;
+    const release = item.release?.isoString || item.album?.releaseDate?.isoString;
+    const year = item.year || (typeof release === 'string' && Number(release.slice(0,4)));
+    return {
+      uri:item.uri, artist, source, saved:source === 'library', addedAt:item.addedAt,
+      artists:Array.isArray(item.artists) ? item.artists : undefined,
+      album:item.album?.uri || item.metadata?.album_uri || (typeof item.album === 'string' ? item.album : ''),
+      year, tempo:item.tempo, energy:item.energy, genre:item.genre || item.genres?.[0],
+    };
+  }
+
+  // This is the same Spotify artist operation Tess already uses for Canvas.
+  // Only the current player's artist and Spotify's own related results can
+  // become lookup keys. Never look up a local play, score, hide or feedback.
+  async function related(link, current, active, add) {
+    const uri = artistUri(current);
+    if (!/^spotify:artist:[A-Za-z0-9]+$/.test(uri) || !link.graphql?.has('queryArtistOverview')) return;
+    const overview = async uri => (await link.graphql.request('queryArtistOverview', {
+      uri, locale:'', includePrerelease:false,
+    }))?.data?.artistUnion;
+    const result = await overview(uri);
+    const artists = result?.relatedContent?.relatedArtists?.items;
+    if (!active() || !Array.isArray(artists)) return;
+    await Promise.all(artists.slice(0,3).map(async artist => {
+      if (!/^spotify:artist:[A-Za-z0-9]+$/.test(artist?.uri) || artist.uri === uri) return;
+      const profile = await overview(artist.uri);
+      const items = profile?.discography?.topTracks?.items;
+      if (!active() || !Array.isArray(items)) return;
+      for (const { track } of items.slice(0,5)) {
+        const row = candidate({ ...track, artist:profile.profile?.name || artist.profile?.name }, 'related');
+        if (row) add(row);
+      }
+    }));
+  }
+
+  function create({ link, taste, listening, change = () => {}, now = Date.now }) {
+    const { player, queue } = link;
+    let run;
+    const emit = (status, reason, uri) => change({ status, reason, uri });
+    function stop(message = '') {
+      if (!run) return;
+      const previous = run;
+      run = null;
+      clearTimeout(previous.timeout);
+      for (const off of previous.off) off?.();
+      emit('idle', message);
+    }
+    function start(mood) {
+      if (run) return;
+      const initial = player.item();
+      const state = run = { off:[], timeout:null };
+      const active = () => run === state;
+      const pool = new Map(), played = new Set();
+      let current = initial, expected, own, nextUp, landing, manual = [], count = 0, ready = false;
+      let heard = 0, since, remaining = Infinity, priorContext = player.contextUri();
+      const available = () => {
+        const data = player.data();
+        return !data?.isRemote && !data?.isControlling && data?.isPlayingLocally !== false &&
+          data?.device?.isLocal !== false && data?.isActiveDevice !== false;
+      };
+      const blocked = () => stop('Spotify’s queue isn’t available. Try again later.');
+      function read() {
+        const q = queue.playback();
+        if (!q) { blocked(); return null; }
+        manual = [...q.queued, ...q.nextUp.filter(queued)];
+        nextUp = q.nextUp.find(x => !queued(x));
+        return q;
+      }
+      function add(item) {
+        if (!item || played.has(item.uri)) return;
+        const old = pool.get(item.uri);
+        if (!old || item.saved || (item.source === 'listening' && !old.saved)) pool.set(item.uri, item);
+      }
+      function settle() {
+        if (!own) return;
+        const at = now();
+        if (since != null) heard += Math.max(0, at - since);
+        const row = pool.get(own.uri);
+        const live = listening?.current?.();
+        if (live?.uri === own.uri) heard = live.ms;
+        const skip = heard < Math.min(25000, (own.duration || 180000)/3) && remaining > 1000;
+        taste.feedback({ type:skip ? 'skip' : 'finish', uri:own.uri, artist:row.artist,
+          genre:row.genre, album:row.album, at });
+        own = null;
+      }
+      function choose() {
+        if (!active() || expected || !ready) return;
+        if (!available()) { stop(); return; }
+        if (!read()) return;
+        if (manual.length) {
+          emit('waiting', 'Your queue plays first');
+          return;
+        }
+        if (count >= 12) { stop('Set finished'); return; }
+        const seed = current && (pool.get(current.uri) || candidate(current, 'current') || { uri:current.uri, artist:artistName(current) });
+        const items = [...pool.values()].filter(item => !played.has(item.uri));
+        const plan = taste.session({ seed, pool:items, mood, length:12-count, offset:count, landing });
+        const pick = plan[0];
+        if (!landing && plan.length === 12) landing = plan.at(-1).uri;
+        if (!pick) {
+          stop(count ? 'Set finished' : 'Save or play a few songs to start a set.');
+          return;
+        }
+        expected = pick;
+        emit('starting', 'Starting Tess DJ…');
+        state.timeout = setTimeout(() => { if (active() && expected) stop('Spotify didn’t start the song. Try again.'); }, 8000);
+        player.playUri(pick.uri).then(ok => {
+          if (active() && expected === pick && !ok) stop('Spotify couldn’t play this song.');
+        });
+      }
+      // Progress belongs to the active occurrence. A seek is not heard time.
+      // Let Spotify finish first, even on a delayed or background progress tick.
+      function progress() {
+        if (!active() || expected) return;
+        if (!available() || player.getRepeat() === 2) { stop(); return; }
+        const at = now(), duration = player.getDuration();
+        if (since != null) heard += Math.max(0, at - since);
+        since = player.isPlaying() ? at : null;
+        if (duration > 0) remaining = duration - player.getProgress();
+        if (own && duration > 0) own.duration = duration;
+        if (ready && duration > 0 && remaining <= 0 && read() && !manual.length) {
+          settle();
+          choose();
+        }
+      }
+      function song() {
+        if (!active()) return;
+        const item = player.item(), context = player.contextUri();
+        if (!available() || spotifyDJ(context) || player.data()?.context?.metadata?.lexicon_set_type === 'your_dj' || item?.type === 'ad') { stop(); return; }
+        if (occurrence(current,item) && !expected) return;
+        if (!ready) {
+          if (queued(item) || manual.some(x => occurrence(x,item))) {
+            current = item;
+            played.add(item.uri);
+            read();
+          } else stop();
+          return;
+        }
+        if (expected && occurrence(current,item)) return;
+        const arriving = expected && expected.uri === item?.uri;
+        const user = queued(item) || manual.some(x => occurrence(x,item));
+        // A new album, a search result or another player means the listener
+        // took over. Only follow a known Spotify transition in this context.
+        const nearEnd = remaining - (since == null ? 0 : now() - since) <= 1500;
+        const advanced = !expected && ((item && ((context === priorContext && occurrence(nextUp,item)) ||
+          item.provider === 'autoplay')) || (!item && nearEnd));
+        if (!arriving && !user && !advanced) { stop(); return; }
+        clearTimeout(state.timeout);
+        settle();
+        const pick = expected;
+        expected = null;
+        heard = 0;
+        since = null;
+        remaining = Infinity;
+        priorContext = context;
+        if (user || arriving) {
+          current = item;
+          played.add(item.uri);
+          if (user) emit('waiting', 'Your queue plays first');
+          else {
+            own = pick;
+            count++;
+            emit('playing', pick.reason, pick.uri);
+          }
+          if (read()) progress();
+        } else {
+          // A native Next can advance into autoplay before we receive the
+          // change. Replan using the song that was just heard as the seed.
+          choose();
+        }
+      }
+      state.next = () => {
+        if (!active() || !own || expected || !read()) return;
+        if (manual.length) { player.next(); return; }
+        settle();
+        choose();
+      };
+      const q = read();
+      if (!q) return;
+      if (!available() || player.getRepeat() === 2) { stop('Play locally with repeat one off to start a set.'); return; }
+      emit('loading', 'Choosing songs…');
+      state.off.push(player.on('songchange', song), player.on('onplaypause', progress), player.on('onprogress', progress));
+      state.off.push(queue.on(() => {
+        // Queue events can precede songchange. Keep the old next-up identity
+        // while Spotify is already reporting a different current occurrence.
+        if (active() && !expected && occurrence(current,player.item())) read();
+      }));
+      if (initial) played.add(initial.uri);
+      const station = /^spotify:(station|radio):/.test(priorContext);
+      for (const item of q.nextUp) {
+        if (!queued(item) && (station || item.provider === 'autoplay' || item.provider === 'radio'))
+          add(candidate(item, station || item.provider === 'radio' ? 'radio' : 'related'));
+      }
+      for (const play of listening?.recent?.(1536) || []) {
+        if (play.ms >= Math.min(30000, (play.durationMs || 180000)/2)) add(candidate(play,'listening'));
+      }
+      // Radio is optional. Late answers can help later songs without
+      // delaying the opener or restarting a stopped set.
+      related(link, initial, active, add).catch(() => {});
+      async function library() {
+        for (let offset=0; active() && offset<5000; offset+=500) {
+          const page = await link.library.getTracks({ offset, limit:500 });
+          if (!active() || !Array.isArray(page?.items)) return;
+          for (const item of page.items) add(candidate(item.track || item,'library'));
+          if (page.items.length < 500) return;
+        }
+      }
+      function begin() {
+        if (!active() || ready) return;
+        clearTimeout(state.timeout);
+        ready = true;
+        if (!available() || current?.uri !== player.item()?.uri) { stop(); return; }
+        if (!read()) return;
+        if (manual.length || queued(current)) {
+          emit('waiting', 'Your queue plays first');
+          progress();
+        } else choose();
+      }
+      state.timeout = setTimeout(begin, 4000);
+      library().then(begin, begin);
+    }
+    return { start, stop, next:() => run?.next?.(), active:() => !!run, dispose:stop };
+  }
+  window.TessDJ = { create };
+})();
+
 // Tess Music — Home.
 // A dated greeting, then The Dial: a ring of twelve things to play (your DJ, Made For mixes, the time-of-day
-// shelf, Jump back in, top mixes, recents), chosen and ordered by TessDialPick (dial-pick.js). Turn the ring by
+// shelf, Jump back in, top mixes, recents), ranked by TessTaste and spaced by TessDialPick. Turn the ring by
 // scrolling, dragging or the arrow keys; whatever sits under the marker drops onto the record in the middle.
 // Spotify's own shelves follow below, restyled in home.css. Everything plays and opens through Spotify.
 (async function tessHome() {
@@ -8429,11 +9152,117 @@
     const h = new Date().getHours();
     return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   };
-  const masthead = el('<header id="tess-home-masthead" class="contentSpacing"><h1 class="thm-title"></h1></header>');
+  // ---------- now playing, two shortcuts and the optional DJ ----------
+  const taste = window.TessTaste;
+  const masthead = el(`<header id="tess-home-masthead" class="contentSpacing">
+    <div class="th-heading">
+      <h1 class="thm-title"></h1>
+      <div class="th-buttons">
+        <button class="th-restore" hidden>Show hidden</button>
+        <button class="th-next" hidden aria-label="Next Tess DJ song" title="Next Tess DJ song">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5q0-2 2-1l11 7q1 1 0 2L6 20q-2 1-2-1zM18 4h2v16h-2z"/></svg>
+        </button>
+        <button class="th-dj">Start Tess DJ</button>
+      </div>
+    </div>
+    <div class="th-why" role="status"></div>
+  </header>`);
+  const shortcuts = el('<div id="tess-home-picks" aria-label="Music to play"></div>');
+  const djButton = masthead.querySelector('.th-dj'), djNext = masthead.querySelector('.th-next');
+  const restore = masthead.querySelector('.th-restore');
+  const currentCard = el('<button class="th-pick th-current" hidden><img alt=""><span><b></b><small></small></span></button>');
+  shortcuts.append(currentCard);
+  let dj, catalogue = [], savedSongs = [], lastPicks = '';
+  function djStatus({ status, reason }) {
+    djButton.textContent = status === 'idle' ? 'Start Tess DJ' : 'Stop Tess DJ';
+    djNext.hidden = status !== 'playing';
+    masthead.querySelector('.th-why').textContent = status === 'playing' ? 'Tess DJ · ' + reason : reason;
+  }
+  djButton.onclick = () => {
+    if (dj?.active()) { dj.stop(); return; }
+    dj = window.TessDJ.create({ link:window.TessLink, taste, listening:window.__tessListening?.store, change:djStatus });
+    dj.start();
+  };
+  djNext.onclick = () => dj?.next();
+  onDispose(() => { dj?.dispose(); shortcuts.remove(); });
+  function fillCard(button, title, caption, img) {
+    const art = button.querySelector('img');
+    art.onerror = () => { art.hidden = true; };
+    if (img && art.getAttribute('src') !== img) { art.hidden = false; art.src = img; }
+    if (!img) { art.hidden = true; art.removeAttribute('src'); }
+    button.querySelector('b').textContent = title;
+    button.querySelector('small').textContent = caption;
+    button.title = [title, caption].filter(Boolean).join(' · ');
+  }
+  function showCurrent() {
+    const song = P.data?.item, meta = song?.metadata;
+    const title = song?.name || meta?.title;
+    currentCard.hidden = !title || song?.type === 'ad';
+    if (currentCard.hidden) return;
+    const artist = song.artists?.[0]?.name || meta?.artist_name;
+    const img = imageOf(meta?.image_url || meta?.image_large_url || meta?.image_xlarge_url || song.album?.images?.[0]?.url);
+    fillCard(currentCard, title, [isPlaying() ? 'Playing now' : 'Paused', artist].filter(Boolean).join(' · '), img);
+    currentCard.dataset.uri = song.uri || '';
+    currentCard.setAttribute('aria-label', (isPlaying() ? 'Pause ' : 'Resume ') + title);
+  }
+  currentCard.onclick = () => window.TessLink.player.togglePlay();
+
+  // The same album art can arrive as different sizes from the player,
+  // Home and the library. Spotify's image IDs share the final 24 digits.
+  function coverKey(url) {
+    const path = (url || '').split('?')[0];
+    return path.match(/scdn\.co\/image\/ab67616d[0-9a-f]{8}([0-9a-f]{24})$/i)?.[1] ||
+      path.replace(/mosaic\.scdn\.co\/\d+\//, 'mosaic.scdn.co/');
+  }
+  function showPicks(candidates) {
+    const current = P.data?.item?.uri, context = P.data?.context?.uri;
+    const covers = new Set([currentCard.hidden ? '' : coverKey(currentCard.querySelector('img').src)]);
+    // A recent artist and their album can carry the same picture at
+    // unrelated URLs. The library may supply credits that recents lack.
+    const credits = new Map();
+    for (const item of candidates) {
+      if (item.kind === 'artist') credits.set(item.uri, item.title);
+      else if (item.kind === 'album' && item.artist) credits.set(item.uri, item.artist);
+    }
+    const artists = new Set();
+    const rows = taste.order([...candidates, ...savedSongs].filter(x =>
+      x.img && x.title && ![current, context, DJ_URI].includes(x.uri)), { surface:'home' });
+    const distinct = [];
+    for (const row of rows) {
+      const cover = coverKey(row.item.img);
+      const artist = credits.get(row.item.uri) || row.item.artist;
+      if (covers.has(cover) || (artist && artists.has(artist))) continue;
+      if (artist) artists.add(artist);
+      covers.add(cover);
+      distinct.push(row);
+      if (distinct.length === 3) break;
+    }
+    const key = JSON.stringify(distinct.map(({ item, reason }) => [item.uri,item.title,item.img,reason]));
+    if (lastPicks === key) return;
+    lastPicks = key;
+    shortcuts.querySelectorAll('.th-choice').forEach(button => button.remove());
+    for (const { item, reason } of distinct) {
+      const holder = el(`<div class="th-choice">
+        <button class="th-pick"><img alt=""><span><b></b><small></small></span></button>
+        <button class="th-less" title="Less like this"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><path d="M7 12h10"/></svg></button>
+      </div>`);
+      const button = holder.firstElementChild, less = holder.lastElementChild;
+      fillCard(button, item.title, reason, item.img);
+      button.dataset.uri = item.uri;
+      button.onclick = () => play(item);
+      less.setAttribute('aria-label', 'Less like this · ' + item.title);
+      less.onclick = () => {
+        taste.hide('pick:' + item.uri, [item.uri]);
+        applyHides();
+        restore.focus({ preventScroll:true });
+      };
+      shortcuts.append(holder);
+    }
+  }
 
   // ---------- the dial ----------
   const dial = el(`
-    <section id="tess-dial" class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
+    <section id="tess-dial" hidden class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
       <div class="td-label">
         <b class="td-title"></b>
         <span class="td-sub"></span>
@@ -8467,16 +9296,83 @@
     return 'other';
   };
   const kindOf = (uri) => (uri === DJ_URI ? 'dj' : (uri.split(':')[1] || 'other'));
+  const shelfSelector = '[data-testid="component-shelf"], [data-testid="home-shelf"], .view-homeShortcutsGrid-shortcuts, .main-home-content > section:not([id^="tess-"])';
+  const shelves = () => document.querySelectorAll('[data-testid="home-page"] :is(' + shelfSelector + ')');
+  function shelfKey(shelf) {
+    const heading = shelf.querySelector('h2')?.textContent?.trim() || shelf.getAttribute('aria-label') || '';
+    const source = shelfSource(heading);
+    // A personal or rotating suffix ("Made For …", "Monday morning")
+    // should not turn a hidden family back on at the next visit.
+    if (source !== 'other') return 'row:' + source;
+    if (shelf.matches('.view-homeShortcutsGrid-shortcuts')) return 'row:shortcuts';
+    const id = shelf.getAttribute('data-uri') || shelf.querySelector('h2 a')?.getAttribute('href');
+    return 'row:' + (id || heading.toLowerCase().replace(/\s+/g,' ') ||
+      shelf.querySelector('[id^="card-title-spotify:"]')?.id || shelf.querySelector('a[href]')?.getAttribute('href') ||
+      'untitled-' + [...shelves()].indexOf(shelf));
+  }
+  const homeHides = () => taste.hides().filter(key => key.startsWith('row:') || key.startsWith('pick:'));
+  function markShelves() {
+    const hidden = new Set(homeHides());
+    restore.hidden = !hidden.size;
+    for (const shelf of shelves()) {
+      if (shelf.querySelector('[data-testid="component-shelf"]')) continue;
+      const key = shelfKey(shelf);
+      shelf.toggleAttribute('data-tess-home-hidden', hidden.has(key));
+      const heading = shelf.querySelector('h2');
+      let button = shelf.querySelector('.th-hide');
+      if (!button) {
+        button = el('<button class="th-hide" title="Hide row">Hide</button>');
+        const anchor = heading?.closest('a') || heading;
+        if (anchor) anchor.after(button);
+        else shelf.prepend(button);
+        button.onclick = () => {
+          const uris = [...shelf.querySelectorAll('[id^="card-title-spotify:"]')].map(n => n.id.slice('card-title-'.length));
+          for (const link of shelf.querySelectorAll('a[href]')) {
+            const match = link.getAttribute('href').match(/^\/(album|playlist|artist|track|show|episode)\/([a-zA-Z0-9]+)/);
+            if (match) uris.push('spotify:' + match[1] + ':' + match[2]);
+          }
+          taste.hide(shelfKey(shelf), [...new Set(uris)]);
+          applyHides();
+          restore.focus({ preventScroll:true });
+        };
+      }
+      button.setAttribute('aria-label', 'Hide ' + (heading?.textContent || 'this row'));
+    }
+  }
+  function applyHides() {
+    markShelves();
+    for (const card of otd.querySelectorAll('.otd-song'))
+      card.hidden = taste.hidden({ uri:card.dataset.uri });
+    // Never let the in-place refresh retain a selected or cached hidden slot.
+    items = [];
+    index = turns = 0;
+    shownKey = '';
+    buildRing();
+    pick(true);
+  }
+  restore.onclick = () => {
+    for (const key of homeHides()) taste.unhide(key);
+    applyHides();
+    djButton.focus({ preventScroll:true });
+  };
+  onDispose(() => {
+    for (const shelf of shelves()) {
+      shelf.removeAttribute('data-tess-home-hidden');
+      shelf.querySelector('.th-hide')?.remove();
+    }
+  });
   function shelfCandidates() {
     const out = [];
-    document.querySelectorAll('[data-testid="home-page"] [data-testid="component-shelf"]').forEach((shelf, shelfIndex) => {
+    shelves().forEach((shelf, shelfIndex) => {
+      if (shelf.querySelector('[data-testid="component-shelf"]')) return;
+      const shelfId = shelfKey(shelf);
       const source = shelfSource(shelf.querySelector('h2')?.textContent);
       shelf.querySelectorAll('[data-encore-id="card"]').forEach((card, position) => {
         const uri = card.querySelector('[id^="card-title-spotify:"]')?.id.replace('card-title-', '');
         const img = card.querySelector('img')?.src || '';
         if (!uri || !img) return;
         out.push({
-          uri, img, source, shelfIndex, position, kind: kindOf(uri),
+          uri, img, source, shelf:shelfId, shelfIndex, position, kind: kindOf(uri),
           title: card.querySelector('[data-encore-id="cardTitle"]')?.textContent?.trim() || '',
           subtitle: card.querySelector('[data-encore-id="cardSubtitle"]')?.textContent?.trim() || '',
           lastPlayedAt: null, addedAt: null, ownerIsSpotify: /^spotify:playlist:37i9/.test(uri), pinned: false,
@@ -8507,16 +9403,23 @@
       (library.value?.items || []).forEach((i, position) => {
         const img = imageOf(i.images?.[0]?.url);
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
-        out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
+        out.push({ uri: i.uri, title: i.name, artist: i.artists?.[0]?.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
       });
     } catch { dialIncomplete = true; }
     return out;
   }
 
   // ---------- what the dial showed and what you played from it (the picker learns from this) ----------
-  const HISTORY_KEY = 'tess:dialHistory';
-  const readHistory = () => { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; } };
-  const writeHistory = (h) => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(-400))); } catch {} };
+  // With no identity the session is memory-only. Never read a previous
+  // account's cached ring, even for one paint.
+  let history = [];
+  const historyKey = () => window.__tessListening?.account && 'tess:dialHistory:' + window.__tessListening.account;
+  const readHistory = () => history;
+  const writeHistory = h => {
+    history = h.slice(-400);
+    const key = historyKey();
+    if (key) safe(() => localStorage.setItem(key, JSON.stringify(history)));
+  };
   function noteShown(list) {
     const h = readHistory();
     const day = new Date().toDateString();
@@ -8528,14 +9431,6 @@
     const last = [...h].reverse().find((e) => e.uri === uri && !e.playedAt);
     if (last) last.playedAt = Date.now(); else h.push({ uri, shownAt: Date.now(), playedAt: Date.now() });
     writeHistory(h);
-  }
-
-  // Fallback order until dial-pick.js is present: DJ, time-of-day, Made For, Jump back in, top mixes, recents.
-  function simplePick(cands) {
-    const rank = { dj: 0, timeOfDay: 1, madeFor: 2, jumpBackIn: 3, topMixes: 4, recent: 5, other: 6, library: 7 };
-    const seen = new Set();
-    return cands.filter((c) => !seen.has(c.uri) && seen.add(c.uri))
-      .sort((a, b) => (rank[a.source] - rank[b.source]) || (a.position - b.position)).slice(0, SLOTS);
   }
 
   let shownKey = '';
@@ -8556,61 +9451,63 @@
       if (hit) { kept[k] = hit; used.add(hit.uri); }
     }
     const sel = prev[index];
-    if (sel && !kept[index]) { kept[index] = sel; used.add(sel.uri); }
+    if (sel && !kept[index] && !taste.hidden(sel)) { kept[index] = sel; used.add(sel.uri); }
     const extras = fresh.filter((it) => !used.has(it.uri));
     let ei = 0;
     const out = [];
     for (let k = 0; k < prev.length && out.length < SLOTS; k++) {
       if (kept[k]) out.push(kept[k]);
       else if (ei < extras.length) out.push(extras[ei++]);
-      else out.push(prev[k]);
+      else if (!taste.hidden(prev[k])) out.push(prev[k]);
     }
     while (ei < extras.length && out.length < SLOTS) out.push(extras[ei++]);
     return out;
   }
+  function pick(selectPlaying = false) {
+    if (gone || !isHome()) return;
+    const cands = [...shelfCandidates(), ...catalogue];
+    showPicks(cands);
+    const cur = P.data?.context?.uri;
+    const ctx = { surface:'dial', currentUri:cur, dialHistory:readHistory(), limit:SLOTS };
+    let picked = taste.order(cands, ctx).map(({ item, score, reason }) => ({ ...item, score, reason }));
+    if (cur && !picked.some(i => i.uri === cur)) {
+      const c = cands.find(x => x.uri === cur) || currentContextItem();
+      if (c && !taste.hidden(c)) {
+        const remove = picked.findLastIndex(i => i.uri !== DJ_URI);
+        if (picked.length >= SLOTS && remove >= 0) picked.splice(remove,1);
+        picked.unshift(c);
+      }
+    }
+    const hadRing = items.length > 0 && ring.children.length > 0;
+    const prevSelectedUri = hadRing ? items[index]?.uri : null;
+    const nextItems = hadRing ? mergeInPlace(items, picked) : picked;
+    const key = JSON.stringify(nextItems.map(i => [i.uri,i.title,i.img,i.reason]));
+    if (key === shownKey && hadRing && !selectPlaying) return;
+    shownKey = key;
+    items = nextItems;
+    buildRing();
+    if (!items.length) return;
+    const keep = hadRing && !selectPlaying && prevSelectedUri;
+    const target = items.findIndex(i => i.uri === (keep || cur));
+    select(target >= 0 ? target : keep ? index : 0, true);
+  }
   async function refreshDial(force = false, selectPlaying = false) {
-    // the ring is chosen at most once a minute (and when home first loads), so it never shuffles under your hand
     if (items.length && !force && performance.now() - lastRefresh < 60000) return;
     if (dialRunning) { dialAgain = true; return; }
     dialRunning = true;
     lastRefresh = performance.now();
     dialReads++;
+    const owner = window.__tessListening;
     try {
-      const cands = [...shelfCandidates(), ...(await apiCandidates())];
-      if (gone) return;
-      if (cands.length < 4) return;
-      const ctx = { now: Date.now(), currentUri: P.data?.context?.uri || null, dialHistory: readHistory(), slots: SLOTS };
-      let picked;
-      try { picked = window.TessDialPick ? window.TessDialPick.pickDialItems(cands, ctx) : simplePick(cands); } catch { picked = simplePick(cands); }
-      // whatever is playing right now sits on the ring and is the one selected
-      const cur = P.data?.context?.uri;
-      if (cur && !picked.some((i) => i.uri === cur)) {
-        const c = cands.find((x) => x.uri === cur) || currentContextItem();
-        if (c) picked = [c, ...picked.slice(0, SLOTS - 1)];
-      }
-      const hadRing = items.length > 0 && ring.children.length > 0;
-      const prevSelectedUri = hadRing ? items[index]?.uri : null;
-      const nextItems = hadRing ? mergeInPlace(items, picked) : picked;
-      const key = nextItems.map((i) => i.uri).join();
-      if (key === shownKey && hadRing) return;
-      shownKey = key;
-      items = nextItems;
-      try { localStorage.setItem('tess:dialItems', JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))); } catch {}
-      buildRing();
-      let target = 0;
-      if (hadRing && !selectPlaying && prevSelectedUri) {
-        const keptAt = items.findIndex((i) => i.uri === prevSelectedUri);
-        target = keptAt >= 0 ? keptAt : index;
-      } else {
-        const playingAt = items.findIndex((i) => i.uri === cur);
-        target = playingAt >= 0 ? playingAt : 0;
-      }
-      select(target, true);
+      const result = await apiCandidates();
+      if (gone || owner !== window.__tessListening) return;
+      catalogue = result;
+      pick(selectPlaying);
     } finally {
       dialRunning = false;
       if (dialAgain) {
         dialAgain = false;
-        if (dialIncomplete) refreshDial(true);
+        if (dialIncomplete || owner !== window.__tessListening) refreshDial(true);
       }
     }
   }
@@ -8619,14 +9516,8 @@
     if (!ctx?.uri || !/^spotify:(playlist|album|artist|show|collection)/.test(ctx.uri)) return null;
     const m = P.data?.item?.metadata || {};
     const md = ctx.metadata || {};
-    return { uri: ctx.uri, title: md.context_description || m.context_description || 'Now playing', subtitle: '', img: imageOf(md.image_url || m.image_url || ''), kind: kindOf(ctx.uri), source: 'recent', reason: 'Playing now' };
+    return { uri: ctx.uri, title: md.context_description || m.context_description || 'Now playing', subtitle: '', img: imageOf(md.image_url || m.image_url || ''), kind: kindOf(ctx.uri), source: 'recent', reason: 'Current selection' };
   }
-  // the ring from last time, shown immediately while the fresh one is worked out
-  try {
-    const saved = JSON.parse(localStorage.getItem('tess:dialItems') || '[]');
-    if (saved.length >= 4) { items = saved; shownKey = saved.map((i) => i.uri).join(); }
-  } catch {}
-
   // ---------- ring ----------
   // Estimate the wheel until ResizeObserver reports the exact container width,
   // avoiding a forced synchronous layout read (`wheel.clientWidth`) on the first paint (#200).
@@ -8648,6 +9539,7 @@
     c.ondblclick = () => play(items[i]);
   }
   function buildRing() {
+    dial.hidden = !items.length;
     // Reuse existing cover nodes in place so an in-place refresh never recreates or flashes surviving slots (#200).
     while (ring.children.length > items.length) ring.lastElementChild.remove();
     items.forEach((it, i) => {
@@ -8708,7 +9600,13 @@
   }
   function play(it) {
     if (!it) return;
-    if (isPlayingNow(it)) { P.togglePlay(); } else { Spicetify.Player.playUri(it.uri); notePlayed(it.uri); lastNotedContext = it.uri; }
+    dj?.stop();
+    if (isCurrent(it)) P.togglePlay();
+    else window.TessLink.player.playUri(it.uri).then(ok => {
+      if (gone || !ok || lastNotedContext === it.uri) return;
+      notePlayed(it.uri);
+      lastNotedContext = it.uri;
+    });
     dial.classList.add('pulse');
     setTimeout(() => dial.classList.remove('pulse'), 500);
     setTimeout(() => select(index), 600);
@@ -8745,7 +9643,7 @@
   dial.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(items[index]); }
+    else if (e.target === dial && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); play(items[index]); }
   });
 
   // ---------- on this day ----------
@@ -8758,19 +9656,40 @@
   let otdDay = '';
   let otdDone = false;
   let otdReads = 0;
+  let savedUris;
   async function fillOnThisDay() {
     const today = new Date();
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
     otdReads++;
+    const owner = window.__tessListening;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
+        if (gone || owner !== window.__tessListening) return;
         const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
     } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
+    if (gone || owner !== window.__tessListening) return;
+    const saves = new Set(all.map(t => t.uri));
+    // Initial contents are evidence of a save, not evidence it happened
+    // today. Only record a new action after a successful previous read.
+    if (savedUris) {
+      // A bulk import is covered by the added dates. Avoid a synchronous
+      // storage write for every song in a large collection.
+      const changed = [];
+      for (const uri of saves) if (!savedUris.has(uri)) changed.push({ type:'save', uri });
+      if (all.length < 20000) for (const uri of savedUris) if (!saves.has(uri)) changed.push({ type:'unsave', uri });
+      if (changed.length <= 8) changed.forEach(e => taste.feedback(e));
+    }
+    savedUris = saves;
+    savedSongs = all.slice(0, 100).map(t => ({
+      uri:t.uri, kind:'track', title:t.name, artist:t.artists?.[0]?.name, img:imageOf(t.album?.images?.[0]?.url || t.album?.coverArt?.sources?.[0]?.url),
+      album:t.album?.uri, source:'library', addedAt:Date.parse(t.addedAt),
+    }));
+    if (isHome()) showPicks([...shelfCandidates(), ...catalogue]);
     const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const gap = (t) => { const a = new Date(t.addedAt); return Math.abs(dayStart(new Date(today.getFullYear(), a.getMonth(), a.getDate())) - dayStart(today)) / 864e5; };
     const past = all.filter((t) => t.addedAt && new Date(t.addedAt).getFullYear() < today.getFullYear());
@@ -8789,10 +9708,12 @@
       c.querySelector('img').src = imageOf(t.album?.images?.[0]?.url || t.album?.coverArt?.sources?.[0]?.url || '');
       c.querySelector('b').textContent = t.name;
       c.dataset.uri = t.uri;
+      c.hidden = taste.hidden(t);
       c.dataset.name = t.name;
       c.querySelector('small').textContent = (t.artists || []).map((a) => a.name).join(', ');
       c.querySelector('em').textContent = fmtSavedDate(t.addedAt);
       c.onclick = () => {
+        dj?.stop();
         // play it inside Liked Songs so the music carries on from there
         Spicetify.Platform.PlayerAPI.play({ uri: 'spotify:collection:tracks' }, {}, { skipTo: { uri: t.uri } }).catch(() => Spicetify.Player.playUri(t.uri));
       };
@@ -8806,7 +9727,7 @@
   function render() {
     if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
-    document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd').forEach((n) => { if (n !== masthead && n !== dial && n !== otd) n.remove(); });
+    document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd, #tess-home-picks').forEach((n) => { if (n !== masthead && n !== dial && n !== otd && n !== shortcuts) n.remove(); });
     html.classList.toggle('tess-home', isHome());
     if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
@@ -8826,15 +9747,18 @@
     // Spotify's own background layer behind the pinned row is styled as Tess's frosted glass by CSS
     // (.tess-home-sticky > div:empty): Spotify rewrites that layer's classes as you scroll, so a class added here
     // would be wiped and leave a flat black slab.
-    if (dial.isConnected && masthead.parentElement === chipRow && otd.isConnected) return;
+    if (dial.isConnected && masthead.isConnected && masthead.parentElement === chipRow && otd.isConnected && shortcuts.isConnected) return;
+    markShelves();
+    showCurrent();
     const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
-    if (content && content.firstElementChild !== dial) {
-      content.prepend(dial);
+    if (content && (content.firstElementChild !== shortcuts || shortcuts.nextElementSibling !== dial)) {
+      content.prepend(shortcuts, dial);
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
       else if (items.length) layoutRing();
     }
     if (content && dial.nextElementSibling !== otd) dial.after(otd);
     // the greeting lives inside Spotify's sticky filter bar, so the two stay pinned to the top together
+    if (!chipRow && content && !masthead.isConnected) content.prepend(masthead);
     if (chipRow && masthead.parentElement !== chipRow) { chipRow.prepend(masthead); chipRow.classList.add('tess-home-sticky'); }
     if (chipRow && !chipRow.dataset.tessScroll) {
       chipRow.dataset.tessScroll = '1';
@@ -8852,7 +9776,7 @@
       });
     }
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
-    idle(() => gone || refreshDial(), { timeout: 800 });
+    idle(() => { if (!gone && isHome()) { if (catalogue.length) pick(); refreshDial(); } }, { timeout: 800 });
     idle(() => gone || fillOnThisDay(), { timeout: 2000 });
   }
   let libRefreshQueued = false, libRefreshForce = false, libOtdDirty = false;
@@ -8900,6 +9824,8 @@
   onDispose(() => window.removeEventListener('tess:library-change', onLibraryChange));
   const onHomeVisible = () => {
     if (gone || document.hidden || !isHome()) return;
+    showCurrent();
+    if (homeDirty) showPicks([...shelfCandidates(), ...catalogue]);
     if (homeDirty) { homeDirty = false; scheduleLibRefresh(true, true); }
     render();
   };
@@ -8908,7 +9834,20 @@
   window.addEventListener('online', onHomeVisible);
   onDispose(() => window.removeEventListener('online', onHomeVisible));
   self.debug = { reads: () => ({ dial: dialReads && !dialRunning ? (dialIncomplete ? 'incomplete' : 'done') : 'pending', otd: otdDone ? 'done' : (otdReads ? 'incomplete' : 'pending'), dialReads, otdReads }) };
+  let turningFor;
   const onSong = () => {
+    if (!isHome()) return;
+    if (document.hidden) { homeDirty = true; return; }
+    showCurrent();
+    const playing = isPlaying() && P.data?.item?.uri;
+    if (playing && playing !== turningFor) dial.classList.toggle('new-song');
+    turningFor = playing;
+    if (shortcuts.isConnected) {
+      const cover = coverKey(currentCard.querySelector('img').src);
+      if ([...shortcuts.querySelectorAll('.th-choice .th-pick')].some(card =>
+        card.dataset.uri === P.data?.item?.uri || coverKey(card.querySelector('img').src) === cover))
+        showPicks([...shelfCandidates(), ...catalogue]);
+    }
     if (!dial.isConnected || !items.length) return;
     const cur = P.data?.context?.uri;
     const at = items.findIndex((i) => i.uri === cur);
@@ -8947,7 +9886,7 @@
   // Place the Dial in the exact same frame Spotify mounts Home (synchronously in the MutationObserver microtask
   // before paint, instead of deferring a frame or missing a late-mounted #main-view) (#200).
   let watchedTarget = null;
-  const mo = new MutationObserver(() => {
+  const mo = new MutationObserver(records => {
     if (gone || !isHome()) return;
     const mv = document.getElementById('main-view');
     if (mv && watchedTarget !== mv) {
@@ -8955,13 +9894,55 @@
       watchedTarget = mv;
       mo.observe(mv, { childList: true, subtree: true });
     }
-    if (dial.isConnected && masthead.isConnected) return;
+    if (dial.isConnected && masthead.isConnected && shortcuts.isConnected) {
+      // Spotify streams rows after first paint and can replace just one
+      // heading. Ignore changes in the player and in our own controls.
+      if (records.some(r => [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 &&
+          (n.matches(shelfSelector + ', h2, .th-hide') || n.querySelector(shelfSelector))))) {
+        markShelves();
+      }
+      return;
+    }
     if (document.querySelector('[data-testid="home-page"]')) render();
   });
   const watchMain = () => {
     const target = document.getElementById('main-view') || document.body || document.documentElement;
     if (target) { watchedTarget = target; mo.observe(target, { childList: true, subtree: true }); }
   };
+  let offStore;
+  function accountChanged(event) {
+    offStore?.();
+    dj?.stop();
+    const owner = window.__tessListening;
+    const key = historyKey();
+    const stored = key && safe(() => JSON.parse(localStorage.getItem(key)));
+    history = Array.isArray(stored) ? stored.filter(x => x && typeof x.uri === 'string').slice(-400) : [];
+    offStore = owner?.store?.subscribe?.(({ type }) => {
+      if (gone || owner !== window.__tessListening) return;
+      if (type === 'erase') {
+        dj?.stop();
+        history = [];
+        if (key) safe(() => localStorage.removeItem(key));
+        queueMicrotask(() => { if (!gone && owner === window.__tessListening) applyHides(); });
+      } else if (type === 'load' && isHome() && !document.hidden) pick();
+    });
+    if (!event) return;
+    if (isHome()) showCurrent();
+    lastNotedContext = P.data?.context?.uri || null;
+    lastRefresh = -Infinity;
+    catalogue = [];
+    savedSongs = [];
+    savedUris = null;
+    lastPicks = otdDay = '';
+    otd.hidden = true;
+    otdDone = false;
+    shortcuts.querySelectorAll('.th-choice').forEach(button => button.remove());
+    applyHides();
+    scheduleLibRefresh(true, true);
+  }
+  accountChanged();
+  window.addEventListener('tess:listening-ready', accountChanged);
+  onDispose(() => { offStore?.(); window.removeEventListener('tess:listening-ready', accountChanged); });
   watchMain();
   onDispose(() => mo.disconnect());
   const unlisten = Spicetify.Platform.History.listen(() => { requestAnimationFrame(render); setTimeout(render, 400); });

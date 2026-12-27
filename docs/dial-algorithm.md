@@ -1,6 +1,11 @@
 # The Dial: how the twelve slots are chosen
 
-`theme/Tess/src/dial-pick.js` is the whole algorithm. It is a plain script with
+The desktop calls `TessTaste.order` with `surface: 'dial'`. The shared listening
+score replaces the standalone date and pin signals before selection. See
+[the evaluation](algorithms.md#predicting-the-next-play) for the comparison.
+The phone still uses the standalone picker described below.
+
+`theme/Tess/src/dial-pick.js` holds the shelf and ring rules. It is a plain script with
 no imports, no DOM and no network; it defines `window.TessDialPick.pickDialItems`
 and is meant to be concatenated into the theme with the other `src/` files.
 
