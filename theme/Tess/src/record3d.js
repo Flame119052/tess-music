@@ -1000,11 +1000,11 @@
         move(s.x,clamp(x,-1,1));
         move(s.y,clamp(y,-1,1));
       },
-      spin(on) {
+      spin(on, seconds = 12) {
         if (reducedMotion || (!on && !s.spin)) return;
         if (!on && s.spin.duration === .8) return;
         if (!on && !s.spin.current) { s.spin = null; return; }
-        s.spin = { angle: s.angle, duration: on ? 12 : .8, speed: on ? .8 : s.spin.current };
+        s.spin = { angle: s.angle, duration: on ? seconds : .8, speed: on ? .8 : s.spin.current };
         queue(s);
       },
       highlight(range) {

@@ -109,8 +109,8 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - Every pressable Tess control: `:active { transform: scale(.96) }`.
 - Never animate from `scale(0)`; start around `.5` with opacity 0.
 - **Nothing moves for ever.** On a Retina window any endless motion redraws the whole window every frame (measured:
-  about a third of a CPU core). So: records spin for 12 s after a song starts or play is pressed and on hover, then
-  rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
+  about a third of a CPU core). So: records spin for 12 s after a song starts or play is pressed and on hover (the
+  library's record, which is drawn afresh for every frame, for 3 s on a new song), then rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
   pixel at a time. The full-screen player is the one place continuous motion is allowed (it's what you're watching).
 - One entrance per page, not the same entrance on every section.
 - `prefers-reduced-motion` turns motion off (global rule at the end of `core.css`).

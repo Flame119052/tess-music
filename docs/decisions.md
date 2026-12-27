@@ -1600,3 +1600,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   width, except under 600 where the song's name gets the room instead. The window's light is capped by what the quietest
   grey words need, measured on the strengthened colour, because a pure red cover lit the top of the window at 2.9 to 1
   (now over 4.5). Considered: darkening every cover equally, which would have dulled the ones that already read.
+- **D-218 · 27 Dec 2026 · Agent** — The library's 3D record turns for 3 s on a new song, not 12 (#200, changes D-52 for this
+  record only), and stays still under the full-screen player. Every frame of its turn is a new drawing, about 700 of them
+  per song, where the big record only has its label turned by the compositor. Considered: no turn at all; the full 12 s.
