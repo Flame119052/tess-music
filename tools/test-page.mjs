@@ -1276,8 +1276,88 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.deepEqual(await at(1600), ['One two, three', 'One two,']);
       assert.deepEqual(await at(4500), ['One two, three', 'One two, three']);
       assert.deepEqual(await at(700), ['One two, three', 'One']);
-      assert.deepEqual(await at(8200), ['Four five six', 'Four five']);
+      // only the line is timed here, so its three words take as long as they take to sing, not the six seconds to the next
+      assert.deepEqual(await at(8200), ['Four five six', 'Four five six']);
       assert.deepEqual(await at(13000), ['• • •', '']);
+    }),
+    // ---- the player as Krish saw it on a MacBook ----
+    it('a line with a long break after it is not spread over the break, and each word fills as it is sung', 'lyrics-gap', async (page) => {
+      await openPlayer(page);
+      assert.ok(await page.until(`${lyricLines} === 2`, 3000));
+      const at = (ms) => page.run(`(() => {
+        Spicetify.Player.pause(); Spicetify.Player.seek(${ms}); __tess.debug.npTick();
+        const words = [...document.querySelectorAll('#tess-np .tn-line.on .tn-word')];
+        return { sung: words.filter((w) => w.classList.contains('sung')).length,
+          fill: words.map((w) => { const a = w.getAnimations()[0]; return a ? Math.round(100 - parseFloat(getComputedStyle(w).backgroundPositionX)) : null; }) };
+      })()`);
+      const early = await at(400);
+      assert.equal(early.fill[0] > 0 && early.fill[0] < 100, true, 'the first word is part way filled: ' + early.fill);
+      assert.equal(early.fill[3], 0, 'the last has not begun: ' + early.fill);
+      assert.equal((await at(4000)).sung, 4, 'all four words are sung in four seconds, not held back until the next line');
+      await page.run('Spicetify.Player.seek(100); Spicetify.Player.play(); __tess.debug.npTick()');
+      const fill = 'parseFloat(getComputedStyle(document.querySelector("#tess-np .tn-line.on .tn-word")).backgroundPositionX)';
+      const first = await page.run(fill);
+      await settle(page, 200);
+      assert.ok(await page.run(fill) < first, 'the fill moves on its own while the song plays');
+    }),
+    it('clicking a word jumps to that word, and to the start of its line where words have no times', 'lyrics-words', async (page) => {
+      await openPlayer(page);
+      assert.ok(await page.until(`${lyricLines} === 3`, 3000));
+      const click = (line, word) => page.run(`(() => {
+        Spicetify.Player.pause(); document.querySelectorAll('#tess-np .tn-line')[${line}].querySelectorAll('.tn-word')[${word}].click();
+        return Math.round(Spicetify.Player.getProgress());
+      })()`);
+      assert.equal(await click(0, 1), 1201, 'the word "two," has its own time');
+      assert.equal(await click(0, 2), 4001);
+      assert.equal(await click(1, 2), 6001, 'no word times: the line starts over');
+    }),
+    it('going back along the queue reaches the first song of the list, though Spotify hands over only the last three', 'window-queue', async (page) => {
+      await openQueue(page);
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-card b").textContent === "Running order song 0"', 3000), 'the row starts at the start of the list');
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-card[data-when=played]").length'), 30);
+      assert.ok(await page.until(`Math.abs(${offCentre}) < 3`, 3000), 'and still sits on the song playing');
+    }),
+    it('the bar starts at the cover: its left end and its progress line, and the artist line fades instead of cutting a letter', 'normal', async (page) => {
+      const box = (s) => page.run(`(() => { const r = document.querySelector('${s}').getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom }; })()`);
+      const [bar, art, line] = [await box('#tess-bar'), await box('#tess-bar .tb-art'), await box('#tess-bar .tb-prog')];
+      assert.ok(Math.abs(art.left - bar.left) < 1 && Math.abs(art.bottom - bar.bottom) < 1, `the cover is the bar's end: ${JSON.stringify([bar, art])}`);
+      assert.ok(Math.abs(line.left - art.right) < 1, `the line begins where the cover ends: ${line.left} and ${art.right}`);
+      const sub = await page.run(`(() => { const s = document.querySelector('#tess-bar .tb-sub'); s.classList.add('scrolling'); return { mask: getComputedStyle(s).webkitMaskImage, room: parseFloat(getComputedStyle(s).paddingLeft) }; })()`);
+      assert.match(sub.mask, /^linear-gradient\(90deg, (transparent|rgba\(0, 0, 0, 0\))/);
+      assert.ok(sub.room >= 10, 'with room to fade in');
+    }),
+    it("every cover gives the app its colour, and grey words still read on the window's light", 'normal', async (page) => {
+      const cover = (bg, dot) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${bg}"/><circle cx="150" cy="150" r="90" fill="${dot}"/></svg>`)}`;
+      const seen = {};
+      for (const [n, [name, bg, dot]] of Object.entries(Object.entries({ black: ['#050505', '#101010'], white: ['#ffffff', '#eeeeee'], grey: ['#808080', '#9a9a9a'], sky: ['#8fa9bc', '#e9a9ad'], neon: ['#00ff66', '#ff00cc'], yellow: ['#ffee00', '#ffd000'], red: ['#ff0000', '#c00000'] }).map(([k, v]) => [k, ...v]))) {
+        const url = cover(bg, dot);
+        await page.run(`(() => { const t = __fake.tracks.t1, url = ${JSON.stringify(url)}; __fake.setTrack({ ...t, uri: 'spotify:track:col${n}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
+        await settle(page, 1300);
+        seen[name] = await page.run(`(() => {
+          const c = document.querySelector('#tess-ambient canvas.on'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          const lum = (r, g, b) => [r, g, b].map((v) => (v / 255 + 0.055) / 1.055).reduce((t, v, i) => t + v ** 2.4 * [0.2126, 0.7152, 0.0722][i], 0);
+          let worst = 99, spread = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            const under = [d[i], d[i + 1], d[i + 2]].map((v) => v * 0.945 + 14);
+            worst = Math.min(worst, (lum(...under.map((v) => v * 0.38 + 158)) + 0.05) / (lum(...under) + 0.05));
+            spread = Math.max(spread, Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]));
+          }
+          return { accent: document.documentElement.style.getPropertyValue('--tess-accent'), worst, spread, line: getComputedStyle(document.querySelector('#tess-bar .tb-prog i')).backgroundColor };
+        })()`);
+      }
+      for (const [name, s] of Object.entries(seen)) assert.ok(s.worst >= 4.5, `${name}: grey words read at ${s.worst.toFixed(2)}:1`);
+      for (const name of ['black', 'white', 'grey']) assert.equal(seen[name].accent, '#fff', `${name} has no colour to give`);
+      for (const name of ['sky', 'neon', 'yellow', 'red']) {
+        assert.match(seen[name].accent, /^hsl/, `${name} gives an accent`);
+        assert.ok(seen[name].spread > 55, `${name} lights the window richly: ${seen[name].spread}`);
+      }
+      assert.notEqual(seen.neon.line, seen.red.line, 'the progress line follows the song');
+      // the full-screen line, the volume line and the look switch wear it too
+      await openPlayer(page);
+      const [scrub, look] = await page.run(`[getComputedStyle(document.querySelector('#tess-np .tn-scrub i')).backgroundColor, getComputedStyle(document.querySelector('#tess-np .tn-look button[aria-checked=true]')).backgroundColor]`);
+      await settle(page, 1000);
+      assert.match(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-vol")).backgroundImage'), /linear-gradient/);
+      assert.deepEqual([scrub !== 'rgba(255, 255, 255, 0.88)', look !== 'rgba(255, 255, 255, 0.92)'], [true, true]);
     }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
@@ -1438,7 +1518,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await page.run('document.getElementById("tess-np").classList.contains("mode-lyrics") || __acts.lyrics()');
         const rest = `(() => {
           const np = document.getElementById('tess-np'), d = np.querySelector('.tn-disc').getBoundingClientRect(), b = np.querySelector('.tn-body').getBoundingClientRect();
-          const moving = np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && !['tn-spin', 'tess-marquee'].includes(a.animationName));
+          const moving = np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && !['tn-spin', 'tess-marquee', 'tess-drift'].includes(a.animationName));
           return { moving: moving.map((a) => (a.effect.target.className.baseVal ?? a.effect.target.className) + ' ' + (a.transitionProperty || a.animationName || 'move')), old: np.querySelectorAll('.tn-old-label').length,
             faces: np.querySelectorAll('.tn-wax canvas').length, stray: [...np.classList].filter((c) => ['asleep', 'nowhere', 'cover-home', 'cover-back', 'landing'].includes(c)),
             cards: np.querySelectorAll('.tn-card, .tn-words-leaving').length, onDeck: Math.abs(d.left - b.left) + Math.abs(d.width - b.width) < 1,
@@ -3390,7 +3470,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('a light cover: the full-screen player and the bar stay readable', 'normal', async (page) => {
       await page.run('__fake.setTrack({ ...__fake.tracks.t2, metadata: { ...__fake.tracks.t2.metadata, image_xlarge_url: location.origin + "/art/light.svg" } })');
       await openPlayer(page);
-      assert.ok(await page.until('document.querySelector("#tess-np .tn-glow").getContext("2d").filter.includes("brightness(") && parseFloat(document.querySelector("#tess-np .tn-glow").getContext("2d").filter.split("brightness(")[1]) < 0.32', 3000), 'the glow is dimmed for a pale cover');
+      // the room's colours are held dark enough whatever the cover: read where the words are
+      await wait(3000);
       await settle(page, 1200);
       await readable(page, '#tess-np .tn-text h2');
       await readable(page, '#tess-np .tn-text p', 3);
@@ -3987,12 +4068,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok((await page.run(artistBlocks)).every((b) => !b.painted));
       assert.equal(await page.run('!!document.querySelector(".tess-hero-switch")'), false, 'no switch for a video that cannot be had');
     }),
-    it('the artist page\'s Photo/Video choice is a light pill with dark words', 'artist-video', async (page) => {
+    it('the artist page\'s Photo/Video choice is a pill in the song\'s colour with dark words', 'artist-video', async (page) => {
       await openArtist(page);
       await page.run('__fake.answer()');
       assert.ok(await page.until('document.querySelector(".tess-hero-switch [aria-checked=true]")', 6000), 'the switch shows');
       const s = await page.run(`(() => { const s = getComputedStyle(document.querySelector('.tess-hero-switch [aria-checked="true"]')); return [s.backgroundColor, s.color]; })()`);
-      assert.deepEqual(s, ['rgba(255, 255, 255, 0.92)', 'rgb(17, 17, 17)']);
+      // the colour of the song's cover, which here is white
+      const accent = await page.run(`(() => { const i = document.createElement('i'); i.style.color = 'var(--tess-accent)'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; })()`);
+      assert.deepEqual(s, [accent, 'rgb(17, 17, 17)']);
     }),
     it('the About the artist card has a clean photo and the biography sits fully on it', 'about-card', async (page) => {
       assert.ok(await page.until('document.querySelector("[data-tess-about-head]") && getComputedStyle(document.querySelector("[data-tess-about-head]"), "::after").backgroundImage.startsWith("url(")', 6000), 'the photo is shown without a gradient');

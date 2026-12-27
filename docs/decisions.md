@@ -1619,3 +1619,18 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
   tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
+- **D-223 · 27 Dec 2026 · Krish / Agent** — The whole app takes its colour from the song (Krish: "what happened to the
+  live album-colour based backgrounds" and "a more aligned-with-song-artwork sort of theme"). One palette per cover: an
+  accent in one CSS variable, and three deep colours each held to 4.5:1 for the quietest words. The light is painted
+  once and only moved, in about ten steps a second: always while music plays full screen, 20 s after a new song or play elsewhere. Considered: the
+  blurred cover itself (a pale or dim cover came out flat grey); drifting for ever on Home (about a third of a
+  processor core, D-52); tinting panels and glass too (muddy).
+- **D-224 · 27 Dec 2026 · Agent** — Lyrics ran late in some songs because a line-timed lyric had its words spread all the
+  way to the next line, breaks included, and the backup source's blank "singing stops here" lines were thrown away.
+  Words are now spread over the time the line takes to sing (by syllables, about 0.45 s each, never past 95% of the
+  gap), a line starts to brighten and scroll 0.22 s early so it is lit when sung, and full screen each word fills.
+  A word with its own time can be clicked; otherwise the line's start is used. Considered: a fixed earlier offset,
+  which would have made well-timed songs early; filling words in the small panel too (a repaint every frame).
+- **D-225 · 27 Dec 2026 · Agent** — The queue's way back: Spotify hands over only the last few songs played, so the rest
+  is read from the playlist, album or liked songs being played (not while shuffled), and remembered as songs pass. At
+  most 1000 songs back. Considered: only remembering, which starts empty every launch.
