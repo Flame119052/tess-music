@@ -3221,6 +3221,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await openPlayer(page);
       assert.deepEqual(await page.run('[document.querySelector("#tess-np .tn-cur").textContent, document.querySelector("#tess-np .tn-rem").textContent]'), ['0:00', '-0:00']);
     }),
+    it('the line on the bar follows the song, holds still under a drag and jumps on release', 'normal', async (page) => {
+      const at = () => page.run(`new DOMMatrix(getComputedStyle(document.querySelector('#tess-bar .tb-prog i')).transform).a`);
+      const box = await page.run(`(() => { const r = document.querySelector('#tess-bar .tb-prog').getBoundingClientRect(); return { x: r.left, w: r.width, y: r.top + 1 }; })()`);
+      const near = async (want) => { const t = Date.now(); let a; do { a = await at(); if (Math.abs(a - want) < 0.03) return true; await wait(100); } while (Date.now() - t < 3000); return `at ${a}, want ${want}`; };
+      for (const part of [0.5, 0.8]) {
+        await page.run(`Spicetify.Player.seek(Math.round(Spicetify.Player.getDuration() * ${part}))`);
+        assert.equal(await near(part), true, 'the line goes where the song is');
+      }
+      const mouse = (type, part, buttons) => page.send('Input.dispatchMouseEvent', { type, x: box.x + box.w * part, y: box.y, button: 'left', buttons, clickCount: 1 });
+      await mouse('mousePressed', 0.3, 1);
+      await mouse('mouseMoved', 0.2, 1);
+      await wait(1200);
+      assert.equal(await near(0.2), true, 'held, it stays under the pointer');
+      assert.ok(await page.run('Spicetify.Player.getProgress() / Spicetify.Player.getDuration() > 0.7'), 'and the song has not moved yet');
+      await mouse('mouseReleased', 0.2, 0);
+      assert.equal(await near(0.2), true);
+      assert.ok(await page.run('Math.abs(Spicetify.Player.getProgress() / Spicetify.Player.getDuration() - 0.2) < 0.03'), 'let go, the song jumps there');
+    }),
     it('a song ending with nothing after it empties the bar, and the next song fills it again', 'normal', async (page) => {
       assert.ok(await page.until(`${title} === 'Midnight City Lights'`));
       await page.run('__fake.setTrack(null)');

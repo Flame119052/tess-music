@@ -4910,29 +4910,31 @@ window.TessSidebar = (() => {
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   // press or drag along the top edge of the bar; the time under the pointer shows above it, and the song jumps on release
   const prog = q(bar, '.tb-prog');
-  const progAt = (e) => { const r = prog.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
-  let scrub = null; // where along the line the press is
+  let barScrub = null, lineWidth = 300; // where along the line the press is; how long the line was at the last pointer event
   const showTime = (e) => {
-    const f = progAt(e), tip = q(bar, '.tb-time');
-    tip.textContent = `${fmt(f * duration())} of ${fmt(duration())}`;
-    tip.style.transform = `translate(${Math.round(f * prog.clientWidth)}px) translateX(-50%)`;
+    // the one read of the page's layout, before anything is written
+    const r = prog.getBoundingClientRect(), tip = q(bar, '.tb-time');
+    lineWidth = r.width || 300;
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / lineWidth)), all = duration();
+    tip.textContent = `${fmt(f * all)} of ${fmt(all)}`;
+    tip.style.transform = `translate(${Math.round(f * lineWidth)}px) translateX(-50%)`;
     return f;
   };
   const placeLine = (f) => {
     q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
-    q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * prog.clientWidth)}px)`;
+    q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * lineWidth)}px)`;
   };
   prog.onpointerdown = (e) => {
     if (e.button !== 0 || !item()) return;
     try { prog.setPointerCapture(e.pointerId); } catch {}
     prog.classList.add('held');
-    placeLine(scrub = showTime(e));
+    placeLine(barScrub = showTime(e));
   };
-  prog.onpointermove = (e) => { const f = showTime(e); if (scrub !== null) placeLine(scrub = f); };
+  prog.onpointermove = (e) => { const f = showTime(e); if (barScrub !== null) placeLine(barScrub = f); };
   prog.onpointerup = prog.onpointercancel = (e) => {
-    if (scrub === null) return;
-    const f = scrub;
-    scrub = null;
+    if (barScrub === null) return;
+    const f = barScrub;
+    barScrub = null;
     prog.classList.remove('held');
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
@@ -7701,7 +7703,7 @@ window.TessSidebar = (() => {
     const dur = duration() || 1;
     const f = Math.min(1, Math.max(0, progress() / dur));
     const px = Math.round(f * progressWidth);
-    if (px === barScale || scrub !== null) return;
+    if (px === barScale || barScrub !== null) return;
     barScale = px;
     line.style.transform = `scaleX(${f.toFixed(4)})`;
     head.style.transform = `translateX(${px}px)`;
@@ -11260,9 +11262,38 @@ Object.defineProperty(window, 'TessDialPick', {
       items = items.concat(r.items || []);
       if (!r.items || r.items.length < 500) break;
     }
-    const tracks = items.filter((t) => t.type === 'track' || t.uri?.startsWith('spotify:track:'));
+    // Only what the shelf and the wave draw is kept: Spotify's own answer holds three long waveforms for every song,
+    // and twelve playlists of them stayed in memory. `row` is the song's place in Spotify's list, which also counts
+    // episodes and anything else left out here.
+    const tracks = [];
+    items.forEach((t, row) => {
+      if (t.type !== 'track' && !t.uri?.startsWith('spotify:track:')) return;
+      tracks.push({ uri: t.uri, uid: t.uid, row, name: t.name || '', artist: t.artists?.[0]?.name || '', album: t.album?.uri || '', albumName: t.album?.name || '',
+        cover: img(t.album?.images?.[0]?.url), ms: Math.max(1000, t.duration?.milliseconds || t.duration_ms || 180000), shape: mixed ? shape(t.threeBandWaveform) : null });
+    });
     tracks.mixed = mixed;
     return tracks;
+  }
+  // how loud the song is along its length, 0 to 1; without Spotify's waveform it is a plain even band, never a made-up one
+  function shape(w) {
+    const { lows = [], mids = [], highs = [] } = w || {};
+    const n = Math.max(lows.length, mids.length, highs.length);
+    if (n < 8) return null;
+    const bars = 160, out = new Float32Array(bars);
+    let most = 1;
+    for (let i = 0; i < n; i++) {
+      const v = (lows[i] || 0) + (mids[i] || 0) + (highs[i] || 0), k = Math.min(bars - 1, Math.floor((i * bars) / n));
+      if (v > out[k]) out[k] = v;
+      if (v > most) most = v;
+    }
+    for (let k = 0; k < bars; k++) out[k] = 0.12 + 0.88 * Math.pow(out[k] / most, 0.8);
+    return out;
+  }
+  // Play the list from this song; when Spotify's player is late or refuses, at least play the song.
+  async function playFrom(list, song) {
+    const player = window.TessLink?.player;
+    const done = await player?.playContext({ uri: list }, {}, { skipTo: song.uid ? { uid: song.uid, uri: song.uri } : { uri: song.uri } });
+    if (!done) await player?.playUri(song.uri);
   }
   function loadPlaylist(uri, force = false) {
     if (!force && cache.has(uri)) return cache.get(uri).p;
@@ -11413,7 +11444,7 @@ Object.defineProperty(window, 'TessDialPick', {
     function playRecord(k) {
       const s = shown[k]?.songs[0];
       if (!s) return;
-      Spicetify.Platform.PlayerAPI.play({ uri }, {}, { skipTo: s.uid ? { uid: s.uid, uri: s.uri } : { uri: s.uri } }).catch(() => Spicetify.Player.playUri(s.uri));
+      playFrom(uri, s);
     }
     const under = (e) => {
       const px = e.clientX - stage.getBoundingClientRect().left;
@@ -11447,8 +11478,8 @@ Object.defineProperty(window, 'TessDialPick', {
         uri = listUri; first = tracks[0]?.uri; count = tracks.length;
         const albums = new Map();
         for (const t of tracks) {
-          const cover = img(t.album?.images?.[0]?.url), id = t.album?.uri || cover || t.uri;
-          if (!albums.has(id)) albums.set(id, { name: t.album?.name || t.name || '', artist: t.artists?.[0]?.name || '', cover, songs: [] });
+          const id = t.album || t.cover || t.uri;
+          if (!albums.has(id)) albums.set(id, { name: t.albumName || t.name, artist: t.artist, cover: t.cover, songs: [] });
           albums.get(id).songs.push({ uri: t.uri, uid: t.uid });
         }
         records = [...albums.values()].sort((a, b) => b.songs.length - a.songs.length);
@@ -11510,21 +11541,6 @@ Object.defineProperty(window, 'TessDialPick', {
         arts.set(url, a);
       }
       return a.complete && a.naturalWidth ? a : null;
-    }
-    // how loud the song is along its length, 0 to 1; without Spotify's waveform it is a plain even band, never a made-up one
-    function shape(w) {
-      const { lows = [], mids = [], highs = [] } = w || {};
-      const n = Math.max(lows.length, mids.length, highs.length);
-      if (n < 8) return null;
-      const bars = 160, out = new Float32Array(bars);
-      let most = 1;
-      for (let i = 0; i < n; i++) {
-        const v = (lows[i] || 0) + (mids[i] || 0) + (highs[i] || 0), k = Math.min(bars - 1, Math.floor((i * bars) / n));
-        if (v > out[k]) out[k] = v;
-        if (v > most) most = v;
-      }
-      for (let k = 0; k < bars; k++) out[k] = 0.12 + 0.88 * Math.pow(out[k] / most, 0.8);
-      return out;
     }
     function lay() {
       if (!width || !songs.length) return;
@@ -11620,44 +11636,53 @@ Object.defineProperty(window, 'TessDialPick', {
       at = k; joint = j;
       tell(); ask();
     }
+    // a join is two songs that touch in Spotify's own list, with nothing Tess left out between them
+    const joins = (k) => songs[k + 1]?.row === songs[k].row + 1;
+    let pointer = null; // where the mouse rests: the wave can scroll away under it
     function find(e) {
-      const x = e.clientX - stage.getBoundingClientRect().left + stage.scrollLeft, y = e.clientY - stage.getBoundingClientRect().top;
+      if (!songs.length) return;
+      const box = stage.getBoundingClientRect(), x = e.clientX - box.left + stage.scrollLeft, y = e.clientY - box.top;
       let k = songs.findIndex((s) => x < s.x + s.w);
       if (k < 0) k = songs.length - 1;
       const s = songs[k], near = Math.min(12, s.w * 0.2);
-      if (y < WAVE && k > 0 && x - s.x < near) return point(k - 1, true);
-      if (y < WAVE && k < songs.length - 1 && s.x + s.w - x < near) return point(k, true);
+      if (y < WAVE && k > 0 && x - s.x < near && joins(k - 1)) return point(k - 1, true);
+      if (y < WAVE && s.x + s.w - x < near && joins(k)) return point(k, true);
       point(k);
     }
     function playSong(k) {
       const s = songs[k];
-      if (s) Spicetify.Platform.PlayerAPI.play({ uri }, {}, { skipTo: s.uid ? { uid: s.uid, uri: s.uri } : { uri: s.uri } }).catch(() => Spicetify.Player.playUri(s.uri));
+      if (s) playFrom(uri, s);
     }
     // Spotify keeps its editor behind the button that sits between two rows, and only draws the rows in view
     async function openJoin(k) {
       const list = document.querySelector('[data-testid="playlist-page"] [data-testid="playlist-tracklist"], [data-testid="playlist-page"] [role="grid"]');
       const scroller = document.querySelector('#main-view .main-view-container__scroll-node, #main-view [data-overlayscrollbars-viewport]');
       const row = (n) => list?.querySelector(`[aria-rowindex="${n + 2}"]`);
+      const first = songs[k].row, pair = [songs[k], songs[k + 1]];
+      // a list sorted another way on screen has other songs in these rows
+      const holds = (node, song) => { const link = node?.querySelector('a[href*="/track/"]'); return !!node && (!link || link.getAttribute('href').includes(song.uri.split(':')[2])); };
       const any = list?.querySelector('[role="row"][aria-rowindex]:not([aria-rowindex="1"])');
       if (!any || !scroller) return;
-      if (!row(k)) {
+      if (!row(first)) {
         const step = any.getBoundingClientRect().height + (list.querySelector('[data-testid="tracklist-transition-gap"]')?.getBoundingClientRect().height || 0);
-        scroller.scrollTop += any.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 240 + (k - (Number(any.getAttribute('aria-rowindex')) - 2)) * step;
+        scroller.scrollTop += any.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 240 + (first - (Number(any.getAttribute('aria-rowindex')) - 2)) * step;
       }
-      for (let i = 0; i < 20 && !row(k); i++) await new Promise((r) => setTimeout(r, 50));
-      const from = row(k), to = row(k + 1);
-      if (!from || gone) return;
+      for (let i = 0; i < 20 && !(row(first) && row(first + 1)); i++) await new Promise((r) => setTimeout(r, 50));
+      const from = row(first), to = row(first + 1);
+      if (gone || !holds(from, pair[0]) || !holds(to, pair[1])) return;
       from.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
-      const top = from.getBoundingClientRect().top, end = to ? to.getBoundingClientRect().bottom : top + 160;
+      const top = from.getBoundingClientRect().top, end = to.getBoundingClientRect().bottom;
       const gap = [...list.querySelectorAll('[data-testid="tracklist-transition-gap"]')].find((n) => { const r = n.getBoundingClientRect(); return r.top + r.height / 2 > top && r.top + r.height / 2 < end; });
       [...(gap?.querySelectorAll('button') || [])].at(-1)?.click();
     }
-    stage.onpointermove = find;
-    stage.onpointerleave = () => point(-1);
+    stage.onpointermove = (e) => { pointer = { clientX: e.clientX, clientY: e.clientY }; find(e); };
+    stage.onpointerleave = () => { pointer = null; point(-1); };
     stage.onblur = () => point(-1);
-    stage.onclick = () => (joint ? openJoin(at) : playSong(at));
-    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); ask(); };
+    // what is under the pointer now, not what was there when it last moved
+    stage.onclick = (e) => { if (e.detail) find(e); if (joint) openJoin(at); else playSong(at); };
+    stage.onscroll = () => { stage.classList.toggle('mx-past', stage.scrollLeft > 4); if (pointer) find(pointer); ask(); };
     stage.onkeydown = (e) => {
+      pointer = null; // the keys have taken over: scrolling must not hand the choice back to a resting mouse
       const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: songs.length - 1 }[e.key];
       if (to !== undefined) {
         e.preventDefault();
@@ -11668,8 +11693,11 @@ Object.defineProperty(window, 'TessDialPick', {
       else if (e.key === 'Escape') point(-1);
     };
     // the white line moves about a point a second at most, so a slow clock is enough
+    let inView = true;
+    const watch = new IntersectionObserver((news) => { inView = news.at(-1).isIntersecting; if (inView) { follow(); ask(); } });
+    watch.observe(stage);
     function follow() {
-      if (gone || document.hidden || !songs.length) return;
+      if (gone || document.hidden || !inView || !songs.length) return;
       const data = Spicetify.Player.data, item = data?.item;
       const here = (data?.context?.uri || data?.context_uri) === uri && item;
       const k = here ? songs.findIndex((s) => (item.uid && s.uid === item.uid) || (!item.uid && s.uri === item.uri)) : -1;
@@ -11684,15 +11712,12 @@ Object.defineProperty(window, 'TessDialPick', {
     return {
       root, kind: 'mix',
       update(listUri, tracks) {
-        const key = listUri + tracks.map((t) => (t.uid || t.uri) + (t.threeBandWaveform?.lows?.length || '')).join();
+        const key = listUri + tracks.map((t) => (t.uid || t.uri) + (t.shape ? '~' : '')).join();
         if (key === shown) return;
         shown = key;
         if (uri !== listUri) followed = false;
         uri = listUri;
-        songs = tracks.map((t) => ({
-          uri: t.uri, uid: t.uid, title: t.name || '', artist: t.artists?.[0]?.name || '', cover: img(t.album?.images?.[0]?.url),
-          ms: Math.max(1000, t.duration?.milliseconds || t.duration_ms || 180000), shape: shape(t.threeBandWaveform),
-        }));
+        songs = tracks.map(({ uri, uid, row, name, artist, cover, ms, shape }) => ({ uri, uid, row, title: name, artist, cover, ms, shape }));
         total = songs.reduce((n, s) => n + s.ms, 0);
         const min = Math.round(total / 60000), h = Math.floor(min / 60);
         summary = `${songs.length} songs mixed into one, ${h ? h + ' h ' : ''}${min % 60} min`;
@@ -11701,13 +11726,14 @@ Object.defineProperty(window, 'TessDialPick', {
         at = -1; now = -1;
         lay(); tell(); follow();
       },
-      dispose() { clearInterval(clock); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
+      dispose() { clearInterval(clock); size.disconnect(); watch.disconnect(); cancelAnimationFrame(frame); root.remove(); },
       debug: () => ({ mode: 'mix', songs: songs.length, full, width, now, at, joint, shaped: songs.filter((s) => s.shape).length }),
     };
   }
 
   let shelf = null;
-  const dropShelf = () => { shelf?.dispose(); shelf = null; builtUri = ''; };
+  let shelfUri = ''; // whose records stand on it
+  const dropShelf = () => { shelf?.dispose(); shelf = null; builtUri = shelfUri = ''; };
   onDispose(() => dropShelf());
   let current = '';
   let builtUri = '';
@@ -11725,7 +11751,7 @@ Object.defineProperty(window, 'TessDialPick', {
     if (shelf && (!page.contains(shelf.root) || !!tracks.mixed !== (shelf.kind === 'mix'))) dropShelf();
     if (!shelf) { shelf = tracks.mixed ? buildMix() : buildShelf(); actionBar.after(shelf.root); }
     shelf.update(uri, tracks);
-    builtUri = uri;
+    builtUri = shelfUri = uri;
     markAddSongs();
     markEmptyCover();
   }
@@ -11800,6 +11826,19 @@ Object.defineProperty(window, 'TessDialPick', {
   };
   safe(followRootlist);
 
+  // A slow page can draw its buttons long after the last retry: watch for them, and only until they are there.
+  let barWatch = null;
+  const stopWaiting = () => { barWatch?.disconnect(); barWatch = null; };
+  onDispose(stopWaiting);
+  function waitForBar() {
+    const view = document.querySelector('#main-view');
+    if (barWatch || !view) return;
+    barWatch = new MutationObserver(() => {
+      if (gone || !route().startsWith('/playlist/')) return stopWaiting();
+      if (view.querySelector('[data-testid="playlist-page"] [data-testid="action-bar"]')) { stopWaiting(); render(); }
+    });
+    barWatch.observe(view, { childList: true, subtree: true });
+  }
   async function render() {
     if (gone) return;
     markAddSongs();
@@ -11809,7 +11848,8 @@ Object.defineProperty(window, 'TessDialPick', {
     if (!m) { current = ''; dropShelf(); return; }
     const uri = 'spotify:playlist:' + m[1];
     const page = document.querySelector('[data-testid="playlist-page"]');
-    if (!page?.querySelector('[data-testid="action-bar"]')) return;
+    if (!page?.querySelector('[data-testid="action-bar"]')) { current = uri; return waitForBar(); }
+    stopWaiting();
     if (current === uri && builtUri === uri && shelf && page.contains(shelf.root)) return;
     current = uri;
     const gen = ++refreshGen;
@@ -11829,6 +11869,8 @@ Object.defineProperty(window, 'TessDialPick', {
   onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));
   const unlisten = Spicetify.Platform.History.listen(() => {
     if (!/^\/(playlist|album)\//.test(route())) window.__tess?.light?.('');
+    // another playlist: the old one's records must not stand there while this one loads, or if it never does
+    if (shelfUri && route().split('/')[2] !== shelfUri.split(':')[2]) dropShelf();
     current = ''; builtUri = ''; setTimeout(render, 60); setTimeout(render, 300); setTimeout(render, 1200);
   });
   onDispose(() => typeof unlisten === 'function' && unlisten());
