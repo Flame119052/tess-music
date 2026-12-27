@@ -387,6 +387,13 @@
 
   const queue = {
     snapshot: queueSnapshot,
+    // Empty and unavailable mean different things before starting a song.
+    // Only the native queue separates personal additions unambiguously.
+    playback: () => safe(() => {
+      const q = getPlayerAPI()?.getQueue?.();
+      if (!Array.isArray(q?.queued) || !Array.isArray(q?.nextUp)) return null;
+      return { queued: q.queued, nextUp: q.nextUp };
+    }, null),
     nextTracks: readQueueTracks,
     add: (uris) => safeAsync(async () => {
       const api = getPlayerAPI();

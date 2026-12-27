@@ -1443,3 +1443,20 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
   Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
+- **26 Dec 2026 · Shared listening score (#191, #181).** Replay a bounded tail of the existing account's
+  listening store on demand. A small online predictor improved reciprocal rank from 0.404 to 0.415 in
+  the generated holdout. Keep explicit hides and DJ limits outside it, and freeze the sidebar between
+  intentional refreshes. The phone retains its standalone shelf rules. Desktop adds the same evidence
+  to every surface before the Dial balances its covers. See [measurements](algorithms.md#predicting-the-next-play).
+- **26 Dec 2026 · Keep the Tess DJ set local (#191).** Spotify can expose a queue without a reliable way
+  to remove exactly one occurrence of a song. Plan locally and play one track at a time. Yield to personal
+  additions, a manual selection or Spotify DJ. If the native queue cannot be checked, stop. The related
+  artist lookup can use the player’s current artist and Spotify’s own results only. Test native transitions,
+  autoplay and optional related artist data in Spotify before shipping.
+- **27 Dec 2026 · Keep the bounded predictor for this draft (#191).** An extra 32 generated listeners per
+  pattern improved top-five hits by 2.94 percentage points on average. Playlist hoppers lost 1.43 points.
+  Measure real behaviour before expanding it. There is no fit at launch or before 24 choices.
+- **27 Dec 2026 · Keep the playing song visible on Home (#191).** Start with a player shortcut even without
+  a context. Skip duplicate pictures down the ranked list, including other sizes of the same Spotify cover.
+  Apply direct and row hides across all four recommendations. Store these decisions by account and reset
+  them with listening history. The sidebar owns the one shared tracker.
