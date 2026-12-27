@@ -1,6 +1,6 @@
 // Find out what makes Spotify slow on this Mac: the same idle, scroll and page-change scenario, with one part of
 // Tess switched off at a time. Needs the window visible and in front, nothing playing, and :9222 open.
-// Usage: node tools/why-slow.mjs [out.json] [--reload]   (about 2 minutes; --reload adds two runs that reload the page:
+// Usage: node tools/why-slow.mjs [out.json] [--reload]   (about a minute, two with --reload; --reload adds two runs that reload the page:
 //        the installed Tess, and Spotify without Tess. It ends on a normal reload, so hot-load again afterwards.)
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -17,7 +17,11 @@ let id = 0; const pending = new Map();
 ws.onmessage = (e) => { const m = JSON.parse(e.data); pending.get(m.id)?.(m); pending.delete(m.id); };
 await new Promise((r) => (ws.onopen = r));
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-const ev = async (x) => (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true })).result?.result?.value;
+// A covered or sleeping window draws no frames, so anything that waits for one is given up on instead of hanging.
+const ev = async (x, ms = 12000) => Promise.race([
+  send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true }).then((r) => r.result?.result?.value),
+  sleep(ms).then(() => ({ note: 'no answer: is the window covered?' })),
+]);
 
 // Real CPU time per process, from the kernel's own counters (ps %cpu is a minute-long average).
 const clock = (x) => x.split(':').reduce((a, b) => a * 60 + Number(b), 0);
@@ -84,15 +88,16 @@ const HELP = `(() => {
 
 async function scenario(label, { nav = true } = {}) {
   await ev(HELP);
-  await ev(`__ws.go('/')`); await sleep(2500);
+  await ev(`__ws.go('/')`); await sleep(1500);
   const r = { label, visible: await ev('document.visibilityState'), tess: await ev(`!!window.__tess`) };
-  r.idle = await during(null, 5);
-  r.scroll = await during(() => ev('__ws.scroll(5000)'));
+  r.idle = await during(null, 3);
+  r.scroll = await during(() => ev('__ws.scroll(3000)'));
   if (nav) {
     r.pages = {};
     const uri = await ev(`document.querySelector('.Root__main-view a[href^="/playlist/"]')?.getAttribute('href') || ''`);
     for (const p of ['/collection/tracks', uri, '/search', '/'].filter(Boolean)) { r.pages[p.split('/').slice(0, 2).join('/') || '/'] = await ev(`__ws.go(${JSON.stringify(p)})`); await sleep(700); }
   }
+  save();
   console.log(label, JSON.stringify({ idleCpu: r.idle.cpu['spotify-page'], idleGpu: r.idle.cpu['spotify-gpu'], task: r.idle.page.TaskDuration, scroll: r.scroll.frames }));
   return r;
 }
@@ -106,6 +111,7 @@ async function profile(work) {
   return [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => `${Math.round(v)} ms ${k}`);
 }
 
+const save = () => writeFileSync(out, JSON.stringify(report, null, 1));
 const VARIANTS = {
   'no blur': '*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
   'no filters': '*,*::before,*::after{filter:none!important}',
@@ -116,6 +122,10 @@ const VARIANTS = {
 };
 
 await send('Performance.enable'); await send('Page.bringToFront');
+sh('open', ['-a', 'Spotify']); await sleep(1500);
+const drawn = await ev('new Promise((r) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 1000 ? requestAnimationFrame(f) : r(n); }; requestAnimationFrame(f); })', 4000);
+console.log('frames drawn in a second:', JSON.stringify(drawn));
+if (typeof drawn !== 'number' || drawn < 20) { console.log('The Spotify window is covered, or the screen is off. Uncover it and run this again.'); process.exit(2); }
 const report = {
   mac: { cores: cpus().length, model: cpus()[0].model, memoryGB: Math.round(totalmem() / 2 ** 30), swap: sh('sysctl', ['-n', 'vm.swapusage']).trim(), load: sh('sysctl', ['-n', 'vm.loadavg']).trim(),
     pressure: sh('memory_pressure', ['-Q']).trim().split('\n').pop(), biggest: sh('ps', ['-axmo', 'rss=,comm=']).split('\n').slice(0, 12).map((l) => l.trim().replace(/^(\d+)/, (n) => Math.round(n / 1024) + ' MB').replace(/\/Users\/[^/]+/, '~')) },
@@ -125,8 +135,8 @@ const report = {
 };
 report.runs.push(await scenario('as it is'));
 await ev(HELP);
-report.profileIdle = await profile(() => sleep(4000));
-report.profileScroll = await profile(() => ev('__ws.scroll(4000)'));
+report.profileIdle = await profile(() => sleep(3000));
+report.profileScroll = await profile(() => ev('__ws.scroll(3000)'));
 report.profilePage = await profile(async () => { await ev(`__ws.go('/collection/tracks')`); await sleep(500); await ev(`__ws.go('/')`); await sleep(500); });
 for (const [name, css] of Object.entries(VARIANTS)) {
   await ev(`(() => { const s = document.createElement('style'); s.id = 'tess-why'; s.textContent = ${JSON.stringify(css)}; document.head.appendChild(s); })()`);
@@ -146,6 +156,6 @@ if (reload) {
   await send('Page.reload'); await sleep(8000);
 }
 report.memoryAfter = spotifyMemory();
-writeFileSync(out, JSON.stringify(report, null, 1));
+save();
 console.log('wrote', out);
 ws.close(); process.exit(0);
