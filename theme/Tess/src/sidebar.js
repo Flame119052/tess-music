@@ -327,7 +327,116 @@ window.TessSidebar = (() => {
     return { create, clear() { queue.length = 0; palettes.clear(); } };
   }
 
-  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, totals }) {
+  // What Spotify itself remembers about your listening. The public Web API answers Spotify's own app with "too many
+  // requests" (seen on a real Mac), so everything here is read the way the app reads it: its recently played list, its
+  // own query behind your profile's top lists, and, where those are missing, your profile's recent artists and your
+  // On Repeat playlist. Held in memory only, never mixed into Tess's record, never given minutes. Whatever refuses is
+  // not asked again until Spotify restarts, and its part is simply not there. After the record is erased, nothing from
+  // before the erasing is shown again.
+  function spotifyStats({ changed, safe }) {
+    const MONTH = 28 * 86400000, HOURS = 6 * 3600000, SOON = 5 * 60000;
+    // answers and refusals belong to the session, not to this copy of the sidebar: rebuilding it asks nothing again
+    const session = window.__tessSpotifyStats ??= { refused: new Set(), accounts: new Map() };
+    const account = () => window.__tessListening?.account;
+    const cache = () => {
+      let c = session.accounts.get(account());
+      if (!c) session.accounts.set(account(), c = { data: {}, due: {} });
+      return c;
+    };
+    const key = () => 'tess:spot:erased:' + (account() || '');
+    const erasedAt = () => Number(safe(() => localStorage.getItem(key()))) || 0;
+    // null is a refusal (an error, a silence, an answer that isn't one): that source is finished for the session
+    async function from(source, read) {
+      if (session.refused.has(source)) return null;
+      let timer;
+      const late = new Promise((resolve) => { timer = setTimeout(resolve, 8000, null); });
+      const answer = await Promise.race([(async () => read())(), late]).catch(() => null);
+      clearTimeout(timer);
+      if (!answer) session.refused.add(source);
+      return answer;
+    }
+    const picture = (list) => list?.at(-1)?.url || list?.[0]?.url || list?.[0]?.uri || '';
+    const entry = (uri, name, type, image, artist) => uri && name ? { uri, name, type, artist: artist || '', images: [{ url: image || '' }] } : null;
+
+    const places = async () => (await Spicetify.Platform.RecentlyPlayedAPI.getContexts())?.map((c) => {
+      const at = Number(c.timestampMs) || 0;
+      return c?.uri && c.name ? { uri: c.uri, name: c.name, type: c.type || c.uri.split(':')[1], images: c.images || [], at: at && at < 1e12 ? at * 1000 : at } : null;
+    }).filter(Boolean);
+    async function topContent() {
+      const range = { offset: 0, limit: 5, sortBy: 'AFFINITY', timeRange: 'SHORT_TERM' };
+      const answer = await window.TessLink.graphql.request('userTopContent',
+        { includeTopArtists: true, topArtistsInput: range, includeTopTracks: true, topTracksInput: range });
+      const me = !answer?.errors?.length && answer?.data?.me?.profile;
+      if (!me) return null;
+      return {
+        artists: (me.topArtists?.items || []).map((i) => entry(i.data?.uri, i.data?.profile?.name, 'artist', picture(i.data?.visuals?.avatarImage?.sources))).filter(Boolean),
+        songs: (me.topTracks?.items || []).map((i) => entry(i.data?.uri, i.data?.name, 'track',
+          picture(i.data?.albumOfTrack?.coverArt?.sources), i.data?.artists?.items?.[0]?.profile?.name)).filter(Boolean),
+      };
+    }
+    async function profileArtists() {
+      const answer = await Spicetify.CosmosAsync.get(`https://spclient.wg.spotify.com/user-profile-view/v3/profile/${encodeURIComponent(account())}?playlist_limit=0&artist_limit=10&episode_limit=0`);
+      if (!answer || answer.error || answer.code >= 400 || !(answer.uri || answer.name)) return null;
+      return (answer.recently_played_artists || []).map((a) => entry(a.uri, a.name, 'artist', a.image_url)).filter(Boolean).slice(0, 5);
+    }
+    async function onRepeat() {
+      const root = await Spicetify.Platform.RootlistAPI.getContents();
+      const all = (items) => (items || []).flatMap((i) => i.items ? all(i.items) : [i]);
+      const list = all(root?.items).find((i) => i.name === 'On Repeat' &&
+        (i.owner?.username === 'spotify' || i.owner?.uri === 'spotify:user:spotify' || i.owner?.name === 'Spotify'));
+      if (!list) return [];
+      const got = await Spicetify.Platform.PlaylistAPI.getContents(list.uri, { offset: 0, limit: 5 });
+      return got?.items?.slice(0, 5).map((t) => entry(t.uri, t.name, 'track', picture(t.album?.images), t.artists?.[0]?.name)).filter(Boolean);
+    }
+    async function tops() {
+      const ready = safe(() => window.TessLink.graphql.has('userTopContent'));
+      const top = ready ? await from('userTopContent', topContent) : null;
+      const artists = top?.artists.length ? { list: top.artists, title: 'Artists on repeat', top: true }
+        : { list: await from('profile', profileArtists) || [], title: 'Artists played lately' };
+      const songs = top?.songs.length ? { list: top.songs, title: 'Top songs', top: true }
+        : { list: await from('onRepeat', onRepeat) || [], title: 'On Repeat' };
+      // the app's own query can arrive after Tess does: look again soon, not in six hours
+      return { artists, songs, again: ready || session.refused.has('userTopContent') ? HOURS : SOON };
+    }
+    return {
+      // Cheap to call often: nothing is asked again until it is old.
+      ask() {
+        if (!account() || document.hidden || navigator.onLine === false) return;
+        const c = cache(), now = Date.now();
+        if (!(now < c.due.places) && safe(() => Spicetify.Platform.RecentlyPlayedAPI)) {
+          c.due.places = now + SOON;
+          from('places', places).then((list) => { if (list) { c.data.places = list; changed(); } });
+        }
+        if (!(now < c.due.tops) && safe(() => Spicetify.CosmosAsync && window.TessLink)) {
+          c.due.tops = now + HOURS;
+          tops().then(({ artists, songs, again }) => {
+            c.due.tops = now + again;
+            // a refusal later in the day keeps what was already answered
+            if (artists.list.length) c.data.artists = artists;
+            if (songs.list.length) c.data.songs = songs;
+            changed();
+          });
+        }
+      },
+      // `known` are the things Tess's own record already shows: they are not said twice.
+      read(known) {
+        const { data } = account() ? cache() : { data: {} };
+        const erased = erasedAt();
+        const shown = (item) => !safe(() => window.TessTaste.hidden({ uri: item.uri }), false);
+        const top = Date.now() - erased > MONTH;
+        const part = (got) => ({ title: got?.title || '', top: !!got?.top, list: top ? (got?.list || []).filter(shown) : [] });
+        const seen = new Set(known);
+        return {
+          artists: part(data.artists),
+          songs: part(data.songs),
+          recent: (data.places || []).filter((item) => (!erased || item.at > erased) && shown(item) && !seen.has(item.uri) && seen.add(item.uri)).slice(0, 8),
+        };
+      },
+      erase() { safe(() => localStorage.setItem(key(), String(Date.now()))); },
+    };
+  }
+
+  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libImage, libPath, totals, safe }) {
     const board = el(`<section class="tw-week" aria-label="Listening record">
       <div class="tw-caption"><h2></h2><p></p><button hidden>Back to this week</button></div>
       <button class="tw-turn" type="button" aria-pressed="false" aria-describedby="tw-hint">
@@ -335,6 +444,12 @@ window.TessSidebar = (() => {
       <span id="tw-hint">Use the arrow keys to explore days. Enter pins a day. Escape returns.</span>
       <div class="tw-line"><b></b><span>Loading your listening record…</span></div>
       <div class="tw-detail" hidden><div class="tw-head"><h3></h3><small></small><button hidden>All days</button></div><div class="tw-tracks"></div></div>
+      <div class="tw-spot" role="group" aria-label="Your listening, from Spotify" hidden>
+        <section class="tw-artists" hidden><h3>Artists on repeat</h3><div class="tw-faces"></div></section>
+        <section class="tw-top" hidden><h3>Top songs</h3><div></div></section>
+        <section class="tw-recent" hidden><h3>Also played lately</h3><div></div></section>
+        <p></p>
+      </div>
       <div class="tw-archive" hidden><h3>Finished records</h3><div class="tw-weeks"></div></div>
       <button class="tw-jump">Browse library ↓</button>
     </section>`);
@@ -445,6 +560,50 @@ window.TessSidebar = (() => {
         if (!detail.hidden) mostPlayed();
         else if (tracks.firstChild) tracks.replaceChildren();
       }
+    }
+    const stats = spotifyStats({ safe, changed: () => { if (!disposed) paintSpotify(); } });
+    const spot = q(board, '.tw-spot');
+    let spotKey;
+    function paintSpotify() {
+      if (rail) return;
+      const known = loaded ? [...(current?.segments || []).map(s => s.uri), ...(current?.contexts || []).map(c => c.uri)] : [];
+      const found = stats.read(known);
+      const when = at => at ? (new Date(at).toDateString() === new Date().toDateString() ? time(at) : dayName(at) + ' ' + time(at)) : '';
+      const { artists, songs, recent } = found;
+      const key = JSON.stringify([artists.title, artists.list.map(a => a.uri), songs.title, songs.list.map(a => a.uri), recent.map(a => [a.uri, when(a.at)])]);
+      if (key === spotKey) return;
+      spotKey = key;
+      const open = item => item.type === 'track' ? Spicetify.Player.playUri(item.uri) : Spicetify.Platform.History.push(libPath(item.uri));
+      const rows = (section, items, detail) => {
+        q(spot, section).hidden = !items.length;
+        // Their own class: these are not rows of your library, and nothing that looks after those should find them.
+        q(spot, section + ' div').replaceChildren(...items.map(item => {
+          const row = el('<button type="button" class="tw-song"><i aria-hidden="true"></i><span class="tt-text"><b></b><small></small></span></button>');
+          const img = libImage(item, 36);
+          q(row, 'i').style.backgroundImage = img ? `url("${img}")` : '';
+          q(row, 'b').textContent = row.title = item.name;
+          q(row, 'small').textContent = detail(item) || '';
+          row.onclick = () => open(item);
+          return row;
+        }));
+      };
+      q(spot, '.tw-artists').hidden = !artists.list.length;
+      q(spot, '.tw-artists h3').textContent = artists.title;
+      q(spot, '.tw-top h3').textContent = songs.title;
+      q(spot, '.tw-faces').replaceChildren(...artists.list.map(item => {
+        const face = el('<button type="button"><i aria-hidden="true"></i><span></span></button>');
+        face.title = item.name;
+        const img = libImage(item, 72);
+        q(face, 'i').style.backgroundImage = img ? `url("${img}")` : '';
+        q(face, 'span').textContent = item.name;
+        face.onclick = () => open(item);
+        return face;
+      }));
+      rows('.tw-top', songs.list, item => item.artist);
+      rows('.tw-recent', recent, item => [item.artist, when(item.at)].filter(Boolean).join(' \u00b7 '));
+      spot.hidden = !(artists.list.length || songs.list.length || recent.length);
+      q(spot, 'p').textContent = artists.list.length && artists.top || songs.list.length && songs.top
+        ? 'From Spotify. Top lists cover about four weeks.' : 'From Spotify.';
     }
     function preview(index, pin = false) {
       if (index === focused && pin === pinned) return;
@@ -575,6 +734,8 @@ window.TessSidebar = (() => {
       // Only a library with no record at all gives up the space beside each cover.
       timeline.classList.toggle('tw-new', !!loaded && !current.totalMs && !current.podcasts.totalMs && !store.weeks().length);
       totals(current);
+      stats.ask();
+      paintSpotify();
     }
     function schedule({ type }) {
       if (disposed || !['load','song','erase','progress'].includes(type)) return;
@@ -583,7 +744,7 @@ window.TessSidebar = (() => {
         lastProgress = performance.now();
       }
       if (type === 'song') spin = !rail && !document.hidden && !selected;
-      if (type === 'erase') { reset(); }
+      if (type === 'erase') { stats.erase(); reset(); }
       if (queued || !loaded) return;
       queued = true;
       queueMicrotask(() => { queued = false; refresh(); });
@@ -597,6 +758,8 @@ window.TessSidebar = (() => {
       view?.dispose();
       view = null;
       canvas.width = canvas.width;
+      spotKey = undefined;
+      paintSpotify();
       rebuild();
     }
     function attach() {
@@ -862,7 +1025,7 @@ window.TessSidebar = (() => {
       if (!shown.length) list.append(empty);
     }
     const showWeek = weekView({
-      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath,
+      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libImage, libPath, safe,
       totals(week) {
         times = new Map((week?.contexts || []).map(row => [row.uri, row.ms]));
         for (const episode of week?.podcasts.segments || []) {

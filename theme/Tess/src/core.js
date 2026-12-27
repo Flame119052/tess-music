@@ -4959,11 +4959,12 @@
 
   // Only request the 300px cover variant when the drawn box is at most 150 CSS px (<= 300px on 2x Retina);
   // keep the original 640px URL everywhere larger and for canonical item signatures.
+  self.smallCover = (url) => url.replace(/(scdn\.co\/image\/ab67616d)0000b273/, '$100001e02');
   const libImage = (it, maxPx = 0) => {
     const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
     if (u.startsWith('spotify:mosaic:')) return 'https://mosaic.scdn.co/300/' + u.split(':').slice(2).join('');
     const full = u.startsWith('spotify:image:') ? imageUrl(u) : (u.startsWith('http') ? u : '');
-    return maxPx > 0 && maxPx <= 150 ? full.replace(/(scdn\.co\/image\/ab67616d)0000b273/, '$100001e02') : full;
+    return maxPx > 0 && maxPx <= 150 ? self.smallCover(full) : full;
   };
   const libPathCache = new Map();
   const libPath = (uri) => {

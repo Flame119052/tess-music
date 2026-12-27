@@ -367,7 +367,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Trade-off: the bot's cleaning is now lossy in more places — `~bob` and a pasted phone number are replaced — which is
   the right direction for a public issue. (#85)
 
-- **D-76 · 15 Nov 2026 · Owner** — One review tag names the model, the **machine** and an optional focus:
+- **D-233 · 15 Nov 2026 · Owner** — One review tag names the model, the **machine** and an optional focus:
   `@tess-review pr provider=… model=… effort=… author=… machine=github|mac|omarchy prompt="…"`. `machine=` omitted means
   today's GitHub-hosted review, so no existing tag changes meaning; `prompt=` becomes the reviewer's focus, capped at 400
   characters and framed as extra attention, never permission. A tag for `mac` or `omarchy` is checked by the workflow,
@@ -379,7 +379,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   refusal codes and the CRLF-safe parser from #90, whose dispatcher needed a runner and a stored T3 sign-in; that PR is
   closed in favour of this. (#71)
 
-- **D-77 · 15 Nov 2026 · Owner** — A machine review is **sent only to a thread T3 reports at `approval-required`**, and
+- **D-234 · 15 Nov 2026 · Owner** — A machine review is **sent only to a thread T3 reports at `approval-required`**, and
   the thread never posts it. The watcher opens the thread with a fixed first line that holds nothing from the pull
   request, reads the thread's runtime mode back from the local T3 server, and only then sends the diff, the issue and the
   focus; a wider mode is refused with a comment naming the setting. The thread answers with the review as its last
@@ -395,7 +395,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   T3's own mapping (assistant: OS read-only, no network; assistant: per-tool approval), and files outside the worktree stay
   readable by the owner's own account, so the Mac stays opt-in per tag and GitHub stays the default. (#71, #105)
 
-- **D-78 · 15 Nov 2026 · Owner** — A machine review runs in the **same stripped copy** the GitHub job reads, and reads
+- **D-235 · 15 Nov 2026 · Owner** — A machine review runs in the **same stripped copy** the GitHub job reads, and reads
   `idle` as the end of a turn. `t3 thread start` can only give a thread a project root or a new worktree, so the watcher
   builds a commit in its own clone whose tree is the reviewed head with every agent setting, instruction file (any depth,
   any letter case) and link removed, and starts the thread on a worktree of that ref; the commit has no parent, so the
@@ -411,7 +411,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   #104's bounds entirely. *Trade-off:* `t3 thread start` takes no token limit, so the comment says `Cap: none on this
   path` and the bound is the same `timeout_s` the GitHub job uses. (#71, #105)
 
-- **D-79 · 15 Nov 2026 · Owner** — The reviewer's copy gets an **object store of its own**. D-78 built the stripped
+- **D-236 · 15 Nov 2026 · Owner** — The reviewer's copy gets an **object store of its own**. D-235 built the stripped
   commit in the watcher's clone, and a worktree of it shares that clone's object store, so `git show <sha>:AGENTS.md`
   answered from inside the thread's folder — the removed instructions were one command away. Now a pull request's head
   is fetched into a scratch bare repository under the state directory, the filtered tree is archived out of it and
@@ -426,7 +426,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   is the checkout the watcher keeps current), so the copy can see the public history — never the reviewed commit. A
   temporary T3 project per review was rejected: a new project gets the environment's default runtime mode, not the
   `approval-required` the gate needs, and `t3 project add` cannot set one. (#71, #105)
-- **D-80 · 15 Nov 2026 · Agent** — One privacy filter for every report path is a function copied byte for byte, not a new
+- **D-237 · 15 Nov 2026 · Agent** — One privacy filter for every report path is a function copied byte for byte, not a new
   installed file: `installer/redact.sh` holds `tess_redact`, the installer's failure report, the doctor's report and the
   rescue report each carry that same function, and `tools/check-safety.sh` fails if any copy drifts. It removes the home
   folder of every account on the Mac, this account's short name where no letter touches it, this Mac's computer and local
@@ -435,7 +435,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   new signed part the rescue line cannot rely on or a thing that silently goes missing. The gate removes the real
   problem: the installer leaked the account name while the doctor removed it (SEC-10), because the two were written
   separately. *Revisit* if the filter ever needs to change between report paths, which it must not.
-- **D-81 · 15 Nov 2026 · Agent** — Tess takes ownership of a Spotify bundle only after macOS confirms it is Spotify's own
+- **D-238 · 15 Nov 2026 · Agent** — Tess takes ownership of a Spotify bundle only after macOS confirms it is Spotify's own
   app: `CFBundleIdentifier` is `com.spotify.client`, `codesign --verify --strict` passes, `spctl` accepts it, and
   `codesign --verify --strict --ignore-resources -R=…` tests a code requirement — `anchor apple generic and certificate
   leaf[subject.OU] = "2FNC3A47ZF"` — against the signature itself, never a line read out of `codesign -dvvv` output. The
@@ -1668,3 +1668,20 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   turns twice per song. Considered: above the Dial (pushes the Dial, the screen's centre, below the fold on small
   windows); a moving equaliser (endless motion costs about a third of a core, D-52); a full-width hero with blurred
   artwork (another large picture to blur and paint).
+- **D-231 · 27 Dec 2026 · Agent (Krish asked for the job; the choice is open to him)** — The playlist's shelf of records
+  becomes its run: songs in playlist order, width by length, cover colour, height by how often the artist appears; drag
+  and let go to play. The list cannot show a whole playlist at once or where its regulars cluster. Considered: release
+  eras (the playlist data Tess reads has no release dates); mood or energy (Spotify gives no such data for an unmixed
+  playlist, and inventing it is out); when songs were added (often one day for a whole playlist); one lane per artist
+  (busy). The hover no longer opens a gap: nothing moves under the pointer, and no cover floats over the strip.
+- **D-232 · 27 Dec 2026 · Agent** — The library also shows what Spotify remembers: recently played, top songs and
+  artists. The public Web API answers the app with "too many requests" on a real Mac, so it is not used. Sources are the
+  app's own: `RecentlyPlayedAPI`, the `userTopContent` query, and failing that the profile's recent artists and the On
+  Repeat playlist, each under its own name. A source that refuses is not asked again that session. Held in memory only,
+  labelled as Spotify's, never counted into Tess's minutes. Hidden picks stay hidden; after the record is erased, older
+  plays never return and the top lists stay away for four weeks.
+  Considered: retrying after a pause (keeps knocking on a refusing door); writing Spotify's history into Tess's record
+  (no durations, so minutes would be made up); showing the top lists straight after an erase (looks as if it failed).
+- **D-239 · 27 Dec 2026 · Agent** — Include the DJ's reason in the queue's change check so a new explanation
+  shows up even when the song stays the same. Use the library's smaller artwork for DJ sleeves and Spotify
+  listening highlights. Both fit within 150 pixels, so a 300-pixel picture covers a Retina display.
