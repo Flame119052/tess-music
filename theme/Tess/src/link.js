@@ -77,7 +77,7 @@
   const playerSubs = new Map();
   let attachedPlayer = null;
   const attachedHandlers = new Map();
-  let playerWatch = 0;
+  let playerWatch = 0, playerWatchMs = 0, attachedSince = 0;
 
   function detachPlayer() {
     if (!attachedPlayer) return;
@@ -86,6 +86,7 @@
     }
     attachedHandlers.clear();
     attachedPlayer = null;
+    attachedSince = 0;
   }
 
   function ensurePlayerHandler(p, type) {
@@ -112,6 +113,7 @@
       // Detach first: Spicetify's webpack binding copies the same eventListeners map onto the new Player.
       detachPlayer();
       attachedPlayer = p;
+      attachedSince = Date.now();
       for (const type of playerSubs.keys()) ensurePlayerHandler(p, type);
     } else {
       for (const type of playerSubs.keys()) ensurePlayerHandler(p, type);
@@ -124,18 +126,26 @@
     return n;
   }
 
+  function schedulePlayerWatch(ms) {
+    if (playerWatch && playerWatchMs === ms) return;
+    if (playerWatch) clearInterval(playerWatch);
+    playerWatchMs = ms;
+    playerWatch = setInterval(() => {
+      if (disposed) { clearInterval(playerWatch); playerWatch = 0; playerWatchMs = 0; return; }
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncPlayerListeners();
+      // Poll fast during startup/swap windows, then back off from 20 Hz to 0.5 Hz once stable.
+      const want = attachedPlayer && attachedSince && Date.now() - attachedSince > 3000 ? 2000 : 50;
+      if (want !== playerWatchMs) schedulePlayerWatch(want);
+    }, ms);
+  }
+
   function updatePlayerWatch() {
     if (disposed || totalPlayerSubs() === 0) {
-      if (playerWatch) { clearInterval(playerWatch); playerWatch = 0; }
+      if (playerWatch) { clearInterval(playerWatch); playerWatch = 0; playerWatchMs = 0; }
       return;
     }
-    if (!playerWatch) {
-      playerWatch = setInterval(() => {
-        if (disposed) { clearInterval(playerWatch); playerWatch = 0; return; }
-        if (typeof document !== 'undefined' && document.hidden) return;
-        syncPlayerListeners();
-      }, 50);
-    }
+    if (!playerWatch) schedulePlayerWatch(50);
   }
 
   // ---------- URI parsing fallback ----------
