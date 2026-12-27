@@ -135,7 +135,8 @@
     // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, this song and
     // the ones lined up after it. Between songs the last picture holds.
     if (song) djCovers = [song, ...(view?.coming || []).slice(0, 2)].map(songArtOf);
-    const covers = [...new Set((on && djCovers.length ? djCovers : savedSongs.map(x => x.img)).filter(Boolean))].slice(0, 3);
+    const covers = [...new Set((on && djCovers.length ? djCovers : savedSongs.map(x => x.img)).filter(Boolean))]
+      .slice(0, 3).map(src => window.__tess?.smallCover?.(src) || src);
     const sleeves = djCard.querySelector('.dj-sleeves');
     if (sleeves.dataset.covers !== covers.join(' ')) {
       sleeves.dataset.covers = covers.join(' ');
@@ -143,7 +144,7 @@
       sleeves.querySelectorAll('.out').forEach(n => n.remove());
       const had = new Map([...sleeves.children].map(n => [n.getAttribute('src'), n]));
       const next = covers.map((src, i) => {
-        const img = had.get(src) || el('<img alt="">');
+        const img = had.get(src) || el('<img alt="" decoding="async">');
         if (!had.has(src)) { img.onerror = () => { img.hidden = true; }; img.src = src; }
         img.style.setProperty('--n', i);
         return img;

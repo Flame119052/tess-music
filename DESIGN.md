@@ -52,8 +52,8 @@ graphite and a white accent; no colour is invented for it. Glass, menus and pane
 through. Spotify's green is gone.
 
 **A still cover is shown as the original picture** (the owner's word): no gloss, tint, gradient, filter or recolouring
-over it; rounded corners and a shadow outside it are fine. Spines on the shelf and labels on records are pieces of the
-cover, not covers. An artist's photo may melt into the page at its foot. Record colours are calm: one colour a day,
+over it; rounded corners and a shadow outside it are fine. Colours in a playlist's run and labels on records are taken
+from the cover, not covers. An artist's photo may melt into the page at its foot. Record colours are calm: one colour a day,
 taken from that day's most played cover and darkened like dyed vinyl.
 
 ## Sizes and spacing (points, at every window size)
@@ -85,11 +85,14 @@ taken from that day's most played cover and darkened like dyed vinyl.
   closed.
 - **Library**: your week as one line (a small record and your hours), one search field with the filter in it, then your
   music. Pointing at the record names a day; a click opens it. A record looks out of its sleeve only while it plays or
-  under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves.
-- **Playlist**: cover, title and actions, then the shelf: one record per album standing in a row, with nothing written
-  on it. Point to part the row, click to go to its first song, double click to play. No disc, labels or switches: the
-  page had passed the point where there is too much to take in. A disc slides out of the cover only on an album page.
-- **Mixed playlist**: the shelf becomes one wave, each song in its cover's colour and as long as it lasts. The height is
+  under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves. Under the record, what
+  Spotify itself remembers (top artists and songs, recent plays), always said to be Spotify's and never given minutes;
+  beside the narrow library's list only the artists show.
+- **Playlist**: cover, title and actions, then its run: every song in order as one still strip, as wide as it is long,
+  in its cover's colour, standing as tall as its artist is frequent in this playlist. Drag through it and let go to
+  play. Under it, one line for what you point at and the few artists it leans on. Nothing moves under the pointer. A
+  disc slides out of the cover only on an album page.
+- **Mixed playlist**: the run becomes one wave, each song in its cover's colour and as long as it lasts. The height is
   Spotify's own loudness data; without it a plain even band, never an invented wave. A join opens Spotify's editor.
 - **Panels**: the right panel (side cover, live lyrics, queue) sits on the same surface. Its actions are quiet grey.
 - **Top strip** on pages: appears together with the page's name once the page title scrolls under it. It is the only

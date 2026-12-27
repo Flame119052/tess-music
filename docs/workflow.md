@@ -110,7 +110,7 @@ round skips to the next model. Gemini 4 Neon runs in this job on `machine=github
 - **`provider=antigravity` on `mac` or `omarchy`** is refused in one line: Krish chose the GitHub path. Gemini 4 Neon
   runs in the GitHub job (D-107, D-109).
 
-What the machine path enforces, before any pull-request text reaches a thread (D-77, D-78):
+What the machine path enforces, before any pull-request text reaches a thread (D-234, D-235):
 
 - **The thread's runtime mode.** The watcher opens the thread with one fixed line that contains nothing from the pull
   request, reads the mode T3 reports back, and only sends the diff, the issue and the focus when it is
