@@ -2,10 +2,22 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Tess DJ card and Home's light, 27 Dec 2026
+
+The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
+Home (D-229, D-230). Checked on the stand-in page only. Still to judge in real Spotify: the look and the cost.
+
 ## Pop-ups, 27 Dec 2026
 
 Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share one glass lit by the playing cover
 (D-222; coverage in [screens.md](screens.md) section 7). Checked on the stand-in page only, not yet seen in real Spotify.
+## The player and the song's colour, 27 Dec 2026
+
+After Krish's MacBook pass: the app takes its colour from the playing cover again, the bar begins at the cover, the
+full-screen controls are larger, lyrics are timed to the singing and fill word by word, and the queue goes back to the
+start of the list (D-224 to D-226). Checked on the stand-in page only. Still to judge in real Spotify: whether the two
+late songs are now in time, how the queue reaches back on a real playlist or album, and the cost of the drifting light.
+
 ## Five layout fixes, 27 Dec 2026
 
 Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
@@ -42,6 +54,17 @@ branch supplies the account and the shared listening tracker. Until those arrive
 Spotify's own choices and session-only feedback. See [the synthetic replay](algorithms.md#predicting-the-next-play).
 Real Mac timing, Spotify's queue transitions and the availability of related music are still open.
 Nothing here has been released.
+
+## Tess DJ history and continuing sets, 27 Dec 2026
+
+The #310 branch keeps the whole DJ session available through Previous,
+Next and the full-screen queue. Home previews the next song. The picker
+spaces out artists and learns from skips, replays and artist transitions.
+It also learns which discoveries work and brings promising tracks back over
+the next few days. See the [generated comparison](algorithms.md#tess-dj). The built theme ran
+on a stand-in Spotify page. Mac media keys, live metadata and song changes
+still need checking. This change has not shipped.
+
 ## Startup and live updates, 27 Dec 2026
 
 [Draft #290](https://github.com/Flame119052/tess-music/pull/290) brings the playing bar up with working controls

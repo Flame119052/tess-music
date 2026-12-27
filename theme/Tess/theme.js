@@ -1564,6 +1564,7 @@ Object.defineProperty(window, 'TessListening', {
         }
       }
       credit(p.uri);
+      if (p.artist) rows.get(p.uri).artist = p.artist;
       if (source !== p.uri) credit(source);
       if (p.album !== source && p.album !== p.uri) credit(p.album);
       if (queued && !p.automatic) stats(p.uri).queue += weight;
@@ -1591,6 +1592,24 @@ Object.defineProperty(window, 'TessListening', {
     const predictions = predict(contexts, date, now);
     for (const [uri, value] of predict(tracks, date, now)) predictions.set(uri, value);
     return { rows, pairs, last, context, skips, now, predictions };
+  }
+
+  // The last two songs may both be resting. Their artists still tell
+  // us something useful about the transition, even without audio data.
+  function artistPairs(model) {
+    const artists = new Map();
+    for (const [uri,next] of model.pairs) {
+      const from = model.rows.get(uri)?.artist;
+      if (!from) continue;
+      for (const [to,weight] of next) {
+        const name = model.rows.get(to)?.artist;
+        if (!name || name === from) continue;
+        if (!artists.has(from)) artists.set(from,new Map());
+        const pairs = artists.get(from);
+        pairs.set(name,(pairs.get(name) || 0) + weight);
+      }
+    }
+    return artists;
   }
 
   function score(item, model, prior = false) {
@@ -1650,20 +1669,83 @@ Object.defineProperty(window, 'TessListening', {
     return { item, score, reason };
   }
 
+  // Discovery lives beside the account's existing feedback. A future
+  // listen needs a playable ID even after the Radio queue has changed.
+  function outcome(previous, e, saved) {
+    const { name, cover, year, tempo, energy, source } = e.discovery;
+    const share = clamp(e.heard / (e.duration || 180000));
+    const early = e.type === 'skip';
+    return {
+      uri:e.uri, artist:e.artist, genre:e.genre || previous?.genre, album:e.album || previous?.album,
+      name:name || previous?.name, year:year || previous?.year, tempo:tempo || previous?.tempo,
+      energy:energy ?? previous?.energy,
+      source:previous?.source || source,
+      cover:/^(spotify:image:|https:\/\/i\.scdn\.co\/)/.test(cover) ? cover : previous?.cover,
+      at:e.at, share, early, saved, replayed:!!e.replayed,
+      // Navigating back and listening again is one trial with a stronger
+      // signal. Only scheduled returns count toward the two-return limit.
+      plays:(previous?.plays || 0) + (previous && e.replayed ? 0 : 1),
+      value:early ? -1 + 0.6 * clamp(e.heard / 25000) : 2 * share - 1,
+    };
+  }
+  function due(row, time) {
+    const age = time - row.at;
+    if (row.early || row.plays >= 3 || age > 7 * DAY) return false;
+    const strong = row.saved || row.replayed || row.share >= 0.8;
+    if (!strong && row.share < 0.55) return false;
+    return age >= (row.plays > 1 ? 3 : strong ? 1 : 2) * DAY;
+  }
+  function discoveryFit(trials, time) {
+    const period = at => Math.floor(new Date(at).getHours() / 6);
+    const bucket = period(time);
+    const evidence = new Map();
+    function features(x, at) {
+      const keys = ['artist:' + x.artist];
+      if (x.genre) keys.push('genre:' + x.genre, 'genre:' + x.genre + '/' + at);
+      if (x.year) keys.push('decade:' + Math.floor(x.year / 10));
+      return keys;
+    }
+    for (const row of trials.values()) {
+      if (time < row.at || time - row.at > 30 * DAY) continue;
+      const at = period(row.at);
+      const weight = half(time - row.at,10);
+      const value = !row.early && (row.saved || row.replayed) ? 1 : row.value;
+      for (const key of ['all','time:' + at,...features(row,at)]) {
+        const r = evidence.get(key) || { sum:0, n:0 };
+        r.sum += weight * value;
+        r.n += weight;
+        evidence.set(key,r);
+      }
+    }
+    // A little prior weight keeps a single skip from eliminating a genre.
+    const mean = key => {
+      const r = evidence.get(key);
+      return r ? r.sum / (2 + r.n) : 0;
+    };
+    return {
+      cautious:mean('all') + mean('time:' + bucket) < -0.5,
+      score:x => features(x,bucket).reduce((s,key) => s + (key.startsWith('artist:') ? 28 : 14) * mean(key),0),
+    };
+  }
+
   function create({ listening, storage, now = Date.now, account = '', useModel = true } = {}) {
     const key = 'tess:taste:1:' + account;
     let hides = new Map(), members = new Set(), events = [], model, closed;
-    const why = new Map(), sidebar = new Map();
+    const why = new Map(), sidebar = new Map(), trials = new Map();
     function load() {
       try {
         const data = JSON.parse(storage?.getItem(key) || '{}');
+        if (Array.isArray(data.trials)) for (const row of data.trials.slice(-96)) {
+          if (/^spotify:track:[A-Za-z0-9]+$/.test(row?.uri) && valid(row.artist) &&
+              Number.isFinite(row.value) && Number.isFinite(row.at)) trials.set(row.uri,row);
+        }
         if (Array.isArray(data.hides)) hides = new Map(data.hides.filter(x => valid(x?.[0]) && Array.isArray(x[1])));
         if (Array.isArray(data.events)) events = data.events.filter(e => valid(e?.uri) && Number.isFinite(e.at)).slice(-400);
       } catch {}
       members = new Set([...hides.values()].flat());
     }
     function save() {
-      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events })); } catch {}
+      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] })); } catch {}
     }
     function hide(key, uris = []) {
       if (closed || !valid(key)) return;
@@ -1690,7 +1772,17 @@ Object.defineProperty(window, 'TessListening', {
       if (e.type === 'hide') return hide(e.uri);
       if (e.type === 'unhide') return unhide(e.uri);
       if (!['save', 'unsave', 'queue', 'skip', 'finish'].includes(e.type)) return;
-      events.push({ type: e.type, uri: e.uri, at: Number.isFinite(e.at) ? e.at : now(),
+      const at = Number.isFinite(e.at) ? e.at : now();
+      const prior = trials.get(e.uri);
+      if (prior && (e.type === 'save' || e.type === 'unsave')) prior.saved = e.type === 'save';
+      if (e.discovery && Number.isFinite(e.heard) && valid(e.artist)) {
+        const lastSave = events.findLast(x => x.uri === e.uri && (x.type === 'save' || x.type === 'unsave'));
+        const trial = outcome(prior,{ ...e, at },lastSave ? lastSave.type === 'save' : !!(prior?.saved || e.discovery.saved));
+        trials.delete(e.uri);
+        trials.set(e.uri,trial);
+        if (trials.size > 96) trials.delete(trials.keys().next().value);
+      }
+      events.push({ type: e.type, uri: e.uri, at,
         artist: e.artist, genre: e.genre, album: e.album });
       if (events.length > 400) events.shift();
       model = null;
@@ -1700,6 +1792,7 @@ Object.defineProperty(window, 'TessListening', {
     function erase() {
       if (closed) return;
       events = [];
+      trials.clear();
       model = null;
       sidebar.clear();
       why.clear();
@@ -1756,12 +1849,17 @@ Object.defineProperty(window, 'TessListening', {
       }
       return explain(locked.concat(fresh).slice(0, limit));
     }
-    function session({ seed, pool = [], mood, length = 12, offset = 0, landing } = {}) {
+    function session({ seed, pool = [], mood, length = 12, offset = 0, landing,
+      recent = [], avoided = [], replay } = {}) {
       if (closed || !Array.isArray(pool) || !(length > 0)) return [];
-      const m = snapshot(), own = [], radio = [];
+      const m = snapshot(), own = [], radio = [], returns = [];
+      const explore = m.explore ||= discoveryFit(trials,m.now);
       const seedUri = typeof seed === 'string' ? seed : seed?.uri;
-      const used = new Set([seedUri]);
+      const used = new Set([seedUri]), recordings = new Set();
       const skips = m.skips.slice(-2);
+      const trail = recent.slice(-5);
+      const artists = m.artists ||= artistPairs(m);
+      const rest = new Set(avoided.map(artistOf));
       let prev = typeof seed === 'string' ? pool.find(t => t.uri === seed) : seed;
       for (const item of pool) {
         if (!isTrack(item?.uri) || used.has(item.uri) || hidden(item) || !artistOf(item)) continue;
@@ -1771,11 +1869,36 @@ Object.defineProperty(window, 'TessListening', {
         const row = score(item, m);
         if (skips.length === 2 && skips.some(e => (e.genre && e.genre === item.genre) ||
           (e.album && e.album === item.album))) row.score -= 60;
+        const trial = trials.get(item.uri);
         const discovery = item.source === 'radio' || item.source === 'related';
+        // A successful first listen also enters the ordinary listening
+        // pool. Route both copies through the same spacing rule.
+        if (trial && m.now - trial.at <= 30 * DAY) {
+          if (hidden(trial)) continue;
+          if (due(trial,m.now) && (!r || m.now - r.last >= DAY)) {
+            row.score += trial.saved || trial.replayed ? 18 : 8 * trial.share;
+            row.reason = trial.saved ? 'A discovery you saved' : trial.replayed ? 'A discovery you replayed' : 'Another listen from Tess DJ';
+            returns.push(row);
+            continue;
+          }
+          if (discovery || m.now - trial.at < (trial.early ? 14 : 7) * DAY) continue;
+        }
+        // A skip rests the artist even after a good song breaks the skip
+        // streak. A replay nudges the next few choices towards that sound.
+        if (rest.has(artistOf(item))) row.score -= 48;
+        if (replay && !skips.length) {
+          if (artistOf(item) === artistOf(replay)) row.score += 14;
+          if (item.genre && item.genre === replay.genre) row.score += 7;
+        }
+        if (discovery) {
+          if (r?.heard) continue;
+          row.score += explore.score(item);
+        }
         (discovery ? radio : own).push(row);
       }
       own.sort(descending);
       radio.sort(descending);
+      returns.sort(descending);
       // Without genres or eras, take the second skip as a request to
       // leave the current cluster of favourites for a different one.
       if (skips.length === 2 && own.length > 2 && !skips.some(e => e.genre)) {
@@ -1785,27 +1908,51 @@ Object.defineProperty(window, 'TessListening', {
       }
       const picks = [];
       const count = Math.min(100, Math.floor(length));
-      const close = own.find(r => r.item.uri === landing)?.item ||
-        (count >= 5 && own.length >= count ? own[1]?.item : null);
+      const base = mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42;
+      const energyCost = (song, target) => Number.isFinite(song.energy) ? 26 * Math.abs(song.energy - target) : 0;
+      function distance(a,b) {
+        if (!a || !b) return 0;
+        let cost = 0;
+        if (Number.isFinite(a.energy) && Number.isFinite(b.energy)) cost += 14 * Math.abs(a.energy - b.energy);
+        if (a.tempo && b.tempo) cost += Math.min(20, Math.abs(a.tempo - b.tempo) * 0.65);
+        if (a.year && b.year) cost += Math.min(24, Math.abs(a.year - b.year) * 0.8);
+        if (a.genre && b.genre && a.genre !== b.genre) cost += 14;
+        return cost;
+      }
+      // Reserve a familiar ending near the low end of the arc, then
+      // choose the penultimate song to connect the two sides of the gap.
+      let close = landing && own.find(r => r.item.uri === landing)?.item;
+      if (!close && count >= 5 && own.length >= count) {
+        let best = -Infinity;
+        for (const row of own.slice(1,13)) {
+          const value = row.score - energyCost(row.item,base);
+          if (value > best) { best = value; close = row.item; }
+        }
+      }
       for (let i = 0; i < count; i++) {
         const slot = i + offset;
         const land = i === count - 1;
-        const target = (mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42) +
-          Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
+        const target = base + Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
         const follows = m.pairs.get(prev?.uri || seedUri || m.last);
+        const related = (!skips.length || i) && artists.get(artistOf(prev));
         function choose(list) {
           let best, max = -Infinity, tried = 0;
           for (const row of list) {
             const x = row.item;
-            if (used.has(x.uri) || sameArtist(x,prev)) continue;
+            if (used.has(x.uri) || recordings.has(x.recording) || sameArtist(x,prev)) continue;
+            const returningArtist = trail.some(t => sameArtist(x,t));
+            if (list !== own && (returningArtist || rest.has(artistOf(x)) || distance(prev,x) >= 24)) continue;
             // Keep a deep library cheap. Look beyond a run of ineligible
             // artists, but smooth only among the strongest viable songs.
-            if (++tried > 64) break;
+            if (++tried > 128) break;
             let fit = row.score + 16 * Math.log1p(follows?.get(x.uri) || 0);
-            if (Number.isFinite(x.energy)) fit -= 16 * Math.abs(x.energy - target);
-            if (prev?.tempo && x.tempo) fit -= Math.min(9, Math.abs(x.tempo - prev.tempo) / 5);
-            if (prev?.year && x.year) fit -= Math.min(5, Math.abs(x.year - prev.year) / 4);
-            if (prev?.genre && x.genre === prev.genre) fit += skips.length === 2 ? -12 : 4;
+            if (related) fit += Math.min(12, 8 * Math.log1p(related.get(artistOf(x)) || 0));
+            // After two skips, matching the rejected song is a poor guide.
+            if (skips.length < 2 || i) fit -= distance(prev,x);
+            fit -= energyCost(x,target);
+            if (returningArtist) fit -= 22;
+            if (x.album && trail.some(t => t.album === x.album)) fit -= 8;
+            if (i === count - 2 && close) fit -= distance(x,close);
             if (land || !slot) fit += (m.rows.get(x.uri)?.heard || x.saved) ? 8 : 0;
             if (close && x.uri === close.uri) fit += land ? 50 : -50;
             if (close && i === count - 2 && sameArtist(close,x)) fit -= 20;
@@ -1813,20 +1960,32 @@ Object.defineProperty(window, 'TessListening', {
           }
           return best;
         }
-        const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
-        const discovery = surprise && choose(radio);
-        const best = discovery && own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
+        const retry = slot % 12 === 6;
+        const surprise = slot % 12 === 3 || (slot % 12 === 8 && !explore.cautious);
+        const discovery = !land && !skips.length && (retry || surprise) && choose(retry ? returns : radio);
+        // A discovery needs a familiar song to come back to.
+        const best = discovery && own.some(r => !used.has(r.item.uri) && !recordings.has(r.item.recording) &&
+          !sameArtist(r.item,discovery.item))
           ? discovery : choose(own);
         if (!best) break;
         used.add(best.item.uri);
-        const reason = follows?.get(best.item.uri) >= 0.5 ? 'You\u2019ve played this next' : best.reason;
-        picks.push({ uri: best.item.uri, reason });
+        if (best.item.recording) recordings.add(best.item.recording);
+        const reason = best === discovery ? best.reason : follows?.get(best.item.uri) >= 0.5 ? 'You\u2019ve played this next' :
+          replay && !skips.length && artistOf(best.item) === artistOf(replay) ? 'More from an artist you replayed' :
+          related && related.get(artistOf(best.item)) >= 0.5 ? 'You\u2019ve played these artists together' : best.reason;
+        picks.push({ uri: best.item.uri, reason, ...(best === discovery && { discovery:true }) });
         why.set(best.item.uri, reason);
         prev = best.item;
+        trail.push(prev);
+        if (trail.length > 5) trail.shift();
       }
       return picks;
     }
     return {
+      rediscover() {
+        const time = now();
+        return closed ? [] : [...trials.values()].filter(row => due(row,time)).map(row => ({ ...row }));
+      },
       order, session, feedback, hide, unhide, hidden, hides: () => [...hides.keys()],
       explain: uri => why.get(uri) || '', refreshSidebar: () => sidebar.clear(), erase,
       dispose() { closed = true; off?.(); model = null; sidebar.clear(); why.clear(); },
@@ -1849,7 +2008,7 @@ Object.defineProperty(window, 'TessListening', {
   }
   window.TessTaste?.dispose?.();
   const api = { create, dispose() { current?.dispose(); current = bound = null; } };
-  for (const name of ['order', 'session', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
+  for (const name of ['order', 'session', 'rediscover', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
     api[name] = (...args) => active()[name](...args);
   window.TessTaste = api;
 })();
@@ -3922,7 +4081,7 @@ window.TessSidebar = (() => {
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
   const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
-  const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
+  const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-dj, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 512;
   const fullChange = () => ({ full: true });
   let otherSubtreeSel = '';
@@ -4205,55 +4364,101 @@ window.TessSidebar = (() => {
     if (artImages.size > 24) artImages.delete(artImages.keys().next().value);
     return artImages.get(url);
   }
-  const GLOW_LAYERS = [[0.5, 0.5, 1.5, 0.85, 1 / 70], [0.7, 0.5, 1.1, 0.55, -1 / 95], [0.25, 0.75, 0.9, 0.45, 1 / 120]];
-  function paintGlow(canvas, img, seconds, layers = GLOW_LAYERS, look = `blur(9px) brightness(${glowDim(img)})`) {
+  // ---------------- the song's colours ----------------
+  // Everything that takes its colour from the artwork reads it from here: one accent (--tess-accent) and three deep
+  // colours for the light behind the window and the full-screen player. Worked out once per cover.
+  const NO_COLOUR = [[0, 0], [0, 0], [0, 0]];
+  const hslRgb = (h, s, l) => {
+    const a = s * Math.min(l, 1 - l);
+    return [0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); });
+  };
+  const luminance = (rgb) => rgb.reduce((t, v, i) => t + (((v / 255 + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][i], 0);
+  // The lightest a colour may be and still carry the quietest words: white at 60%, on a card that adds 5.5% white,
+  // at 4.6 to 1. A blue may then be far stronger than a yellow, so every cover glows as richly as it can.
+  function deepest(h, s) {
+    let low = 0, high = 0.6;
+    for (let n = 0; n < 10; n++) {
+      const l = (low + high) / 2, under = hslRgb(h, s, l).map((v) => v * 0.945 + 14);
+      if ((luminance(under.map((v) => v * 0.4 + 153)) + 0.05) / (luminance(under) + 0.05) >= 4.6) low = l; else high = l;
+    }
+    return low;
+  }
+  function makePalette(hues, coloured) {
+    const [h, s] = hues[0];
+    // the accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough
+    let lift = 0.6;
+    while (coloured && lift < 0.95 && luminance(hslRgb(h, Math.max(0.6, s), lift)) < 0.42) lift += 0.02;
+    return {
+      accent: coloured ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
+      base: hslRgb(h, s, deepest(h, s) * 0.34),
+      lights: hues.map(([hue, sat], i) => hslRgb(hue, sat, deepest(hue, sat) * [1, 0.94, 0.86][i])),
+    };
+  }
+  const palettes = new WeakMap();
+  const greyPalette = makePalette(NO_COLOUR, false);
+  function paletteOf(img) {
+    if (!img) return greyPalette;
+    let found = palettes.get(img);
+    if (found) return found;
+    found = greyPalette;
+    try {
+      const d = pixels(img, 24), bins = Array.from({ length: 24 }, () => ({ w: 0, h: 0, s: 0 }));
+      let total = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
+        if (c < 0.08) continue;
+        const h = 60 * (hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4);
+        const w = c * c * (1 - Math.abs(l - 0.5)), bin = bins[Math.floor(h / 15) % 24];
+        bin.w += w; bin.h += h * w; bin.s += Math.min(1, c / (1 - Math.abs(2 * l - 1))) * w;
+        total += w;
+      }
+      // a few stray coloured pixels on a black and white cover are not its colour
+      if (total > 2) {
+        const ranked = bins.map((bin, i) => ({ ...bin, score: bin.w + (bins[(i + 1) % 24].w + bins[(i + 23) % 24].w) / 2 }))
+          .filter((bin) => bin.w > 0).sort((a, b) => b.score - a.score);
+        const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+        const hues = [];
+        for (const bin of ranked) {
+          const h = Math.round(bin.h / bin.w), s = Math.min(0.9, Math.max(0.65, bin.s / bin.w));
+          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => apart(other, h) < 45))) continue;
+          hues.push([h, s]);
+          if (hues.length === 3) break;
+        }
+        // a cover of one colour gets no second one: only near shades of it
+        for (const turn of [8, 352]) if (hues.length < 3) hues.push([(hues[0][0] + turn) % 360, hues[0][1]]);
+        found = makePalette(hues, true);
+      }
+    } catch {}
+    palettes.set(img, found);
+    return found;
+  }
+  // Painted small and stretched by the GPU: three soft lights on a dark ground of the cover's first colour.
+  function paintField(canvas, palette, spots) {
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
-    ctx.filter = 'none';
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#0b0b0d';
+    ctx.fillStyle = `rgb(${palette.base})`;
     ctx.fillRect(0, 0, w, h);
-    if (!img) return;
-    // the cover itself, blurred and turned down until text reads over it; nothing is painted on top, so a grey
-    // cover stays graphite and a red one stays red
-    ctx.filter = look;
-    for (const [cx, cy, size, alpha, speed] of layers) {
-      const d = size * Math.max(w, h);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(cx * w, cy * h);
-      ctx.rotate(seconds * speed * 2 * Math.PI);
-      ctx.drawImage(img, -d / 2, -d / 2, d, d);
-      ctx.restore();
-    }
+    spots.forEach(([x, y, r], i) => {
+      const light = ctx.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * w);
+      light.addColorStop(0, `rgb(${palette.lights[i]})`);
+      light.addColorStop(1, `rgba(${palette.lights[i]},0)`);
+      ctx.fillStyle = light;
+      ctx.fillRect(0, 0, w, h);
+    });
   }
-  // Averaged over 6x6 (about what the blur leaves): the mean lands near sRGB 0.17 and the brightest area under 0.28.
-  const glowDims = new WeakMap();
-  function glowDim(img, mean = 43, top = 72, most = 0.85) {
-    if (!img) return 1;
-    const known = mean === 43;
-    let dim = known ? glowDims.get(img) : undefined;
-    if (dim !== undefined) return dim;
-    dim = 0.25;
-    try {
-      const d = pixels(img, 6);
-      let sum = 0, peak = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-        sum += l;
-        peak = Math.max(peak, l);
-      }
-      dim = Math.min(most, mean / Math.max(1, sum / 36), top / Math.max(1, peak));
-    } catch {}
-    if (known) glowDims.set(img, dim);
-    return dim;
-  }
+  let sampleCanvas = null, sampleCtx = null;
   function pixels(img, size) {
-    const c = document.createElement('canvas');
-    c.width = c.height = size;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(img, 0, 0, size, size);
-    return x.getImageData(0, 0, size, size).data;
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (sampleCanvas.width !== size || sampleCanvas.height !== size) {
+      sampleCanvas.width = sampleCanvas.height = size;
+    }
+    sampleCtx.clearRect(0, 0, size, size);
+    sampleCtx.drawImage(img, 0, 0, size, size);
+    return sampleCtx.getImageData(0, 0, size, size).data;
   }
   const item = () => P.data?.item;
   const progress = () => (item() ? safe(() => P.getProgress(), 0) : 0);
@@ -5010,62 +5215,56 @@ window.TessSidebar = (() => {
   // The window takes its light from the cover that is playing: the cover is blurred once onto a tiny canvas, stretched
   // by the GPU and left alone, so it costs one paint per song and nothing in between. The panels are clear glass over
   // it and need no blur of their own, because what lies behind them is already soft.
-  // A page with a cover of its own (playlist, album) and the Dial can ask for their light instead: `self.light(url)`.
+  // A page with a cover of its own (playlist, album) can ask for its light instead: `self.light(url)`.
   // With no song at all the Dial's front cover lights it (`self.restLight(url)`): an empty player is no reason for a black window.
   let pageLight = '', restLight = '';
   const lightNow = () => pageLight || artUrl() || restLight;
   const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
   self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
+  // a cover's strongest deep colour, for Home's own patches of light
+  self.tintOf = (url) => loadArt(url).then((img) => img && `rgb(${paletteOf(img).lights[0]})`);
   self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
-  const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
-  const AMBIENT_LAYERS = [[0.5, 0.42, 1.7, 1, 0], [0.16, 0.2, 1, 0.5, 0], [0.86, 0.3, 0.9, 0.4, 0]];
-  let ambientArt = null;
-  // How bright the window's light may be. glowDim weighs a cover as it is, but the light is drawn in stronger colours,
-  // and a pure red gets far brighter that way: the quietest words (white at 60%) must still read on it at 4.5 to 1.
-  const RICH = 1.7;
-  function ambientDim(img) {
-    let dim = glowDim(img, 60, 96, 1.7);
-    try {
-      const d = pixels(img, 6), sum = [0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) {
-        const grey = 0.213 * d[i] + 0.715 * d[i + 1] + 0.072 * d[i + 2];
-        for (let k = 0; k < 3; k++) sum[k] += Math.max(0, Math.min(255, grey + (d[i + k] - grey) * RICH)) / 36;
-      }
-      const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4;
-      const light = (f) => 0.2126 * lin(f(sum[0])) + 0.7152 * lin(f(sum[1])) + 0.0722 * lin(f(sum[2]));
-      // under the thinnest part of the veil at the top of the window
-      const shown = (v) => Math.min(255, v * dim) * 0.9 + 1.6;
-      while (dim > 0.1 && (light((v) => 153 + 0.4 * shown(v)) + 0.05) / (light(shown) + 0.05) < 4.6) dim -= 0.02;
-    } catch {}
-    return dim;
+  const ambient = el(`<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="0" height="0" hidden></canvas><i></i></div>`);
+  const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];
+  let ambientArt = null, ambientRest = 0, ambientHide = 0, ambientSuppressed = false;
+  // The window's light drifts for a while after a new song or a press of play, then holds still: a window that never
+  // stops drawing costs about a third of a processor core. Never animate while full screen completely covers it.
+  function stopAmbient() {
+    ambient.classList.remove('moving');
+    clearTimeout(ambientRest);
+    ambientRest = 0;
   }
+  function stirAmbient() {
+    if (ambientSuppressed || document.hidden) return stopAmbient();
+    ambient.classList.remove('moving');
+    // Restart the one-shot drift cleanly on a new song/play without keeping a paused animation at rest.
+    void ambient.offsetWidth;
+    ambient.classList.add('moving');
+    clearTimeout(ambientRest);
+    ambientRest = later(16200, () => { ambientRest = 0; ambient.classList.remove('moving'); });
+  }
+  onDispose(() => { clearTimeout(ambientRest); clearTimeout(ambientHide); });
   function paintAmbient(url, img) {
     if (stale() || ambientArt === url) return;
     ambientArt = url;
     const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
     const first = !ambient.querySelector('canvas.on');
     const canvas = ambient.children[first ? shown : spare];
-    if (img) paintGlow(canvas, img, 0, AMBIENT_LAYERS, `blur(13px) saturate(${RICH}) brightness(${ambientDim(img).toFixed(2)})`);
+    const other = ambient.children[first ? spare : shown];
+    if (img) {
+      if (canvas.width !== 96 || canvas.height !== 60) { canvas.width = 96; canvas.height = 60; }
+      canvas.hidden = false;
+      paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
+    }
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
-  }
-  // What is playing or switched on is marked in the cover's own strongest colour, lifted until it reads as text on the
-  // dark window. A cover without colour gives white.
-  function accentOf(img) {
-    try {
-      const d = pixels(img, 12);
-      let best = null, top = 0.13;
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
-        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
-        const score = c * (1 - Math.abs(l - 0.55));
-        if (score <= top) continue;
-        top = score;
-        const h = hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4;
-        best = [Math.round(h * 60), Math.round(Math.min(0.85, Math.max(0.45, c / (1 - Math.abs(2 * l - 1)))) * 100)];
-      }
-      return best ? `hsl(${best[0]} ${best[1]}% 74%)` : '#fff';
-    } catch { return '#fff'; }
+    // Once the 0.9 s crossfade settles, hide & release the inactive spare canvas so it holds no GPU layer or surface.
+    clearTimeout(ambientHide);
+    ambientHide = later(1000, () => {
+      ambientHide = 0;
+      if (other && !other.classList.contains('on')) { other.hidden = true; other.width = other.height = 0; }
+    });
+    stirAmbient();
   }
   function paintWindow() {
     if (stale()) return;
@@ -5112,8 +5311,10 @@ window.TessSidebar = (() => {
   const afterSeek = () => soon(() => hooks.afterSeek?.());
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
-  q(bar, '.tb-prev').onclick = () => P.back();
-  q(bar, '.tb-next').onclick = () => P.next();
+  const previousSong = () => window.TessDJ?.step(-1) || P.back();
+  const nextSong = () => window.TessDJ?.step(1) || P.next();
+  q(bar, '.tb-prev').onclick = previousSong;
+  q(bar, '.tb-next').onclick = nextSong;
   q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-heart').onclick = toggleSave;
@@ -5159,8 +5360,10 @@ window.TessSidebar = (() => {
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
+  // the filled part of a volume line, in the song's colour
+  const fillVolume = (input) => input.style.setProperty('--tess-level', `${Math.round(input.value * 100)}%`);
   const barVol = q(bar, '.tb-vol input');
-  barVol.oninput = () => P.setVolume(Number(barVol.value));
+  barVol.oninput = () => { P.setVolume(Number(barVol.value)); fillVolume(barVol); };
 
   await boot;
   if (stale() || !hasGlobals()) return;
@@ -5277,7 +5480,7 @@ window.TessSidebar = (() => {
     </svg>`;
   const np = mount(el(`
     <div id="tess-np" class="mode-lyrics" aria-hidden="true">
-      <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas></div>
+      <div class="tn-bg"><canvas class="tn-glow" width="0" height="0"></canvas></div>
       <div class="tn-pill tl">
         <button class="tn-close" aria-label="Close">${I.close}</button>
         <button class="tn-mini" aria-label="Open Miniplayer">${I.mini}</button>
@@ -5368,6 +5571,8 @@ window.TessSidebar = (() => {
     const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
     const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
+    ambientSuppressed = true;
+    stopAmbient();
     np.classList.remove('asleep');
     np.classList.toggle('landing', asleep);
     np.classList.remove('nowhere', 'cover-home');
@@ -5404,7 +5609,9 @@ window.TessSidebar = (() => {
     } else np.classList.toggle('nowhere', !target.width);
     if (target.width) travelTo(npDisc, from, target);
     npOpen = false;
+    ambientSuppressed = false;
     runClock();
+    views.forEach(stopFill);
     refreshRecords();
     np.classList.remove('open');
     syncFilms();
@@ -5419,6 +5626,9 @@ window.TessSidebar = (() => {
       fade?.cancel();
       fade = null;
       previousGlow.hidden = true;
+      previousGlow.width = previousGlow.height = 0;
+      glow.width = glow.height = 0;
+      paintedArt = undefined;
     });
   }
   onDispose(() => { cancelAnimationFrame(openingFrame); clearTimeout(flowSleep); });
@@ -5640,7 +5850,7 @@ window.TessSidebar = (() => {
     // are fixed in the room. Only the spiral and paper turn. Composite that
     // centre from one real draw instead of rerunning a full Retina shader at 60 Hz.
     const face = el('<div class="tn-wax" aria-hidden="true"></div>');
-    const spiral = el('<canvas class="tn-runout" aria-hidden="true"></canvas>');
+    const spiral = el('<canvas class="tn-runout" width="0" height="0" aria-hidden="true"></canvas>');
     const pin = el('<i class="tn-pin" aria-hidden="true"></i>');
     disc.prepend(face);
     disc.append(pin);
@@ -5823,11 +6033,91 @@ window.TessSidebar = (() => {
   // The one place the running order is read. Spotify 1.3.14 has no Spicetify.Queue, so the player itself is asked:
   // what has played from its state, what is coming from its queue (songs added by hand play first).
   function queueNow() {
+    const set = window.TessDJ?.view();
+    if (set) return set;
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     const st = safe(() => api.getState()) || {};
     const { current, queued, nextUp } = window.TessLink.queue.snapshot();
     return { context: st.context || P.data?.context, current: current || st.item || item(),
       played: Array.isArray(st.previousItems) ? st.previousItems.filter(isSong) : [], coming: [...queued, ...nextUp].filter(isSong) };
+  }
+
+  // Spotify only hands over the last few songs played, so going back along the row ran out while going forward did
+  // not. The rest comes from two places: the list being played (when it is in its own order), and every window of
+  // played songs seen so far, joined where they overlap.
+  const idOf = (t) => t?.uid || t?.uri;
+  // Keep only the handful of fields renderFlow reads so long playlists don't retain megabytes of raw Spotify objects.
+  const slimSong = (t) => {
+    const cover = t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '';
+    return {
+      uid: t.uid,
+      uri: t.uri,
+      name: t.name || t.metadata?.title || '',
+      artists: (t.artists || []).map((a) => ({ name: a.name })),
+      images: cover ? [{ url: cover }] : [],
+      provider: t.provider,
+    };
+  };
+  let trail = { context: '', songs: [] };
+  let source = { uri: '', songs: null };
+  async function sourceSongs(uri) {
+    const [, kind, id] = uri.split(':');
+    const link = window.TessLink;
+    if (/:playlist:/.test(uri)) {
+      const api = Spicetify.Platform.PlaylistAPI;
+      const songs = [];
+      for (let off = 0; off < 10000; off += 500) {
+        const r = await within(8000, api.getContents(uri, { limit: 500, offset: off }));
+        const chunk = r?.items || [];
+        for (const t of chunk) if (isSong(t)) songs.push(slimSong(t));
+        if (chunk.length < 500) break;
+      }
+      return songs;
+    }
+    if (/collection(:tracks)?$/.test(uri)) {
+      const songs = [];
+      for (let off = 0; off < 10000; off += 500) {
+        const r = await within(8000, Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
+        const chunk = r?.items || [];
+        for (const t of chunk) if (isSong(t)) songs.push(slimSong(t));
+        if (chunk.length < 500) break;
+      }
+      return songs;
+    }
+    if (kind === 'album' && id && link?.graphql.has('queryAlbumTracks')) {
+      const r = await link.graphql.request('queryAlbumTracks', { uri, offset: 0, limit: 500 });
+      const cover = artUrl();
+      return (r?.data?.albumUnion?.tracksV2 || r?.data?.albumUnion?.tracks)?.items?.map((x) => ({ uid: x.uid, uri: x.track?.uri, name: x.track?.name,
+        artists: (x.track?.artists?.items || []).map((a) => ({ name: a.profile?.name })), images: [{ url: cover }] })).filter((t) => t.uri) || [];
+    }
+    return [];
+  }
+  function earlierSongs(context, played, current) {
+    const uri = context?.uri || '';
+    const first = played[0] || current;
+    if (!uri || !first || isDj(context)) return [];
+    if (trail.context !== uri) trail = { context: uri, songs: [] };
+    const overlap = trail.songs.findIndex((t) => idOf(t) === idOf(first));
+    const nextTrail = [...(overlap > 0 ? trail.songs.slice(0, overlap) : []), ...played.map(slimSong), ...(current ? [slimSong(current)] : [])];
+    trail.songs = nextTrail.length > 500 ? nextTrail.slice(-500) : nextTrail;
+    const remembered = trail.songs.slice(0, Math.max(0, overlap));
+    if (safe(() => P.getShuffle(), false)) return remembered;
+    if (source.uri !== uri) {
+      const asked = source = { uri, songs: null };
+      sourceSongs(uri).then((songs) => {
+        if (stale() || source !== asked) return;
+        asked.songs = songs;
+        renderFlow();
+      }).catch(() => {});
+    }
+    const list = source.songs || [];
+    const same = (a, b) => (a.uid && b.uid && a.uid === b.uid) || a.uri === b.uri;
+    let at = first.uid ? list.findIndex((t) => t.uid === first.uid) : -1;
+    if (at < 0) at = list.findIndex((t) => same(t, first));
+    // a list shown in another order than it plays in would put the wrong songs there
+    const then = played[0] ? played[1] || current : null;
+    if (at < 0 || (then && list[at + 1] && !same(list[at + 1], then))) return remembered;
+    return list.slice(Math.max(0, at - 1000), at);
   }
 
   const flowBox = q(np, '.tn-flow'), track = q(flowBox, '.tn-track'), backNow = q(flowBox, '.tn-flow-now');
@@ -5843,6 +6133,7 @@ window.TessSidebar = (() => {
 
   function playFromQueue(t, when, context) {
     if (when === 'now') { if (!isPlaying()) P.play(); return; }
+    if (t.djPlay) return t.djPlay();
     const api = safe(() => Spicetify.Platform.PlayerAPI);
     // The player can only skip forward to a given song. A song already played starts its list again from there; one
     // that was never part of the list (added by hand, or by Autoplay) plays on its own.
@@ -6042,10 +6333,11 @@ window.TessSidebar = (() => {
 
   // Out of sight, a cover keeps its place in the row but its picture and words cost nothing to style or lay out.
   const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" decoding="async" draggable="false"><span><b></b><small></small></span></button>');
+  self.refreshQueue = () => renderFlow();
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
-    const list = [...played.map((t) => [t, 'played']), ...(current ? [[current, 'now']] : []), ...coming.map((t) => [t, 'coming'])];
+    const list = [...earlierSongs(context, played, current).map((t) => [t, 'played']), ...played.map((t) => [t, 'played']), ...(current ? [[current, 'now']] : []), ...coming.map((t) => [t, 'coming'])];
     const seen = new Map();
     const songs = list.map(([t, when]) => {
       const id = t.uid || t.uri, n = (seen.get(id) || 0) + 1;
@@ -6058,7 +6350,7 @@ window.TessSidebar = (() => {
       const t = s.t;
       const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(',');
       const imgU = t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '';
-      sig += `${s.key}|${s.when}|${t.name || t.metadata?.title || ''}|${who}|${imgU}\n`;
+      sig += `${s.key}|${s.when}|${t.name || t.metadata?.title || ''}|${who}|${imgU}|${t.djReason || ''}\n`;
     }
     if (sig === flowSig && !fresh) return;
     flowSig = sig;
@@ -6092,8 +6384,8 @@ window.TessSidebar = (() => {
       }
       const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(', ');
       q(c, 'b').textContent = t.name || t.metadata?.title || '';
-      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' \u00b7 ') : who;
-      c.title = [q(c, 'b').textContent, who].filter(Boolean).join(' \u2014 ');
+      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' \u00b7 ') : [who, t.djReason].filter(Boolean).join(' \u00b7 ');
+      c.title = [q(c, 'b').textContent, who, t.djReason].filter(Boolean).join(' \u2014 ');
       c.onclick = () => playFromQueue(t, when, context);
       return c;
     });
@@ -6126,6 +6418,7 @@ window.TessSidebar = (() => {
     focusCard = null;
     lastFlowPos = NaN;
     flowDir = 1;
+    source = { uri: '', songs: null };
     cards = [];
     visibleCards.clear();
     unplace();
@@ -6219,8 +6512,8 @@ window.TessSidebar = (() => {
   q(np, '.tn-lyr').onclick = () => setMode(np.classList.contains('mode-lyrics') ? 'none' : 'lyrics');
   q(np, '.tn-q').onclick = () => setMode(np.classList.contains('mode-queue') ? 'none' : 'queue');
   q(np, '.tn-play').onclick = () => P.togglePlay();
-  q(np, '.tn-prev').onclick = () => P.back();
-  q(np, '.tn-next').onclick = () => P.next();
+  q(np, '.tn-prev').onclick = previousSong;
+  q(np, '.tn-next').onclick = nextSong;
   q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); soon(syncState); later(150, syncState); };
   q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); soon(syncState); later(150, syncState); };
   q(np, '.tn-heart').onclick = toggleSave;
@@ -6228,13 +6521,38 @@ window.TessSidebar = (() => {
     const uri = item()?.album?.uri;
     if (uri) { closeNP(); Spicetify.Platform.History.push('/album/' + uri.split(':')[2]); }
   };
-  q(np, '.tn-scrub').onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration()));
+  const npScrub = q(np, '.tn-scrub');
+  const scrubTo = (e) => {
+    const r = npScrub.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
+  };
+  const showScrub = (f) => {
+    const all = duration();
+    lastBarFillPct = `${(f * 100).toFixed(2)}%`;
+    q(np, '.tn-scrub i').style.width = lastBarFillPct;
+    q(np, '.tn-cur').textContent = fmt(f * all);
+    q(np, '.tn-rem').textContent = '-' + fmt((1 - f) * all);
+  };
+  let npHeld = null;
+  npScrub.onpointerdown = (e) => {
+    if (e.button !== 0 || !item()) return;
+    try { npScrub.setPointerCapture(e.pointerId); } catch {}
+    npScrub.classList.add('held');
+    showScrub(npHeld = scrubTo(e));
+  };
+  npScrub.onpointermove = (e) => { if (npHeld !== null) showScrub(npHeld = scrubTo(e)); };
+  npScrub.onpointerup = npScrub.onpointercancel = (e) => {
+    if (npHeld === null) return;
+    const f = npHeld;
+    npHeld = null;
+    npScrub.classList.remove('held');
+    if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
+  // a click that came without a press (assistive technology)
+  npScrub.onclick = (e) => { if (!e.detail) { P.seek(Math.round(scrubTo(e) * P.getDuration())); afterSeek(); } };
   const npVol = q(np, '.tn-vol');
-  npVol.oninput = () => P.setVolume(Number(npVol.value));
+  npVol.oninput = () => { P.setVolume(Number(npVol.value)); fillVolume(npVol); };
   listen(document, 'keydown', (e) => {
     if (!npOpen) return;
     if (e.key === 'Escape') closeNP();
@@ -6817,7 +7135,9 @@ window.TessSidebar = (() => {
       // layout size, not the on-screen box: a control mid-way through a scale animation keeps its real size
       const w = target.offsetWidth, h = target.offsetHeight;
       if (!target.isConnected || w < 8 || h < 8) continue;
-      const radius = Math.round(Math.min(parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0, w / 2, h / 2));
+      const look = getComputedStyle(target);
+      // the bar's left end lies under the cover, so the lens is cut for its right one
+      const radius = Math.round(Math.min(Math.max(parseFloat(look.borderTopLeftRadius) || 0, parseFloat(look.borderTopRightRadius) || 0), w / 2, h / 2));
       const key = `${w}x${h}r${radius}`;
       glassSizes.set(target, key);
       const apply = (id) => {
@@ -6918,8 +7238,8 @@ window.TessSidebar = (() => {
         </div>
       </div>`;
     const mq = (sel) => face.querySelector(sel);
-    mq('.m-prev').onclick = () => P.back();
-    mq('.m-next').onclick = () => P.next();
+    mq('.m-prev').onclick = previousSong;
+    mq('.m-next').onclick = nextSong;
     mq('.m-play').onclick = () => P.togglePlay();
     mq('.m-prog').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration())); afterSeek(); };
     mq('.m-art').ondblclick = () => { window.focus(); openNP('lyrics'); };
@@ -6935,7 +7255,7 @@ window.TessSidebar = (() => {
       if (win.closed) return;
       const ms = progress();
       mq('.m-prog i').style.width = Math.min(100, (ms / (P.getDuration() || 1)) * 100) + '%';
-      const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + 120) : -1;
+      const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + LINE_LEAD_MS) : -1;
       const text = i >= 0 ? lyrics.lines[i].text : '';
       if (mq('.m-lyric').textContent !== text) mq('.m-lyric').textContent = text;
       const strip = win.innerHeight < 200;
@@ -7065,11 +7385,18 @@ window.TessSidebar = (() => {
       if (!valid(j) && album) j = await ask(false);
       if (!valid(j)) return null;
       const out = [];
+      // [offset:n] in the file moves every line n ms earlier
+      const early = Number(j.syncedLyrics.match(/^\[offset:\s*([+-]?\d+)\]/m)?.[1]) || 0;
+      let open = null;
       for (const raw of j.syncedLyrics.split('\n')) {
         const m = raw.match(/\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/);
-        if (m && m[3].trim()) out.push({ start: (+m[1] * 60 + +m[2]) * 1000, text: m[3].trim() });
+        if (!m) continue;
+        const start = Math.max(0, (+m[1] * 60 + +m[2]) * 1000 - early), text = m[3].trim();
+        // a blank line marks where the singing stops: the words before it must not be spread over the break
+        if (open) { open.end = start; open = null; }
+        if (text) out.push(open = { start, text });
       }
-      out.forEach((l, i) => { l.end = out[i + 1]?.start ?? P.getDuration(); });
+      if (open) open.end = P.getDuration();
       return out.length ? out : null;
     } catch { return null; }
   }
@@ -7108,7 +7435,7 @@ window.TessSidebar = (() => {
       const raw = res?.lyrics?.lines || [];
       let lines = raw.map((l, i) => ({
         start: Number(l.startTimeMs),
-        end: Number(raw[i + 1]?.startTimeMs ?? duration()),
+        end: Number(l.endTimeMs) > Number(l.startTimeMs) ? Number(l.endTimeMs) : Number(raw[i + 1]?.startTimeMs ?? duration()),
         text: (l.words || '').trim(),
         // Spotify sends word/syllable timings on some tracks; keep them so the highlight can move word by word
         syllables: Array.isArray(l.syllables) && l.syllables.length
@@ -7162,8 +7489,15 @@ window.TessSidebar = (() => {
   ];
   q(side, '.tsl-open').onclick = () => openNP('lyrics');
 
+  // Roughly how long a word takes to sing, in syllables: vowel groups in Latin script, letters in others.
+  const syllables = (word) => {
+    const latin = word.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+    if (latin) return Math.max(1, (latin.replace(/(?<=[^aeiouy])e$/, '').match(/[aeiouy]+/g) || []).length);
+    return Math.max(1, (word.match(/\p{L}/gu) || []).length);
+  };
   // Some responses split syllables at spaces, others omit the spaces entirely. Keep the line's own
   // punctuation and spacing. A partial or out-of-order timing list must never change the words.
+  // Each piece has the moment it starts and the moment it has been sung; `timed` says those came with the lyrics.
   function linePieces(l) {
     const sy = l.syllables;
     if (sy?.length > 1) {
@@ -7176,14 +7510,61 @@ window.TessSidebar = (() => {
         last = start;
         pos = at + word.length;
       }
-      if (pieces.length === sy.length && pos === l.text.length) return pieces;
+      if (pieces.length === sy.length && pos === l.text.length) {
+        // no end comes with a syllable: it lasts until the next one, but not across a long break
+        pieces.forEach((p, i) => { p.end = Math.min(pieces[i + 1]?.start ?? l.end, p.start + 600 + 700 * syllables(p.text)); });
+        return { pieces, timed: true };
+      }
     }
+    // Only the line is timed. The time to the next line often holds a breath or a break, so spreading the words
+    // over all of it ran late. They are spread over the time the line takes to sing, long words getting longer.
     const words = l.text.match(/\S+\s*/g) || [];
-    const span = Math.max(1, l.end - l.start);
-    return words.map((text, i) => ({ text, start: l.start + (span * i) / words.length }));
+    const units = words.map(syllables);
+    if (units.length) units[units.length - 1] += 1; // the last word is held
+    const total = units.reduce((a, b) => a + b, 0);
+    const sung = Math.min(Math.max(1, l.end - l.start) * 0.95, 500 + 450 * total);
+    let done = 0;
+    return { timed: false, pieces: words.map((text, i) => {
+      const start = l.start + (sung * done) / total;
+      done += units[i];
+      return { text, start, end: l.start + (sung * done) / total };
+    }) };
   }
 
-  // The side panel normally wakes once a second. Only a visible, playing line needs an earlier wake-up.
+  // Full screen, each word fills from left to right over the time it is sung. The browser runs the fill itself, so it
+  // is smooth between the player's clock ticks; the clock only puts it right after a seek, a pause or a stall.
+  function stopFill(v) {
+    for (const a of v.fill || []) a.cancel();
+    v.fill = null;
+    v.fillLine = null;
+  }
+  function fillWords(v, node, ms, playing) {
+    if (reduced.matches || !node?._words) { stopFill(v); return; }
+    const from = node._starts[0];
+    if (v.fillLine !== node) {
+      stopFill(v);
+      v.fillLine = node;
+      v.fill = node._words.map((w, i) => {
+        const end = Math.max(80, node._ends[i] - node._starts[i]);
+        const a = w.animate([{ backgroundPositionX: '100%' }, { backgroundPositionX: '0%' }],
+          { delay: node._starts[i] - from, duration: end, fill: 'both' });
+        a._end = (node._starts[i] - from) + end;
+        a.pause();
+        return a;
+      });
+    }
+    const at = ms - from;
+    for (const a of v.fill) {
+      const run = playing && at < a._end;
+      // left alone while it agrees with the player, so a tick never makes it stutter
+      if (!run || a.playState !== 'running' || Math.abs(a.currentTime - at) > 80) a.currentTime = at;
+      if (run && a.playState !== 'running') a.play();
+      else if (!run && a.playState === 'running') { a.pause(); a.currentTime = at; }
+    }
+  }
+
+  // The side panel normally wakes once a second and full screen every 80 ms. The next line or word on screen needs a
+  // wake-up of its own, at the moment it is due.
   let wordTimer = 0;
   const stopWordTimer = () => { clearTimeout(wordTimer); wordTimer = 0; };
   onDispose(stopWordTimer);
@@ -7200,6 +7581,7 @@ window.TessSidebar = (() => {
     noteEl.textContent = '';
     syncLabel();
     for (const v of views) {
+      stopFill(v);
       v.lines.innerHTML = '';
       v.lines.style.transform = '';
       v.last = -2;
@@ -7213,13 +7595,20 @@ window.TessSidebar = (() => {
           line.textContent = isGap ? '\u2022 \u2022 \u2022' : l.text;
         } else {
           // one span per timed syllable/word; line-synced lines spread their words evenly over the line instead
-          for (const piece of linePieces(l)) {
+          const { pieces, timed } = linePieces(l);
+          for (const piece of pieces) {
             const w = document.createElement('span');
             w.className = 'tn-word';
             w.textContent = piece.text;
+            // a word with its own time jumps there; otherwise the line's own click takes over
+            if (timed) {
+              w.classList.add('timed');
+              w.onclick = (e) => { e.stopPropagation(); P.seek(Math.round(piece.start) + 1); afterSeek(); };
+            }
             line.appendChild(w);
             (line._words ||= []).push(w);
             (line._starts ||= []).push(piece.start);
+            (line._ends ||= []).push(piece.end);
           }
           if (line._words) line.style.whiteSpace = 'pre-wrap';
         }
@@ -7267,7 +7656,8 @@ window.TessSidebar = (() => {
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') save(e); if (e.key === 'Escape') renderLyrics(); };
     row.onclick = (e) => e.stopPropagation();
     lineEl.textContent = '';
-    lineEl._starts = null;
+    lineEl._starts = lineEl._words = null;
+    views.forEach(stopFill);
     lineEl.appendChild(row);
     lineEl.onclick = null;
     input.focus();
@@ -7312,7 +7702,7 @@ window.TessSidebar = (() => {
       const st = +seg.dataset.start;
       seg.classList.toggle('past', st <= ms);
     }
-    const i = lyrics.lines.length ? lineAt(ms + 120) : -1;
+    const i = lyrics.lines.length ? lineAt(ms + LINE_LEAD_MS) : -1;
     const cur = i >= 0 ? String(lyrics.lines[i].start) : '';
     for (const seg of rib.children) seg.classList.toggle('on', seg.dataset.start === cur);
   }
@@ -7341,7 +7731,9 @@ window.TessSidebar = (() => {
   }
   // find out once whether Tess Mini is installed, and only then remember it as the native window
   miniReady().then((ok) => { nativeMini = ok; }).catch(() => {});
-  const LEAD_MS = 120;
+  // A line takes a moment to scroll into place and brighten, so it sets off that much before it is sung. A word's
+  // fill shows at once, and only makes up for the frame it takes to reach the screen.
+  const LINE_LEAD_MS = 220, WORD_LEAD_MS = 40;
   // re-sync: a per-song offset you nudge with the \u00b1 buttons (remembered)
   const syncOffsets = (() => { try { return JSON.parse(localStorage.getItem('tess:lyricSync') || '{}'); } catch { return {}; } })();
   const syncOffset = () => syncOffsets[item()?.uri] || 0;
@@ -7393,11 +7785,14 @@ window.TessSidebar = (() => {
     if (!lyrics.lines.length || lyrics.sync === 'UNSYNCED') return;
     if (lastLine === -2) views.forEach((v) => (v.last = -2));
     lastLine = -1;
-    const t = ms + LEAD_MS;
-    const i = lineAt(t);
+    const t = ms + WORD_LEAD_MS;
+    const i = lineAt(ms + LINE_LEAD_MS);
     pushMiniLyric(i >= 0 ? lyrics.lines[i].text : '');
+    // how long until something on screen is due to change
+    let due = Infinity, shown = false;
     for (const v of views) {
-      if (!v.active()) continue;
+      if (!v.active()) { stopFill(v); continue; }
+      shown = true;
       const nodes = v.lines.children;
       if (i !== v.last) {
         v.last = i;
@@ -7427,6 +7822,8 @@ window.TessSidebar = (() => {
           if (!(v.manualUntil > performance.now())) v.lines.style.transform = `translateY(${-shift}px)`;
         }
       }
+      if (i < 0) stopFill(v);
+      else if (v === views[0]) fillWords(v, nodes[i], t, isPlaying());
       if (i >= 0) {
         const node = nodes[i];
         const starts = node?._starts;
@@ -7434,13 +7831,7 @@ window.TessSidebar = (() => {
           // highlight each word/syllable as its time passes; only touch the spans that changed
           let k = 0;
           while (k < starts.length && starts[k] <= t) k++;
-          const next = starts[k] ?? lyrics.lines[i + 1]?.start;
-          if (!npOpen && !document.hidden && next > t && next - t < 1000 && isPlaying()) {
-            wordTimer = later(Math.max(16, Math.ceil(next - t)), () => {
-              wordTimer = 0;
-              if (!document.hidden && !npOpen && side.isConnected && isPlaying()) updateLyrics(progress());
-            });
-          }
+          if (starts[k] > t) due = Math.min(due, starts[k] - t);
           if (v.wordLine !== i || v.wordK !== k) {
             const ws = node._words;
             if (v.wordLine !== i) {
@@ -7455,6 +7846,15 @@ window.TessSidebar = (() => {
           }
         }
       }
+    }
+    // the next line is due its whole lead early, which a wake-up for the next word alone would miss
+    const nextLine = lyrics.lines[i + 1]?.start - ms - LINE_LEAD_MS;
+    if (nextLine > 0) due = Math.min(due, nextLine);
+    if (shown && due < 1100 && !document.hidden && isPlaying()) {
+      wordTimer = later(Math.max(16, Math.ceil(due)), () => {
+        wordTimer = 0;
+        if (!document.hidden && isPlaying()) updateLyrics(progress());
+      });
     }
   }
 
@@ -7865,7 +8265,7 @@ window.TessSidebar = (() => {
     loadArt(art).then((img) => {
       if (stale() || artUrl() !== art) return;
       npArt = img;
-      html.style.setProperty('--tess-accent', img ? accentOf(img) : '#fff');
+      html.style.setProperty('--tess-accent', paletteOf(img).accent);
       relight();
       if (npOpen) setBackdrop(img, true);
     });
@@ -7902,6 +8302,7 @@ window.TessSidebar = (() => {
     setHTML(q(bar, '.tb-play'), playing ? I.pause : I.play);
     setHTML(q(np, '.tn-play'), playing ? I.pause : I.play);
     np.classList.toggle('paused', !playing);
+    if (playing && !html.classList.contains('tess-playing')) stirAmbient();
     html.classList.toggle('tess-playing', playing);
     refreshRecords();
     syncFilms();
@@ -7925,6 +8326,8 @@ window.TessSidebar = (() => {
     const vol = safe(() => P.getVolume(), 0);
     barVol.value = vol;
     npVol.value = vol;
+    fillVolume(barVol);
+    fillVolume(npVol);
     const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
     if (q(bar, '.tb-quality').textContent !== quality) q(bar, '.tb-quality').textContent = quality;
     if (q(np, '.tn-quality').textContent !== quality) q(np, '.tn-quality').textContent = quality;
@@ -8123,16 +8526,21 @@ window.TessSidebar = (() => {
   const checkBarDrift = animateBarProgress;
 
   const barFill = q(np, '.tn-scrub i'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
+  let lastBarFillPct = '';
   function syncProgress() {
     const ms = progress();
     if (npOpen) {
       const dur = duration();
       npArm.place(ms);
       markRibbon(ms);
-      barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
-      const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
-      if (elapsed.textContent !== cur) elapsed.textContent = cur;
-      if (remaining.textContent !== rem) remaining.textContent = rem;
+      if (npHeld === null) {
+        // Quantize to ~0.2% (~1 px on a 500 px bar) so 80 ms ticks don't force 12 layouts/sec.
+        const pct = (Math.round(Math.min(100, (ms / (dur || 1)) * 100) * 5) / 5).toFixed(2) + '%';
+        if (pct !== lastBarFillPct) { lastBarFillPct = pct; barFill.style.width = pct; }
+        const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
+        if (elapsed.textContent !== cur) elapsed.textContent = cur;
+        if (remaining.textContent !== rem) remaining.textContent = rem;
+      }
     }
     updateLyrics(ms);
   }
@@ -8162,23 +8570,26 @@ window.TessSidebar = (() => {
   previousGlow.hidden = true;
   glow.after(previousGlow);
   function setBackdrop(img, blend) {
-    if (img === paintedArt) return;
-    if (blend && paintedArt && !reduced.matches && !document.hidden) {
+    if (img === paintedArt && glow.width > 0) return;
+    if (blend && paintedArt && glow.width > 0 && !reduced.matches && !document.hidden) {
       // On another skip, start at the colour on screen, even halfway through a fade.
+      previousGlow.width = 128; previousGlow.height = 72;
       const ctx = previousGlow.getContext('2d');
       ctx.globalAlpha = fade ? 1 - Number(getComputedStyle(previousGlow).opacity) : 1;
       ctx.drawImage(glow, 0, 0);
       fade?.cancel();
       previousGlow.hidden = false;
       fade = previousGlow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)' });
-      fade.onfinish = () => { previousGlow.hidden = true; fade = null; };
+      fade.onfinish = () => { previousGlow.hidden = true; previousGlow.width = previousGlow.height = 0; fade = null; };
     } else {
       fade?.cancel();
       previousGlow.hidden = true;
+      previousGlow.width = previousGlow.height = 0;
       fade = null;
     }
     paintedArt = img;
-    paintGlow(glow, img, 0);
+    if (glow.width !== 128 || glow.height !== 72) { glow.width = 128; glow.height = 72; }
+    paintField(glow, paletteOf(img), [[0.3, 0.3, 0.55], [0.74, 0.36, 0.5], [0.52, 0.76, 0.46]]);
   }
 
   // Spotify briefly clears the player between songs. Confirm an empty player once,
@@ -10450,6 +10861,7 @@ Object.defineProperty(window, 'TessDialPick', {
 // to move, identify or remove when the listener adds a song or stops the DJ.
 (function () {
   'use strict';
+  let control;
   const spotifyDJ = context => context?.startsWith('spotify:playlist:37i9dQZF1EYkqdzj');
   const track = uri => /^spotify:track:[a-zA-Z0-9]+$/.test(uri);
   const queued = item => item?.provider === 'queue' || item?.metadata?.is_queued === 'true';
@@ -10462,13 +10874,24 @@ Object.defineProperty(window, 'TessDialPick', {
         item.metadata?.is_narration === 'true' || item.metadata?.is_advertisement === 'true') return;
     const artist = artistName(item);
     if (!artist) return;
-    const release = item.release?.isoString || item.album?.releaseDate?.isoString;
-    const year = item.year || (typeof release === 'string' && Number(release.slice(0,4)));
+    const release = item.release || item.album?.releaseDate || item.album?.release_date || item.albumOfTrack?.date;
+    const year = Number(item.year || release?.year || String(release?.isoString || release || '').slice(0,4));
+    const energy = item.energy ?? item.audioFeatures?.energy;
+    const tempo = item.tempo ?? item.audioFeatures?.tempo;
+    const genre = item.genre || item.genres?.[0] || item.artists?.[0]?.genres?.[0];
+    const name = item.name || item.metadata?.title;
     return {
-      uri:item.uri, artist, source, saved:source === 'library', addedAt:item.addedAt,
+      uri:item.uri, artist, name,
+      recording:typeof name === 'string' && name.trim() ? (artist + '\n' + name.trim()).toLowerCase() : undefined,
+      cover:item.images?.[0]?.url || item.album?.images?.[0]?.url || item.albumOfTrack?.coverArt?.sources?.[0]?.url ||
+        item.metadata?.image_url || item.cover,
+      source, saved:source === 'library', addedAt:item.addedAt,
       artists:Array.isArray(item.artists) ? item.artists : undefined,
-      album:item.album?.uri || item.metadata?.album_uri || (typeof item.album === 'string' ? item.album : ''),
-      year, tempo:item.tempo, energy:item.energy, genre:item.genre || item.genres?.[0],
+      album:item.album?.uri || item.albumOfTrack?.uri || item.metadata?.album_uri || (typeof item.album === 'string' ? item.album : ''),
+      year:year >= 1000 && year < 3000 ? year : undefined,
+      tempo:Number.isFinite(tempo) && tempo > 0 ? tempo : undefined,
+      energy:Number.isFinite(energy) && energy >= 0 && energy <= 1 ? energy : undefined,
+      genre:typeof genre === 'string' ? genre.trim().toLowerCase() : undefined,
     };
   }
 
@@ -10499,26 +10922,41 @@ Object.defineProperty(window, 'TessDialPick', {
   function create({ link, taste, listening, change = () => {}, now = Date.now }) {
     const { player, queue } = link;
     let run;
-    const emit = (status, reason, uri) => change({ status, reason, uri });
+    const emit = (status, reason, uri, next) => {
+      change({ status, reason, uri, next });
+      if (status !== 'starting') window.__tess?.refreshQueue?.();
+    };
     function stop(message = '') {
       if (!run) return;
       const previous = run;
       run = null;
+      if (control === previous) control = null;
       clearTimeout(previous.timeout);
       for (const off of previous.off) off?.();
       emit('idle', message);
     }
     function start(mood) {
-      if (run) return;
+      if (run || control) return;
       const initial = player.item();
-      const state = run = { off:[], timeout:null };
+      const state = control = run = { off:[], timeout:null };
       const active = () => run === state;
-      const pool = new Map(), played = new Set();
-      let current = initial, expected, own, nextUp, landing, manual = [], count = 0, ready = false;
+      const pool = new Map(), played = new Set(), recordings = new Set();
+      function remember(item) {
+        played.add(item.uri);
+        const row = pool.get(item.uri) || candidate(item,'current');
+        if (row?.recording) recordings.add(row.recording);
+      }
+      // Only a confirmed song occupies a slot. Going back never truncates the path.
+      const history = [], avoided = [];
+      let replay, replayUntil;
+      let cursor = -1, preview = [], pendingSteps = 0;
+      let current = initial, expected, own, nextUp, landing, manual = [], ready = false;
       let heard = 0, since, remaining = Infinity, priorContext = player.contextUri();
+      const nativeDJ = data => spotifyDJ(data?.context?.uri || data?.context_uri || player.contextUri()) ||
+        data?.context?.metadata?.lexicon_set_type === 'your_dj';
       const available = () => {
         const data = player.data();
-        return !data?.isRemote && !data?.isControlling && data?.isPlayingLocally !== false &&
+        return !nativeDJ(data) && player.getRepeat() !== 2 && !data?.isRemote && !data?.isControlling && data?.isPlayingLocally !== false &&
           data?.device?.isLocal !== false && data?.isActiveDevice !== false;
       };
       const blocked = () => stop('Spotify\u2019s queue isn\u2019t available. Try again later.');
@@ -10532,9 +10970,16 @@ Object.defineProperty(window, 'TessDialPick', {
       function add(item) {
         if (!item || played.has(item.uri)) return;
         const old = pool.get(item.uri);
-        if (!old || item.saved || (item.source === 'listening' && !old.saved)) pool.set(item.uri, item);
+        const row = !old || item.saved || (item.source === 'listening' && !old.saved) ? item : old;
+        // A listening row knows the title and cover but can lack the
+        // release date and other details the original discovery supplied.
+        if (old) {
+          const other = row === item ? old : item;
+          for (const key of ['year','genre','energy','tempo','cover','name','recording']) row[key] ??= other[key];
+        }
+        pool.set(item.uri,row);
       }
-      function settle() {
+      function settle(browsing = false) {
         if (!own) return;
         const at = now();
         if (since != null) heard += Math.max(0, at - since);
@@ -10542,9 +10987,45 @@ Object.defineProperty(window, 'TessDialPick', {
         const live = listening?.current?.();
         if (live?.uri === own.uri) heard = live.ms;
         const skip = heard < Math.min(25000, (own.duration || 180000)/3) && remaining > 1000;
-        taste.feedback({ type:skip ? 'skip' : 'finish', uri:own.uri, artist:row.artist,
-          genre:row.genre, album:row.album, at });
+        // Scrubbing back through several songs says little. Staying on a
+        // song the listener deliberately returned to is a stronger signal.
+        const replayed = heard - own.replayAt >= 30000;
+        if (replayed) {
+          replay = row;
+          replayUntil = history.length + 6;
+          for (let i=avoided.length-1; i>=0; i--)
+            if (avoided[i].artist === row.artist) avoided.splice(i,1);
+        }
+        if (replayed || (!browsing && !own.revisit)) {
+          if (skip) {
+            avoided.push(row);
+            if (avoided.length > 12) avoided.shift();
+            replay = null;
+          }
+          taste.feedback({ type:skip ? 'skip' : 'finish', uri:own.uri, artist:row.artist,
+            genre:row.genre, album:row.album, at, heard, duration:own.duration, replayed,
+            discovery:own.discovery ? row : undefined });
+        }
         own = null;
+      }
+      function plan() {
+        const offset = history.length % 12;
+        if (!offset) landing = null;
+        const seed = current && (pool.get(current.uri) || candidate(current, 'current') || { uri:current.uri, artist:artistName(current) });
+        const items = [...pool.values()].filter(item => !played.has(item.uri) && !recordings.has(item.recording));
+        const recent = history.slice(-5).map(pick => pool.get(pick.uri));
+        const picks = taste.session({ seed, pool:items, mood, length:12-offset, offset, landing,
+          recent, avoided, replay:history.length < replayUntil ? replay : null });
+        if (!landing && picks.length === 12) landing = picks.at(-1).uri;
+        return picks;
+      }
+      function request(pick, index) {
+        const flight = expected = { pick, index };
+        emit('starting', 'Starting Tess DJ\u2026');
+        state.timeout = setTimeout(() => { if (active() && expected) stop('Spotify didn\u2019t start the song. Try again.'); }, 8000);
+        player.playUri(pick.uri).then(ok => {
+          if (active() && expected === flight && !ok) stop('Spotify couldn\u2019t play this song.');
+        });
       }
       function choose() {
         if (!active() || expected || !ready) return;
@@ -10554,28 +11035,47 @@ Object.defineProperty(window, 'TessDialPick', {
           emit('waiting', 'Your queue plays first');
           return;
         }
-        if (count >= 12) { stop('Set finished'); return; }
-        const seed = current && (pool.get(current.uri) || candidate(current, 'current') || { uri:current.uri, artist:artistName(current) });
-        const items = [...pool.values()].filter(item => !played.has(item.uri));
-        const plan = taste.session({ seed, pool:items, mood, length:12-count, offset:count, landing });
-        const pick = plan[0];
-        if (!landing && plan.length === 12) landing = plan.at(-1).uri;
+        if (cursor + 1 < history.length) return request(history[cursor + 1], cursor + 1);
+        preview = plan();
+        const pick = preview.shift();
         if (!pick) {
-          stop(count ? 'Set finished' : 'Save or play a few songs to start a set.');
+          stop(history.length ? 'Set finished' : 'Save or play a few songs to start a set.');
           return;
         }
-        expected = pick;
-        emit('starting', 'Starting Tess DJ\u2026');
-        state.timeout = setTimeout(() => { if (active() && expected) stop('Spotify didn\u2019t start the song. Try again.'); }, 8000);
-        player.playUri(pick.uri).then(ok => {
-          if (active() && expected === pick && !ok) stop('Spotify couldn\u2019t play this song.');
-        });
+        request(pick, history.length);
       }
+      function jump(index) {
+        if (!active() || expected || !own || !available() || !read()) return;
+        const past = history[index];
+        const pick = past || preview[index - history.length];
+        if (!pick || (!past && (manual.length || taste.hidden(pool.get(pick.uri))))) return;
+        settle(true);
+        if (!past) preview = [];
+        request(pick, past ? index : history.length);
+      }
+      function show() {
+        const next = history[cursor + 1] || preview[0];
+        emit('playing', own.reason, own.uri, !manual.length && pool.get(next?.uri)?.name);
+      }
+      state.view = () => {
+        if (!own || !occurrence(current,player.item())) return;
+        const card = (pick,index) => {
+          const row = pool.get(pick.uri);
+          return { uri:pick.uri, name:row.name, artists:[{ name:row.artist }], images:[{ url:row.cover }],
+            djReason:pick.reason, djPlay:() => jump(index) };
+        };
+        const played = history.slice(0,cursor).map(card);
+        const coming = history.slice(cursor+1).map((pick,i) => card(pick,cursor+1+i));
+        if (!manual.length) coming.push(...preview.map((pick,i) => card(pick,history.length+i)));
+        return { current, played, coming:[...manual, ...coming] };
+      };
       // Progress belongs to the active occurrence. A seek is not heard time.
       // Let Spotify finish first, even on a delayed or background progress tick.
       function progress() {
         if (!active() || expected) return;
-        if (!available() || player.getRepeat() === 2) { stop(); return; }
+        if (!available()) { stop(); return; }
+        // The player can publish the new item before its songchange event.
+        if (current && !occurrence(current,player.item())) return;
         const at = now(), duration = player.getDuration();
         if (since != null) heard += Math.max(0, at - since);
         since = player.isPlaying() ? at : null;
@@ -10589,28 +11089,32 @@ Object.defineProperty(window, 'TessDialPick', {
       function song() {
         if (!active()) return;
         const item = player.item(), context = player.contextUri();
-        if (!available() || spotifyDJ(context) || player.data()?.context?.metadata?.lexicon_set_type === 'your_dj' || item?.type === 'ad') { stop(); return; }
+        if (!available() || item?.type === 'ad') { stop(); return; }
         if (occurrence(current,item) && !expected) return;
         if (!ready) {
           if (queued(item) || manual.some(x => occurrence(x,item))) {
             current = item;
-            played.add(item.uri);
+            remember(item);
             read();
           } else stop();
           return;
         }
         if (expected && occurrence(current,item)) return;
-        const arriving = expected && expected.uri === item?.uri;
+        const arriving = expected && expected.pick.uri === item?.uri;
         const user = queued(item) || manual.some(x => occurrence(x,item));
         // A new album, a search result or another player means the listener
         // took over. Only follow a known Spotify transition in this context.
         const nearEnd = remaining - (since == null ? 0 : now() - since) <= 1500;
-        const advanced = !expected && ((item && ((context === priorContext && occurrence(nextUp,item)) ||
-          item.provider === 'autoplay')) || (!item && nearEnd));
+        // A brief empty state can follow the final progress tick while
+        // Spotify is still opening our next play. Keep its confirmation.
+        if (expected && !item && nearEnd) return;
+        const sameContext = context === priorContext;
+        const advanced = !expected && (item ? (sameContext && occurrence(nextUp,item)) ||
+          (item.provider === 'autoplay' && (nearEnd || sameContext)) : nearEnd);
         if (!arriving && !user && !advanced) { stop(); return; }
         clearTimeout(state.timeout);
         settle();
-        const pick = expected;
+        const flight = expected;
         expected = null;
         heard = 0;
         since = null;
@@ -10618,37 +11122,88 @@ Object.defineProperty(window, 'TessDialPick', {
         priorContext = context;
         if (user || arriving) {
           current = item;
-          played.add(item.uri);
-          if (user) emit('waiting', 'Your queue plays first');
-          else {
-            own = pick;
-            count++;
-            emit('playing', pick.reason, pick.uri);
+          remember(item);
+          if (!read()) return;
+          if (user) {
+            // If the listener added the exact next replay, Spotify has
+            // already played it. Another playUri would get no songchange.
+            if (history[cursor + 1]?.uri === item.uri) cursor++;
+            pendingSteps = 0;
+            emit('waiting', 'Your queue plays first');
+          } else {
+            const { pick, index } = flight;
+            own = { ...pick, revisit:index < history.length, replayAt:index < cursor ? 0 : Infinity };
+            cursor = index;
+            if (!own.revisit) {
+              history.push(pick);
+              if (!preview.length) preview = plan();
+            }
+            if (pendingSteps) {
+              const to = Math.max(0, Math.min(history.length - 1,cursor + pendingSteps));
+              pendingSteps = 0;
+              if (to !== cursor) return jump(to);
+            }
+            show();
           }
-          if (read()) progress();
+          progress();
         } else {
           // A native Next can advance into autoplay before we receive the
           // change. Replan using the song that was just heard as the seed.
           choose();
         }
       }
-      state.next = () => {
-        if (!active() || !own || expected || !read()) return;
-        if (manual.length) { player.next(); return; }
-        settle();
-        choose();
+      state.step = direction => {
+        if (!active()) return false;
+        if (!available()) { stop(); return false; }
+        if (expected) {
+          // Coalesce rapid presses while Spotify is confirming a history move.
+          const last = Math.max(history.length - 1, expected.index);
+          pendingSteps = Math.max(-expected.index, Math.min(last - expected.index, pendingSteps + direction));
+          return true;
+        }
+        if (!own || !occurrence(current,player.item()) || !read()) return false;
+        if (direction < 0) {
+          // A second press can beat the player's seek acknowledgement.
+          const at = now();
+          const restarting = own.restart != null && at - own.restart < 700;
+          if (!cursor || (player.getProgress() > 3000 && !restarting)) {
+            own.restart = at;
+            own.replayAt = heard + (since == null ? 0 : at - since);
+            remaining = Infinity;
+            player.seek(0);
+          } else jump(cursor - 1);
+        } else if (manual.length) player.next();
+        else {
+          settle(cursor + 1 < history.length);
+          choose();
+        }
+        return true;
       };
+      // Only intercept keys the client actually delivers. Replacing MediaSession
+      // handlers would lose Spotify's own callbacks when the set stops.
+      const media = event => {
+        const direction = event.key === 'MediaTrackPrevious' ? -1 : event.key === 'MediaTrackNext' ? 1 : 0;
+        if (!direction || !state.step(direction)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      window.addEventListener?.('keydown', media, true);
+      state.off.push(() => window.removeEventListener?.('keydown', media, true));
       const q = read();
       if (!q) return;
-      if (!available() || player.getRepeat() === 2) { stop('Play locally with repeat one off to start a set.'); return; }
+      if (nativeDJ(player.data())) { stop('Leave Spotify DJ before starting Tess DJ.'); return; }
+      if (!available()) { stop('Play locally with repeat one off to start a set.'); return; }
       emit('loading', 'Choosing songs\u2026');
       state.off.push(player.on('songchange', song), player.on('onplaypause', progress), player.on('onprogress', progress));
       state.off.push(queue.on(() => {
         // Queue events can precede songchange. Keep the old next-up identity
         // while Spotify is already reporting a different current occurrence.
-        if (active() && !expected && occurrence(current,player.item())) read();
+        if (active() && !expected && occurrence(current,player.item())) {
+          const first = manual[0];
+          if (read() && own && first !== manual[0]) show();
+        }
       }));
-      if (initial) played.add(initial.uri);
+      if (initial) remember(initial);
       const station = /^spotify:(station|radio):/.test(priorContext);
       for (const item of q.nextUp) {
         if (!queued(item) && (station || item.provider === 'autoplay' || item.provider === 'radio'))
@@ -10657,6 +11212,8 @@ Object.defineProperty(window, 'TessDialPick', {
       for (const play of listening?.recent?.(1536) || []) {
         if (play.ms >= Math.min(30000, (play.durationMs || 180000)/2)) add(candidate(play,'listening'));
       }
+      // A promising discovery can return even if Radio has moved on.
+      for (const item of taste.rediscover()) add(candidate(item,item.source));
       // Radio is optional. Late answers can help later songs without
       // delaying the opener or restarting a stopped set.
       related(link, initial, active, add).catch(() => {});
@@ -10664,7 +11221,11 @@ Object.defineProperty(window, 'TessDialPick', {
         for (let offset=0; active() && offset<5000; offset+=500) {
           const page = await link.library.getTracks({ offset, limit:500 });
           if (!active() || !Array.isArray(page?.items)) return;
-          for (const item of page.items) add(candidate(item.track || item,'library'));
+          for (const item of page.items) {
+            const row = candidate(item.track || item,'library');
+            if (row) row.addedAt ??= item.addedAt;
+            add(row);
+          }
           if (page.items.length < 500) return;
         }
       }
@@ -10682,16 +11243,17 @@ Object.defineProperty(window, 'TessDialPick', {
       state.timeout = setTimeout(begin, 4000);
       library().then(begin, begin);
     }
-    return { start, stop, next:() => run?.next?.(), active:() => !!run, dispose:stop };
+    return { start, stop, next:() => run?.step(1), previous:() => run?.step(-1),
+      view:() => run?.view(), active:() => !!run, dispose:stop };
   }
-  window.TessDJ = { create };
+  window.TessDJ = { create, step:direction => control?.step(direction), view:() => control?.view() };
 })();
 
 // Tess Music \u2014 Home.
 // A dated greeting, then The Dial: a ring of twelve things to play (your DJ, Made For mixes, the time-of-day
 // shelf, Jump back in, top mixes, recents), ranked by TessTaste and spaced by TessDialPick. Turn the ring by
 // scrolling, dragging or the arrow keys; whatever sits under the marker drops onto the record in the middle.
-// Spotify's own shelves follow below, restyled in home.css. Everything plays and opens through Spotify.
+// Under it, Tess DJ has its own card. Spotify's own shelves follow below, restyled in home.css. Everything plays and opens through Spotify.
 (async function tessHome() {
   window.__tessHome?.dispose?.();
   const disposers = [];
@@ -10748,23 +11310,33 @@ Object.defineProperty(window, 'TessDialPick', {
     const h = new Date().getHours();
     return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   };
-  // ---------- now playing, two shortcuts and the optional DJ ----------
+  // ---------- now playing and two shortcuts ----------
   const taste = window.TessTaste;
   const masthead = el(`<header id="tess-home-masthead">
     <div class="th-heading">
       <h1 class="thm-title"></h1>
       <div class="th-buttons">
         <button class="th-restore" hidden>Show hidden</button>
+      </div>
+    </div>
+  </header>`);
+  const shortcuts = el('<div id="tess-home-picks" aria-label="Music to play"></div>');
+  const djCard = el(`<section id="tess-dj" aria-label="Tess DJ">
+    <div class="dj-art" aria-hidden="true"><div class="dj-record"><i></i></div><div class="dj-sleeves"></div></div>
+    <div class="dj-body">
+      <h2>Tess DJ</h2>
+      <p class="dj-song" hidden><b></b><span></span></p>
+      <p class="th-why" role="status"></p>
+      <p class="dj-next" hidden><b>Next up</b><span></span></p>
+      <div class="dj-actions">
+        <button class="th-dj">Start Tess DJ</button>
         <button class="th-next" hidden aria-label="Next Tess DJ song" title="Next Tess DJ song">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5q0-2 2-1l11 7q1 1 0 2L6 20q-2 1-2-1zM18 4h2v16h-2z"/></svg>
         </button>
-        <button class="th-dj">Start Tess DJ</button>
       </div>
     </div>
-    <div class="th-why" role="status"></div>
-  </header>`);
-  const shortcuts = el('<div id="tess-home-picks" aria-label="Music to play"></div>');
-  const djButton = masthead.querySelector('.th-dj'), djNext = masthead.querySelector('.th-next');
+  </section>`);
+  const djButton = djCard.querySelector('.th-dj'), djNext = djCard.querySelector('.th-next');
   const restore = masthead.querySelector('.th-restore');
   const currentCard = el('<button class="th-pick th-current" hidden><img alt=""><span><b></b><small></small></span></button>');
   shortcuts.append(currentCard);
@@ -10772,10 +11344,75 @@ Object.defineProperty(window, 'TessDialPick', {
   let signIns = 0;
   // Until the first read lands there is no dial to redraw, and that read picks with whatever is known by then.
   const dialSettled = () => dialReads && !dialRunning;
+  // The card draws what the DJ reports (status, reason), the songs it lines up (view) and whether the player is
+  // paused. Nothing here runs on a timer: it is redrawn when one of those changes.
+  const DJ_ABOUT = 'A set picked from your library and what you play, one song at a time.';
+  let djState = { status:'idle', reason:'' };
+  let djCovers = []; // the playing song's cover, then what comes after it
+  const songArtOf = (song) => imageOf(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url || song?.images?.[0]?.url);
+  const artistOf = (song) => song?.artists?.[0]?.name || song?.metadata?.artist_name || '';
+  const titleOf = (song) => song?.name || song?.metadata?.title || '';
   function djStatus({ status, reason }) {
-    djButton.textContent = status === 'idle' ? 'Start Tess DJ' : 'Stop Tess DJ';
+    if (status === 'loading') djCovers = [];
+    djState = { status, reason:reason || '' };
+    showDj();
+  }
+  // Picture to DJ and back is one move: old sleeves dissolve over the new, the record slides, the words ease in.
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function say(node, text) {
+    if (node.textContent === text) return;
+    node.textContent = text;
+    if (text && node.isConnected && !still())
+      node.animate([{ opacity:0, transform:'translateY(5px)' }, { opacity:1, transform:'none' }], { duration:420, easing:'cubic-bezier(.23,1,.32,1)' });
+  }
+  function showDj() {
+    const { status, reason } = djState;
+    const on = status !== 'idle';
+    djCard.dataset.status = status;
+    djButton.textContent = on ? 'Stop Tess DJ' : 'Start Tess DJ';
     djNext.hidden = status !== 'playing';
-    masthead.querySelector('.th-why').textContent = status === 'playing' ? 'Tess DJ \u00b7 ' + reason : reason;
+    say(djCard.querySelector('.th-why'), reason || DJ_ABOUT);
+    const song = status === 'playing' ? P.data?.item : null;
+    const view = song ? dj?.view?.() : null; // absent: the card just names the song and says why
+    const now = song && { title:titleOf(song), artist:artistOf(song) };
+    const next = view?.coming?.[0];
+    const line = djCard.querySelector('.dj-song');
+    line.hidden = !now?.title;
+    line.querySelector('b').textContent = now ? (isPlaying() ? 'Playing now' : 'Paused') : '';
+    say(line.querySelector('span'), now ? [now.title, now.artist].filter(Boolean).join(' \u00b7 ') : '');
+    const after = djCard.querySelector('.dj-next');
+    after.hidden = !titleOf(next);
+    say(after.querySelector('span'), titleOf(next) ? [titleOf(next), artistOf(next), next.djReason || 'From your queue'].filter(Boolean).join(' \u00b7 ') : '');
+    // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, this song and
+    // the ones lined up after it. Between songs the last picture holds.
+    if (song) djCovers = [song, ...(view?.coming || []).slice(0, 2)].map(songArtOf);
+    const covers = [...new Set((on && djCovers.length ? djCovers : savedSongs.map(x => x.img)).filter(Boolean))].slice(0, 3);
+    const sleeves = djCard.querySelector('.dj-sleeves');
+    if (sleeves.dataset.covers !== covers.join(' ')) {
+      sleeves.dataset.covers = covers.join(' ');
+      // keep the pictures already there, so each slides to its new place instead of blinking
+      sleeves.querySelectorAll('.out').forEach(n => n.remove());
+      const had = new Map([...sleeves.children].map(n => [n.getAttribute('src'), n]));
+      const next = covers.map((src, i) => {
+        const img = had.get(src) || el('<img alt="">');
+        if (!had.has(src)) { img.onerror = () => { img.hidden = true; }; img.src = src; }
+        img.style.setProperty('--n', i);
+        return img;
+      });
+      for (const n of [...sleeves.children]) {
+        if (next.includes(n)) continue;
+        if (still() || !n.isConnected || !n.checkVisibility()) { n.remove(); continue; }
+        n.classList.add('out');
+        n.onanimationend = () => n.remove();
+      }
+      for (const n of next) if (n.parentNode !== sleeves) sleeves.append(n);
+      djCard.querySelector('.dj-record i').style.backgroundImage = covers[0] ? `url("${covers[0]}")` : '';
+    }
+    const lit = on ? covers[0] || '' : '';
+    if (djCard.dataset.lit !== lit) {
+      djCard.dataset.lit = lit;
+      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (c && djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c); });
+    }
   }
   djButton.onclick = () => {
     if (dj?.active()) { dj.stop(); return; }
@@ -10783,7 +11420,15 @@ Object.defineProperty(window, 'TessDialPick', {
     dj.start();
   };
   djNext.onclick = () => dj?.next();
-  onDispose(() => { dj?.dispose(); shortcuts.remove(); });
+  onDispose(() => { dj?.dispose(); shortcuts.remove(); djCard.remove(); });
+  // the record turns twice for each new song, then rests
+  let djTurned;
+  function turnDjRecord() {
+    const song = isPlaying() && djState.status !== 'idle' && P.data?.item?.uri;
+    if (song && song !== djTurned) djCard.classList.toggle('again');
+    djTurned = song || djTurned;
+  }
+  showDj();
   function fillCard(button, title, caption, img) {
     const art = button.querySelector('img');
     art.onerror = () => { art.hidden = true; };
@@ -10862,6 +11507,7 @@ Object.defineProperty(window, 'TessDialPick', {
   // ---------- the dial ----------
   const dial = el(`
     <section id="tess-dial" hidden class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
+      <i class="td-glow" aria-hidden="true"></i>
       <div class="td-wheel">
         <div class="td-table"><div class="td-record"><i></i></div></div>
         <div class="td-ring"></div>
@@ -11239,10 +11885,31 @@ Object.defineProperty(window, 'TessDialPick', {
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
   const isPlayingNow = (it) => isPlaying() && isCurrent(it);
-  // turning the ring turns the light in the window too, once it rests on something
-  let lightTimer = 0;
-  const lightDial = () => { clearTimeout(lightTimer); lightTimer = setTimeout(() => { if (!gone && isHome() && items[index]) window.__tess?.light?.(isCurrent(items[index]) ? '' : items[index].img); }, 320); };
-  onDispose(() => clearTimeout(lightTimer));
+  // The window belongs to the song. Turning the ring only tints the Dial's own patch, once it rests on something,
+  // and the tint goes when the browsing stops. With no song at all, the chosen cover lights the window instead.
+  const glow = dial.querySelector('.td-glow');
+  let lightTimer = 0, glowTimer = 0, browsed = '';
+  const unglow = () => { browsed = ''; clearTimeout(glowTimer); glow.classList.remove('on'); };
+  const lightDial = () => {
+    clearTimeout(lightTimer);
+    clearTimeout(glowTimer);
+    lightTimer = setTimeout(() => {
+      const it = items[index];
+      if (gone || !isHome() || !it) return;
+      const art = it.kind === 'dj' ? '' : it.img; // the DJ's picture can be shown but not read
+      if (!P.data?.item) { unglow(); if (art) window.__tess?.restLight?.(art); return; }
+      if (!art || isCurrent(it)) { unglow(); return; }
+      browsed = art;
+      window.__tess?.tintOf?.(art).then(c => {
+        if (!c || gone || browsed !== art) return;
+        glow.style.backgroundColor = c;
+        glow.classList.add('on');
+        clearTimeout(glowTimer);
+        glowTimer = setTimeout(unglow, 4000);
+      });
+    }, 320);
+  };
+  onDispose(() => { clearTimeout(lightTimer); clearTimeout(glowTimer); });
   function step(d) { turns += d; select(index + d); lightDial(); }
   function turnTo(i) {
     const n = items.length;
@@ -11353,6 +12020,7 @@ Object.defineProperty(window, 'TessDialPick', {
       uri:t.uri, kind:'track', title:t.name, artist:t.artists?.[0]?.name, img:imageOf(t.album?.images?.[0]?.url || t.album?.coverArt?.sources?.[0]?.url),
       album:t.album?.uri, source:'library', addedAt:Date.parse(t.addedAt),
     }));
+    showDj();
     if (isHome()) showPicks([...shelfCandidates(), ...catalogue]);
     const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const gap = (t) => { const a = new Date(t.addedAt); return Math.abs(dayStart(new Date(today.getFullYear(), a.getMonth(), a.getDate())) - dayStart(today)) / 864e5; };
@@ -11399,7 +12067,7 @@ Object.defineProperty(window, 'TessDialPick', {
   function render() {
     if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
-    document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd, #tess-home-picks').forEach((n) => { if (n !== masthead && n !== dial && n !== otd && n !== shortcuts) n.remove(); });
+    document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-dj, #tess-otd, #tess-home-picks').forEach((n) => { if (![masthead, dial, djCard, otd, shortcuts].includes(n)) n.remove(); });
     html.classList.toggle('tess-home', isHome());
     if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
@@ -11407,11 +12075,12 @@ Object.defineProperty(window, 'TessDialPick', {
     masthead.querySelector('.thm-title').textContent = firstName ? `${greeting()}, ${firstName}` : greeting();
     const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
     if (content) markPinned(content);
-    if (dial.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
+    if (dial.isConnected && djCard.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
     markShelves();
     showCurrent();
-    if (content && (content.firstElementChild !== masthead || masthead.nextElementSibling !== dial || dial.nextElementSibling !== shortcuts)) {
-      content.prepend(masthead, dial, shortcuts); // the greeting scrolls away with the page; only the filters stay
+    showDj();
+    if (content && (content.firstElementChild !== masthead || masthead.nextElementSibling !== dial || dial.nextElementSibling !== djCard || djCard.nextElementSibling !== shortcuts)) {
+      content.prepend(masthead, dial, djCard, shortcuts); // the greeting scrolls away with the page; only the filters stay
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
       else if (items.length) layoutRing();
     }
@@ -11480,6 +12149,8 @@ Object.defineProperty(window, 'TessDialPick', {
     if (!isHome()) return;
     if (document.hidden) { homeDirty = true; return; }
     showCurrent();
+    showDj();
+    turnDjRecord();
     const playing = isPlaying() && P.data?.item?.uri;
     if (playing && playing !== turningFor) dial.classList.toggle('new-song');
     turningFor = playing;
@@ -11521,8 +12192,9 @@ Object.defineProperty(window, 'TessDialPick', {
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
-  const seen = new IntersectionObserver((list) => dial.classList.toggle('offscreen', !list.at(-1).isIntersecting));
+  const seen = new IntersectionObserver((list) => list.forEach(e => e.target.classList.toggle('offscreen', !e.isIntersecting)));
   seen.observe(dial);
+  seen.observe(djCard);
   onDispose(() => seen.disconnect());
   // Place the Dial in the exact same frame Spotify mounts Home (synchronously in the MutationObserver microtask
   // before paint, instead of deferring a frame or missing a late-mounted #main-view) (#200).
@@ -11535,7 +12207,7 @@ Object.defineProperty(window, 'TessDialPick', {
       watchedTarget = mv;
       mo.observe(mv, { childList: true, subtree: true });
     }
-    if (dial.isConnected && masthead.isConnected && shortcuts.isConnected) {
+    if (dial.isConnected && djCard.isConnected && masthead.isConnected && shortcuts.isConnected) {
       // Spotify streams rows after first paint and can replace just one
       // heading. Ignore changes in the player and in our own controls.
       if (records.some(r => [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 &&
