@@ -111,7 +111,10 @@ export function judge(m) {
     const size = `${c.name}: x ${n(c.x)}–${n(c.r)}, ${n(c.w)}×${n(c.h)}`;
     check(near(c.h, c.want) && (!c.icon || near(c.w, c.want)), `${size} (want ${c.icon ? c.want + '×' : 'height '}${c.want})`);
   }
-  for (const [name, e] of Object.entries(m.named)) if (!e) check(false, `${name}: missing`);
+  for (const [name, e] of Object.entries(m.named)) {
+    // a bar too narrow for shuffle and repeat keeps them in its More menu (core.js MORE)
+    if (!e && !(m.named.more && /^(shuffle|repeat)$/.test(name))) check(false, `${name}: missing`);
+  }
   for (const group of spec.groups) {
     // a group ends with its own gap when that is not 8
     const gap = typeof group.at(-1) === 'number' ? group.at(-1) : 8;

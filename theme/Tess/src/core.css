@@ -169,7 +169,7 @@ html.tess .main-view-container__scroll-node-child {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   column-gap: 16px;
-  padding: 0 18px 0 98px;
+  padding: 0 18px;
   border-radius: 999px;
   color: var(--tess-text);
   font-family: var(--tess-font);
@@ -217,6 +217,8 @@ html.tess .main-view-container__scroll-node-child {
 }
 .tb-now {
   min-width: 0;
+  /* clear of the cover, inside its own column, so the two sides stay equal */
+  padding-left: 80px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -490,6 +492,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 }
 /* the sound quality is read once, not all day: it is in the full-screen player and in "More" */
 .tb-quality { display: none; }
+/* too narrow for both: the song's name matters more than a centred Play */
+#tess-bar[data-fit="3"] { grid-template-columns: minmax(0, 1fr) auto auto; }
 /* the bar gives up its lesser controls by its own width (core.js fitBar); each moves into "More" */
 #tess-bar .tb-more,
 #tess-bar:not([data-fit]) .tb-more,

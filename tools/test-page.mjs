@@ -3202,7 +3202,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           picture: seen('#tess-bar .tb-art img'),
           src: document.querySelector('#tess-bar .tb-art img').getAttribute('src'),
           title: document.querySelector('#tess-bar .tb-title span').textContent,
-          line: new DOMMatrix(getComputedStyle(document.querySelector('#tess-bar .tb-prog i')).transform).a,
+          line: seen('#tess-bar .tb-prog') ? new DOMMatrix(getComputedStyle(document.querySelector('#tess-bar .tb-prog i')).transform).a : 0,
           playing: document.documentElement.classList.contains('tess-playing'),
           stockMoved: stock.style.transform,
           asked: window.__asked,
@@ -3978,7 +3978,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           block.style.zIndex = '${under === 'glass alone' ? 40 : 'auto'}';
           const bar = document.getElementById('tess-bar').getBoundingClientRect();
           Object.assign(block.style, { position: 'fixed', left: bar.left - 40 + 'px', top: bar.top - 40 + 'px', width: bar.width + 80 + 'px', height: bar.height + 60 + 'px', background: '${colour}' });
-          return [Math.round(bar.left + 30), Math.round(bar.top + 6)];
+          return [Math.round(bar.left + 110), Math.round(bar.top + 8)]; // past the cover, above the title
         })()`);
         await settle(page, 600);
         const shot = (await page.screenshot()).toString('base64');
@@ -4013,6 +4013,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         // the quietest words are white at 60%
         const words = (lum(rgb.map((v) => 0.6 * 255 + 0.4 * v)) + 0.05) / (lum(rgb) + 0.05);
         assert.ok(words >= 4.5, `${name} cover: small grey words read on ${where}, ${words.toFixed(1)}:1 on rgb(${rgb})`);
+        // an artist's page lights the window with the artist's photo, not with the playing cover
+        if (where.startsWith('artist')) return;
         const chroma = Math.max(...rgb) - Math.min(...rgb);
         if (!(name in hues)) assert.ok(chroma <= 8, `${name} cover: ${where} takes on no colour the cover does not have, got rgb(${rgb})`);
         else if (chroma > 12) assert.ok(Math.abs(((hueOf(rgb) - hues[name] + 540) % 360) - 180) <= 25, `${name} cover: ${where} keeps its hue, got rgb(${rgb})`);
@@ -4024,7 +4026,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const inWindow = await sample(page, `(() => {
           const r = (s) => document.querySelector(s).getBoundingClientRect();
           const low = (s) => { const b = r(s); return [b.left + 6, b.bottom - 40]; };
-          return { windowTop: [innerWidth / 2, 6], window: [3, innerHeight / 2], library: low('.Root__nav-bar'), page: low('.Root__main-view'), side: low('.Root__right-sidebar'), bar: [r('#tess-bar').left + 40, r('#tess-bar').top + 4] };
+          return { windowTop: [innerWidth / 2, 6], window: [3, innerHeight / 2], library: low('.Root__nav-bar'), page: low('.Root__main-view'), side: low('.Root__right-sidebar'), bar: [r('#tess-bar').left + 110, r('#tess-bar').top + 8] };
         })()`);
         await page.run('document.querySelector("#tess-bar .tb-art").click()');
         await wait(900);
@@ -4114,7 +4116,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(600);
       assert.deepEqual(await page.run(`(() => { const c = document.querySelector('#tess-dial .td-cover'); return [getComputedStyle(c.querySelector('img')).visibility, c.classList.contains('noart'), getComputedStyle(c).backgroundImage.startsWith('url(')]; })()`), ['hidden', true, true]);
     }),
-    ...[800, 1440, 1920].map((width) => it(`playlist and artist pictures stay clear of labels at ${width}`, 'layout', async (page) => {
+    ...[800, 1440, 1920].map((width) => it(`playlist pictures stay clear of labels and an artist's name reads on the photo at ${width}`, 'layout', async (page) => {
       await size(page, width);
       await page.run('__fake.setPath("/playlist/pl1")');
       assert.ok(await page.until('document.querySelector("#tess-shelf .sh-stage canvas")', 5000));
@@ -4130,13 +4132,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.deepEqual(covers, { separate: true });
       await openArtist(page);
       await settle(page, 1200);
+      // the name lies on the foot of the photo, which is darkened there: the photo is seen and the name still reads
       const photo = await page.run(`(() => {
-        const frame = document.querySelector('.tess-hero-made'), img = frame.querySelector('.tess-hero-bg');
-        const text = document.querySelector('.main-entityHeader-headerText h1').getBoundingClientRect();
-        return { separate: frame.getBoundingClientRect().bottom <= text.top, visible: frame.clientHeight > 120 && getComputedStyle(img).backgroundImage.startsWith('url('),
-          clear: [frame, img].every(n => ['::before','::after'].every(p => getComputedStyle(n,p).content === 'none') && getComputedStyle(n).filter === 'none') };
+        const frame = document.querySelector('.tess-hero-made'), img = frame.querySelector('.tess-hero-bg'), h1 = document.querySelector('.main-entityHeader-headerText h1');
+        const text = h1.getBoundingClientRect(), box = frame.getBoundingClientRect();
+        h1.style.visibility = 'hidden';
+        return { visible: frame.clientHeight > 120 && getComputedStyle(img).backgroundImage.startsWith('url('), faceClear: text.top - box.top > box.height * 0.4,
+          under: Object.fromEntries([0.05, 0.35, 0.65, 0.95].flatMap((u) => [0.2, 0.8].map((v) => [u + '_' + v, [text.left + u * Math.min(text.width, 320), text.top + v * text.height]]))) };
       })()`);
-      assert.deepEqual(photo, { separate: true, visible: true, clear: true });
+      assert.ok(photo.visible, 'the photo is there');
+      assert.ok(photo.faceClear, 'the name stays in the lower part of the photo, off the face');
+      const lum = (rgb) => rgb.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+      await settle(page, 200);
+      for (const [where, rgb] of Object.entries(await sample(page, JSON.stringify(photo.under)))) {
+        const reads = 1.05 / (lum(rgb) + 0.05);
+        assert.ok(reads >= 4.5, `the artist's name reads on the photo at ${where}: ${reads.toFixed(1)}:1 on rgb(${rgb})`);
+      }
     })),
     it('the expanded library and Settings align with their own content', 'layout', async (page) => {
       await size(page, 1440);
@@ -4295,7 +4306,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 1800);
       const failed = [];
       // nothing left out: the selected cover and the ones beside it, right up to the straight edges and in from the corners
-      const covers = await page.run(`(() => [...document.querySelectorAll('#tess-dial .td-cover')].map((c, n) => {
+      const covers = await page.run(`(() => [...document.querySelectorAll('#tess-dial .td-cover')].filter((c) => Number(c.style.zIndex) >= 20).map((c, n) => { // the far half stands behind the record
         const img = c.querySelector('img'), r = img.getBoundingClientRect();
         if (!img.complete || !img.naturalWidth) return { name: c.getAttribute('aria-label'), broken: img.getAttribute('src'), spots: [] };
         const round = c.classList.contains('round');
@@ -4306,6 +4317,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const out = [];
         for (const [u, v] of spots) {
           const px = Math.floor(r.left + u * r.width), py = Math.floor(r.top + v * r.height);
+          // the covers stand in a row, one behind the other: only what is in front counts, clear of its neighbour's soft shadow
+          if ([[0, 0], [-24, 0], [24, 0], [0, -46]].some(([dx, dy]) => { const o = document.elementFromPoint(px + dx, py + dy)?.closest('.td-cover'); return dx || dy ? o && o !== c && Number(o.style.zIndex) > Number(c.style.zIndex) : o !== c; })) continue;
           const data = x.getImageData(Math.floor(px + 0.5 - r.left) - 1, Math.floor(py + 0.5 - r.top) - 1, 3, 3).data;
           const near = [...Array(9)].map((_, i) => [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]]);
           // a point on an edge inside the picture itself says nothing about what is drawn over it
@@ -4316,7 +4329,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       // Spotify's own DJ picture comes from the internet, which this browser cannot reach: it shows Tess's placeholder
       assert.deepEqual(covers.filter((c) => c.broken !== undefined && !c.broken.startsWith('https://lexicon-assets.spotifycdn.com/')).map((c) => `${c.name}: ${c.broken}`), [], 'every stand-in cover loads');
       for (let n = covers.length - 1; n >= 0; n--) if (covers[n].broken !== undefined) covers.splice(n, 1);
-      assert.ok(covers.every((c) => c.spots.length >= 10), `enough flat points on every cover: ${covers.map((c) => c.spots.length).join(', ')}`);
+      const counts = covers.map((c) => c.spots.length);
+      assert.ok(covers.find((c) => c.on).spots.length >= 10 && counts.filter((n) => n >= 5).length >= 4, `enough flat points in view on the covers: ${counts.join(', ')}`);
       for (const turn of [0.25, 0.75]) {
         await page.run(`(() => { const r = document.querySelector('#tess-dial .td-record'), a = r.getAnimations()[0]; a.pause(); a.currentTime = a.effect.getTiming().duration * ${turn}; })()`);
         await settle(page, 400);
@@ -4328,12 +4342,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         });
       }
       assert.deepEqual(failed, []);
-      // the pointer marks the selected record from outside it, and is not buried under it
-      const marker = await page.run(`(() => { const m = document.querySelector('#tess-dial .td-marker').getBoundingClientRect(), on = document.querySelector('#tess-dial .td-cover.on').getBoundingClientRect();
-        return { bottom: m.top + 8, coverTop: on.top, seenAt: [Math.floor(m.left + m.width / 2), Math.floor(m.top + 3)] }; })()`);
-      assert.ok(marker.bottom <= marker.coverTop - 2, `the pointer ends ${marker.coverTop - marker.bottom}px above the selected cover`);
-      const [ink] = Object.values(await sample(page, JSON.stringify({ m: marker.seenAt })));
-      assert.ok(ink.every((v) => v > 180), `the pointer is visible: rgb(${ink})`);
+      // the chosen cover is the one in the middle, in front of all the others and the largest
+      const front = await page.run(`(() => { const w = document.querySelector('#tess-dial .td-wheel').getBoundingClientRect(), all = [...document.querySelectorAll('#tess-dial .td-cover')];
+        const at = (c) => { const b = c.getBoundingClientRect(); return { on: c.classList.contains('on'), off: Math.abs(b.left + b.width / 2 - w.left - w.width / 2), width: b.width, z: Number(c.style.zIndex) }; };
+        const on = at(all.find((c) => c.classList.contains('on'))), rest = all.map(at).filter((c) => !c.on);
+        return { off: on.off, largest: rest.every((c) => c.width < on.width), front: rest.every((c) => c.z < on.z) }; })()`);
+      assert.ok(front.off <= 1 && front.largest && front.front, `the chosen cover stands in the middle, in front: ${JSON.stringify(front)}`);
     })),
     it('blurred lyrics have room at the left, so their edge is not cut flat', 'layout', async (page) => {
       await page.run('document.querySelector("#tess-bar .tb-art").click()');
