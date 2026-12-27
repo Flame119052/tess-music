@@ -925,9 +925,12 @@ while read -r name sha url _src; do
   [ "$name" = theme ] && [ -n "$skip_theme" ] && continue
   [ "$name" = mini ] && [ -n "$skip_mini" ] && continue
   if [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ]; then
-    # A patcher installed after the theme may style what the old one ignored (the sign-in screen, #293), and reapply only
-    # handles a stock Spotify. So the theme is staged once more: a swap that waits or fails is tried again next time.
-    [ "$name" = theme ] && [ "$STATE/patcher" -nt "$STATE/theme" ] || continue
+    # `theme-staged` names the theme and patcher that went into Spotify together through a staged refresh. Without it the
+    # sign-in screen may be unstyled: an older updater refreshes the live folder, which leaves sign-in alone, a patcher
+    # can arrive after its theme, and reapply handles only a stock Spotify (#293). Stage once more for each new pair; a
+    # swap that waits or fails is tried again next time.
+    [ "$name" = theme ] && [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] &&
+      [ "$(cat "$STATE/theme-staged" 2>/dev/null)" != "$sha $(cat "$STATE/patcher" 2>/dev/null)" ] || continue
   fi
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   f="$TMP/$name.dl"
@@ -1029,6 +1032,7 @@ while read -r name sha url _src; do
   fi
   require_update_lock
   echo "$sha" > "$STATE/$name.new" && mv -f "$STATE/$name.new" "$STATE/$name" || continue
+  [ "$name" != theme ] || echo "$sha $(cat "$STATE/patcher" 2>/dev/null)" > "$STATE/theme-staged"
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"
