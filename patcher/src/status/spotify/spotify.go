@@ -38,12 +38,24 @@ func Get(appsFolder string) Status {
 		log.Fatal(err)
 	}
 
+	// An archive Spicetify never unpacks sits beside the unpacked interface once applied. Counting it would read as
+	// MIXED, which `backup` takes as leave to replace the good backup with those few files.
+	unpacked := false
+	for _, file := range fileList {
+		if file.IsDir() && file.Name() == "xpui" {
+			unpacked = true
+		}
+	}
+
 	spaCount := 0
 	dirCount := 0
 	for _, file := range fileList {
 		if file.IsDir() {
 			dirCount++
 		} else if strings.HasSuffix(file.Name(), ".spa") {
+			if unpacked && file.Name() != "xpui.spa" && file.Name() != "login.spa" {
+				continue
+			}
 			spaCount++
 		}
 	}
