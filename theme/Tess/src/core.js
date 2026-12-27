@@ -1171,18 +1171,32 @@
     q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
     q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * lineWidth)}px)`;
   };
+  let barSettle = 0;
+  const settleBar = () => {
+    prog.classList.add('settling');
+    clearTimeout(barSettle);
+    barSettle = later(420, () => prog.classList.remove('settling'));
+  };
   prog.onpointerdown = (e) => {
     if (e.button !== 0 || !item()) return;
     try { prog.setPointerCapture(e.pointerId); } catch {}
     prog.classList.add('held');
-    placeLine(barScrub = showTime(e));
+    const f = showTime(e);
+    hooks.cue?.(f - progress() / (duration() || 1), 450);
+    placeLine(barScrub = f);
   };
-  prog.onpointermove = (e) => { const f = showTime(e); if (barScrub !== null) placeLine(barScrub = f); };
+  prog.onpointermove = (e) => {
+    const f = showTime(e);
+    if (barScrub === null) return;
+    hooks.cue?.(f - barScrub);
+    placeLine(barScrub = f);
+  };
   prog.onpointerup = prog.onpointercancel = (e) => {
     if (barScrub === null) return;
     const f = barScrub;
     barScrub = null;
     prog.classList.remove('held');
+    settleBar();
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
@@ -1328,7 +1342,7 @@
               <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
               <button class="tn-round tn-more" aria-label="Go to album">${I.more}</button>
             </div>
-            <div class="tn-scrub"><i></i><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
+            <div class="tn-scrub"><i></i><b></b><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
             <div class="tn-times"><span class="tn-cur">0:00</span><span class="tn-quality"></span><span class="tn-rem">-0:00</span></div>
             <div class="tn-btns">
               <button class="tn-shuffle tn-sm" aria-label="Shuffle">${I.shuffle}</button>
@@ -1661,6 +1675,7 @@
     for (const deck of decks) deck.update();
   }
   onDispose(() => clearTimeout(spinRest));
+  const cueRecords = (moved, ms = 0) => { for (const deck of decks) deck.cue(moved * 1080, ms); };
   listen(document, 'visibilitychange', refreshRecords);
   listen(reduced, 'change', refreshRecords);
 
@@ -1671,9 +1686,41 @@
     const face = el('<div class="tn-wax" aria-hidden="true"></div>');
     const spiral = el('<canvas class="tn-runout" aria-hidden="true"></canvas>');
     const pin = el('<i class="tn-pin" aria-hidden="true"></i>');
+    // the room's light on the grooves stays put and only rocks as a slightly warped record would; dust turns with it
+    const sheen = el('<i class="tn-sheen" aria-hidden="true"></i>');
+    const dust = el('<i class="tn-dust" aria-hidden="true"></i>');
     disc.prepend(face);
-    disc.append(pin);
+    disc.append(sheen, pin);
     rotor.prepend(spiral);
+    rotor.append(dust);
+    const spins = () => disc.getAnimations({ subtree: true }).filter((a) => a.animationName === 'tn-spin' || a.animationName === 'tn-sheen');
+    let cueFrame = 0;
+    // Dragging the song along turns the record under the hand; a jump spins it there and lets it settle.
+    function cue(degrees, ms) {
+      if (reduced.matches || !enabled() || !visible || document.hidden || full !== npOpen) return;
+      const turns = spins();
+      cancelAnimationFrame(cueFrame);
+      cueFrame = 0;
+      if (!turns.length || !degrees) return;
+      const add = (deg) => {
+        for (const a of turns) {
+          const period = a.effect.getTiming().duration;
+          let at = (a.currentTime || 0) + (deg / 360) * period;
+          while (at < 0) at += period;
+          a.currentTime = at;
+        }
+      };
+      if (!ms) { add(degrees); return; }
+      let start = 0, done = 0;
+      const step = (now) => {
+        start ||= now;
+        const f = Math.min(1, (now - start) / ms), part = 1 - (1 - f) ** 3;
+        add(degrees * (part - done));
+        done = part;
+        cueFrame = f < 1 ? requestAnimationFrame(step) : 0;
+      };
+      cueFrame = requestAnimationFrame(step);
+    }
     let size = 0, pixels = 0, visible = false, hovered = false, record = null, releaseTimer = 0;
     let rate = 0, target = 0, ramp = 0;
     function motor(on, stop) {
@@ -1682,18 +1729,19 @@
       cancelAnimationFrame(ramp);
       ramp = 0;
       target = next;
-      const animation = !stop && rotor.getAnimations().find(a => a.animationName === 'tn-spin');
-      if (!animation) {
+      const turns = stop ? [] : spins();
+      if (!turns.length) {
         rate = 0;
         disc.classList.remove('turning');
         return;
       }
       disc.classList.add('turning');
-      const from = rate, start = performance.now();
+      // A platter has weight: the motor pulls it up to speed, and switched off it runs down and stops.
+      const from = rate, start = performance.now(), time = on ? 900 : 1100;
       const accelerate = now => {
-        const f = Math.max(0, Math.min(1, (now - start) / (on ? 520 : 600)));
-        rate = from + (target - from) * f;
-        animation.updatePlaybackRate(rate);
+        const f = Math.max(0, Math.min(1, (now - start) / time));
+        rate = from + (target - from) * (on ? 1 - (1 - f) ** 3 : 1 - (1 - f) ** 2);
+        for (const a of turns) a.updatePlaybackRate(rate);
         if (f < 1) ramp = requestAnimationFrame(accelerate);
         else { ramp = 0; if (!on) disc.classList.remove('turning'); }
       };
@@ -1711,8 +1759,7 @@
       const active = enabled() && size > 0 && visible;
       const showing = active && !document.hidden && full === npOpen;
       const turn = showing && !reduced.matches && wasPlaying && (full || hovered || performance.now() < spinUntil);
-      if (full) motor(turn, !showing || reduced.matches);
-      else disc.classList.toggle('turning', turn);
+      motor(turn, !showing || reduced.matches);
       if (!active) {
         if (record && !releaseTimer) releaseTimer = later(600, () => { releaseTimer = 0; release(); });
         return;
@@ -1745,10 +1792,13 @@
       disc.addEventListener('pointerenter', () => { hovered = true; update(); placeSideArm(); });
       disc.addEventListener('pointerleave', () => { hovered = false; update(); });
     }
-    decks.push({ update });
+    decks.push({ update, cue });
     listen(window, 'resize', update);
     onDispose(() => {
       cancelAnimationFrame(ramp);
+      cancelAnimationFrame(cueFrame);
+      sheen.remove();
+      dust.remove();
       clearTimeout(releaseTimer);
       resize.disconnect();
       seen.disconnect();
@@ -2208,24 +2258,49 @@
     return Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
   };
   const showScrub = (f) => {
-    const all = duration();
-    q(np, '.tn-scrub i').style.width = `${(f * 100).toFixed(2)}%`;
+    const all = duration(), at = `${(f * 100).toFixed(2)}%`;
+    q(np, '.tn-scrub i').style.width = at;
+    q(np, '.tn-scrub b').style.left = at;
     q(np, '.tn-cur').textContent = fmt(f * all);
     q(np, '.tn-rem').textContent = '-' + fmt((1 - f) * all);
   };
-  let npHeld = null;
+  let npHeld = null, npSettle = 0;
+  const settleScrub = () => {
+    npScrub.classList.add('settling');
+    clearTimeout(npSettle);
+    npSettle = later(420, () => npScrub.classList.remove('settling'));
+  };
+  // pulled past an end, the line gives a little and springs back
+  const stretch = (e) => {
+    const r = npScrub.getBoundingClientRect(), past = e.clientX < r.left ? e.clientX - r.left : e.clientX > r.right ? e.clientX - r.right : 0;
+    npScrub.style.transformOrigin = past < 0 ? '100% 50%' : '0 50%';
+    npScrub.style.transform = past && !reduced.matches ? `scaleX(${(1 + Math.min(0.02, Math.abs(past) / 6000)).toFixed(4)})` : '';
+  };
   npScrub.onpointerdown = (e) => {
     if (e.button !== 0 || !item()) return;
     try { npScrub.setPointerCapture(e.pointerId); } catch {}
     npScrub.classList.add('held');
-    showScrub(npHeld = scrubTo(e));
+    const f = scrubTo(e);
+    cueRecords(f - progress() / (duration() || 1), 450);
+    settleScrub();
+    showScrub(npHeld = f);
   };
-  npScrub.onpointermove = (e) => { if (npHeld !== null) showScrub(npHeld = scrubTo(e)); };
+  npScrub.onpointermove = (e) => {
+    if (npHeld === null) return;
+    const f = scrubTo(e);
+    // under the hand the line follows at once
+    npScrub.classList.remove('settling');
+    cueRecords(f - npHeld);
+    stretch(e);
+    showScrub(npHeld = f);
+  };
   npScrub.onpointerup = npScrub.onpointercancel = (e) => {
     if (npHeld === null) return;
     const f = npHeld;
     npHeld = null;
     npScrub.classList.remove('held');
+    npScrub.style.transform = '';
+    settleScrub();
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
@@ -4180,7 +4255,7 @@
   }
   const checkBarDrift = animateBarProgress;
 
-  const barFill = q(np, '.tn-scrub i'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
+  const barFill = q(np, '.tn-scrub i'), barKnob = q(np, '.tn-scrub b'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
   function syncProgress() {
     const ms = progress();
     if (npOpen) {
@@ -4188,7 +4263,7 @@
       npArm.place(ms);
       markRibbon(ms);
       if (npHeld === null) {
-        barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
+        barFill.style.width = barKnob.style.left = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
         const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
         if (elapsed.textContent !== cur) elapsed.textContent = cur;
         if (remaining.textContent !== rem) remaining.textContent = rem;
@@ -5754,7 +5829,7 @@
       onRoute();
     });
   });
-  Object.assign(hooks, { afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
+  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
   self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
