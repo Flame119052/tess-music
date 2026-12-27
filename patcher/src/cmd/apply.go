@@ -23,43 +23,34 @@ func Apply(spicetifyVersion string) {
 		os.Exit(1)
 	}
 
-	// Copy raw assets to Spotify Apps folder if Spotify is never applied
-	// before.
-	// extractedStock is for preventing copy raw assets 2 times when
-	// replaceColors is false.
-	extractedStock := false
-	if !spotifystatus.Get(appDestPath).IsApplied() {
-		spinner, _ := utils.Spinner.Start("Copying raw assets")
-		if err := swapApps(func(dir string) error { return utils.Copy(rawFolder, dir, true, nil) }); err != nil {
-			spinner.Fail("Failed to copy raw assets")
-			utils.Fatal(err)
-		}
-		spinner.Success("Copied raw assets")
-		extractedStock = true
+	// The wrapper, styles, helper files and patches all belong to one interface.
+	// An error (or os.Exit in an upstream helper) must leave only a disposable stage.
+	if err := swapApps(buildInterface); err != nil {
+		utils.Fatal(err)
 	}
+}
 
+func buildInterface(dir string) error {
+	live := appDestPath
+	appDestPath = dir
+	defer func() { appDestPath = live }()
+	if err := copyInterface(rawFolder, dir, false); err != nil {
+		return err
+	}
 	if replaceColors {
-		spinner, _ := utils.Spinner.Start("Overwriting themed assets")
-		if err := utils.Copy(themedFolder, appDestPath, true, nil); err != nil {
-			spinner.Fail("Failed to overwrite themed assets")
-			utils.Fatal(err)
+		if err := copyInterface(themedFolder, dir, false); err != nil {
+			return err
 		}
-		spinner.Success("Overwrote themed assets")
-	} else if !extractedStock {
-		spinner, _ := utils.Spinner.Start("Overwriting raw assets")
-		if err := utils.Copy(rawFolder, appDestPath, true, nil); err != nil {
-			spinner.Fail("Failed to overwrite raw assets")
-			utils.Fatal(err)
-		}
-		spinner.Success("Overwrote raw assets")
 	}
 
 	RefreshTheme()
 
 	if preprocSection.Key("expose_apis").MustBool(false) {
-		utils.CopyFile(
+		if err := utils.CopyFile(
 			filepath.Join(utils.GetJsHelperDir(), "spicetifyWrapper.js"),
-			filepath.Join(appDestPath, "xpui", "helper"))
+			filepath.Join(appDestPath, "xpui", "helper")); err != nil {
+			return err
+		}
 	}
 
 	extensionList := featureSection.Key("extensions").Strings("|")
@@ -92,6 +83,24 @@ func Apply(spicetifyVersion string) {
 	if len(patchSection.Keys()) > 0 {
 		Patch()
 	}
+	if settingSection.Key("current_theme").String() == "Tess" {
+		xpui := filepath.Join(dir, "xpui")
+		page, err := os.ReadFile(filepath.Join(xpui, "index.html"))
+		if err != nil || !strings.Contains(string(page), "spicetifyWrapper") || !strings.Contains(string(page), "extensions/theme.js") {
+			return fmt.Errorf("missing Spotify wrapper or Tess loader link in staged interface")
+		}
+		loader, err := os.ReadFile(filepath.Join(xpui, "extensions", "theme.js"))
+		if err != nil || !strings.Contains(string(loader), "TESS_BASELINE") {
+			return fmt.Errorf("missing Tess baseline in staged interface")
+		}
+		for _, file := range []string{"extensions/theme.js", "helper/spicetifyWrapper.js", "colors.css", "user.css", "spicetify-config.json"} {
+			info, err := os.Stat(filepath.Join(xpui, file))
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				return fmt.Errorf("incomplete Tess interface: %s", file)
+			}
+		}
+	}
+	return nil
 }
 
 // RefreshTheme updates user.css + theme.js and overwrites custom assets
@@ -145,19 +154,14 @@ func refreshThemeCSS() {
 	}
 
 	configJsonBytes, err := json.MarshalIndent(configJson, "", "    ")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(appDestPath, "xpui", "spicetify-config.json"), configJsonBytes, 0700)
+	}
 	if err != nil {
 		spinner.Fail("Failed to update theme's styles")
-		utils.PrintError("Cannot convert colors.ini to JSON")
-	} else {
-		if err := os.WriteFile(
-			filepath.Join(appDestPath, "xpui", "spicetify-config.json"),
-			configJsonBytes, 0700); err != nil {
-			spinner.Fail("Failed to update theme's styles")
-			utils.PrintError(err.Error())
-		} else {
-			spinner.Success("Updated theme's styles")
-		}
+		utils.Fatal(err)
 	}
+	spinner.Success("Updated theme's styles")
 }
 
 func refreshThemeAssets() {
@@ -219,7 +223,7 @@ func refreshThemeJS() {
 		filepath.Join(themeFolder, "theme.js"),
 		filepath.Join(appDestPath, "xpui", "extensions")); err != nil {
 		spinner.Fail("Failed to update theme's script")
-		utils.PrintError(err.Error())
+		utils.Fatal(err)
 	} else {
 		spinner.Success("Updated theme's script")
 	}

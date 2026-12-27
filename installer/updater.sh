@@ -92,7 +92,7 @@ REPO="Flame119052/tess-music"
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 trouble=""
 problem() { log "$*"; trouble=1; }
-doctor() { [ -f "$HOME_TESS/doctor.sh" ] && /bin/zsh "$HOME_TESS/doctor.sh" "$1" >/dev/null 2>&1; }
+doctor() { [ -f "$HOME_TESS/doctor.sh" ] && TESS_DOCTOR_OWNER="$lock_owner" /bin/zsh "$HOME_TESS/doctor.sh" "$1" >/dev/null 2>&1; }
 report_parts_failure() {
   local stamp="$STATE/.parts-list-reported"
   if [ ! -f "$stamp" ] || [ -n "$(find "$stamp" -mmin +1440 2>/dev/null)" ]; then
@@ -111,7 +111,7 @@ spotify_running() { { [ -n "$TESS_TEST" ] && [ "$TESS_TEST_SPOTIFY_RUNNING" = 1 
 spotify_playing() {
   pids=" $(pgrep -f '/Spotify.app/Contents/' 2>/dev/null | tr '\n' ' ') "
   pmset -g assertions 2>/dev/null | LC_ALL=C awk -v pids="$pids" '
-    /Created for PID:/ { n = $0; gsub(/[^0-9]/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
+    /Created for PID:/ { n = $0; sub(/^.*Created for PID:[[:space:]]*/, "", n); sub(/[^0-9].*$/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
     /\(Spotify/ && /[Aa]udio|[Pp]laying/ { found = 1 }
     END { exit !found }'
 }
@@ -175,12 +175,18 @@ fetch_fail() {
   fi
 }
 
+# A truncated file can retain its executable bit. Check the installed tools
+# as well as downloaded replacements before trusting their exit status.
+usable_executable() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+usable_patcher() {
+  usable_executable "$1/tess-patcher" && usable_executable "$1/tess-verify"
+}
 fetch_components() {
   if ! get components.txt "$TMP/components.txt" || ! get components.sig "$TMP/components.sig"; then
     fetch_fail "parts list download failed" "Download failed" "Could not reach GitHub. Check your connection and click Try again."
     return 1
   fi
-  if ! "$VERIFY" "$TMP/components.txt" "$(tr -d '\n' < "$TMP/components.sig")"; then
+  if ! usable_executable "$VERIFY" || ! "$VERIFY" "$TMP/components.txt" "$(tr -d '\n' < "$TMP/components.sig")"; then
     fetch_fail "parts list failed its signature check; ignored" "Signature check failed" "Could not verify the release list. Try again in a moment."
     return 1
   fi
@@ -251,7 +257,7 @@ Click Tess Support anytime something in Spotify looks off — it can run a quick
 check_support_invite() {
   local in_app=0
   [ "${TESS_SUPPORT_ACTION:-}" = "install" ] && in_app=1
-  if [ ! -x "$VERIFY" ]; then
+  if ! usable_executable "$VERIFY"; then
     support_in_app failed 0 "Setup cannot verify files" "Tess verifier is missing. Run tess doctor and try again."
     return 0
   fi
@@ -320,7 +326,7 @@ check_support_invite() {
     log "support invite $invite_id: installer download failed"
     return 0
   fi
-  if ! "$VERIFY" "$TMP/support-install.sh" "$(tr -d '\n' < "$TMP/support-install.sig")"; then
+  if ! usable_executable "$VERIFY" || ! "$VERIFY" "$TMP/support-install.sh" "$(tr -d '\n' < "$TMP/support-install.sig")"; then
     touch "$STATE/.support-invite-retry-$invite_id"
     support_in_app failed 0 "Signature check failed" "Nothing was installed."
     log "support invite $invite_id: installer failed its signature check; nothing was installed"
@@ -420,11 +426,12 @@ check_support_invite() {
 if [ "${TESS_SUPPORT_ACTION:-}" = "install" ]; then
   mkdir -p "$STATE"
   [ -f "$HOME_TESS/install-id" ] || od -An -tx1 -N16 /dev/urandom | tr -d ' \n' > "$HOME_TESS/install-id"
-  if [ ! -x "$VERIFY" ]; then
+  if ! usable_executable "$VERIFY"; then
     support_in_app failed 0 "Setup cannot verify files" "Tess verifier is missing. Run tess doctor and try again."
     exit 0
   fi
-  TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+  TMP=$(mktemp -d) || exit 1
+  trap 'rm -rf "$TMP"' EXIT
   if fetch_components; then
     check_support_invite
   fi
@@ -433,8 +440,89 @@ if [ "${TESS_SUPPORT_ACTION:-}" = "install" ]; then
 fi
 
 [ -n "$SPOTIFY" ] && [ -d "$SPOTIFY" ] || exit 0
-[ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && exit 0   # another run or the installer is working
-touch "$LOCK"; trap 'rm -f "$LOCK"' EXIT
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
+# install can never take over or delete a running update's lock, and an update never starts beside an install. The
+# start time tells a reused process number apart from the owner. An older Tess wrote an empty marker, which still
+# counts as held until it is half an hour old, or a line of three fields (<kind>:<pid>:<nonce>), which is held while
+# that process is alive.
+# Terminal and launchd can have different locales, and the time zone can change during sleep.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  local rest=${1#*:} pid start
+  pid=${rest%%:*}; rest=${rest#*:}; start=${rest%%:*}
+  kill -0 "$pid" 2>/dev/null || return 1
+  [ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' :')" = "$start" ]
+}
+# A kernel lock survives sleep and is released when its owner exits. Keep its inode even when nobody owns it.
+zmodload zsh/system || exit 0
+: >> "$LOCK.guard" || exit 0
+zsystem flock -t 0 -f update_lock_fd "$LOCK.guard" 2>/dev/null || exit 0
+lock_line=$(cat "$LOCK" 2>/dev/null)
+case $lock_line in
+  # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
+  *:*:*:*) if lock_owner_alive "$lock_line"; then exit 0; fi ;;
+  # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+  *:*:*) old_pid=${lock_line#*:}; old_pid=${old_pid%%:*}
+    if kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
+  # an even older one wrote an empty marker, which names nobody
+  *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
+esac
+lock_owner="updater:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+# Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
+# folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
+[ -d "$LOCK" ] && rm -rf "$LOCK"
+printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" || exit 0
+owns_update_lock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ]; }
+require_update_lock() { owns_update_lock || exit 0; }
+release_update_lock() {
+  [ -n "$update_lock_fd" ] || return 0
+  owns_update_lock && rm -f "$LOCK"
+  zsystem flock -u "$update_lock_fd" 2>/dev/null || true
+  update_lock_fd=""
+}
+trap 'release_update_lock' EXIT
+# A stop order (launchd booting the job out, or a person pressing Ctrl-C) must not leave the marker behind, and must
+# never cut off a folder swap: the patcher that is switching Spotify's interface is waited for, then the lock is let
+# go and this run leaves. Only this run's own line is ever removed.
+on_signal() {
+  trap '' INT TERM HUP
+  release_update_lock
+  exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
+# Tess-owned folders only. A kill between the two renames leaves the original
+# under .old. Recover it under the install lock, before even looking for the verifier.
+recover_folder() {
+  [ ! -L "$1" ] && [ ! -L "$1.old" ] || return 1
+  if [ ! -e "$1" ] && [ -d "$1.old" ]; then mv "$1.old" "$1" || return 1; fi
+  [ ! -e "$1" ] || [ -d "$1" ]
+}
+switch_folder() {
+  [ -d "$1.new" ] && [ ! -L "$1.new" ] && recover_folder "$1" || return 1
+  rm -rf "$1.old" || return 1
+  if [ -d "$1" ]; then mv "$1" "$1.old" || return 1; fi
+  if ! mv "$1.new" "$1"; then recover_folder "$1"; return 1; fi
+  rm -rf "$1.old" || true
+}
+copy_folder() {
+  rm -rf "$2.new" && ditto "$1" "$2.new" && switch_folder "$2"
+}
+recover_folder "$HOME_TESS/bin/patcher" || exit 1
+# Leave linked or unrecoverable optional folders alone. They must not
+# strand the updater, doctor or other independent parts on an old build.
+skip_theme=""; skip_mini=""
+if ! recover_folder "$CONF/Themes/Tess"; then
+  skip_theme=1
+  log "theme: skipped because the theme folder is linked or could not be recovered"
+fi
+mini_dir="$HOME/Applications/Tess Mini.app"
+if [ -L "$mini_dir" ] || [ -L "$mini_dir.old" ] || { [ -z "$TESS_TEST" ] && ! recover_folder "$mini_dir"; }; then
+  skip_mini=1
+  log "mini: skipped because the Mini folder is linked or could not be recovered"
+fi
 mkdir -p "$STATE"
 if [ -f "$STATE/.restart-pending" ]; then restart_spotify_when_idle || true; fi
 # Tidy-ups for older installs. This script updates itself, so a change to how Tess is set up on a Mac goes here.
@@ -571,14 +659,18 @@ install_wake
 # change Spotify's files at all; if not, Spotify is left exactly as it is (stock, working) and the user is asked once.
 SETTINGS_URL="x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
 asked=""
+# A sandbox opens no window, so a test that has to prove "asked once" cannot see the card. Setting this path records
+# every prompt that was actually put in front of a person; it is only read in a sandbox.
+prompt_made() { [ -n "$TESS_TEST" ] && [ -n "${TESS_TEST_PROMPT_LOG:-}" ] && echo "$1" >> "$TESS_TEST_PROMPT_LOG"; return 0; }
 blocked() {   # macOS's App Management protection stopped the patcher
   problem "Spotify $1: macOS App Management is blocking tess-patcher; Spotify left stock"
   [ -n "$asked" ] && return 0; asked=1
-  touch "$STATE/.asked-$1" "$STATE/.reapply-tried-$1"
+  touch "$STATE/.asked-$1" "$STATE/.reapply-tried-prefs-$1"
   if [ -n "$TESS_TEST" ] && [ "${TESS_TEST_PERMISSION_UI:-}" != 1 ]; then
     return 0
   fi
   if perm_card_ui; then
+    prompt_made "$1"
     touch "$STATE/.perm-card-v2-$1"
     local ui_rc
     env -u TESS_SUPPORT_TOKEN "$SUPPORT_UI" permission --timeout 900 >/dev/null 2>&1 </dev/null; ui_rc=$?
@@ -598,13 +690,16 @@ To allow it once: in System Settings › Privacy & Security › App Management, 
   [ "$b" = "Try Again" ] && reapply now
 }
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
-# checked, then two renames swap them, and if anything fails the original stays. Never delete-then-copy: a block
+# checked, then exchanged with the original where the filesystem supports it. Never delete-then-copy: a block
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
 # tess-patcher, not in this script: macOS's App Management protection denies /usr/bin/ditto when launchd starts a
 # script under /bin/zsh, so a shell copy in the background could never update Spotify. tools/check-safety.sh enforces it.
+# The patcher writes Spotify's folder, so it must never be cut off half way, even when launchd tells the whole process
+# group to stop: it ignores INT, TERM and HUP, and this shell waits for it before it lets go of the lock.
+patcher_uncut() { ( trap '' INT TERM HUP; exec "$PATCHER" "$@" ) >> "$LOG" 2>&1; }
 swap_apps() {
-  [ -x "$PATCHER" ] || { log "Spotify swap: tess-patcher is missing; Spotify left as it was"; return 1; }
-  "$PATCHER" swap-apps "$APPS" "$1" >> "$LOG" 2>&1
+  usable_executable "$PATCHER" || { log "Spotify swap: tess-patcher is missing; Spotify left as it was"; return 1; }
+  patcher_uncut swap-apps "$APPS" "$1"
   local rc=$?
   case $rc in
     0) return 0 ;;
@@ -614,10 +709,50 @@ swap_apps() {
   esac
   return 1
 }
+# Resolve aliases before testing the location. A removable drive is fine, a mounted disk image is temporary.
+spotify_patchable() {
+  _physical=$(cd "$1" && pwd -P) || return 1
+  case "$_physical" in
+    */AppTranslocation/*) return 1 ;;
+    /Volumes/*)
+      _vol=${_physical#/Volumes/}
+      _disk=$(diskutil info -plist "/Volumes/${_vol%%/*}" 2>/dev/null) || return 1
+      _bus=$(printf '%s' "$_disk" | plutil -extract BusProtocol raw -o - - 2>/dev/null) || return 1
+      [ "$_bus" != "Disk Image" ] || return 1 ;;
+  esac
+  # A failed attribute read is not proof that the quarantine flag is absent.
+  _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
+  ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
+}
+# Spotify can replace its bundle at the same path while a download, backup or sleep
+# is in progress. A rollback belongs only to the build that supplied its files.
+spotify_build() {
+  spotify_patchable "$SPOTIFY" || return 1
+  _resources=$(stat -L -f '%d:%i' "$SPOTIFY/Contents/Resources" 2>/dev/null) || return 1
+  _version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || return 1
+  [ -n "$_resources" ] && [ -n "$_version" ] && printf '%s:%s\n' "$_resources" "$_version"
+}
+player_id() { stat -L -f '%d:%i' "$APPS" 2>/dev/null; }
 reapply() {
-  [ -f "$APPS/xpui.spa" ] && [ ! -d "$APPS/xpui" ] || return 0
-  local spv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null)
-  local tried="$STATE/.reapply-tried-$spv"
+  require_update_lock
+  [ -z "$skip_theme" ] || return 0
+  [ -f "$APPS/xpui.spa" ] || return 0
+  usable_executable "$PATCHER" || return 0
+  local build original_player spv
+  build=$(spotify_build) || return 0
+  spv=${build##*:}
+  # Spotify writes prefs on its first launch. Until then the patcher cannot apply even a supported version.
+  local prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
+  if [ ! -f "$HOME/Library/Application Support/Spotify/prefs" ] && [ ! -f "$prefs" ]; then
+    log "Spotify $spv: waiting for Spotify preferences; open Spotify or reconnect its storage"
+    return 0
+  fi
+  local tried="$STATE/.reapply-tried-prefs-$spv"
+  # A pre-fix failure could have been caused by absent prefs. Give it one new attempt, but retain the original
+  # cooldown for Macs where we know App Management blocked the patcher.
+  if [ ! -f "$tried" ] && [ -f "$STATE/.asked-$spv" ] && [ -f "$STATE/.reapply-tried-$spv" ]; then
+    cp -p "$STATE/.reapply-tried-$spv" "$tried"
+  fi
   local cw=0 rechecked=""
   if [ -z "$1" ] && [ -f "$tried" ]; then
     # When an earlier attempt hit App Management, gently re-offer once on the prominent v2 card and then at most
@@ -640,8 +775,14 @@ reapply() {
     log "Spotify $spv is stock; reapply deferred while music is playing"
     return 0
   fi
-  touch "$tried"
   [ -z "$1" ] && [ -z "$rechecked" ] && sleep 8   # let Spotify's own update finish writing
+  require_update_lock
+  # Playback and the bundle can both change during the wait for Spotify's self-update.
+  [ -f "$APPS/xpui.spa" ] && [ "$build" = "$(spotify_build)" ] || return 0
+  original_player=$(player_id) || return 0
+  running=$(spotify_running && echo 1)
+  if [ -n "$running" ] && spotify_playing; then return 0; fi
+  touch "$tried" || return 0
   "$PATCHER" can-write "$APPS" >/dev/null 2>&1; cw=$?
   case $cw in
     0) ;;
@@ -650,21 +791,39 @@ reapply() {
        notify "Spotify updated, and its files belong to another account on this Mac. Run: tess repair"; return 0 ;;
     *) problem "Spotify $spv: couldn't check whether Tess may change Spotify (code $cw); Spotify left stock"; return 0 ;;
   esac
+  require_update_lock
   log "Spotify $spv is stock; applying Tess"
   local bak="$HOME_TESS/.apps-before-reapply"
-  rm -rf "$bak"; ditto "$APPS" "$bak" || return 0
-  if "$PATCHER" backup apply --no-restart >> "$LOG" 2>&1 && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
+  if ! rm -rf "$bak" || ! ditto "$APPS" "$bak"; then
+    rm -f "$tried"
+    log "Spotify safety copy failed; will try again"
+    return 0
+  fi
+  require_update_lock
+  if [ "$build" != "$(spotify_build)" ] || [ "$original_player" != "$(player_id)" ] ||
+     ! cmp -s "$APPS/xpui.spa" "$bak/xpui.spa" || { spotify_running && spotify_playing; }; then
+    rm -f "$tried"
+    return 0
+  fi
+  if patcher_uncut backup apply --no-restart && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
     rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
     log "Tess applied to Spotify $spv"
     [ -n "$running" ] && restart_spotify_when_idle || true
   else
-    swap_apps "$bak" && rm -rf "$bak"
+    if [ "$build" != "$(spotify_build)" ] || { [ -f "$APPS/xpui.spa" ] && [ "$original_player" != "$(player_id)" ]; }; then
+      rm -f "$tried"
+      return 0
+    fi
+    # Current patchers leave a failed apply untouched. Only an older patcher
+    # that lost the stock player needs the backup switched back in.
+    if [ ! -s "$APPS/xpui.spa" ]; then swap_apps "$bak" && rm -rf "$bak"; fi
     notify "Spotify updated to a version Tess doesn't support yet. Spotify works normally; Tess comes back by itself once it's supported."
     trouble=1
     log "Spotify $spv: Tess couldn't apply yet; Spotify left stock (tried again when a newer patcher arrives)"
   fi
 }
 reapply
+require_update_lock
 # Spotify's interface missing altogether: the doctor puts it back from Tess's safety copy when it can
 [ ! -f "$APPS/xpui.spa" ] && [ ! -d "$APPS/xpui" ] && problem "Spotify's interface files are missing"
 [ -n "$trouble" ] && doctor --auto && trouble=""
@@ -678,9 +837,11 @@ if [ ! -f "$HB" ] || [ -n "$(find "$HB" -mmin +1440 2>/dev/null)" ]; then touch 
 STAMP="$STATE/.checked"
 [ -z "$TESS_FORCE" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
 touch "$STAMP"
-[ -x "$VERIFY" ] || exit 0
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"; rm -f "$LOCK"' EXIT
+usable_executable "$VERIFY" || exit 0
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"; release_update_lock' EXIT
 fetch_components || exit 0
+require_update_lock
 part_file() {
   case "$1" in
     command) echo "$HOME_TESS/tess" ;;
@@ -690,17 +851,28 @@ part_file() {
 }
 backup_part() {
   local name=$1 good="$HOME_TESS/$1.last-good" file
-  rm -rf "$good"
   case "$name" in
     doctor|updater|installer|uninstall|wake|command|invite)
-      file=$(part_file "$name"); [ -f "$file" ] && cp "$file" "$good" ;;
-    patcher) [ -d "$HOME_TESS/bin/patcher" ] && ditto "$HOME_TESS/bin/patcher" "$good" ;;
-    mini) [ -z "$TESS_TEST" ] && [ -d "$HOME/Applications/Tess Mini.app" ] && ditto "$HOME/Applications/Tess Mini.app" "$good" ;;
+      file=$(part_file "$name")
+      if [ ! -f "$file" ]; then rm -f "$good"; return $?; fi
+      cp "$file" "$good.new" && mv -f "$good.new" "$good" ;;
+    patcher) copy_folder "$HOME_TESS/bin/patcher" "$good" ;;
+    mini)
+      if [ -z "$TESS_TEST" ] && [ -d "$HOME/Applications/Tess Mini.app" ]; then
+        copy_folder "$HOME/Applications/Tess Mini.app" "$good"
+      fi ;;
     theme)
-      mkdir -p "$good"
-      [ -d "$CONF/Themes/Tess" ] && ditto "$CONF/Themes/Tess" "$good/Tess"
-      [ -d "$APPS" ] && ditto "$APPS" "$good/Apps" ;;
+      rm -rf "$good.new" && mkdir -p "$good.new" || return 1
+      if [ -d "$CONF/Themes/Tess" ]; then ditto "$CONF/Themes/Tess" "$good.new/Tess" || return 1; fi
+      ditto "$APPS" "$good.new/Apps" && switch_folder "$good" ;;
   esac
+}
+restore_settings() {
+  if [ -d "$HOME_TESS/theme.last-good/Tess" ]; then
+    copy_folder "$HOME_TESS/theme.last-good/Tess" "$CONF/Themes/Tess"
+  else
+    rm -rf "$CONF/Themes/Tess"
+  fi
 }
 restore_part() {
   local name=$1 good="$HOME_TESS/$1.last-good" file
@@ -708,7 +880,7 @@ restore_part() {
     doctor|updater|installer|uninstall|wake|command)
       file=$(part_file "$name"); [ -f "$good" ] || return 1
       # Write beside it and rename: zsh reads a running script as it goes, so overwriting it in place could run a mix.
-      cp "$good" "$file.restore" && chmod +x "$file.restore" && mv -f "$file.restore" "$file"
+      cp "$good" "$file.restore" && chmod +x "$file.restore" && mv -f "$file.restore" "$file" || return 1
       if [ "$name" = wake ]; then install_wake; fi ;;
     invite)
       # A first install that was rejected has no last good copy. The card is only a nicer face for the invite, so no
@@ -722,18 +894,17 @@ restore_part() {
       fi ;;
     patcher)
       [ -d "$good" ] || return 1
-      rm -rf "$HOME_TESS/bin/patcher"; ditto "$good" "$HOME_TESS/bin/patcher"
+      copy_folder "$good" "$HOME_TESS/bin/patcher" || return 1
       install_rescue ;;
     mini)
       [ -n "$TESS_TEST" ] && return 0
       [ -d "$good" ] || return 1
-      rm -rf "$HOME/Applications/Tess Mini.app"; ditto "$good" "$HOME/Applications/Tess Mini.app"
+      copy_folder "$good" "$HOME/Applications/Tess Mini.app" || return 1
       launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 ;;
     theme)
       [ -d "$good/Apps" ] || return 1
-      rm -rf "$CONF/Themes/Tess"
-      [ -d "$good/Tess" ] && ditto "$good/Tess" "$CONF/Themes/Tess"
-      swap_apps "$good/Apps" ;;
+      restore_settings && [ "$theme_build" = "$(spotify_build)" ] && [ "$installed_player" = "$(player_id)" ] &&
+        [ ! -f "$APPS/xpui.spa" ] && swap_apps "$good/Apps" ;;
     *) return 1 ;;
   esac
 }
@@ -742,6 +913,7 @@ baseline=0
 doctor --validate || baseline=$?
 changed=0
 while read -r name sha url _src; do
+  require_update_lock
   touch "$LOCK"
   [ -n "$name" ] && [ -n "$sha" ] && [ -n "$url" ] || continue
   # Only download parts this updater installs (other signed release parts, such as the support recorder, are fetched by
@@ -750,12 +922,21 @@ while read -r name sha url _src; do
     command|doctor|updater|installer|uninstall|wake|patcher|mini|invite|theme) ;;
     *) continue ;;
   esac
+  [ "$name" = theme ] && [ -n "$skip_theme" ] && continue
+  [ "$name" = mini ] && [ -n "$skip_mini" ] && continue
   [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ] && continue
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
   [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ] || { problem "$name: checksum mismatch; ignored"; continue; }
-  backup_part "$name"
+  [ -s "$f" ] || { problem "$name: empty download"; continue; }
+  require_update_lock
+  if [ "$name" = theme ]; then
+    [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] || continue
+    theme_build=$(spotify_build) && theme_player=$(player_id) || continue
+  fi
+  backup_part "$name" || { problem "$name: could not save the previous version"; continue; }
+  require_update_lock
   case "$name" in
     wake)
       zsh -n "$f" || { problem "wake: bad file"; continue; }
@@ -778,16 +959,20 @@ while read -r name sha url _src; do
       zsh -n "$f" || { problem "updater: bad file"; continue; }
       cp "$f" "$HOME_TESS/updater.sh.new" && chmod +x "$HOME_TESS/updater.sh.new" && mv "$HOME_TESS/updater.sh.new" "$HOME_TESS/updater.sh" || continue ;;
     patcher)
-      rm -rf "$HOME_TESS/bin/patcher.new"; mkdir -p "$HOME_TESS/bin/patcher.new"
-      tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && [ -x "$HOME_TESS/bin/patcher.new/tess-patcher" ] || { problem "patcher: bad archive"; continue; }
-      rm -rf "$HOME_TESS/bin/patcher.old"; mv "$HOME_TESS/bin/patcher" "$HOME_TESS/bin/patcher.old"
-      mv "$HOME_TESS/bin/patcher.new" "$HOME_TESS/bin/patcher"; rm -rf "$HOME_TESS/bin/patcher.old"; new_patcher=1; install_rescue ;;
+      rm -rf "$HOME_TESS/bin/patcher.new" && mkdir -p "$HOME_TESS/bin/patcher.new" || continue
+      tar -xzf "$f" -C "$HOME_TESS/bin/patcher.new" && usable_patcher "$HOME_TESS/bin/patcher.new" || { problem "patcher: bad archive"; continue; }
+      require_update_lock
+      switch_folder "$HOME_TESS/bin/patcher" || { problem "patcher: could not replace the patcher"; continue; }
+      new_patcher=1; install_rescue ;;
     mini)
       [ -n "$TESS_TEST" ] && { echo "$sha" > "$STATE/$name"; log "mini: updated (test: not installed)"; continue; }
       mkdir -p "$TMP/mini" && ditto -x -k "$f" "$TMP/mini" && [ -d "$TMP/mini/Tess Mini.app" ] || { problem "mini: bad archive"; continue; }
+      [ -x "$TMP/mini/Tess Mini.app/Contents/MacOS/TessMini" ] || { problem "mini: incomplete app"; continue; }
+      copy_folder "$TMP/mini/Tess Mini.app" "$HOME/Applications/Tess Mini.app" || { problem "mini: could not install"; continue; }
       launchctl bootout "gui/$(id -u)/music.tess.mini" >/dev/null 2>&1
-      rm -rf "$HOME/Applications/Tess Mini.app"; ditto "$TMP/mini/Tess Mini.app" "$HOME/Applications/Tess Mini.app"
-      launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 ;;
+      launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" >/dev/null 2>&1 || {
+        restore_part mini; problem "mini: could not restart"; continue
+      } ;;
     invite)
       # The Liquid Glass card for the Tess Support invite (mini/TessInvite.swift). It runs once, so it is checked once
       # before it is put in place: it must start and say what it is, with no window and no arguments but --check.
@@ -797,7 +982,6 @@ while read -r name sha url _src; do
       cp "$f" "$HOME_TESS/bin/tess-invite.new" && chmod +x "$HOME_TESS/bin/tess-invite.new" && mv -f "$HOME_TESS/bin/tess-invite.new" "$HOME_TESS/bin/tess-invite" || continue ;;
     theme)
       # Stage a complete Apps folder and switch it in one checked rename, like every other Spotify change.
-      [ -d "$APPS/xpui" ] || continue
       mkdir -p "$TMP/theme" && tar -xzf "$f" -C "$TMP/theme" && [ -f "$TMP/theme/Tess/theme.js" ] || { problem "theme: bad archive"; continue; }
       mkdir -p "$TMP/theme-spotify"
       rm -rf "$TMP/theme-spotify/Apps"; ditto "$APPS" "$TMP/theme-spotify/Apps" || { problem "theme: couldn't stage Spotify's files"; continue; }
@@ -808,9 +992,25 @@ while read -r name sha url _src; do
       SPICETIFY_CONFIG="$TMP/theme-config" "$PATCHER" config spotify_path "$TMP/theme-spotify" >/dev/null 2>&1 \
         && SPICETIFY_CONFIG="$TMP/theme-config" "$PATCHER" refresh --no-restart >/dev/null 2>&1 \
         || { problem "theme: staged refresh failed"; continue; }
-      grep -q "TESS_BASELINE" "$TMP/theme-spotify/Apps/xpui/extensions/theme.js" || { problem "theme: loader is incomplete"; continue; }
-      mkdir -p "$CONF/Themes"; rm -rf "$CONF/Themes/Tess"; ditto "$TMP/theme/Tess" "$CONF/Themes/Tess"
-      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_part theme; continue; } ;;
+      # A failed refresh can leave the old, perfectly valid loader in the copy.
+      # Require both files from this release before recording its digest.
+      player="$TMP/theme-spotify/Apps/xpui"
+      grep -q "TESS_BASELINE" "$player/extensions/theme.js" && [ -s "$player/user.css" ] && [ -s "$player/colors.css" ] &&
+        cmp -s "$TMP/theme/Tess/theme.js" "$player/extensions/theme.js" &&
+        cmp -s "$TMP/theme/Tess/user.css" "$player/user.css" || { problem "theme: staged files are incomplete"; continue; }
+      require_update_lock
+      [ ! -f "$APPS/xpui.spa" ] && [ "$theme_build" = "$(spotify_build)" ] && [ "$theme_player" = "$(player_id)" ] || continue
+      if spotify_running && spotify_playing; then continue; fi
+      mkdir -p "$CONF/Themes" && copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || { problem "theme: could not save settings"; continue; }
+      require_update_lock
+      if [ "$theme_build" != "$(spotify_build)" ] || [ "$theme_player" != "$(player_id)" ] ||
+         [ -f "$APPS/xpui.spa" ] || { spotify_running && spotify_playing; }; then
+        restore_settings
+        continue
+      fi
+      # A rejected switch kept the original Apps. Never attempt a second switch over it.
+      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_settings; continue; }
+      installed_player=$(player_id) || continue ;;
     *) continue ;;
   esac
   if [ "$name" = doctor ]; then
@@ -823,14 +1023,19 @@ while read -r name sha url _src; do
     doctor --report
     continue
   fi
-  echo "$sha" > "$STATE/$name"
+  require_update_lock
+  echo "$sha" > "$STATE/$name.new" && mv -f "$STATE/$name.new" "$STATE/$name" || continue
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"
-[ -n "$rev" ] && echo "$rev" > "$STATE/rev-$CHANNEL"
+require_update_lock
+if [ -n "$rev" ]; then
+  echo "$rev" > "$STATE/rev-$CHANNEL.new" && mv -f "$STATE/rev-$CHANNEL.new" "$STATE/rev-$CHANNEL" || exit 1
+fi
 [ "$changed" -gt 0 ] && log "parts current ($changed updated)"
 # a newer patcher may support a Spotify version the old one could not
 [ -n "$new_patcher" ] && reapply now
+require_update_lock
 
 # Every Spotify repair happens here, while the main lock is still held. The invite check below drops that lock, so
 # nothing after this point may ask the doctor to repair Spotify.
@@ -839,7 +1044,7 @@ done < "$TMP/components.txt"
 # --- 3. A private Tess Support invite (issue #137) ----------------------------------------------------------------
 # Helpers and check_support_invite() are defined near the top so TESS_SUPPORT_ACTION=install can run before $LOCK.
 # From here on this run no longer owns .installing, so leaving must never delete a lock someone else took meanwhile.
-rm -f "$LOCK"; trap 'rm -rf "$TMP"' EXIT
+release_update_lock; trap 'rm -rf "$TMP"' EXIT
 check_support_invite
 
 exit 0

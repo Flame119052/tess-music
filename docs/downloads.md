@@ -48,9 +48,8 @@ A tiny script runs every 30 seconds under the same system entry as before
 
 The script lives on the internal disk at
 `~/Library/Application Support/Spotify Storage Guard/spotify_storage_guard.py`
-so it still works when the SSD is unplugged. The editable copy is here in the
-repo at `tools/downloads/spotify_storage_guard.py`; after editing it, run
-`tools/downloads/install.sh` to copy it into place and reload.
+so it still works when the SSD is unplugged. This separate tool keeps its
+source and uninstaller with its local installation (SEC-25).
 
 What it writes: `status.json` (what it saw and did last run) and `guard.log`
 (history), both in that same folder.
@@ -61,7 +60,7 @@ The old helper's files were moved, not deleted:
 ## Turn it off
 
 ```sh
-tools/downloads/uninstall.sh          # removes the guard
+# The guard's uninstaller is kept with the local scripts.
 launchctl bootout gui/$(id -u)/music.tess.spotify-cache   # or just stop it once
 ```
 
