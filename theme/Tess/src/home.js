@@ -170,6 +170,10 @@
   // ---------- the dial ----------
   const dial = el(`
     <section id="tess-dial" hidden class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
+      <div class="td-wheel">
+        <div class="td-table"><div class="td-record"><i></i></div></div>
+        <div class="td-ring"></div>
+      </div>
       <div class="td-label">
         <b class="td-title"></b>
         <span class="td-sub"></span>
@@ -177,12 +181,6 @@
           <button class="td-play"><svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor"><path d="M1 1.5l9.5 5.5L1 12.5z"/></svg><span>Play</span></button>
           <button class="td-open">Open</button>
         </div>
-        <div class="td-hint">Scroll, drag or use ← → to turn</div>
-      </div>
-      <div class="td-wheel">
-        <div class="td-ring"></div>
-        <div class="td-record"><i></i></div>
-        <div class="td-marker"></div>
       </div>
     </section>`);
   onDispose(() => { masthead.remove(); dial.remove(); });
@@ -426,10 +424,38 @@
     return { uri: ctx.uri, title: md.context_description || m.context_description || 'Now playing', subtitle: '', img: imageOf(md.image_url || m.image_url || ''), kind: kindOf(ctx.uri), source: 'recent', reason: 'Current selection' };
   }
   // ---------- ring ----------
-  // Estimate the wheel until ResizeObserver reports the exact container width,
-  // avoiding a forced synchronous layout read (`wheel.clientWidth`) on the first paint (#200).
-  let wheelWidth = Math.max(300, Math.min(400, (window.innerWidth || 1280) * 0.3));
-  const R = () => wheelWidth * 0.41;
+  // The covers stand in a circle round a record lying flat, seen from just above its edge: the chosen one is in front
+  // and full size, the far side is small and higher up. `at` is where the ring really is; it chases `turns` on a
+  // spring, and only while something is moving does a frame run.
+  // Estimate the width until ResizeObserver reports it, avoiding a forced layout read on the first paint (#200).
+  let wheelWidth = Math.max(300, Math.min(1180, (window.innerWidth || 1280) * 0.6));
+  let at = 0, speed = 0, frame = 0, last = 0;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const reach = () => Math.min(455, wheelWidth * 0.4);
+  function put() {
+    const n = items.length || 1, r = reach(), depth = r * 0.18;
+    [...ring.children].forEach((c, i) => {
+      const a = ((i - at) / n) * Math.PI * 2, z = Math.cos(a), near = (z + 1) / 2;
+      c.style.transform = `translate(${(Math.sin(a) * r).toFixed(1)}px, ${(z * depth).toFixed(1)}px) scale(${(0.4 + 0.6 * near ** 1.7).toFixed(3)})`;
+      // the front half passes over the record, the far half behind it
+      const layer = String(z > -0.15 ? 20 + Math.round(z * 50) : 1 + Math.round((z + 1) * 8));
+      if (c.style.zIndex !== layer) c.style.zIndex = layer;
+    });
+  }
+  function turnFrame(now) {
+    const dt = Math.min(0.032, (now - last) / 1000 || 0.016);
+    last = now;
+    speed += ((turns - at) * 120 - speed * 19) * dt;
+    at += speed * dt;
+    if (gone || !dial.isConnected || (Math.abs(turns - at) + Math.abs(speed) < 0.002)) { frame = 0; speed = 0; at = turns; if (!gone) put(); return; }
+    put();
+    frame = requestAnimationFrame(turnFrame);
+  }
+  function moveRing(instant) {
+    if (instant || calm.matches) { cancelAnimationFrame(frame); frame = 0; speed = 0; at = turns; put(); return; }
+    if (!frame) { last = performance.now(); frame = requestAnimationFrame(turnFrame); }
+  }
+  onDispose(() => cancelAnimationFrame(frame));
   function syncCoverNode(c, it, i) {
     const img = c.querySelector('img');
     if (img.getAttribute('src') !== it.img) {
@@ -442,8 +468,13 @@
     if (c.dataset.name !== it.title) c.dataset.name = it.title;
     if (c.getAttribute('aria-label') !== it.title) c.setAttribute('aria-label', it.title);
     c.classList.toggle('round', it.kind === 'artist');
-    c.onclick = () => turnTo(i);
-    c.ondblclick = () => play(items[i]);
+    // the front cover opens; any other comes to the front; a double click plays
+    c.onclick = (e) => {
+      if (dragged) return;
+      if (e.detail > 1) play(items[i]);
+      else if (i === index) open(items[i]);
+      else turnTo(i);
+    };
   }
   function buildRing() {
     dial.hidden = !items.length;
@@ -459,24 +490,15 @@
     });
     layoutRing();
   }
-  function layoutRing() {
-    const n = items.length || 1;
-    const r = R();
-    [...ring.children].forEach((c, i) => {
-      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-      c.style.setProperty('--x', (Math.cos(a) * r).toFixed(1) + 'px');
-      c.style.setProperty('--y', (Math.sin(a) * r).toFixed(1) + 'px');
-    });
-    ring.style.setProperty('--turn', (-turns * 360 / n) + 'deg');
-  }
+  const layoutRing = () => { if (!frame) put(); };
   function select(i, instant) {
     const n = items.length;
     if (!n) return;
     index = ((i % n) + n) % n;
     // "shown" means seen: only the selected item and its two neighbours by the marker count, not all twelve (#13)
     if (dial.isConnected && !document.hidden) noteShown([items[(index + n - 1) % n], items[index], items[(index + 1) % n]].filter(Boolean));
-    if (instant) { turns = index; ring.classList.add('instant'); requestAnimationFrame(() => ring.classList.remove('instant')); }
-    ring.style.setProperty('--turn', (-turns * 360 / n) + 'deg');
+    if (instant) turns = index;
+    if (!drag) moveRing(instant);
     [...ring.children].forEach((c, k) => c.classList.toggle('on', k === index));
     const it = items[index];
     dial.querySelector('.td-title').textContent = it.title;
@@ -497,7 +519,11 @@
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
   const isPlayingNow = (it) => isPlaying() && isCurrent(it);
-  function step(d) { turns += d; select(index + d); }
+  // turning the ring turns the light in the window too, once it rests on something
+  let lightTimer = 0;
+  const lightDial = () => { clearTimeout(lightTimer); lightTimer = setTimeout(() => { if (!gone && isHome() && items[index]) window.__tess?.light?.(isCurrent(items[index]) ? '' : items[index].img); }, 320); };
+  onDispose(() => clearTimeout(lightTimer));
+  function step(d) { turns += d; select(index + d); lightDial(); }
   function turnTo(i) {
     const n = items.length;
     let d = i - index;
@@ -519,34 +545,45 @@
     setTimeout(() => select(index), 600);
   }
   dial.querySelector('.td-play').onclick = () => play(items[index]);
-  dial.querySelector('.td-open').onclick = () => items[index] && Spicetify.Platform.History.push(pathOf(items[index].uri));
+  const open = (it) => { if (it) Spicetify.Platform.History.push(pathOf(it.uri)); };
+  dial.querySelector('.td-open').onclick = () => open(items[index]);
 
-  // Wheel: one step per notch; trackpads accumulate so a gentle swipe moves one or two, not ten.
+  // A sideways swipe turns the ring; scrolling up and down belongs to the page.
   let acc = 0, lastWheel = 0;
   wheel.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const now = performance.now();
     if (now - lastWheel > 250) acc = 0;
     lastWheel = now;
-    acc += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    acc += e.deltaX;
     while (Math.abs(acc) >= 60) { step(Math.sign(acc)); acc -= Math.sign(acc) * 60; }
   }, { passive: false });
-  // Drag: the ring follows the pointer around the centre and settles on the nearest item.
-  let drag = null;
-  const angleAt = (e) => { const r = wheel.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2); };
-  wheel.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; drag = { a: angleAt(e), moved: 0 }; });
+  // Drag: the ring stays under the pointer, names what comes to the front, and settles on it when let go.
+  let drag = null, dragged = false;
+  wheel.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !items.length) return;
+    dragged = false;
+    drag = { x: e.clientX, from: at };
+  });
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
-  onDispose(() => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); });
+  window.addEventListener('pointercancel', onUp);
+  onDispose(() => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp); });
   function onMove(e) {
     if (!drag || !items.length) return;
-    let d = angleAt(e) - drag.a;
-    if (d > Math.PI) d -= Math.PI * 2;
-    if (d < -Math.PI) d += Math.PI * 2;
-    const per = (Math.PI * 2) / items.length;
-    if (Math.abs(d) > per * 0.6) { const k = Math.round(d / per); step(-k); drag.a += k * per; drag.moved++; }
+    const moved = e.clientX - drag.x;
+    if (!dragged && Math.abs(moved) < 6) return;
+    if (!dragged) { dragged = true; cancelAnimationFrame(frame); frame = 0; speed = 0; }
+    at = drag.from - moved / (reach() * 0.42);
+    put();
+    if (Math.round(at) !== turns) { turns = Math.round(at); select(turns); lightDial(); }
   }
-  function onUp() { drag = null; }
+  function onUp() {
+    if (!drag) return;
+    drag = null;
+    if (dragged) moveRing();
+  }
   dial.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
@@ -662,12 +699,12 @@
     markShelves();
     showCurrent();
     const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
-    if (content && (content.firstElementChild !== shortcuts || shortcuts.nextElementSibling !== dial)) {
-      content.prepend(shortcuts, dial);
+    if (content && (content.firstElementChild !== dial || dial.nextElementSibling !== shortcuts)) {
+      content.prepend(dial, shortcuts);
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
       else if (items.length) layoutRing();
     }
-    if (content && dial.nextElementSibling !== otd) dial.after(otd);
+    if (content && shortcuts.nextElementSibling !== otd) shortcuts.after(otd);
     // the greeting lives inside Spotify's sticky filter bar, so the two stay pinned to the top together
     if (!chipRow && content && !masthead.isConnected) content.prepend(masthead);
     if (chipRow && masthead.parentElement !== chipRow) { chipRow.prepend(masthead); chipRow.classList.add('tess-home-sticky'); }

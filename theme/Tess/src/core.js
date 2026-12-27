@@ -308,7 +308,7 @@
     return artImages.get(url);
   }
   const GLOW_LAYERS = [[0.5, 0.5, 1.5, 0.85, 1 / 70], [0.7, 0.5, 1.1, 0.55, -1 / 95], [0.25, 0.75, 0.9, 0.45, 1 / 120]];
-  function paintGlow(canvas, img, seconds, layers = GLOW_LAYERS) {
+  function paintGlow(canvas, img, seconds, layers = GLOW_LAYERS, look = `blur(9px) brightness(${glowDim(img)})`) {
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
     ctx.filter = 'none';
@@ -318,7 +318,7 @@
     if (!img) return;
     // the cover itself, blurred and turned down until text reads over it; nothing is painted on top, so a grey
     // cover stays graphite and a red one stays red
-    ctx.filter = `blur(9px) brightness(${glowDim(img)})`;
+    ctx.filter = look;
     for (const [cx, cy, size, alpha, speed] of layers) {
       const d = size * Math.max(w, h);
       ctx.save();
@@ -331,8 +331,10 @@
   }
   // Averaged over 6x6 (about what the blur leaves): the mean lands near sRGB 0.17 and the brightest area under 0.28.
   const glowDims = new WeakMap();
-  function glowDim(img) {
-    let dim = glowDims.get(img);
+  function glowDim(img, mean = 43, top = 72, most = 0.85) {
+    if (!img) return 1;
+    const known = mean === 43;
+    let dim = known ? glowDims.get(img) : undefined;
     if (dim !== undefined) return dim;
     dim = 0.25;
     try {
@@ -343,9 +345,9 @@
         sum += l;
         peak = Math.max(peak, l);
       }
-      dim = Math.min(0.85, 43 / Math.max(1, sum / 36), 72 / Math.max(1, peak));
+      dim = Math.min(most, mean / Math.max(1, sum / 36), top / Math.max(1, peak));
     } catch {}
-    glowDims.set(img, dim);
+    if (known) glowDims.set(img, dim);
     return dim;
   }
   function pixels(img, size) {
@@ -1002,34 +1004,67 @@
 
 
   // ---------------- window and panels ----------------
-  // Neutral whatever is playing: cover colour belongs to the artwork and the full-screen player. Flat fills, so there
-  // is nothing to animate or repaint.
-  const SURFACES = { window: ['#121214', 'hsl(240, 5.3%, 6.1%)'], panel: ['#1c1c1e', 'hsl(240, 5.3%, 9.3%)'] };
+  // The window takes its light from the cover that is playing: the cover is blurred once onto a tiny canvas, stretched
+  // by the GPU and left alone, so it costs one paint per song and nothing in between. The panels are clear glass over
+  // it and need no blur of their own, because what lies behind them is already soft.
+  // A page with a cover of its own (playlist, album) and the Dial can ask for their light instead: `self.light(url)`.
+  let pageLight = '';
+  const relight = () => { const url = pageLight || artUrl(); loadArt(url).then((img) => { if (url === (pageLight || artUrl())) paintAmbient(url, img); }); };
+  self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
+  const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
+  const AMBIENT_LAYERS = [[0.5, 0.42, 1.7, 1, 0], [0.16, 0.2, 1, 0.5, 0], [0.86, 0.3, 0.9, 0.4, 0]];
+  let ambientArt = null;
+  function paintAmbient(url, img) {
+    if (stale() || ambientArt === url) return;
+    ambientArt = url;
+    const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
+    const first = !ambient.querySelector('canvas.on');
+    const canvas = ambient.children[first ? shown : spare];
+    if (img) paintGlow(canvas, img, 0, AMBIENT_LAYERS, `blur(13px) saturate(1.7) brightness(${(glowDim(img, 60, 96, 1.7)).toFixed(2)})`);
+    for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
+    if (!first) ambient.classList.toggle('second');
+  }
+  // What is playing or switched on is marked in the cover's own strongest colour, lifted until it reads as text on the
+  // dark window. A cover without colour gives white.
+  function accentOf(img) {
+    try {
+      const d = pixels(img, 12);
+      let best = null, top = 0.13;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
+        const score = c * (1 - Math.abs(l - 0.55));
+        if (score <= top) continue;
+        top = score;
+        const h = hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4;
+        best = [Math.round(h * 60), Math.round(Math.min(0.85, Math.max(0.45, c / (1 - Math.abs(2 * l - 1)))) * 100)];
+      }
+      return best ? `hsl(${best[0]} ${best[1]}% 74%)` : '#fff';
+    } catch { return '#fff'; }
+  }
   function paintWindow() {
     if (stale()) return;
     const hour = new Date().getHours();
-    const night = settings.circadian && (hour >= 20 || hour < 5);
-    for (const [name, shade] of Object.entries(SURFACES)) html.style.setProperty('--tess-' + name, shade[night ? 1 : 0]);
+    html.classList.toggle('tess-night', !!settings.circadian && (hour >= 20 || hour < 5));
   }
 
   // ---------------- floating playing bar ----------------
   const bar = el(`
     <div id="tess-bar" role="region" aria-label="Now playing">
+      <button class="tb-art" aria-label="Open full screen player"><img alt=""></button>
+      <div class="tb-now">
+        <div class="tb-meta">
+          <div class="tb-title"><span></span></div>
+          <div class="tb-sub tess-marquee"><span></span></div>
+        </div>
+        <button class="tb-heart" aria-label="Add to playlist">${I.unsaved}</button>
+      </div>
       <div class="tb-ctl">
         <button class="tb-shuffle" aria-label="Shuffle">${I.shuffle}</button>
         <button class="tb-prev" aria-label="Previous">${I.prev}</button>
         <button class="tb-play" aria-label="Play or pause">${I.play}</button>
         <button class="tb-next" aria-label="Next">${I.next}</button>
         <button class="tb-repeat" aria-label="Repeat">${I.repeat}</button>
-      </div>
-      <div class="tb-now">
-        <button class="tb-art" aria-label="Open full screen player"><img alt=""></button>
-        <div class="tb-meta">
-          <div class="tb-title"><span></span></div>
-          <div class="tb-sub tess-marquee"><span></span></div>
-        </div>
-        <button class="tb-heart" aria-label="Add to playlist">${I.unsaved}</button>
-        <div class="tb-prog"><i></i></div>
       </div>
       <div class="tb-tools">
         <span class="tb-quality"></span>
@@ -1041,6 +1076,7 @@
         <div class="tb-vol">${I.volume}<input type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
         <button class="tb-more" aria-label="More controls" aria-haspopup="menu" aria-expanded="false" aria-controls="tess-more">${I.more}</button>
       </div>
+      <div class="tb-prog"><i></i><b></b><span class="tb-time"></span></div>
     </div>`);
 
   const q = (root, s) => root.querySelector(s);
@@ -1067,9 +1103,33 @@
   q(bar, '.tb-mini').onclick = () => hooks.openMini();
   q(bar, '.tb-more').onclick = (e) => earlyClicks.push(() => q(bar, '.tb-more').onclick(e));
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
-  q(bar, '.tb-prog').onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration()));
+  // press or drag along the top edge of the bar; the time under the pointer shows above it, and the song jumps on release
+  const prog = q(bar, '.tb-prog');
+  const progAt = (e) => { const r = prog.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  let scrub = null; // where along the line the press is
+  const showTime = (e) => {
+    const f = progAt(e), tip = q(bar, '.tb-time');
+    tip.textContent = `${fmt(f * duration())} of ${fmt(duration())}`;
+    tip.style.transform = `translate(${Math.round(f * prog.clientWidth)}px) translateX(-50%)`;
+    return f;
+  };
+  const placeLine = (f) => {
+    q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
+    q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * prog.clientWidth)}px)`;
+  };
+  prog.onpointerdown = (e) => {
+    if (e.button !== 0 || !item()) return;
+    try { prog.setPointerCapture(e.pointerId); } catch {}
+    prog.classList.add('held');
+    placeLine(scrub = showTime(e));
+  };
+  prog.onpointermove = (e) => { const f = showTime(e); if (scrub !== null) placeLine(scrub = f); };
+  prog.onpointerup = prog.onpointercancel = (e) => {
+    if (scrub === null) return;
+    const f = scrub;
+    scrub = null;
+    prog.classList.remove('held');
+    if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
   const barVol = q(bar, '.tb-vol input');
@@ -1078,10 +1138,12 @@
   await boot;
   if (stale() || !hasGlobals()) return;
   html.classList.add('tess');
+  onDispose(() => html.style.removeProperty('--tess-accent'));
   onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-hero-light', 'tess-playing',
-    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled'));
+    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled', 'tess-night'));
   applySettings();
   paintWindow();
+  mount(ambient);
   mount(bar);
   // Populate the floating bar immediately with zero layout reads so it paints in the same frame as Spotify's bar (#200).
   bar.classList.add('tess-liquid');
@@ -1856,7 +1918,7 @@
     subWatch.disconnect();
     delete html.dataset.tessLayout;
     delete html.dataset.tessSheet;
-    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w', '--tess-window', '--tess-panel']) html.style.removeProperty(v);
+    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
     html.removeAttribute('data-tess-narrow');
   });
   const LEAST = { lib: 250, side: 280 };
@@ -1915,14 +1977,14 @@
       html.style.removeProperty('--tess-col-w');
     } else {
       setVar('--tess-col-c', Math.round(r.left + r.width / 2) + 'px');
-      setVar('--tess-col-w', Math.min(820, Math.round(r.width - 24)) + 'px');
+      setVar('--tess-col-w', Math.min(920, Math.round(r.width - 32)) + 'px');
     }
     fitBar();
   }
   function fitBar() {
     const w = bar.offsetWidth;
     if (!w) return;
-    const fit = String(w >= 800 ? 0 : w >= 610 ? 1 : w >= 490 ? 2 : 3);
+    const fit = String(w >= 860 ? 0 : w >= 720 ? 1 : w >= 560 ? 2 : 3);
     if (bar.dataset.fit === fit) return;
     bar.dataset.fit = fit;
     closeMore();
@@ -3167,6 +3229,8 @@
     loadArt(art).then((img) => {
       if (stale() || artUrl() !== art) return;
       npArt = img;
+      html.style.setProperty('--tess-accent', img ? accentOf(img) : '#fff');
+      relight();
       if (npOpen) paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
     });
     const video = q(np, '.tn-cover video');
@@ -3380,7 +3444,7 @@
   // (checked twice a second, a GPU-only transform change). A smooth 60 fps animation of it, or a width change four
   // times a second, had kept the whole window redrawing for as long as anything played.
   let barScale = -1, progressWidth = 300;
-  const line = q(bar, '.tb-prog i');
+  const line = q(bar, '.tb-prog i'), head = q(bar, '.tb-prog b');
   const progressSize = new ResizeObserver(([entry]) => {
     progressWidth = Math.round(entry.contentRect.width) || 300;
     animateBarProgress();
@@ -3391,9 +3455,10 @@
     const dur = duration() || 1;
     const f = Math.min(1, Math.max(0, progress() / dur));
     const px = Math.round(f * progressWidth);
-    if (px === barScale) return;
+    if (px === barScale || scrub !== null) return;
     barScale = px;
     line.style.transform = `scaleX(${f.toFixed(4)})`;
+    head.style.transform = `translateX(${px}px)`;
   }
   const checkBarDrift = animateBarProgress;
 
