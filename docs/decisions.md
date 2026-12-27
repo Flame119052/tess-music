@@ -1619,3 +1619,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
   tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
+- **D-222 · 27 Dec 2026 · Krish / Agent** — The top search field and Home are 44 high (Krish: "insanely small now"), with
+  a 22 house on the field's quiet fill; the rest of the strip stays 32. Considered: 40; Spotify's own 48; a plain
+  house with no circle.
+- **D-223 · 27 Dec 2026 · Agent** — A Home list row's description is one line with an ellipsis, so rows are all one
+  height. Considered: two lines, which leaves a short name under a shorter row's text and uneven rows.
