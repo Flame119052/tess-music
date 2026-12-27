@@ -27,7 +27,7 @@ func appsHas(t *testing.T, want string) {
 	}
 }
 func good(dir string) error {
-	return os.WriteFile(filepath.Join(dir, "xpui.spa"), []byte("new"), 0o644)
+	return os.WriteFile(filepath.Join(dir, "xpui.spa"), []byte(newPlayer), 0o644)
 }
 
 func TestSwapReplaces(t *testing.T) {
@@ -35,7 +35,7 @@ func TestSwapReplaces(t *testing.T) {
 	if err := swapApps(good); err != nil {
 		t.Fatal(err)
 	}
-	appsHas(t, "new")
+	appsHas(t, newPlayer)
 }
 func TestSwapFailedCopyLeavesSpotify(t *testing.T) {
 	setupApps(t)
@@ -77,7 +77,7 @@ func setupSpotify(t *testing.T) (apps, staged string) {
 	apps = makeApp(t, res, "Spotify.app", "com.spotify.client")
 	staged = filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	// Spotify's interface is a tree, not one file: the copy has to create folders through the descriptor too.
 	os.MkdirAll(filepath.Join(staged, "xpui", "extensions"), 0o755)
 	os.WriteFile(filepath.Join(staged, "xpui", "extensions", "theme.js"), []byte("js"), 0o644)
@@ -119,7 +119,7 @@ func TestSwapAppsReplaces(t *testing.T) {
 	if code := SwapApps([]string{apps, staged}); code != 0 {
 		t.Fatalf("swap-apps exit %d", code)
 	}
-	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != "new" {
+	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != newPlayer {
 		t.Fatalf("the staged interface was not switched in: %q, %v", b, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(apps, "xpui", "extensions", "theme.js")); err != nil || string(b) != "js" {
@@ -181,7 +181,7 @@ func TestSwapAppsRecoversInterruptedSwap(t *testing.T) {
 	if code := SwapApps([]string{apps, staged}); code != 0 {
 		t.Fatalf("swap-apps exit %d after recovering", code)
 	}
-	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != "new" {
+	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != newPlayer {
 		t.Fatalf("the staged interface was not switched in after recovery: %q, %v", b, err)
 	}
 	for _, leftover := range []string{apps + ".tess-new", apps + ".tess-old"} {
@@ -208,7 +208,7 @@ func TestSwapAppsRefusesLookalikeFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(look, "keep-me"), []byte("keep"), 0o644)
 	staged := filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	if code := SwapApps([]string{look, staged}); code == 0 {
 		t.Fatal("a lookalike path that is not inside a bundle must be refused")
 	}
@@ -231,7 +231,7 @@ func TestSwapAppsRefusesSymlinkedResources(t *testing.T) {
 	}
 	staged := filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	dest := filepath.Join(app, "Contents", "Resources", "Apps")
 	if code := SwapApps([]string{dest, staged}); code == 0 {
 		t.Fatal("a Resources folder that is a symlink to somewhere else must be refused")
@@ -245,7 +245,7 @@ func TestSwapAppsRefusesAnotherApp(t *testing.T) {
 	apps := makeApp(t, res, "Other.app", "com.example.other")
 	staged := filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	if code := SwapApps([]string{apps, staged}); code == 0 {
 		t.Fatal("another app's interface folder must be refused")
 	}
@@ -263,12 +263,12 @@ func TestSwapAppsFollowsSymlinkedRoot(t *testing.T) {
 	}
 	staged := filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	linked := filepath.Join(res, "link", "Spotify.app", "Contents", "Resources", "Apps")
 	if code := SwapApps([]string{linked, staged}); code != 0 {
 		t.Fatalf("a symlinked root that still names Spotify must pass, exit %d", code)
 	}
-	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != "new" {
+	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != newPlayer {
 		t.Fatalf("the staged interface was not switched in: %q, %v", b, err)
 	}
 }
@@ -286,11 +286,11 @@ func TestSwapAppsReadsABinaryPlist(t *testing.T) {
 	}
 	staged := filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	if code := SwapApps([]string{apps, staged}); code != 0 {
 		t.Fatalf("a binary Info.plist must be read like an XML one, exit %d", code)
 	}
-	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != "new" {
+	if b, err := os.ReadFile(filepath.Join(apps, "xpui.spa")); err != nil || string(b) != newPlayer {
 		t.Fatalf("the staged interface was not switched in: %q, %v", b, err)
 	}
 }
@@ -422,7 +422,7 @@ func TestSwapAppsIgnoresReplacedTempPlist(t *testing.T) {
 	}
 	staged := filepath.Join(res, "staged")
 	os.MkdirAll(staged, 0o755)
-	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(staged, "xpui.spa"), []byte(newPlayer), 0o644)
 	spotify := []byte(plistFor("com.spotify.client"))
 
 	var replaced atomic.Int64

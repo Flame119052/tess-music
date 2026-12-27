@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { spa, zip } from './spa.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const VERSION = '1.3.14.3042';
@@ -26,9 +27,9 @@ function sandbox() {
   for (const d of [s.home, join(s.tess, 'bin/patcher'), s.original, s.backup, s.config, s.agents, s.bin, s.loaded, join(s.apps, 'xpui')]) mkdirSync(d, { recursive: true });
   writeFileSync(join(s.spotify, 'Contents/Info.plist'), plist(VERSION));
   writeFileSync(join(s.apps, 'xpui/index.html'), 'spicetifyWrapper');
-  writeFileSync(join(s.original, 'xpui.spa'), 'stock from safety copy');
-  writeFileSync(join(s.original, 'login.spa'), 'stock login');
-  writeFileSync(join(s.backup, 'xpui.spa'), 'stock from backup');
+  writeFileSync(join(s.original, 'xpui.spa'), spa('stock from safety copy'));
+  writeFileSync(join(s.original, 'login.spa'), spa('stock login'));
+  writeFileSync(join(s.backup, 'xpui.spa'), spa('stock from backup'));
   writeFileSync(join(s.config, 'config-xpui.ini'), `[Backup]\nversion = ${VERSION}\nwith    = 2.46.4\n`);
   writeFileSync(join(s.tess, 'updater.env'), `SPOTIFY='${s.spotify.replaceAll("'", "'\\''")}'\n`);
   for (const job of JOBS) { writeFileSync(join(s.agents, `${job}.plist`), 'job'); writeFileSync(join(s.loaded, job), ''); }
@@ -99,8 +100,8 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       const r = await uninstall(s);
       removed(s, r);
       assert.match(r.out, /back to normal/);
-      assert.equal(readFileSync(join(s.apps, 'xpui.spa'), 'utf8'), 'stock from safety copy');
-      assert.equal(readFileSync(join(s.apps, 'login.spa'), 'utf8'), 'stock login');
+      assert.deepEqual(readFileSync(join(s.apps, 'xpui.spa')), spa('stock from safety copy'));
+      assert.deepEqual(readFileSync(join(s.apps, 'login.spa')), spa('stock login'));
       assert.ok(isClean(s.apps));
     }),
     it('leaves an already clean Spotify untouched', async (s) => {
@@ -122,7 +123,7 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       const r = await uninstall(s);
       removed(s, r);
       assert.match(r.out, /back to normal/);
-      assert.equal(readFileSync(join(s.apps, 'xpui.spa'), 'utf8'), 'stock from safety copy');
+      assert.deepEqual(readFileSync(join(s.apps, 'xpui.spa')), spa('stock from safety copy'));
     }),
     it('Spotify is there, its interface folder is gone and macOS blocks the change', async (s) => {
       rmSync(s.apps, { recursive: true });
@@ -226,9 +227,46 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       .map(([what, spoil]) => it(`${what} safety copy: the patcher's backup of the same version is used`, async (s) => {
         spoil(s);
         removed(s, await uninstall(s));
-        assert.equal(readFileSync(join(s.apps, 'xpui.spa'), 'utf8'), 'stock from backup');
+        assert.deepEqual(readFileSync(join(s.apps, 'xpui.spa')), spa('stock from backup'));
         assert.ok(isClean(s.apps));
       })),
+    // Spotify's sign-in app (#293): a copy without it must not count, or nobody could sign in afterwards.
+    it('a safety copy without the sign-in app Spotify has: the backup that has it is used', async (s) => {
+      mkdirSync(join(s.apps, 'login'));
+      writeFileSync(join(s.apps, 'login/index.html'), 'sign in');
+      rmSync(join(s.original, 'login.spa'));
+      writeFileSync(join(s.backup, 'login.spa'), spa('stock login from backup'));
+      removed(s, await uninstall(s));
+      assert.deepEqual(readFileSync(join(s.apps, 'xpui.spa')), spa('stock from backup'));
+      assert.deepEqual(readFileSync(join(s.apps, 'login.spa')), spa('stock login from backup'));
+    }),
+    it('no copy with the sign-in app Spotify has: nothing is changed', async (s) => {
+      mkdirSync(join(s.apps, 'login'));
+      writeFileSync(join(s.apps, 'login/index.html'), 'sign in');
+      rmSync(join(s.original, 'login.spa'));
+      kept(s, await uninstall(s), /[Rr]einstall/);
+      assert.doesNotMatch(says(s), /swap-apps/);
+    }),
+    // Cut off, or a page without its script: switching either in leaves a blank window (#293).
+    ...[['a cut-off player', 'xpui.spa', spa('x').subarray(0, 60)], ['a cut-off sign-in app', 'login.spa', spa('x').subarray(0, 60)],
+      ['a sign-in page without its script', 'login.spa', zip({ 'index.html': '<html><body><script src="/login.js"></script></body></html>' })],
+      ['a sign-in page cut off at its script tag', 'login.spa', zip({ 'index.html': '<html><body><script', 'login.js': 'x' })],
+      ['a sign-in page cut off after a whole script', 'login.spa', zip({ 'index.html': '<html><body><script src="/login.js"></script><script', 'login.js': 'x' })]]
+      .flatMap(([what, file, bytes]) => [
+        it(`${what} in the safety copy: the patcher's backup is used`, async (s) => {
+          writeFileSync(join(s.original, file), bytes);
+          writeFileSync(join(s.backup, 'login.spa'), spa('stock login from backup'));
+          removed(s, await uninstall(s));
+          assert.deepEqual(readFileSync(join(s.apps, 'xpui.spa')), spa('stock from backup'));
+          assert.deepEqual(readFileSync(join(s.apps, 'login.spa')), spa('stock login from backup'));
+        }),
+        it(`${what} in both copies: nothing is changed`, async (s) => {
+          writeFileSync(join(s.original, file), bytes);
+          writeFileSync(join(s.backup, file), bytes);
+          kept(s, await uninstall(s), /[Rr]einstall/);
+          assert.doesNotMatch(says(s), /swap-apps/);
+        }),
+      ]),
     it('a backup from another version is never used', async (s) => {
       writeFileSync(join(s.original, 'xpui.spa'), '');
       writeFileSync(join(s.config, 'config-xpui.ini'), '[Backup]\nversion = 1.3.9.2055\n');

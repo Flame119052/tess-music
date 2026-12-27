@@ -3,11 +3,15 @@ package spotifystatus
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/spicetify/cli/src/utils"
 )
 
 type status struct {
 	state int
+	apps  string
 }
 
 // Status .
@@ -38,12 +42,24 @@ func Get(appsFolder string) Status {
 		log.Fatal(err)
 	}
 
+	// An archive Spicetify never unpacks sits beside the unpacked interface once applied. Counting it would read as
+	// MIXED, which `backup` takes as leave to replace the good backup with those few files.
+	unpacked := false
+	for _, file := range fileList {
+		if file.IsDir() && file.Name() == "xpui" {
+			unpacked = true
+		}
+	}
+
 	spaCount := 0
 	dirCount := 0
 	for _, file := range fileList {
 		if file.IsDir() {
 			dirCount++
 		} else if strings.HasSuffix(file.Name(), ".spa") {
+			if unpacked && file.Name() != "xpui.spa" && file.Name() != "login.spa" {
+				continue
+			}
 			spaCount++
 		}
 	}
@@ -58,11 +74,24 @@ func Get(appsFolder string) Status {
 	}
 
 	return status{
-		state: cur}
+		state: cur,
+		apps:  appsFolder}
 }
 
+// IsBackupable decides whether an existing backup may be replaced, so it asks for everything a restore needs: a whole
+// xpui.spa, since any other archive beside an unpacked player would leave a backup Spotify cannot be restored from, and
+// a whole login.spa whenever there is a sign-in app, packed or unpacked.
 func (s status) IsBackupable() bool {
-	return s.state == STOCK || s.state == MIXED
+	if (s.state != STOCK && s.state != MIXED) || utils.CheckArchiveFile(filepath.Join(s.apps, "xpui.spa")) != nil {
+		return false
+	}
+	signIn := filepath.Join(s.apps, "login.spa")
+	_, packed := os.Lstat(signIn)
+	_, unpacked := os.Lstat(filepath.Join(s.apps, "login"))
+	if os.IsNotExist(packed) && os.IsNotExist(unpacked) {
+		return true
+	}
+	return utils.CheckArchiveFile(signIn) == nil
 }
 
 func (s status) IsModdable() bool {

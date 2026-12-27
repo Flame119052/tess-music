@@ -355,6 +355,7 @@ func main() {
 				cmd.RefreshApps()
 			} else {
 				cmd.RefreshTheme()
+				cmd.RefreshSignIn()
 			}
 
 		case "restore":

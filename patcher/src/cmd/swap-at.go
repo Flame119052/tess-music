@@ -221,6 +221,9 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 	if !completeAt(nfd) {
 		return errors.New("the new interface files are incomplete; Spotify was left as it was")
 	}
+	if err := s.keepsSignIn(nfd, !missing); err != nil {
+		return err
+	}
 	files := make(map[string]entryState)
 	if err := inspectTreeAt(nfd, "", files, true); err != nil {
 		return err

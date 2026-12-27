@@ -42,6 +42,9 @@ func buildInterface(dir string) error {
 			return err
 		}
 	}
+	if err := copyOtherArchives(backupFolder, dir); err != nil {
+		return err
+	}
 
 	RefreshTheme()
 
@@ -83,6 +86,9 @@ func buildInterface(dir string) error {
 	if len(patchSection.Keys()) > 0 {
 		Patch()
 	}
+	if err := apply.LoginStyle(dir, styleTheme()); err != nil {
+		return fmt.Errorf("could not style the sign-in screen: %w", err)
+	}
 	if settingSection.Key("current_theme").String() == "Tess" {
 		xpui := filepath.Join(dir, "xpui")
 		page, err := os.ReadFile(filepath.Join(xpui, "index.html"))
@@ -118,6 +124,43 @@ func RefreshTheme() {
 	}
 }
 
+// The folder whose stylesheets go into Spotify, or "" when the theme's styles are off.
+func styleTheme() string {
+	if !injectCSS {
+		return ""
+	}
+	return themeFolder
+}
+
+// RefreshSignIn is `refresh`'s part for the sign-in screen. Refresh writes files in place, and sign-in may only change
+// inside a checked folder switch, so this acts only on a folder outside every app bundle: the copy the updater stages
+// and then switches in. A path rule rather than a flag, because the updater already on a Mac runs the first such refresh
+// itself and would pass none.
+func RefreshSignIn() {
+	if insideAppBundle(appDestPath) {
+		return
+	}
+	if err := apply.LoginStyle(appDestPath, styleTheme()); err != nil {
+		utils.Fatal(err)
+	}
+}
+
+func insideAppBundle(path string) bool {
+	full, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		full, err = filepath.Abs(full)
+	}
+	if err != nil {
+		return true // a folder that cannot be placed is treated as Spotify itself
+	}
+	for _, part := range strings.Split(full, string(filepath.Separator)) {
+		if strings.HasSuffix(strings.ToLower(part), ".app") {
+			return true
+		}
+	}
+	return false
+}
+
 type spicetifyConfigJson struct {
 	ThemeName  string                       `json:"theme_name"`
 	SchemeName string                       `json:"scheme_name"`
@@ -130,11 +173,7 @@ func refreshThemeCSS() {
 	if colorSection != nil {
 		scheme = colorSection.KeysHash()
 	}
-	theme := themeFolder
-	if !injectCSS {
-		theme = ""
-	}
-	apply.UserCSS(appDestPath, theme, scheme)
+	apply.UserCSS(appDestPath, styleTheme(), scheme)
 
 	var configJson spicetifyConfigJson
 	configJson.ThemeName = settingSection.Key("current_theme").MustString("")

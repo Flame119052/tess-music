@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -775,6 +775,89 @@ esac
     assert.match(readFileSync(join(s.apps, 'xpui/extensions/theme.js'), 'utf8'), /new theme/);
     assert.equal(readFileSync(join(s.config, 'config-xpui.ini'), 'utf8'), originalConfig, 'staged refresh preserves live config');
     console.log('theme update ran real patcher refresh on staged sandbox; colors and config generated');
+  }
+
+  {
+    // #293: the new patcher's download fails while the new theme arrives. The old patcher ignores login.css and the theme
+    // is recorded. Once the patcher arrives the theme is staged once more, so the sign-in screen is not left behind.
+    const s = sandbox();
+    mkdirSync(join(s.apps, 'login'));
+    const page = join(s.apps, 'login/index.html');
+    const stockPage = '<html><head></head><body><script src="/login.js"></script></body></html>';
+    writeFileSync(page, stockPage);
+    writeFileSync(join(s.apps, 'login/login.js'), '// sign in');
+    const prefs = join(s.box, 'prefs'), backup = join(s.box, 'backup'), dist = join(s.box, 'dist'), next = join(s.box, 'next');
+    for (const dir of [backup, dist, next]) mkdirSync(dir);
+    writeFileSync(join(backup, 'xpui.spa'), 'sandbox backup');
+    writeFileSync(prefs, 'app.last-launched-version=1.3.9.2055\n');
+    writeFileSync(join(s.config, 'config-xpui.ini'), `[Setting]\nspotify_path=${join(s.spotify, 'Contents/Resources')}\nprefs_path=${prefs}\ncurrent_theme=Tess\ncolor_scheme=base\ninject_css=1\ninject_theme_js=1\nreplace_colors=1\n[Backup]\nversion=1.3.9.2055\n`);
+    const theme = join(s.fixtures, 'Tess');
+    mkdirSync(theme);
+    writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE sign-in theme');
+    writeFileSync(join(theme, 'user.css'), 'body { color: red; }');
+    writeFileSync(join(theme, 'login.css'), '.App { color: red; }');
+    writeFileSync(join(theme, 'color.ini'), '[base]\ntext=123456\n');
+    execFileSync('tar', ['-czf', join(dist, 'theme.tgz'), '-C', s.fixtures, 'Tess']);
+    execFileSync('go', ['build', '-o', join(next, 'tess-patcher'), '.'], { cwd: join(root, 'patcher') });
+    copyFileSync(join(s.tess, 'bin/patcher/tess-verify'), join(next, 'tess-verify'));
+    chmodSync(join(next, 'tess-verify'), 0o755);
+    const patcher = join(s.box, 'patcher.tgz');
+    execFileSync('tar', ['-czf', patcher, '-C', next, '.']);
+    writeFileSync(join(s.fixtures, 'components.txt'), `patcher ${sha(readFileSync(patcher))} test://patcher.tgz source\ntheme ${sha(readFileSync(join(dist, 'theme.tgz')))} test://theme.tgz source\n`);
+    const run = () => s.run({ TESS_INSTALL_DIST: dist, SPICETIFY_STATE: backup });
+    const themed = () => readFileSync(join(s.tess, 'guard.log'), 'utf8').split('theme: updated').length - 1;
+
+    run();
+    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /patcher: download failed/);
+    assert.equal(themed(), 1, 'the theme itself arrived');
+    assert.equal(readFileSync(page, 'utf8'), stockPage, 'the old patcher leaves sign-in alone');
+
+    copyFileSync(patcher, join(dist, 'patcher.tgz'));
+    run();
+    assert.match(readFileSync(page, 'utf8'), /tess-login\.css/, 'the new patcher styled the sign-in screen');
+    assert.equal(readFileSync(join(s.apps, 'login/tess-login.css'), 'utf8'), '.App { color: red; }');
+    assert.equal(themed(), 2);
+
+    run();
+    assert.equal(themed(), 2, 'staged again once, not on every run');
+  }
+
+  {
+    // #293: a theme whose install cannot be recorded is not switched in, or it would be switched in again every run.
+    const s = sandbox();
+    const theme = join(s.fixtures, 'Tess');
+    mkdirSync(theme);
+    writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE unrecorded theme');
+    writeFileSync(join(theme, 'user.css'), 'body { color: red; }');
+    const archive = join(s.fixtures, 'theme.tgz');
+    execFileSync('tar', ['-czf', archive, '-C', s.fixtures, 'Tess']);
+    writeFileSync(join(s.fixtures, 'components.txt'), `theme ${sha(readFileSync(archive))} test://installer source\n`);
+    // A folder where the record goes: it cannot be written.
+    mkdirSync(join(s.state, 'theme-staged'), { recursive: true });
+    s.run({ TESS_ASSET: archive });
+    s.run({ TESS_ASSET: archive });
+    assert.equal(readFileSync(join(s.apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE\n', 'Spotify was not switched');
+    assert.ok(!existsSync(join(s.state, 'theme')), 'and the theme is not recorded');
+    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /theme: could not record the install/);
+  }
+
+  {
+    // #293: nor is it switched in again and again when only the final rename of the record fails.
+    const s = sandbox();
+    const theme = join(s.fixtures, 'Tess');
+    mkdirSync(theme);
+    writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE unrenamed theme');
+    writeFileSync(join(theme, 'user.css'), 'body { color: red; }');
+    const archive = join(s.fixtures, 'theme.tgz');
+    execFileSync('tar', ['-czf', archive, '-C', s.fixtures, 'Tess']);
+    writeFileSync(join(s.fixtures, 'components.txt'), `theme ${sha(readFileSync(archive))} test://installer source\n`);
+    writeFileSync(join(s.bin, 'mv'), '#!/bin/sh\nfor last; do :; done\ncase $last in */theme-staged) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+    chmodSync(join(s.bin, 'mv'), 0o755);
+    s.run({ TESS_ASSET: archive });
+    s.run({ TESS_ASSET: archive });
+    const log = readFileSync(join(s.tess, 'guard.log'), 'utf8');
+    assert.equal(log.split('theme: updated').length - 1, 1, 'switched in once');
+    assert.match(log, /theme: could not record the install; not repeating it/);
   }
 
   {
