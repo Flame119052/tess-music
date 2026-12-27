@@ -1484,42 +1484,42 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Apply direct and row hides across all four recommendations. Store these decisions by account.
   Clearing listening history does not reset them. The sidebar owns the one shared tracker.
 - **D-160 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
-- **D-161 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
-- **D-169 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
+- **D-202 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
+- **D-203 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
 - **D-147 · 25 Dec 2026 · Agent** — Health report intake and display share their text filter outside Support (#56). Table fields are flattened to one line while the report body retains its structure.
 - **D-146 · 25 Dec 2026 · Agent** — Stopping rescue checks the recorded order window and matches the Tess path literally (#116). If the process record cannot be verified, the command leaves the process group alone.
-- **D-135 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
+- **D-204 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
   CI and the existing review gates still apply. A review by a different provider arranged by the
   coordinating agent counts during the pause. The repository owner decides merges. The shared hub owns hosted jobs and machine watcher routing (D-120).
-- **D-170 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts`
+- **D-205 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts`
   Static Assets project on `updates.janus.ing` (#248). Release jobs upload one complete snapshot after publishing to
   GitHub, with uploads off until enabled. The upload contains only allowlisted files named by content hash.
   Channel lists stay on GitHub because their signatures cover release contents while GitHub controls promotion.
   *Why.* Direct file requests leave the inbox's Free Worker quota available for reports and rescue. Cloudflare
   can cache each immutable file for a year. A hostname-specific security rule makes the public address GET-only.
-- **D-171 · 26 Dec 2026 · Agent** — Build the entire player beside Spotify and flush its files before switching (#229).
+- **D-206 · 26 Dec 2026 · Agent** — Build the entire player beside Spotify and flush its files before switching (#229).
   Apply, restore and the signed swap command share the directory lock and exchange. Missing destinations use a
   no-replace rename. Only explicit lack of support permits the older two-step swap, whose recovery still runs first.
   This keeps the original available during an interrupted copy or a rejected overlay.
-- **D-172 · 26 Dec 2026 · Agent** — Compare lock start times in UTC with a fixed locale, check for playback again
+- **D-207 · 26 Dec 2026 · Agent** — Compare lock start times in UTC with a fixed locale, check for playback again
   after waiting, and keep the previous helpers until replacements are ready (#229). The updater can recover the
   previous verifier even if a process died while moving the patcher. A failed safety copy leaves the retry available.
-- **D-173 · 26 Dec 2026 · Agent** — Leave temporary and quarantined Spotify bundles alone (#51). A working player
+- **D-208 · 26 Dec 2026 · Agent** — Leave temporary and quarantined Spotify bundles alone (#51). A working player
   keeps its existing health result and continues receiving helper updates. The installer checks both Resources
   and an existing Apps folder before deciding whether ownership is relevant (#244). The runner tests real write
   denials without changing ownership or using elevated privileges (#28).
-- **D-174 · 26 Dec 2026 · Agent** — Filter encoded home paths and email addresses before storing health fields (#112).
+- **D-209 · 26 Dec 2026 · Agent** — Filter encoded home paths and email addresses before storing health fields (#112).
   Search a bounded decoded copy and retain the original safe text so versions, counters and hashes survive.
   Support intake remains closed. The change only applies to incoming reports.
-- **D-175 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
+- **D-210 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
   scripts in a scratch home (#227). Theme selection and release policy stay with the release work.
-- **D-176 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
+- **D-211 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
   Check both patcher executables before replacement, keep the current verifier on failure and leave the updater
   in place until its replacement has passed syntax checks. Validation alone never downloads a replacement.
-- **D-177 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
+- **D-212 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
   Check the staged loader and stylesheet against the downloaded copies. A refresh can return success while leaving
   the old files behind, so a baseline marker alone cannot prove this update was installed.
-- **D-178 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
+- **D-213 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
   byte-identical stylesheets (#229). This makes it possible to spot a partial player by comparing every file
   with the original and the complete replacement during interruption tests.
 - **D-179 · 26 Dec 2026 · Agent** — Check Spotify again after a long copy and before rollback (#229).
@@ -1538,16 +1538,16 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-183 · 26 Dec 2026 · Agent** — Read order start times in the C locale in the command, as launchd does
   for rescue (#116). Keep the installed rescue line unchanged. Preserve standalone numeric percentages in
   incoming health reports without relaxing the handling of malformed encoded paths (#112).
-- **D-179 · 27 Dec 2026 · Agent** — Keep one signed script and stylesheet for older loaders (#200, #58).
+- **D-214 · 27 Dec 2026 · Agent** — Keep one signed script and stylesheet for older loaders (#200, #58).
   Escape non-ASCII text in the build so the cached JSON can use one byte per character. Leave the sources
   readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
   and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
   when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
-- **D-180 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
+- **D-215 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
   placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
   title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
   for missed events and leave visible animations running. The CI page and loader suites count work directly.
-- **D-181 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
+- **D-216 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
   page change or Home row replacement, including a pending animation frame. Holding a cleanup for every
   visit until theme unload retained 30 old rows and about 2,000 DOM nodes across 120 page changes.
 - **D-190 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
@@ -1595,3 +1595,4 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   it does in a room, and the page runs no frame callbacks for it. Under the queue the real lyrics leave the page at
   once and a still copy fades, because a test holds that nothing under the queue follows the song.
   `tools/shoot-stage.mjs` takes the pictures and frozen frame sheets used to judge this.
+  The Dial on Home lies flat, so it keeps a plain record: an arm on a tilted record cannot be picked up, and it draws more.
