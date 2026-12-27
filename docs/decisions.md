@@ -1276,6 +1276,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pull request checks it again. The size label uses `pull_request`, not `pull_request_target`: GitHub blocks that on
   public repositories, and we keep it blocked, because it gives a fork's pull request a write token. Pull requests from
   forks get no size label.
+- **D-200 · 27 Dec 2026 · Agent** — No Tess rule may match part of a class name and then go deeper (`[class*="tooltip"] *`)
+  (#200). With one such rule in the sheet, Chrome restyles everything inside any element whose class changes, anywhere in
+  Spotify. On a stand-in page with 6,000 elements one class change on the window's root cost 127–154 ms and now costs
+  about 1 ms. `tools/build.mjs` refuses such a rule. Matching part of a class name on the element itself stays allowed.
 - **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 - **D-168 · 25 Dec 2026 · Agent** — Pin `installer/install.sh` by SHA-256 in `tools/check-safety.sh` (part of #92).
