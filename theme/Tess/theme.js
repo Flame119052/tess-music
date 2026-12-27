@@ -7326,6 +7326,77 @@ window.TessSidebar = (() => {
     canvasDataCache.set(fileId, hit);
     return hit;
   }
+  // Each video has its own MediaSource. Share the bytes on demand so the first frame
+  // never waits for the full clip, and a slower reader can catch up from segment zero.
+  const canvasDownloads = new Map();
+  async function canvasClip(fileId, signal) {
+    const cached = recallCanvas(fileId);
+    if (cached) return { length: cached.buffers.length, segment: i => cached.buffers[i] };
+    let m = manifestCache.get(fileId);
+    if (!m) {
+      m = await Spicetify.CosmosAsync.get(`https://spclient.wg.spotify.com/manifests/v9/json/sources/${fileId}/options/supports_drm`);
+      signal.throwIfAborted();
+      manifestCache.set(fileId, m);
+      if (manifestCache.size > 40) manifestCache.delete(manifestCache.keys().next().value);
+    }
+    const c = m.contents[0];
+    const profile = c.profiles
+      .filter((p) => p.file_type === 'webm' && p.video_codec === 'vp9' && p.video_height <= 1280)
+      .sort((a, b) => b.video_height - a.video_height)[0];
+    if (!profile) return null;
+    const base = m.base_urls[0];
+    const fill = (tpl, ts) => base + tpl.replace('{{profile_id}}', profile.id).replace('{{file_type}}', 'webm').replace('{{segment_timestamp}}', ts);
+    const urls = [fill(m.initialization_template)];
+    for (let t = 0; t * 1000 < c.end_time_millis; t += c.segment_length) urls.push(fill(m.segment_template, t));
+
+    const buffers = [], requests = [];
+    let bytes = 0, saved = false;
+    async function fetchSegment(i) {
+      const res = await fetch(urls[i], { signal });
+      if (!res.ok) throw new Error(`Canvas segment ${res.status}`);
+      const buf = await res.arrayBuffer();
+      buffers[i] = buf;
+      bytes += buf.byteLength;
+      return buf;
+    }
+    return {
+      length: urls.length,
+      segment: i => requests[i] ??= fetchSegment(i),
+      remember() {
+        if (saved) return;
+        saved = true;
+        rememberCanvas(fileId, buffers, bytes);
+      },
+    };
+  }
+  function joinCanvas(fileId, signal) {
+    let job = canvasDownloads.get(fileId);
+    if (!job) {
+      const ctrl = new AbortController();
+      job = { ctrl, users: 0, ready: canvasClip(fileId, ctrl.signal) };
+      canvasDownloads.set(fileId, job);
+    }
+    job.users++;
+    // One video can go away while another still needs the pending response.
+    let stop;
+    const left = new Promise(resolve => { stop = resolve; });
+    function leave() {
+      if (!stop) return;
+      signal.removeEventListener('abort', leave);
+      stop(null);
+      stop = null;
+      if (--job.users === 0) {
+        canvasDownloads.delete(fileId);
+        job.ctrl.abort();
+      }
+    }
+    signal.addEventListener('abort', leave);
+    return {
+      ready: Promise.race([job.ready, left]),
+      segment: (clip, i) => Promise.race([clip.segment(i), left]),
+      leave,
+    };
+  }
   function playCanvas(video, fileId, onState) {
     if (stale()) { releaseCanvas(video); return Promise.resolve(false); }
     if (fileId && video.dataset.fileId === fileId && video.readyState >= 2) return Promise.resolve(true);
@@ -7335,6 +7406,7 @@ window.TessSidebar = (() => {
     const ctrl = new AbortController();
     canvasControllers.set(video, ctrl);
     canvasActive.set(ctrl, video);
+    const download = joinCanvas(fileId, ctrl.signal);
     return new Promise((resolve) => {
       let settled = false;
       let started = false;
@@ -7356,23 +7428,8 @@ window.TessSidebar = (() => {
       };
       (async () => {
         try {
-          let m = manifestCache.get(fileId);
-          if (!m) {
-            m = await Spicetify.CosmosAsync.get(`https://spclient.wg.spotify.com/manifests/v9/json/sources/${fileId}/options/supports_drm`);
-            if (!current()) return settle(false);
-            manifestCache.set(fileId, m);
-            if (manifestCache.size > 40) manifestCache.delete(manifestCache.keys().next().value);
-          }
-          const c = m.contents[0];
-          const profile = c.profiles
-            .filter((p) => p.file_type === 'webm' && p.video_codec === 'vp9' && p.video_height <= 1280)
-            .sort((a, b) => b.video_height - a.video_height)[0];
-          if (!profile) return settle(false);
-          const base = m.base_urls[0];
-          const fill = (tpl, ts) => base + tpl.replace('{{profile_id}}', profile.id).replace('{{file_type}}', 'webm').replace('{{segment_timestamp}}', ts);
-          const urls = [fill(m.initialization_template)];
-          for (let t = 0; t * 1000 < c.end_time_millis; t += c.segment_length) urls.push(fill(m.segment_template, t));
-          if (!current()) return settle(false);
+          const clip = await download.ready;
+          if (!clip || !current()) return settle(false);
           const ms = new MediaSource();
           if (!current()) return settle(false);
           video._tessUrl = URL.createObjectURL(ms);
@@ -7423,29 +7480,17 @@ window.TessSidebar = (() => {
             ctrl.signal.addEventListener('abort', onAbort, { once: true });
             try { sb.appendBuffer(buf); } catch (err) { reject(err); }
           });
-          const cached = recallCanvas(fileId);
-          const firstPlayable = cached ? Math.min(1, cached.buffers.length - 1) : Math.min(1, urls.length - 1);
-          const buffers = cached ? cached.buffers : [];
-          let bytes = cached ? cached.bytes : 0;
-          for (let i = 0; i < (cached ? cached.buffers.length : urls.length); i++) {
+          const firstPlayable = Math.min(1, clip.length - 1);
+          for (let i = 0; i < clip.length; i++) {
             if (!current()) return settle(false);
-            let buf;
-            if (cached) buf = cached.buffers[i];
-            else {
-              const res = await fetch(urls[i], { signal: ctrl.signal });
-              if (!res.ok) throw new Error(`Canvas segment ${res.status}`);
-              buf = await res.arrayBuffer();
-              if (!current()) return settle(false);
-              buffers.push(buf);
-              bytes += buf.byteLength;
-            }
-            if (!(await append(buf))) return settle(false);
+            const buf = await download.segment(clip, i);
+            if (!buf || !(await append(buf))) return settle(false);
             if (i === firstPlayable) start();
           }
           if (!current()) return settle(false);
           if (ms.readyState === 'open') ms.endOfStream();
           if (!started) start();
-          if (!cached) rememberCanvas(fileId, buffers, bytes);
+          clip.remember?.();
           finished = true;
         } catch {
           if (settled && current()) {
@@ -7457,6 +7502,7 @@ window.TessSidebar = (() => {
             settle(false);
           }
         } finally {
+          download.leave();
           const owns = canvasControllers.get(video) === ctrl;
           canvasActive.delete(ctrl);
           if (owns) {
