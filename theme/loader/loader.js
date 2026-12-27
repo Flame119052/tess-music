@@ -42,6 +42,11 @@
   // Reuse UTF-8 bytes encoded during verification when creating Blob URLs so run() never re-encodes ~430 KB (#200).
   const verifiedBytes = new WeakMap();
   const realBlob = (() => { try { return new Blob([new Uint8Array(1)]).size === 1; } catch { return false; } })();
+  // Encoding and checking the signed files can otherwise monopolise Spotify's startup task.
+  // Yield between stages when supported. No file is handed to the page until all five checks pass.
+  const yieldToSpotify = async () => {
+    try { await window.scheduler?.yield?.(); } catch { /* a cancelled task still has to verify */ }
+  };
   async function verified(b) {
     if (!b || typeof b.js !== 'string' || typeof b.css !== 'string' || typeof b.sigJs !== 'string' || typeof b.sigCss !== 'string') return false;
     if (b.channel !== channel) return false;
@@ -53,8 +58,10 @@
       let e;
       try { e = JSON.parse(b.env); } catch { return false; }
       if (!e || e.version !== b.version || Number(e.rev) !== Number(b.rev)) return false;
+      await yieldToSpotify();
       const jsBytes = enc.encode(b.js);
       const cssBytes = enc.encode(b.css);
+      await yieldToSpotify();
       const [okJs, okCss, okEnv, jsSha, cssSha] = await Promise.all([
         verifyBytes(jsBytes, b.sigJs),
         verifyBytes(cssBytes, b.sigCss),
@@ -63,8 +70,12 @@
         hexBytes(cssBytes),
       ]);
       const ok = okJs && okCss && okEnv && jsSha === e.jsSha && cssSha === e.cssSha;
-      if (ok && realBlob) verifiedBytes.set(b, { jsBytes, cssBytes });
-      return ok;
+      if (!ok) return false;
+      await yieldToSpotify();
+      // Another window may have started a newer release while this one was checking the cache.
+      if (r < floor()) return false;
+      if (realBlob) verifiedBytes.set(b, { jsBytes, cssBytes });
+      return true;
     }
     if (r > 0) {
       // A rev-tagged cache must carry the envelope that binds its version, rev and contents.
