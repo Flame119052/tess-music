@@ -327,6 +327,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(result, [1, 'Paper Planes', false]);
     }),
+    it('live updates: reloading Tess keeps one set of Spotify listeners', 'normal', async page => {
+      const counts = () => page.run(`(() => {
+        const s = __fake.state;
+        return [s.historyListeners.size, ...[Object.values(Spicetify.Player.eventListeners),
+          s.libEvents.values(), s.playlistEvents.values(), s.playerEvents.values()]
+          .map(lists => [...lists].reduce((sum, list) => sum + list.length, 0))];
+      })()`);
+      const before = await counts();
+      for (let i = 0; i < 2; i++) {
+        await page.run(`{
+          window.__tessReady = false;
+          const script = document.createElement('script');
+          script.onload = () => script.remove();
+          script.src = '/theme.js';
+          document.head.append(script);
+        }`);
+        assert.ok(await page.until('window.__tessReady', 14000));
+        assert.deepEqual(await counts(), before);
+      }
+    }),
     it('library: changing one playing title checks only its row', 'normal', async page => {
       const result = await page.run(`(async () => {
         const list = document.createElement('div');
