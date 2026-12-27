@@ -11009,7 +11009,7 @@ Object.defineProperty(window, 'TessDialPick', {
         arrange();
       },
       dispose() { size.disconnect(); cancelAnimationFrame(frame); clearTimeout(sharp); root.remove(); },
-      debug: () => ({ mode, songs: order.length, spines: spines.length, groups: groups.map((g) => [g.name, g.n]), at, moving: !!frame }),
+      debug: () => ({ mode, first: songs[0]?.uri, songs: order.length, spines: spines.length, groups: groups.map((g) => [g.name, g.n]), at, moving: !!frame }),
     };
   }
   const yearOf = (t) => {
