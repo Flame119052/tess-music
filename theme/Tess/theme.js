@@ -1346,7 +1346,8 @@ Object.defineProperty(window, 'TessListening', {
       if (!Number.isFinite(pos) || pos < 0) return null;
       const context = sourceOf(state.context || state.context_uri ? state : player.data || state, item);
       const paused = state.isPaused ?? !player.isPlaying();
-      const blocked = state.isBuffering || state.isSeeking || state.isMuted || state.isPlaying === false ||
+      // a paused song counts for nothing, so the player is not asked anything more about it
+      const blocked = paused || state.isBuffering || state.isSeeking || state.isMuted || state.isPlaying === false ||
         player.getMute?.() || player.getVolume?.() === 0 || remote(state, sp.Platform);
       // The bundled wrapper projects one millisecond per wall millisecond
       // even at 2x. Other players may report actual media position instead.
@@ -1357,7 +1358,7 @@ Object.defineProperty(window, 'TessListening', {
       const mediaPos = projected && !paused ? state.positionAsOfTimestamp + (pos - state.positionAsOfTimestamp) * speed : pos;
       const remaining = durationMs > 0 ? Math.max(0, Math.floor((durationMs - mediaPos) / speed)) : Infinity;
       return { at, mono, track, pos, remaining, scale: projected ? 1 : speed, repeat: state.repeat,
-        id: state.playbackId || item.uid, audible: !paused && !blocked };
+        id: state.playbackId || item.uid, audible: !blocked };
     }
     function event(e) {
       if (stopped) return;
