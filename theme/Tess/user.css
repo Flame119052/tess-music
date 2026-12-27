@@ -608,7 +608,12 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  transition: transform 0.35s var(--tess-spring);
 }
+#tess-bar input[type="range"]:hover::-webkit-slider-thumb,
+#tess-np input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.12); }
+#tess-bar input[type="range"]:active::-webkit-slider-thumb,
+#tess-np input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.35); }
 
 /* ================= full-screen now playing ================= */
 #tess-np {
@@ -794,11 +799,9 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   position: relative;
   margin-top: 22px;
   height: 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
   cursor: pointer;
   touch-action: none;
-  transition: transform 0.22s var(--tess-spring);
+  transition: transform 0.35s var(--tess-spring);
 }
 /* a generous target around a slim line */
 .tn-scrub::after {
@@ -806,15 +809,44 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   position: absolute;
   inset: -12px 0;
 }
-.tn-scrub:is(:hover, .held) { transform: scaleY(1.7); }
+.tn-scrub::before,
 .tn-scrub i {
+  content: "";
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.22s var(--tess-spring), background-color 0.9s ease;
+}
+.tn-scrub i {
+  right: auto;
   background: var(--tess-accent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  transition: background-color 0.9s ease;
 }
+.tn-scrub:is(:hover, .held)::before,
+.tn-scrub:is(:hover, .held) i { transform: scaleY(1.7); }
+/* the knob comes up under the hand, grows when held and settles when let go */
+.tn-scrub b {
+  position: absolute;
+  top: -4px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #fff, #e4e4e8 60%, #b9b9c0);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: scale(0.5);
+  transition: transform 0.35s var(--tess-spring), opacity 0.16s;
+  pointer-events: none;
+}
+.tn-scrub:hover b { opacity: 1; transform: none; }
+.tn-scrub.held b { opacity: 1; transform: scale(1.3); }
+.tn-scrub.settling i { transition: width 0.34s var(--tess-spring), transform 0.22s var(--tess-spring); }
+.tn-scrub.settling b { transition: left 0.34s var(--tess-spring), transform 0.35s var(--tess-spring), opacity 0.16s; }
+.tb-prog.settling i,
+.tb-prog.settling b { transition: transform 0.34s var(--tess-spring); }
 .tn-times {
   display: flex;
   justify-content: space-between;
@@ -2832,7 +2864,40 @@ html.tess [data-tess-dj-card] { display: none !important; }
   background: conic-gradient(from -42deg, #fff4, transparent 12%, transparent 40%, #fff2 50%, transparent 60%, transparent 90%, #fff4),
     repeating-radial-gradient(circle, #161619 0 1px, #0d0d10 1.5px 3px);
 }
-:is(#tess-np, .tess-cover-wrap.vinyl) :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin) { display: block; }
+:is(#tess-np, .tess-cover-wrap.vinyl) :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin, .tn-sheen, .tn-dust) { display: block; }
+/* both lie on the grooves only, never on the paper in the middle */
+.tn-sheen, .tn-dust {
+  position: absolute;
+  display: none;
+  inset: 4.6%;
+  border-radius: 50%;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(closest-side, transparent 41%, #000 45%, #000 97%, transparent);
+}
+/* two soft wedges of the room's light, faintly the cover's colour */
+.tn-sheen {
+  --glint: color-mix(in srgb, var(--tess-accent) 35%, #fff);
+  background: conic-gradient(from 18deg,
+    transparent 0 6%, color-mix(in srgb, var(--glint) 17%, transparent) 12%, transparent 19% 54%,
+    color-mix(in srgb, var(--glint) 11%, transparent) 61%, transparent 68%);
+  animation: tn-sheen 8s ease-in-out infinite paused;
+}
+.turning > .tn-sheen { animation-play-state: running; }
+@keyframes tn-sheen {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(3.5deg); }
+  70% { transform: rotate(-2.5deg); }
+}
+/* hairlines and specks: what shows the record going round */
+.tn-dust {
+  opacity: 0.5;
+  background:
+    radial-gradient(circle at 24% 31%, #fff9 0 0.35%, transparent 0.6%),
+    radial-gradient(circle at 71% 78%, #fff7 0 0.3%, transparent 0.55%),
+    radial-gradient(circle at 82% 39%, #fff6 0 0.22%, transparent 0.45%),
+    radial-gradient(circle at 36% 86%, #fff5 0 0.25%, transparent 0.5%),
+    conic-gradient(transparent 0 11%, #fff2 11.15%, transparent 11.3% 47%, #ffffff1c 47.1%, transparent 47.25% 79%, #fff1 79.2%, transparent 79.4%);
+}
 .tn-runout {
   inset: 32.7%;
   width: 34.6%;
@@ -2898,10 +2963,10 @@ html.tess [data-tess-dj-card] { display: none !important; }
 }
 .tn-wand {
   transform-origin: 30px 25px;
-  transition: transform 160ms var(--tess-spring);
+  transition: transform 460ms cubic-bezier(.34, 1.7, .5, 1);
 }
 .tn-arm.held { cursor: grabbing; }
-.tn-arm.held .tn-wand { transform: scale(1.035, .982); }
+.tn-arm.held .tn-wand { transform: scale(1.035, .982); transition-duration: 160ms; }
 .tn-arm.held .tn-shade { transform: translate(8px, 14px); opacity: .42; }
 .tn-arm:focus-visible { outline: 2px solid #fff; border-radius: 8px; }
 :is(#tess-np, .tess-cover-wrap, #tess-dial) .tn-arm.parking:not(.held) { transition: transform 480ms var(--tess-ease-out), opacity 450ms; }
