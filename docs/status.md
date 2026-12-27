@@ -2,6 +2,15 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## The new look, 27 Dec 2026
+
+`next/look` joins the earlier drafts and restyles every page: one dark window lit by a cover, a long Home, a simpler
+playlist page, the calm library and the 3D record in full screen (D-184, D-193 to D-201). It also removes the style rule that made
+Spotify restyle everything on each small change (D-200, [#294](https://github.com/Flame119052/tess-music/pull/294)
+carries that fix alone). It has been looked at in the real app once, by hot-loading it. Open: a before and after of the
+speed on a real Mac, Tess's section in Spotify's Settings, which does not appear in the real app, and a full pass over
+the dialogs. Not merged, not released.
+
 ## Listening record in the library, 26 Dec 2026
 
 The sidebar draft on `next/sidebar` (#181, #187, #189) shows this account’s week on this Mac, with a record you
@@ -32,7 +41,7 @@ the miniplayer, sticky columns and the responsive Dial are in that draft. Playli
 own space above or beside their labels. The expanded library centres its player on the shelf.
 
 [Draft #289](https://github.com/Flame119052/tess-music/pull/289) (`next/stage`) builds on it: the 3D record and a
-tonearm you can pick up in full screen, the side panel and the Dial, the queue as covers in one space, and opening,
+tonearm you can pick up in full screen and the side panel, the queue as covers in one space, and opening,
 closing and changing looks as one continuous move that can be interrupted (D-184). Not merged, not on any Mac yet.
 
 Chrome checks use a stand-in Spotify page. Real macOS layout, event delivery and startup speed still need checking.

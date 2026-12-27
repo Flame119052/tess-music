@@ -26,7 +26,7 @@ async function open(scenario, size, options) {
   const page = await browser.open(scenario, options);
   const [width, height] = SIZES[size];
   await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-  if (!await page.until('window.__tessReady && document.querySelector(".tess-side-look")', 6000)) throw Error('no start ' + page.errors);
+  if (!await page.until('window.__tessReady && document.querySelector(".tess-side-look")', 20000)) throw Error('no start ' + page.errors);
   await wait(700);
   return page;
 }
