@@ -4950,7 +4950,7 @@ html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page
   min-width: 0;
   overflow-wrap: anywhere;
 }
-html.tess #main-view .tp-header .main-entityHeader-contentWrapper {
+html.tess #main-view .tp-record .main-entityHeader-contentWrapper {
   gap: calc(var(--cover) * 0.36 + 32px) !important;
 }
 /* the cover's shadow falls behind the buttons under it, never on them */
@@ -4989,14 +4989,13 @@ html.tess #main-view .tp-header ~ * {
 
 /* ================= the shelf ================= */
 #tess-shelf {
-  margin: 20px var(--tess-margin) 26px;
+  margin: 22px var(--tess-margin) 14px;
   font-family: var(--tess-font);
 }
 .sh-stage {
   position: relative;
-  /* the records, and under them the polished shelf that mirrors their feet */
-  height: 206px;
-  padding-top: 8px;
+  height: 124px;
+  padding-top: 12px;
   box-sizing: border-box;
   cursor: pointer;
   outline: none;
@@ -5005,27 +5004,25 @@ html.tess #main-view .tp-header ~ * {
 .sh-stage canvas {
   display: block;
   width: 100%;
-  height: 150px;
-  border-radius: 3px;
-  -webkit-box-reflect: below 2px linear-gradient(transparent 64%, rgba(0, 0, 0, 0.22));
+  height: 112px;
 }
 .sh-stage:focus-visible canvas {
   outline: 2px solid #fff;
   outline-offset: 4px;
+  border-radius: 6px;
 }
 .sh-pull {
   position: absolute;
   left: 0;
   top: 0;
-  width: 158px;
-  height: 158px;
-  border-radius: 10px;
-  background: #34343a;
+  width: 124px;
+  height: 124px;
+  border-radius: 8px;
+  background: #2c2c30;
   opacity: 0;
   transform-origin: 50% 100%;
   pointer-events: none;
-  box-shadow: 0 22px 34px -12px rgba(0, 0, 0, 0.75);
-  -webkit-box-reflect: below 2px linear-gradient(transparent 68%, rgba(0, 0, 0, 0.24));
+  box-shadow: 0 18px 28px -12px rgba(0, 0, 0, 0.75);
 }
 .sh-pull img {
   display: block;
@@ -5037,89 +5034,13 @@ html.tess #main-view .tp-header ~ * {
 .sh-pull img:not([src]), .sh-pull img[src=""] {
   visibility: hidden;
 }
-.sh-labels {
-  position: relative;
-  height: 40px;
-  margin-top: 4px;
-}
-.sh-label {
-  all: unset;
-  position: absolute;
-  top: 0;
-  max-width: 170px;
-}
-.sh-label.right {
-  right: 0;
-  text-align: right;
-}
-.sh-label :is(b, small) {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 600 13px/1.4 var(--tess-font);
-  color: var(--tess-text);
-}
-.sh-label small {
-  font-weight: 400;
-  font-size: 12px;
-  color: var(--tess-dim);
-}
-button.sh-label {
-  cursor: pointer;
-}
-button.sh-label:is(:hover, :focus-visible) b {
-  text-decoration: underline;
-}
-button.sh-label:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 3px;
-  border-radius: 4px;
-}
-.sh-foot {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-top: 14px;
-}
-.sh-modes {
-  flex: none;
-  display: flex;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
-}
-.sh-modes button {
-  all: unset;
-  cursor: pointer;
-  box-sizing: border-box;
-  height: 28px;
-  padding: 0 14px;
-  border-radius: 999px;
-  font: 600 13px/28px var(--tess-font);
-  color: var(--tess-dim);
-  transition: color 0.16s, background-color 0.16s;
-}
-.sh-modes button:hover {
-  color: #fff;
-}
-.sh-modes button[aria-checked="true"] {
-  background: rgba(255, 255, 255, 0.2);
-  color: #fff;
-}
-.sh-modes button:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 2px;
-}
 .sh-say {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
+  height: 20px;
+  margin: 10px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: right;
-  font: 14px/1.4 var(--tess-font);
+  font: 14px/20px var(--tess-font);
   color: var(--tess-dim);
 }
 .sh-say b {
@@ -5153,7 +5074,7 @@ button.sh-label:focus-visible {
 .mx-scrolls .mx-stage canvas { mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
 .mx-scrolls .mx-past canvas { mask-image: linear-gradient(90deg, transparent, #000 36px calc(100% - 36px), transparent); }
 .mx-stage:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 6px; }
-#tess-mix .sh-say { margin-top: 6px; text-align: left; }
+#tess-mix .sh-say { margin-top: 4px; }
 /* Spotify's row between two songs says how they join: quiet words in line with the titles, not a chip */
 html.tess [data-testid="tracklist-transition-gap"] button {
   border-radius: 999px !important;
