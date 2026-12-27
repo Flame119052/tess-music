@@ -141,6 +141,7 @@
         }
       }
       credit(p.uri);
+      if (p.artist) rows.get(p.uri).artist = p.artist;
       if (source !== p.uri) credit(source);
       if (p.album !== source && p.album !== p.uri) credit(p.album);
       if (queued && !p.automatic) stats(p.uri).queue += weight;
@@ -168,6 +169,24 @@
     const predictions = predict(contexts, date, now);
     for (const [uri, value] of predict(tracks, date, now)) predictions.set(uri, value);
     return { rows, pairs, last, context, skips, now, predictions };
+  }
+
+  // The last two songs may both be resting. Their artists still tell
+  // us something useful about the transition, even without audio data.
+  function artistPairs(model) {
+    const artists = new Map();
+    for (const [uri,next] of model.pairs) {
+      const from = model.rows.get(uri)?.artist;
+      if (!from) continue;
+      for (const [to,weight] of next) {
+        const name = model.rows.get(to)?.artist;
+        if (!name || name === from) continue;
+        if (!artists.has(from)) artists.set(from,new Map());
+        const pairs = artists.get(from);
+        pairs.set(name,(pairs.get(name) || 0) + weight);
+      }
+    }
+    return artists;
   }
 
   function score(item, model, prior = false) {
@@ -227,20 +246,83 @@
     return { item, score, reason };
   }
 
+  // Discovery lives beside the account's existing feedback. A future
+  // listen needs a playable ID even after the Radio queue has changed.
+  function outcome(previous, e, saved) {
+    const { name, cover, year, tempo, energy, source } = e.discovery;
+    const share = clamp(e.heard / (e.duration || 180000));
+    const early = e.type === 'skip';
+    return {
+      uri:e.uri, artist:e.artist, genre:e.genre || previous?.genre, album:e.album || previous?.album,
+      name:name || previous?.name, year:year || previous?.year, tempo:tempo || previous?.tempo,
+      energy:energy ?? previous?.energy,
+      source:previous?.source || source,
+      cover:/^(spotify:image:|https:\/\/i\.scdn\.co\/)/.test(cover) ? cover : previous?.cover,
+      at:e.at, share, early, saved, replayed:!!e.replayed,
+      // Navigating back and listening again is one trial with a stronger
+      // signal. Only scheduled returns count toward the two-return limit.
+      plays:(previous?.plays || 0) + (previous && e.replayed ? 0 : 1),
+      value:early ? -1 + 0.6 * clamp(e.heard / 25000) : 2 * share - 1,
+    };
+  }
+  function due(row, time) {
+    const age = time - row.at;
+    if (row.early || row.plays >= 3 || age > 7 * DAY) return false;
+    const strong = row.saved || row.replayed || row.share >= 0.8;
+    if (!strong && row.share < 0.55) return false;
+    return age >= (row.plays > 1 ? 3 : strong ? 1 : 2) * DAY;
+  }
+  function discoveryFit(trials, time) {
+    const period = at => Math.floor(new Date(at).getHours() / 6);
+    const bucket = period(time);
+    const evidence = new Map();
+    function features(x, at) {
+      const keys = ['artist:' + x.artist];
+      if (x.genre) keys.push('genre:' + x.genre, 'genre:' + x.genre + '/' + at);
+      if (x.year) keys.push('decade:' + Math.floor(x.year / 10));
+      return keys;
+    }
+    for (const row of trials.values()) {
+      if (time < row.at || time - row.at > 30 * DAY) continue;
+      const at = period(row.at);
+      const weight = half(time - row.at,10);
+      const value = !row.early && (row.saved || row.replayed) ? 1 : row.value;
+      for (const key of ['all','time:' + at,...features(row,at)]) {
+        const r = evidence.get(key) || { sum:0, n:0 };
+        r.sum += weight * value;
+        r.n += weight;
+        evidence.set(key,r);
+      }
+    }
+    // A little prior weight keeps a single skip from eliminating a genre.
+    const mean = key => {
+      const r = evidence.get(key);
+      return r ? r.sum / (2 + r.n) : 0;
+    };
+    return {
+      cautious:mean('all') + mean('time:' + bucket) < -0.5,
+      score:x => features(x,bucket).reduce((s,key) => s + (key.startsWith('artist:') ? 28 : 14) * mean(key),0),
+    };
+  }
+
   function create({ listening, storage, now = Date.now, account = '', useModel = true } = {}) {
     const key = 'tess:taste:1:' + account;
     let hides = new Map(), members = new Set(), events = [], model, closed;
-    const why = new Map(), sidebar = new Map();
+    const why = new Map(), sidebar = new Map(), trials = new Map();
     function load() {
       try {
         const data = JSON.parse(storage?.getItem(key) || '{}');
+        if (Array.isArray(data.trials)) for (const row of data.trials.slice(-96)) {
+          if (/^spotify:track:[A-Za-z0-9]+$/.test(row?.uri) && valid(row.artist) &&
+              Number.isFinite(row.value) && Number.isFinite(row.at)) trials.set(row.uri,row);
+        }
         if (Array.isArray(data.hides)) hides = new Map(data.hides.filter(x => valid(x?.[0]) && Array.isArray(x[1])));
         if (Array.isArray(data.events)) events = data.events.filter(e => valid(e?.uri) && Number.isFinite(e.at)).slice(-400);
       } catch {}
       members = new Set([...hides.values()].flat());
     }
     function save() {
-      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events })); } catch {}
+      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] })); } catch {}
     }
     function hide(key, uris = []) {
       if (closed || !valid(key)) return;
@@ -267,7 +349,17 @@
       if (e.type === 'hide') return hide(e.uri);
       if (e.type === 'unhide') return unhide(e.uri);
       if (!['save', 'unsave', 'queue', 'skip', 'finish'].includes(e.type)) return;
-      events.push({ type: e.type, uri: e.uri, at: Number.isFinite(e.at) ? e.at : now(),
+      const at = Number.isFinite(e.at) ? e.at : now();
+      const prior = trials.get(e.uri);
+      if (prior && (e.type === 'save' || e.type === 'unsave')) prior.saved = e.type === 'save';
+      if (e.discovery && Number.isFinite(e.heard) && valid(e.artist)) {
+        const lastSave = events.findLast(x => x.uri === e.uri && (x.type === 'save' || x.type === 'unsave'));
+        const trial = outcome(prior,{ ...e, at },lastSave ? lastSave.type === 'save' : !!(prior?.saved || e.discovery.saved));
+        trials.delete(e.uri);
+        trials.set(e.uri,trial);
+        if (trials.size > 96) trials.delete(trials.keys().next().value);
+      }
+      events.push({ type: e.type, uri: e.uri, at,
         artist: e.artist, genre: e.genre, album: e.album });
       if (events.length > 400) events.shift();
       model = null;
@@ -277,6 +369,7 @@
     function erase() {
       if (closed) return;
       events = [];
+      trials.clear();
       model = null;
       sidebar.clear();
       why.clear();
@@ -317,28 +410,36 @@
       }
       // While open, freeze existing positions even across Spotify refreshes
       // that return new objects or a different input order. Append newcomers.
-      const locked = [], fresh = [], seen = new Set();
+      const locked = [], fresh = [], seen = new Map();
       let m;
       for (const item of list) {
         if (seen.has(item.uri)) continue;
-        seen.add(item.uri);
-        const old = side && sidebar.get(item.uri);
-        if (old) locked.push({ item, score: old.score, reason: old.reason });
-        else fresh.push(score(item, m ||= snapshot()));
+        seen.set(item.uri, item);
+        if (!side || !sidebar.has(item.uri)) fresh.push(score(item, m ||= snapshot()));
       }
       fresh.sort(descending);
       if (side) {
-        locked.sort((a, b) => sidebar.get(a.item.uri).index - sidebar.get(b.item.uri).index);
-        for (const row of fresh) sidebar.set(row.item.uri, { score: row.score, reason: row.reason, index: sidebar.size });
+        // Map insertion order is the frozen order. Stop after the visible picks instead of sorting the library.
+        for (const [uri, old] of sidebar) {
+          const item = seen.get(uri);
+          if (item) locked.push({ item, score: old.score, reason: old.reason });
+          if (locked.length >= limit) break;
+        }
+        for (const row of fresh) sidebar.set(row.item.uri, { score: row.score, reason: row.reason });
       }
       return explain(locked.concat(fresh).slice(0, limit));
     }
-    function session({ seed, pool = [], mood, length = 12, offset = 0, landing } = {}) {
+    function session({ seed, pool = [], mood, length = 12, offset = 0, landing,
+      recent = [], avoided = [], replay } = {}) {
       if (closed || !Array.isArray(pool) || !(length > 0)) return [];
-      const m = snapshot(), own = [], radio = [];
+      const m = snapshot(), own = [], radio = [], returns = [];
+      const explore = m.explore ||= discoveryFit(trials,m.now);
       const seedUri = typeof seed === 'string' ? seed : seed?.uri;
-      const used = new Set([seedUri]);
+      const used = new Set([seedUri]), recordings = new Set();
       const skips = m.skips.slice(-2);
+      const trail = recent.slice(-5);
+      const artists = m.artists ||= artistPairs(m);
+      const rest = new Set(avoided.map(artistOf));
       let prev = typeof seed === 'string' ? pool.find(t => t.uri === seed) : seed;
       for (const item of pool) {
         if (!isTrack(item?.uri) || used.has(item.uri) || hidden(item) || !artistOf(item)) continue;
@@ -348,11 +449,36 @@
         const row = score(item, m);
         if (skips.length === 2 && skips.some(e => (e.genre && e.genre === item.genre) ||
           (e.album && e.album === item.album))) row.score -= 60;
+        const trial = trials.get(item.uri);
         const discovery = item.source === 'radio' || item.source === 'related';
+        // A successful first listen also enters the ordinary listening
+        // pool. Route both copies through the same spacing rule.
+        if (trial && m.now - trial.at <= 30 * DAY) {
+          if (hidden(trial)) continue;
+          if (due(trial,m.now) && (!r || m.now - r.last >= DAY)) {
+            row.score += trial.saved || trial.replayed ? 18 : 8 * trial.share;
+            row.reason = trial.saved ? 'A discovery you saved' : trial.replayed ? 'A discovery you replayed' : 'Another listen from Tess DJ';
+            returns.push(row);
+            continue;
+          }
+          if (discovery || m.now - trial.at < (trial.early ? 14 : 7) * DAY) continue;
+        }
+        // A skip rests the artist even after a good song breaks the skip
+        // streak. A replay nudges the next few choices towards that sound.
+        if (rest.has(artistOf(item))) row.score -= 48;
+        if (replay && !skips.length) {
+          if (artistOf(item) === artistOf(replay)) row.score += 14;
+          if (item.genre && item.genre === replay.genre) row.score += 7;
+        }
+        if (discovery) {
+          if (r?.heard) continue;
+          row.score += explore.score(item);
+        }
         (discovery ? radio : own).push(row);
       }
       own.sort(descending);
       radio.sort(descending);
+      returns.sort(descending);
       // Without genres or eras, take the second skip as a request to
       // leave the current cluster of favourites for a different one.
       if (skips.length === 2 && own.length > 2 && !skips.some(e => e.genre)) {
@@ -362,27 +488,51 @@
       }
       const picks = [];
       const count = Math.min(100, Math.floor(length));
-      const close = own.find(r => r.item.uri === landing)?.item ||
-        (count >= 5 && own.length >= count ? own[1]?.item : null);
+      const base = mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42;
+      const energyCost = (song, target) => Number.isFinite(song.energy) ? 26 * Math.abs(song.energy - target) : 0;
+      function distance(a,b) {
+        if (!a || !b) return 0;
+        let cost = 0;
+        if (Number.isFinite(a.energy) && Number.isFinite(b.energy)) cost += 14 * Math.abs(a.energy - b.energy);
+        if (a.tempo && b.tempo) cost += Math.min(20, Math.abs(a.tempo - b.tempo) * 0.65);
+        if (a.year && b.year) cost += Math.min(24, Math.abs(a.year - b.year) * 0.8);
+        if (a.genre && b.genre && a.genre !== b.genre) cost += 14;
+        return cost;
+      }
+      // Reserve a familiar ending near the low end of the arc, then
+      // choose the penultimate song to connect the two sides of the gap.
+      let close = landing && own.find(r => r.item.uri === landing)?.item;
+      if (!close && count >= 5 && own.length >= count) {
+        let best = -Infinity;
+        for (const row of own.slice(1,13)) {
+          const value = row.score - energyCost(row.item,base);
+          if (value > best) { best = value; close = row.item; }
+        }
+      }
       for (let i = 0; i < count; i++) {
         const slot = i + offset;
         const land = i === count - 1;
-        const target = (mood === 'calm' ? 0.25 : mood === 'upbeat' ? 0.65 : 0.42) +
-          Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
+        const target = base + Math.sin(Math.PI * slot / Math.max(1, count + offset - 1)) * 0.28;
         const follows = m.pairs.get(prev?.uri || seedUri || m.last);
+        const related = (!skips.length || i) && artists.get(artistOf(prev));
         function choose(list) {
           let best, max = -Infinity, tried = 0;
           for (const row of list) {
             const x = row.item;
-            if (used.has(x.uri) || sameArtist(x,prev)) continue;
+            if (used.has(x.uri) || recordings.has(x.recording) || sameArtist(x,prev)) continue;
+            const returningArtist = trail.some(t => sameArtist(x,t));
+            if (list !== own && (returningArtist || rest.has(artistOf(x)) || distance(prev,x) >= 24)) continue;
             // Keep a deep library cheap. Look beyond a run of ineligible
             // artists, but smooth only among the strongest viable songs.
-            if (++tried > 64) break;
+            if (++tried > 128) break;
             let fit = row.score + 16 * Math.log1p(follows?.get(x.uri) || 0);
-            if (Number.isFinite(x.energy)) fit -= 16 * Math.abs(x.energy - target);
-            if (prev?.tempo && x.tempo) fit -= Math.min(9, Math.abs(x.tempo - prev.tempo) / 5);
-            if (prev?.year && x.year) fit -= Math.min(5, Math.abs(x.year - prev.year) / 4);
-            if (prev?.genre && x.genre === prev.genre) fit += skips.length === 2 ? -12 : 4;
+            if (related) fit += Math.min(12, 8 * Math.log1p(related.get(artistOf(x)) || 0));
+            // After two skips, matching the rejected song is a poor guide.
+            if (skips.length < 2 || i) fit -= distance(prev,x);
+            fit -= energyCost(x,target);
+            if (returningArtist) fit -= 22;
+            if (x.album && trail.some(t => t.album === x.album)) fit -= 8;
+            if (i === count - 2 && close) fit -= distance(x,close);
             if (land || !slot) fit += (m.rows.get(x.uri)?.heard || x.saved) ? 8 : 0;
             if (close && x.uri === close.uri) fit += land ? 50 : -50;
             if (close && i === count - 2 && sameArtist(close,x)) fit -= 20;
@@ -390,20 +540,32 @@
           }
           return best;
         }
-        const surprise = !land && slot % 5 === 3 && !skips.length && own.some(r => !used.has(r.item.uri));
-        const discovery = surprise && choose(radio);
-        const best = discovery && own.some(r => !used.has(r.item.uri) && !sameArtist(r.item,discovery.item))
+        const retry = slot % 12 === 6;
+        const surprise = slot % 12 === 3 || (slot % 12 === 8 && !explore.cautious);
+        const discovery = !land && !skips.length && (retry || surprise) && choose(retry ? returns : radio);
+        // A discovery needs a familiar song to come back to.
+        const best = discovery && own.some(r => !used.has(r.item.uri) && !recordings.has(r.item.recording) &&
+          !sameArtist(r.item,discovery.item))
           ? discovery : choose(own);
         if (!best) break;
         used.add(best.item.uri);
-        const reason = follows?.get(best.item.uri) >= 0.5 ? 'You’ve played this next' : best.reason;
-        picks.push({ uri: best.item.uri, reason });
+        if (best.item.recording) recordings.add(best.item.recording);
+        const reason = best === discovery ? best.reason : follows?.get(best.item.uri) >= 0.5 ? 'You’ve played this next' :
+          replay && !skips.length && artistOf(best.item) === artistOf(replay) ? 'More from an artist you replayed' :
+          related && related.get(artistOf(best.item)) >= 0.5 ? 'You’ve played these artists together' : best.reason;
+        picks.push({ uri: best.item.uri, reason, ...(best === discovery && { discovery:true }) });
         why.set(best.item.uri, reason);
         prev = best.item;
+        trail.push(prev);
+        if (trail.length > 5) trail.shift();
       }
       return picks;
     }
     return {
+      rediscover() {
+        const time = now();
+        return closed ? [] : [...trials.values()].filter(row => due(row,time)).map(row => ({ ...row }));
+      },
       order, session, feedback, hide, unhide, hidden, hides: () => [...hides.keys()],
       explain: uri => why.get(uri) || '', refreshSidebar: () => sidebar.clear(), erase,
       dispose() { closed = true; off?.(); model = null; sidebar.clear(); why.clear(); },
@@ -426,7 +588,7 @@
   }
   window.TessTaste?.dispose?.();
   const api = { create, dispose() { current?.dispose(); current = bound = null; } };
-  for (const name of ['order', 'session', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
+  for (const name of ['order', 'session', 'rediscover', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
     api[name] = (...args) => active()[name](...args);
   window.TessTaste = api;
 })();

@@ -146,6 +146,15 @@ test('sidebar holds the existing order through song, pin, input and clock change
   assert.deepEqual(ids([b,a]), [a.uri]);
 });
 
+test('a short sidebar skips absent picks and uses the first current copy of each song', () => {
+  const { brain } = rig();
+  const picks = list => brain.order(list, { surface:'sidebar', limit:2 }).map(x => x.item);
+  assert.deepEqual(picks([a,b]), [a,b]);
+  const renamed = { ...b, name:'Renamed' };
+  assert.deepEqual(picks([c,renamed,b]), [renamed,c]);
+  assert.deepEqual(picks([c,b,a]), [a,b]);
+});
+
 test('shared desktop scoring reaches the Dial before its selection pass', () => {
   const { brain, hear, advance } = rig();
   const pool = songs.slice(0, 40);
@@ -283,4 +292,87 @@ test('first day, feedback, hide, reload and a clean start agree across all four 
   assert.equal(reloaded.explain(d.uri),'');
   check(reloaded,c,'Pinned in your library',[b.uri]);
   check(create(),c,'Pinned in your library',[b.uri]);
+});
+
+test('DJ learns artist transitions without audio features and honours replay and discovery limits', () => {
+  const { brain, hear } = rig();
+  hear(a); hear(b);
+  const seed = { ...a, uri:'spotify:track:seed' };
+  const sibling = { ...b, uri:'spotify:track:sibling' };
+  const pool = [c,sibling];
+  const next = brain.session({seed,pool})[0];
+  assert.equal(next.uri,sibling.uri);
+  assert.match(next.reason,/artists together/);
+  const replay = brain.session({seed,pool,replay:c})[0];
+  assert.equal(replay.uri,c.uri);
+  assert.match(replay.reason,/replayed/);
+  const radio = { ...d, source:'radio', tempo:170, genre:'pop', year:2020 };
+  const plan = brain.session({seed:{...seed, tempo:85, genre:'jazz', year:1960},pool:[...pool,radio],offset:3});
+  assert.ok(!plan.some(p => p.uri === radio.uri));
+  assert.equal(brain.session({seed,pool:[...pool,radio],offset:3,recent:[radio]})[0].uri,sibling.uri);
+});
+
+test('DJ discoveries survive restart, wait one or two days, then three, and erase with listening', async () => {
+  const { brain, create, listening, advance, storage } = rig();
+  const heard = (api,song,ms,extra = {}) => api.feedback({ type:ms < 25000 ? 'skip':'finish',
+    uri:song.uri, artist:song.artist, discovery:{...song,source:'related',saved:false},
+    duration:180000, heard:ms, ...extra });
+  heard(brain,a,170000);
+  heard(brain,b,110000);
+  heard(brain,c,7000);
+  heard(brain,d,46000);
+  brain.feedback({type:'save',uri:d.uri});
+  brain.dispose();
+  const next = create();
+  const due = () => next.rediscover().map(t => t.uri);
+  assert.deepEqual(due(),[]);
+  advance(day);
+  assert.deepEqual(due(),[a.uri,d.uri]);
+  const pool = [...songs.slice(5,20),{...a,source:'listening'},b,c,d];
+  const retry = () => next.session({pool,offset:6,length:6})[0];
+  assert.deepEqual(retry(),{uri:d.uri,reason:'A discovery you saved',discovery:true});
+  next.hide(d.uri);
+  assert.equal(retry().uri,a.uri);
+  assert.ok(!next.session({pool}).some(x => [b.uri,c.uri,d.uri].includes(x.uri)));
+  heard(next,a,160000);
+  advance(day);
+  assert.deepEqual(due(),[b.uri,d.uri]);
+  advance(2*day);
+  assert.deepEqual(due(),[b.uri,d.uri,a.uri]);
+  heard(next,a,175000);
+  advance(3*day);
+  assert.ok(!due().includes(a.uri),'at most two scheduled returns');
+  const other = window.TessTaste.create({storage,account:'someone else'});
+  assert.deepEqual(other.rediscover(),[]);
+  await listening.erase();
+  assert.deepEqual(due(),[]);
+  assert.deepEqual(create().rediscover(),[]);
+  assert.ok(![...storage.data.values()].join('').includes(a.uri));
+  assert.equal(next.hidden(d),true);
+});
+
+test('DJ responds to skip timing, replays, saves, artist, genre, decade and time of day', () => {
+  const { brain, advance } = rig();
+  const trial = (song,heard,extra = {}) => brain.feedback({ ...song, type:heard<25000?'skip':'finish',
+    discovery:{...song,saved:false,source:'radio'}, heard, duration:180000, ...extra });
+  const guest = (i,fields) => ({...songs[i],source:'radio',saved:false,...fields});
+  const candidates = (x,y) => [guest(18,x),guest(19,y),...songs.slice(4,16)];
+  const first = (x,y) => brain.session({pool:candidates(x,y),offset:3,length:9})[0]?.uri;
+  trial(a,2000); trial(b,20000);
+  advance(hour);
+  assert.equal(first({artist:a.artist},{artist:b.artist}),songs[19].uri);
+  assert.equal(brain.session({pool:candidates({},{}),offset:8,length:4})[0].discovery,undefined);
+  trial(a,31000,{replayed:true,genre:'soul',discovery:{year:1982,source:'radio'}});
+  trial(c,175000,{genre:'soul'});
+  assert.equal(first({},{artist:a.artist}),songs[19].uri);
+  assert.equal(first({},{year:1987}),songs[19].uri);
+  assert.equal(first({genre:'rock'},{genre:'soul'}),songs[19].uri);
+  assert.ok(brain.session({pool:candidates({},{}),offset:8,length:4})[0].discovery);
+  advance(12*hour);
+  trial(d,170000,{genre:'rock'});
+  trial(songs[20],150000,{genre:'rock'});
+  assert.equal(first({genre:'soul'},{genre:'rock'}),songs[19].uri);
+  advance(12*hour);
+  assert.equal(first({genre:'rock'},{genre:'soul'}),songs[19].uri);
+  assert.ok(brain.rediscover().some(t => t.uri === a.uri && t.replayed));
 });

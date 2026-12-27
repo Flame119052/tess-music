@@ -624,7 +624,7 @@
       maybeFail('PlaylistAPI');
       if (scenario === 'suggested-long' || (uri === 'spotify:playlist:new1' && scenario === 'empty-playlist')) return { items: [], totalLength: 0 };
       log('PlaylistAPI.getContents', uri, offset);
-      const all = scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
+      const all = scenario === 'window-queue' && uri === state.context?.uri ? running.list : scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
       const snapshot = { items: all.slice(offset, offset + limit), totalLength: all.length };
       if (offset === 0 && window.__fake.holdPlaylist) { window.__fake.holdPlaylist--; return hold(snapshot); }
       return snapshot;
@@ -636,7 +636,7 @@
   const swatch = (i) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="hsl(${(i * 47) % 360} 55% 45%)"/><circle cx="150" cy="120" r="62" fill="hsl(${(i * 47 + 40) % 360} 70% 72%)"/></svg>`)}`;
   const queued = (i, extra = {}) => ({ type: 'track', uri: `spotify:track:q${i}`, uid: `u${i}`, name: `Running order song ${i}`, artists: [{ name: `Artist ${i}` }], album: { images: [{ url: swatch(i) }] }, images: [{ url: swatch(i) }], provider: 'context', metadata: {}, ...extra });
   const running = (() => {
-    if (!['long-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
+    if (!['long-queue', 'window-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
     const list = Array.from({ length: scenario === 'dj-empty' ? 12 : 90 }, (_, i) => queued(i));
     let now = scenario === 'dj-empty' ? 11 : 30;
     list[now] = { ...list[now], uri: t1.uri, name: t1.name, artists: t1.artists };
@@ -701,7 +701,8 @@
     },
     getState() {
       // the running scenarios leave nextItems empty, so only getQueue can fill the row
-      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(0, running.now), nextItems: [] };
+      // the real Spotify hands over only the last few songs played
+      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(scenario === 'window-queue' ? Math.max(0, running.now - 3) : 0, running.now), nextItems: [] };
       return {
         context: state.context,
         previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
@@ -717,6 +718,7 @@
     raiseVolume() { this._volume = Math.min(1, this._volume + 0.1); },
     lowerVolume() { this._volume = Math.max(0, this._volume - 0.1); },
   };
+  if (scenario === 'spotify-fallback') rootItems.push({ uri: 'spotify:playlist:onrepeat', name: 'On Repeat', type: 'playlist', owner: { username: 'spotify' }, images: [] });
   const RecentlyPlayedAPI = {
     async getContexts() {
       if (isRealStart) await new Promise((r) => setTimeout(r, 400));
@@ -753,6 +755,10 @@
       { startTimeMs: '6000', words: 'Four five six', syllables: [{ startTimeMs: '7000', words: 'Four' }, { startTimeMs: '6000', words: 'Incomplete' }] },
       { startTimeMs: '12000', words: '♪' },
     ] } };
+    if (scenario === 'lyrics-gap') return { lyrics: { syncType: 'LINE_SYNCED', lines: [
+      { startTimeMs: '0', words: 'Slow down and breathe' },
+      { startTimeMs: '20000', words: 'Then sing again' },
+    ] } };
     if (scenario === 'lyrics-none') return { lyrics: { syncType: 'NONE', lines: [] } };
     if (scenario === 'lyrics-unsynced') return { lyrics: { syncType: 'UNSYNCED', lines: [{ startTimeMs: '0', words: 'Line one' }, { startTimeMs: '0', words: 'Line two' }] } };
     return { lyrics: { syncType: 'LINE_SYNCED', lines: [
@@ -774,8 +780,15 @@
           setTimeout(() => { resolve(lyricsFor('old')); }, 400);
         });
       }
+      // the public Web API, as a real Mac answers it
+      if (url.startsWith('https://api.spotify.com/v1/me/')) return Promise.resolve({ code: 429, error: 'Too Many Requests' });
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
-      if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
+      if (url.includes('user-profile-view')) {
+        if (url.includes('artist_limit=0')) return Promise.resolve({ name: 'Alex Test' });
+        if (scenario === 'spotify-limited') return Promise.reject(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+        return Promise.resolve({ name: 'Alex Test', recently_played_artists: scenario !== 'spotify-fallback' ? [] :
+          [1, 2, 3].map((i) => ({ uri: 'spotify:artist:lately' + i, name: 'Lately ' + i, image_url: `${location.origin}/art/lately${i}.svg` })) });
+      }
       if (url.includes('/manifests/')) {
         if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'loader-canvas' || scenario === 'artist-light-video') {
           const bytes = window.__fake.segBytes ? `&bytes=${window.__fake.segBytes}` : '';
@@ -795,6 +808,7 @@
   // ---------- GraphQL ----------
   const Definitions = {
     canvas: { name: 'canvas' },
+    userTopContent: { name: 'userTopContent' },
     queryArtistOverview: { name: 'queryArtistOverview' },
     watchFeedEntity: { name: 'watchFeedEntity' },
     searchModalResults: { name: 'searchModalResults' },
@@ -811,6 +825,14 @@
     maybeFail('GraphQL');
     if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
     switch (def?.name) {
+      case 'userTopContent': {
+        if (scenario !== 'spotify-stats') return Promise.reject(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+        const pic = (id) => ({ sources: [{ url: `${location.origin}/art/${id}.svg` }] });
+        return Promise.resolve({ data: { me: { profile: {
+          topArtists: { items: [1, 2, 3, 4, 5].map((i) => ({ data: { uri: 'spotify:artist:fav' + i, profile: { name: 'Favourite ' + i }, visuals: { avatarImage: pic('fav' + i) } } })) },
+          topTracks: { items: [1, 2, 3].map((i) => ({ data: { uri: 'spotify:track:top' + i, name: 'Top Song ' + i, artists: { items: [{ profile: { name: 'The Testers' } }] }, albumOfTrack: { coverArt: pic('top' + i) } } })) },
+        } } } });
+      }
       case 'canvas':
         if (window.__fake.holdCanvasFor && vars?.trackUri === window.__fake.holdCanvasFor) {
           return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });

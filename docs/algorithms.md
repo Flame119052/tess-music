@@ -46,7 +46,7 @@ choice, increasing the chance of a good listen and lowering it for a skip.
 Songs and contexts have separate weights. Its contribution grows up to 80
 choices and is capped at 66 points. It replays at most 384 examples across
 48 recent choices on demand. Only the local listening record and up to 400
-feedback events plus explicit hides are needed across launches. A new play,
+feedback events, up to 96 DJ discovery results and explicit hides are kept across launches. A new play,
 feedback, a change of hour or a minute passing invalidates the score snapshot.
 Nothing trains at startup. The sidebar preserves its first order, appends new
 arrivals and honours hides until the caller explicitly refreshes it on reopen
@@ -54,30 +54,135 @@ or away from the pointer. Account changes and history erasure reset it.
 
 ### Tess DJ
 
-The listener starts a set of up to twelve on Home. Tess reads up to 5,000
-Liked Songs and recently heard music. The opener and landing favour familiar
-songs. Slots four and nine may come from Spotify Radio or Autoplay in the
-current queue, or the top songs of related artists. The related lookup uses
-Spotify's existing artist overview query for the **currently playing** artist
-and at most three artists returned by Spotify. Local history, ratings and
-feedback are never request parameters. With no related data the set stays
-in the listener's music. Two discoveries in twelve is a ceiling for a full
-set, never a promise that a suggestion is new to the listener.
+Start on Home. Tess reads up to 5,000 Liked Songs and recent listening
+once for the session. It keeps playing in groups of twelve while it has
+eligible music. Stop leaves the song playing and forgets the session.
 
-The DJ leaves out songs heard in the last 40 minutes, skipped within a day
-or played three times in a day. It requires a named artist and avoids
-consecutive songs by the same lead artist. An energy curve rises in the middle
-and eases back down if energy is present. Tempo, year and genre can help
-neighbours fit. The common fallback is what has actually followed what before.
-A quick skip rests the artist and holds off discoveries. Two change direction
-by moving away from that genre, album or group of leading favourites.
+Only songs Spotify confirms go into the DJ’s in-memory history. Previous
+after three seconds restarts the song. Press again to go back, all the way
+to song one, across as many sets as have played. Next and natural endings
+follow that same path forward. The bar, full screen, pop-out and media keys
+delivered to the page share it. The full-screen queue lets you jump to a
+song directly. Home shows the next title. Picks beyond the last song heard
+are a preview and may change with feedback.
 
-Tess sends a single play when needed. It never writes a future pick to
-Spotify's queue. Personal additions play first. A manual selection, remote
-playback, repeat one, a missing native queue or Stop ends the DJ's control.
-Stop leaves the current song playing. Spotify DJ and its button stay separate.
-On a Mac we still need to check song-end event order, native Next, gaps
-between individual plays, related artist fields and available audio metadata.
+Tess sends one play at a time. It never writes future picks into Spotify’s
+queue. Personal additions play first and stay under Spotify’s control.
+Picking another song outside Tess DJ, remote playback, repeat one, a missing
+native queue or Spotify’s own DJ ends the session. A new account or erasing
+listening history also ends it.
+
+**Choosing a set**
+
+- Leave out songs heard in the last 40 minutes, skipped within a day or
+  played three times today. Within a session, exclude played IDs and other
+  releases with the same artist and title. Require a named artist. Avoid
+  adjacent artists in common and favour space between repeats of the last
+  five artists and albums.
+- Keep a familiar song for the ending and consider how to get there from
+  the second-last song. Compare up to 128 eligible songs per choice.
+  When energy is available, aim higher in the middle and ease back down.
+  Prefer small changes in energy, tempo, release year and genre where both
+  songs have the information. Also credit song pairs and artist pairs that
+  have worked before. No audio analysis runs and no extra data is fetched.
+- Slots four and nine may explore Radio, Autoplay or related artists.
+  Prefer less familiar music and pass on awkward jumps, recent artists
+  or a discovery with no familiar follow-up. The only artist lookups use
+  Spotify’s existing overview query for the **currently playing** artist
+  and at most three artists returned by Spotify. Local history, ratings
+  and feedback never become lookup parameters.
+- A quick skip pauses discovery. Downrank artists from the last twelve
+  skips even after a good listen. Two consecutive skips change direction
+  by moving away from that genre, album or group of leading favourites.
+  After going back or restarting, listening for 30 seconds nudges the next
+  six fresh picks towards that artist and genre. Scrolling back and forward
+  sends no explicit skip votes.
+
+**Giving discoveries another listen**
+
+New candidates come from Spotify Radio and Autoplay already in the native
+queue, and the top five tracks of each of up to three related artists.
+There are no public Web API calls. When those sources run dry Tess stays
+with the listener’s music. A track absent from the local record could
+still be familiar from another device or before Tess was installed.
+
+The account’s local feedback stores at most 96 discovery results.
+A two-second skip counts against a song more than a twenty-second skip.
+Otherwise the share heard matters. A save or a deliberate replay that
+lasts 30 seconds counts as strong interest. The picker learns artist,
+genre, decade and genre by six-hour time period when available. Evidence
+halves in weight every ten days and stops counting after thirty. Poor
+results overall or at this time of day can cut the two exploration slots
+to one. Good results open the second slot again.
+
+Song seven can bring back one promising discovery even when the original
+source has gone. A save, replay or at least 80% heard makes it eligible
+after a day. At least 55% earns another chance after two days. The second
+return waits three more days. These opportunities expire after seven days
+and a quick skip stops scheduled returns. The same song from listening
+history or Liked Songs respects the rest period. Clearing listening history
+also clears discovery results. Explicit hides survive.
+
+**Generated DJ comparison (#310)**
+
+Use the same script on both pickers. Run from the repository root.
+
+```sh
+mkdir -p .build
+git show fd706b9:theme/Tess/src/taste.js > .build/dj-baseline.js
+node tools/evaluate-dj.mjs .build/dj-baseline.js
+node tools/evaluate-dj.mjs
+```
+
+Each row compares 80 generated listeners playing three sets of twelve,
+2,880 picks and 2,800 transitions. The first 40 helped tune the picker.
+Each library has 160 saved songs and 40 possible discoveries in batches
+by artist. Both pickers get the same no-repeat list across sets, even
+though the old controller stopped after twelve. Each listener skips songs
+by a random quarter of artists and another 5% of songs, fixed before either
+picker starts. Only past outcomes are revealed. This tests that specific
+pattern of changing taste. It cannot predict how often real people skip.
+
+| Measure | Artist and album only, before → after | Also energy, tempo, genre and year, before → after |
+| --- | ---: | ---: |
+| Repeated song IDs | 0 → 0 | 0 → 0 |
+| Artist heard in previous five songs | 1,890 → 80 | 825 → 19 |
+| Simulated skips | 815 → 422 | 675 → 585 |
+| Discovery picks | 356 → 359 | 356 → 325 |
+| Mean absolute tempo change (BPM) | — | 6.387 → 5.140 |
+| Mean absolute energy change (0–1) | — | 0.114 → 0.093 |
+| Mean absolute release year change | — | 6.289 → 5.831 |
+| Genre changes | — | 685 → 615 |
+| Mean energy, first and last two songs | — | 0.468 → 0.445 |
+| Mean energy, middle four songs | — | 0.677 → 0.612 |
+
+The smoother sets have a smaller rise in the middle and take 31 fewer
+discovery slots with full metadata.
+
+**Ten days of discovery**
+
+The same script restarts the picker daily for 40 additional generated
+listeners. Each gets 36 saved songs and 12 new candidates per day from
+recurring artists. The chance of liking each song depends on the artist,
+the listener’s preferred era and their morning or evening style. Both
+pickers see identical potential outcomes, including saves. Both can play
+earlier discoveries from local listening and Liked Songs. A hit means
+hearing at least 70%. A repeat counts a track once when it gets a listen
+of at least 70% on a later day. Rates use all first tries as denominator.
+
+| Measure | Artist only, before → after | Also genre and era, before → after |
+| --- | ---: | ---: |
+| New songs tried | 799 → 750 | 799 → 750 |
+| Hits | 321 → 350 (40.2% → 46.7%) | 321 → 358 (40.2% → 47.7%) |
+| Skips under 25 seconds | 45.1% → 40.3% | 45.3% → 38.5% |
+| Songs with a later long listen | 34 → 118 (4.3% → 15.7%) | 34 → 111 (4.3% → 14.8%) |
+| Early skips on later tries | 6 → 17 | 6 → 22 |
+
+More return plays also mean more unsuccessful returns in absolute numbers.
+These listeners have stable preferences and the same artists keep supplying
+new songs. Real Radio and related results may be much thinner. Check those
+sources on a Mac along with the actual metadata, key delivery, end-of-song
+event order, save events and playback gaps.
 
 ### Predicting the next play
 

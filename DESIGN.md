@@ -24,7 +24,7 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 | `--tess-text` | `#fff` | primary text |
 | `--tess-dim` | white 74% | secondary text (meets 4.5:1 on Tess glass) |
 | `--tess-faint` | white 38% | only for non-text marks (dividers, inactive dots); never body text |
-| `--tess-accent` | strongest colour of the playing cover; white if it has none | what is playing, progress, toggles on |
+| `--tess-accent` | the playing cover's main colour, lifted to read on dark; white if it has none | progress and volume lines, what is playing, switched on or selected, lyric tint, focus |
 | `--tess-glass-fill` | `rgba(30,30,32,.9)` | fill of what floats |
 | `--tess-floor` | `#0f0f11` | the dark the light falls off into; where the page ends |
 | `--tess-panel` | white 5.5% | a quiet group on the surface (settings, a floating panel) |
@@ -40,14 +40,20 @@ generous between groups, more space above a heading than below it.
 
 ## Colour
 
-The window takes its light from one cover: the page you are on (playlist, album, artist), the Dial once it has turned,
-otherwise the playing song. It is painted once per song into two tiny pictures and stretched (`#tess-ambient`), so it
-costs nothing at rest and no panel needs a backdrop blur. It is always dark enough for text at 4.5:1. Spotify's green
-is gone: the playing cover's own colour marks what plays, and primary buttons are white with black text.
+One palette per cover (`paletteOf` in `core.js`, worked out once per song): the accent and up to three deep colours.
+
+The window takes its light from one cover: the page you are on (playlist, album, artist), otherwise the playing song;
+the full-screen player's room takes it from the song. Browsing Home's Dial tints only the Dial's own patch, which fades
+four seconds after the last turn. With no song at all, the chosen Dial cover lights the window. The Tess DJ card under
+the Dial is lit by its current cover only while a set runs. The three colours are painted once
+into a tiny picture and stretched, so only the compositor moves it. Each colour is held to the lightest value at which
+white at 60% still reads at 4.5:1 on it, so a yellow and a blue both stay legible. A cover without colour gives
+graphite and a white accent; no colour is invented for it. Glass, menus and panels stay neutral and let the light
+through. Spotify's green is gone.
 
 **A still cover is shown as the original picture** (the owner's word): no gloss, tint, gradient, filter or recolouring
-over it; rounded corners and a shadow outside it are fine. Spines on the shelf and labels on records are pieces of the
-cover, not covers. An artist's photo may melt into the page at its foot. Record colours are calm: one colour a day,
+over it; rounded corners and a shadow outside it are fine. Colours in a playlist's run and labels on records are taken
+from the cover, not covers. An artist's photo may melt into the page at its foot. Record colours are calm: one colour a day,
 taken from that day's most played cover and darkened like dyed vinyl.
 
 ## Sizes and spacing (points, at every window size)
@@ -55,7 +61,8 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - Controls are 32 high (icon buttons 32×32 with 16–18 glyphs); tabs, chips and Show are 28 with 13px
   text; the bar is 64 with a 72 cover standing out of it, its buttons 34 and 4 apart, Play 46 on the bar's centre; a page's
   play button is 40. The top search field and Home are 44 (a 22 house, 15px text): they are what the
-  top of the window is for, and at 32 they read as an afterthought. No other heights.
+  top of the window is for, and at 32 they read as an afterthought. The full-screen player's transport is larger too,
+  because it is the stage: play 68, previous and next 56, shuffle and repeat 36. No other heights.
   A panel header's close button is 28, like the tabs in its row.
 - 8 inside a group, 16 or more between groups, measured between button edges.
 - One content margin per column: 16 in the side panels, 24 on the page (16 when narrow). Icons align by their glyph.
@@ -69,7 +76,7 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - **Pop-ups**: menus, dialogs, pickers, pop-overs, tooltips and small messages are one glass (`core.css` → pop-ups),
   lit from the top by the playing cover: menus 14px corners, dialogs 22px, rows 8px, search fields pills, messages pills.
   Nothing inside paints a box, band or footer of its own.
-- **Bar** (`#tess-bar`): the cover stands out of a floating glass bar, then title and artist, transport, lyrics, queue,
+- **Bar** (`#tess-bar`): the cover is the left end of a floating glass bar, and the progress line begins at it; then title and artist, transport, lyrics, queue,
   devices, volume. Progress runs along the top edge in the accent colour; drag it anywhere. Sound quality is in the
   full-screen player and More, not here.
 - **Full-screen player** (`#tess-np`): three looks: Artwork, Video (Canvas), Vinyl (with a tonearm that reaches the
@@ -78,11 +85,14 @@ taken from that day's most played cover and darkened like dyed vinyl.
   closed.
 - **Library**: your week as one line (a small record and your hours), one search field with the filter in it, then your
   music. Pointing at the record names a day; a click opens it. A record looks out of its sleeve only while it plays or
-  under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves.
-- **Playlist**: cover, title and actions, then the shelf: one record per album standing in a row, with nothing written
-  on it. Point to part the row, click to go to its first song, double click to play. No disc, labels or switches: the
-  page had passed the point where there is too much to take in. A disc slides out of the cover only on an album page.
-- **Mixed playlist**: the shelf becomes one wave, each song in its cover's colour and as long as it lasts. The height is
+  under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves. Under the record, what
+  Spotify itself remembers (top artists and songs, recent plays), always said to be Spotify's and never given minutes;
+  beside the narrow library's list only the artists show.
+- **Playlist**: cover, title and actions, then its run: every song in order as one still strip, as wide as it is long,
+  in its cover's colour, standing as tall as its artist is frequent in this playlist. Drag through it and let go to
+  play. Under it, one line for what you point at and the few artists it leans on. Nothing moves under the pointer. A
+  disc slides out of the cover only on an album page.
+- **Mixed playlist**: the run becomes one wave, each song in its cover's colour and as long as it lasts. The height is
   Spotify's own loudness data; without it a plain even band, never an invented wave. A join opens Spotify's editor.
 - **Panels**: the right panel (side cover, live lyrics, queue) sits on the same surface. Its actions are quiet grey.
 - **Top strip** on pages: appears together with the page's name once the page title scrolls under it. It is the only
@@ -90,13 +100,17 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - **Artist**: the photo fills the header and melts into the page; the name stands on its foot, where it is darkened
   enough to read on any picture. Photo / Video sits small at the top right.
 - **Search**: a Browse tile keeps Spotify's colour, calmed, with its cover upright and melting into it from the right.
-- **Colour of controls**: no Spotify green. Main buttons are white with black in them; what is on or playing takes the
-  playing cover's colour, white with nothing playing.
+- **Colour of controls**: no Spotify green. What is on, selected or playing takes the playing cover's colour (chips,
+  tabs, look switch, the Dial's Play, with black in them), white with nothing playing.
 - **Home**: greeting, the **Dial** (12 covers orbiting a lying record; click the front one to open it, double click to
   play), Spotify's shortcuts, On this day as small tiles, then all of Spotify's rows. The greeting and
   the filters scroll away together: pills floating over covers only get in the way. Rows take three shapes in turn, never two alike
   together: tall cards standing on their cover's own colour (`--card-color`, which Spotify already works out), a
   three-line list, and plain covers. "Hide" shows beside "Show all" only when the row is pointed at.
+- **Tess DJ** (`#tess-dj`, under the Dial): one card with a sleeve, its record and the set's next sleeves behind;
+  "Playing now", why the song was picked, what is next; Start/Stop and Next. At rest the record is tucked in and
+  nothing moves. Starting a set slides the record out and dissolves one sleeve into the next; stopping reverses it. The
+  record turns twice per song, never longer.
 - **Settings**: a section list on the left, every section a quiet group, Tess's first.
 - **Account menu**: glass card with you on top, grouped items with icons.
 - **Labels**: no eyebrow/kicker label above a heading. State or reason goes in the line under the title
@@ -115,7 +129,9 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - **Nothing moves for ever.** On a Retina window any endless motion redraws the whole window every frame (measured:
   about a third of a CPU core). So: records spin for 12 s after a song starts or play is pressed and on hover (the
   library's record, which is drawn afresh for every frame, for 3 s on a new song), then rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
-  pixel at a time. The full-screen player is the one place continuous motion is allowed (it's what you're watching).
+  pixel at a time. The window's light drifts for 20 s after a new song or a press of play, then holds. The full-screen
+  player is the one place continuous motion is allowed (it's what you're watching): its light drifts while music plays,
+  and each lyric word fills as it is sung.
 - One entrance per page, not the same entrance on every section.
 - `prefers-reduced-motion` turns motion off (global rule at the end of `core.css`).
 
