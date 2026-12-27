@@ -111,7 +111,14 @@
       function add(item) {
         if (!item || played.has(item.uri)) return;
         const old = pool.get(item.uri);
-        if (!old || item.saved || (item.source === 'listening' && !old.saved)) pool.set(item.uri, item);
+        const row = !old || item.saved || (item.source === 'listening' && !old.saved) ? item : old;
+        // A listening row knows the title and cover but can lack the
+        // release date and other details the original discovery supplied.
+        if (old) {
+          const other = row === item ? old : item;
+          for (const key of ['year','genre','energy','tempo','cover','name','recording']) row[key] ??= other[key];
+        }
+        pool.set(item.uri,row);
       }
       function settle(browsing = false) {
         if (!own) return;
@@ -137,7 +144,8 @@
             replay = null;
           }
           taste.feedback({ type:skip ? 'skip' : 'finish', uri:own.uri, artist:row.artist,
-            genre:row.genre, album:row.album, at });
+            genre:row.genre, album:row.album, at, heard, duration:own.duration, replayed,
+            discovery:own.discovery ? row : undefined });
         }
         own = null;
       }
@@ -345,6 +353,8 @@
       for (const play of listening?.recent?.(1536) || []) {
         if (play.ms >= Math.min(30000, (play.durationMs || 180000)/2)) add(candidate(play,'listening'));
       }
+      // A promising discovery can return even if Radio has moved on.
+      for (const item of taste.rediscover()) add(candidate(item,item.source));
       // Radio is optional. Late answers can help later songs without
       // delaying the opener or restarting a stopped set.
       related(link, initial, active, add).catch(() => {});

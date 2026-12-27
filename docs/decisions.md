@@ -1485,6 +1485,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   the effect of skips and replays. Use the existing local scores, artist transitions and optional
   metadata to replan unplayed music. Skip a poor discovery match even if that means fewer discoveries.
   Measure the [trade-offs](algorithms.md#tess-dj) separately with and without audio data.
+- **27 Dec 2026 · Give discoveries time to grow (#310).** Keep up to 96 discovery outcomes in the
+  existing erasable account store. A later Radio queue may have no trace of yesterday’s song. Retain
+  enough local detail to try a good one again in a day or two, then once more after three days. Keep
+  one slot for returns so they cannot crowd out new music. Use quick skips, share heard, saves and
+  deliberate replays to adjust the next choices without asking Spotify about past listening.
 - **27 Dec 2026 · Keep the bounded predictor for this draft (#191).** An extra 32 generated listeners per
   pattern improved top-five hits by 2.94 percentage points on average. Playlist hoppers lost 1.43 points.
   Measure real behaviour before expanding it. There is no fit at launch or before 24 choices.

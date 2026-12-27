@@ -291,3 +291,22 @@ test('late seek acknowledgement and an empty song between plays do not lose the 
   assert.equal(dj.view().coming[0].uri,writes[1]);
   dj.stop();
 });
+
+test('a completed Radio discovery returns after a day without any lookup using its ID', async () => {
+  const { dj, s, writes, lookups, accept, tick, brain } = rig();
+  s.context = 'spotify:station:artist:a99';
+  dj.start(); await flush();
+  for (let i=0; i<4; i++) { accept(); tick(180000); }
+  assert.equal(writes[3],song(98).uri);
+  accept(); dj.stop();
+  assert.deepEqual(brain.rediscover(),[]);
+  tick(86400000);
+  assert.equal(brain.rediscover()[0].uri,song(98).uri);
+  s.context = 'spotify:playlist:ordinary';
+  s.q.nextUp = [];
+  dj.start(); await flush();
+  for (let i=0; i<6; i++) { accept(); tick(180000); }
+  assert.equal(writes.at(-1),song(98).uri);
+  assert.ok(!lookups.includes('spotify:artist:a98'));
+  dj.stop();
+});
