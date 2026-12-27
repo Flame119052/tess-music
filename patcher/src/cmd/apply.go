@@ -42,6 +42,9 @@ func buildInterface(dir string) error {
 			return err
 		}
 	}
+	if err := copyOtherArchives(backupFolder, dir); err != nil {
+		return err
+	}
 
 	RefreshTheme()
 
