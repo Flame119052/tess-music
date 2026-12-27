@@ -221,6 +221,9 @@ func (s *appsSwap) swap(fill func(dirfd int) error) error {
 	if !completeAt(nfd) {
 		return errors.New("the new interface files are incomplete; Spotify was left as it was")
 	}
+	if !missing && !signInAt(nfd) && s.hasSignIn() {
+		return errors.New("the new interface files have no sign-in screen and Spotify's do; Spotify was left as it was")
+	}
 	files := make(map[string]entryState)
 	if err := inspectTreeAt(nfd, "", files, true); err != nil {
 		return err
@@ -504,6 +507,27 @@ func completeAt(fd int) bool {
 		}
 	}
 	return false
+}
+
+// Spotify cannot be signed in to without its sign-in app, so a copy that lacks it (an incomplete backup, say) must
+// never replace a folder that has it.
+func signInAt(fd int) bool {
+	for _, rel := range []string{"login.spa", "login/index.html"} {
+		var st unix.Stat_t
+		if err := unix.Fstatat(fd, rel, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *appsSwap) hasSignIn() bool {
+	fd, err := openDirAt(s.fd, appsName)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd)
+	return signInAt(fd)
 }
 
 // Compare the entire copy after the last write. A valid index alone says
