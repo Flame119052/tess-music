@@ -4091,48 +4091,88 @@ window.TessSidebar = (() => {
     }
     return artImages.get(url);
   }
-  const GLOW_LAYERS = [[0.5, 0.5, 1.5, 0.85, 1 / 70], [0.7, 0.5, 1.1, 0.55, -1 / 95], [0.25, 0.75, 0.9, 0.45, 1 / 120]];
-  function paintGlow(canvas, img, seconds, layers = GLOW_LAYERS, look = `blur(9px) brightness(${glowDim(img)})`) {
+  // ---------------- the song's colours ----------------
+  // Everything that takes its colour from the artwork reads it from here: one accent (--tess-accent) and three deep
+  // colours for the light behind the window and the full-screen player. Worked out once per cover.
+  const NO_COLOUR = [[0, 0], [0, 0], [0, 0]];
+  const hslRgb = (h, s, l) => {
+    const a = s * Math.min(l, 1 - l);
+    return [0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); });
+  };
+  const luminance = (rgb) => rgb.reduce((t, v, i) => t + (((v / 255 + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][i], 0);
+  // The lightest a colour may be and still carry the quietest words: white at 60%, on a card that adds 5.5% white,
+  // at 4.6 to 1. A blue may then be far stronger than a yellow, so every cover glows as richly as it can.
+  function deepest(h, s) {
+    let low = 0, high = 0.6;
+    for (let n = 0; n < 10; n++) {
+      const l = (low + high) / 2, under = hslRgb(h, s, l).map((v) => v * 0.945 + 14);
+      if ((luminance(under.map((v) => v * 0.4 + 153)) + 0.05) / (luminance(under) + 0.05) >= 4.6) low = l; else high = l;
+    }
+    return low;
+  }
+  function makePalette(hues, coloured) {
+    const [h, s] = hues[0];
+    // the accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough
+    let lift = 0.6;
+    while (coloured && lift < 0.95 && luminance(hslRgb(h, Math.max(0.6, s), lift)) < 0.42) lift += 0.02;
+    return {
+      accent: coloured ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
+      base: hslRgb(h, s, deepest(h, s) * 0.34),
+      lights: hues.map(([hue, sat], i) => hslRgb(hue, sat, deepest(hue, sat) * [1, 0.94, 0.86][i])),
+    };
+  }
+  const palettes = new WeakMap();
+  const greyPalette = makePalette(NO_COLOUR, false);
+  function paletteOf(img) {
+    if (!img) return greyPalette;
+    let found = palettes.get(img);
+    if (found) return found;
+    found = greyPalette;
+    try {
+      const d = pixels(img, 24), bins = Array.from({ length: 24 }, () => ({ w: 0, h: 0, s: 0 }));
+      let total = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
+        if (c < 0.08) continue;
+        const h = 60 * (hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4);
+        const w = c * c * (1 - Math.abs(l - 0.5)), bin = bins[Math.floor(h / 15) % 24];
+        bin.w += w; bin.h += h * w; bin.s += Math.min(1, c / (1 - Math.abs(2 * l - 1))) * w;
+        total += w;
+      }
+      // a few stray coloured pixels on a black and white cover are not its colour
+      if (total > 2) {
+        const ranked = bins.map((bin, i) => ({ ...bin, score: bin.w + (bins[(i + 1) % 24].w + bins[(i + 23) % 24].w) / 2 }))
+          .filter((bin) => bin.w > 0).sort((a, b) => b.score - a.score);
+        const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+        const hues = [];
+        for (const bin of ranked) {
+          const h = Math.round(bin.h / bin.w), s = Math.min(0.9, Math.max(0.65, bin.s / bin.w));
+          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => apart(other, h) < 45))) continue;
+          hues.push([h, s]);
+          if (hues.length === 3) break;
+        }
+        // a cover of one colour gets no second one: only near shades of it
+        for (const turn of [8, 352]) if (hues.length < 3) hues.push([(hues[0][0] + turn) % 360, hues[0][1]]);
+        found = makePalette(hues, true);
+      }
+    } catch {}
+    palettes.set(img, found);
+    return found;
+  }
+  // Painted small and stretched by the GPU: three soft lights on a dark ground of the cover's first colour.
+  function paintField(canvas, palette, spots) {
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
-    ctx.filter = 'none';
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#0b0b0d';
+    ctx.fillStyle = `rgb(${palette.base})`;
     ctx.fillRect(0, 0, w, h);
-    if (!img) return;
-    // the cover itself, blurred and turned down until text reads over it; nothing is painted on top, so a grey
-    // cover stays graphite and a red one stays red
-    ctx.filter = look;
-    for (const [cx, cy, size, alpha, speed] of layers) {
-      const d = size * Math.max(w, h);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(cx * w, cy * h);
-      ctx.rotate(seconds * speed * 2 * Math.PI);
-      ctx.drawImage(img, -d / 2, -d / 2, d, d);
-      ctx.restore();
-    }
-  }
-  // Averaged over 6x6 (about what the blur leaves): the mean lands near sRGB 0.17 and the brightest area under 0.28.
-  const glowDims = new WeakMap();
-  function glowDim(img, mean = 43, top = 72, most = 0.85) {
-    if (!img) return 1;
-    const known = mean === 43;
-    let dim = known ? glowDims.get(img) : undefined;
-    if (dim !== undefined) return dim;
-    dim = 0.25;
-    try {
-      const d = pixels(img, 6);
-      let sum = 0, peak = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-        sum += l;
-        peak = Math.max(peak, l);
-      }
-      dim = Math.min(most, mean / Math.max(1, sum / 36), top / Math.max(1, peak));
-    } catch {}
-    if (known) glowDims.set(img, dim);
-    return dim;
+    spots.forEach(([x, y, r], i) => {
+      const light = ctx.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * w);
+      light.addColorStop(0, `rgb(${palette.lights[i]})`);
+      light.addColorStop(1, `rgba(${palette.lights[i]},0)`);
+      ctx.fillStyle = light;
+      ctx.fillRect(0, 0, w, h);
+    });
   }
   function pixels(img, size) {
     const c = document.createElement('canvas');
@@ -4814,26 +4854,14 @@ window.TessSidebar = (() => {
   self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
   self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
   const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
-  const AMBIENT_LAYERS = [[0.5, 0.42, 1.7, 1, 0], [0.16, 0.2, 1, 0.5, 0], [0.86, 0.3, 0.9, 0.4, 0]];
-  let ambientArt = null;
-  // How bright the window's light may be. glowDim weighs a cover as it is, but the light is drawn in stronger colours,
-  // and a pure red gets far brighter that way: the quietest words (white at 60%) must still read on it at 4.5 to 1.
-  const RICH = 1.7;
-  function ambientDim(img) {
-    let dim = glowDim(img, 60, 96, 1.7);
-    try {
-      const d = pixels(img, 6), sum = [0, 0, 0];
-      for (let i = 0; i < d.length; i += 4) {
-        const grey = 0.213 * d[i] + 0.715 * d[i + 1] + 0.072 * d[i + 2];
-        for (let k = 0; k < 3; k++) sum[k] += Math.max(0, Math.min(255, grey + (d[i + k] - grey) * RICH)) / 36;
-      }
-      const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4;
-      const light = (f) => 0.2126 * lin(f(sum[0])) + 0.7152 * lin(f(sum[1])) + 0.0722 * lin(f(sum[2]));
-      // under the thinnest part of the veil at the top of the window
-      const shown = (v) => Math.min(255, v * dim) * 0.9 + 1.6;
-      while (dim > 0.1 && (light((v) => 153 + 0.4 * shown(v)) + 0.05) / (light(shown) + 0.05) < 4.6) dim -= 0.02;
-    } catch {}
-    return dim;
+  const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];
+  let ambientArt = null, ambientRest = 0;
+  // The window's light drifts for a while after a new song or a press of play, then holds still: a window that never
+  // stops drawing costs about a third of a processor core.
+  function stirAmbient() {
+    ambient.classList.add('moving');
+    clearTimeout(ambientRest);
+    ambientRest = later(20000, () => ambient.classList.remove('moving'));
   }
   function paintAmbient(url, img) {
     if (stale() || ambientArt === url) return;
@@ -4841,27 +4869,10 @@ window.TessSidebar = (() => {
     const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
     const first = !ambient.querySelector('canvas.on');
     const canvas = ambient.children[first ? shown : spare];
-    if (img) paintGlow(canvas, img, 0, AMBIENT_LAYERS, `blur(13px) saturate(${RICH}) brightness(${ambientDim(img).toFixed(2)})`);
+    if (img) paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
-  }
-  // What is playing or switched on is marked in the cover's own strongest colour, lifted until it reads as text on the
-  // dark window. A cover without colour gives white.
-  function accentOf(img) {
-    try {
-      const d = pixels(img, 12);
-      let best = null, top = 0.13;
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
-        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
-        const score = c * (1 - Math.abs(l - 0.55));
-        if (score <= top) continue;
-        top = score;
-        const h = hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4;
-        best = [Math.round(h * 60), Math.round(Math.min(0.85, Math.max(0.45, c / (1 - Math.abs(2 * l - 1)))) * 100)];
-      }
-      return best ? `hsl(${best[0]} ${best[1]}% 74%)` : '#fff';
-    } catch { return '#fff'; }
+    stirAmbient();
   }
   function paintWindow() {
     if (stale()) return;
@@ -4955,8 +4966,10 @@ window.TessSidebar = (() => {
     if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
+  // the filled part of a volume line, in the song's colour
+  const fillVolume = (input) => input.style.setProperty('--tess-level', `${Math.round(input.value * 100)}%`);
   const barVol = q(bar, '.tb-vol input');
-  barVol.oninput = () => P.setVolume(Number(barVol.value));
+  barVol.oninput = () => { P.setVolume(Number(barVol.value)); fillVolume(barVol); };
 
   await boot;
   if (stale() || !hasGlobals()) return;
@@ -5626,6 +5639,69 @@ window.TessSidebar = (() => {
       played: Array.isArray(st.previousItems) ? st.previousItems.filter(isSong) : [], coming: [...queued, ...nextUp].filter(isSong) };
   }
 
+  // Spotify only hands over the last few songs played, so going back along the row ran out while going forward did
+  // not. The rest comes from two places: the list being played (when it is in its own order), and every window of
+  // played songs seen so far, joined where they overlap.
+  const idOf = (t) => t?.uid || t?.uri;
+  let trail = { context: '', songs: [] };
+  let source = { uri: '', songs: null };
+  async function sourceSongs(uri) {
+    const [, kind, id] = uri.split(':');
+    const link = window.TessLink;
+    if (/:playlist:/.test(uri)) {
+      const api = Spicetify.Platform.PlaylistAPI;
+      let songs = [];
+      for (let off = 0; off < 10000; off += 500) {
+        const r = await within(8000, api.getContents(uri, { limit: 500, offset: off }));
+        songs = songs.concat(r?.items || []);
+        if ((r?.items?.length || 0) < 500) break;
+      }
+      return songs;
+    }
+    if (/collection(:tracks)?$/.test(uri)) {
+      let songs = [];
+      for (let off = 0; off < 10000; off += 500) {
+        const r = await within(8000, Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
+        songs = songs.concat(r?.items || []);
+        if ((r?.items?.length || 0) < 500) break;
+      }
+      return songs;
+    }
+    if (kind === 'album' && id && link?.graphql.has('queryAlbumTracks')) {
+      const r = await link.graphql.request('queryAlbumTracks', { uri, offset: 0, limit: 500 });
+      const cover = artUrl();
+      return (r?.data?.albumUnion?.tracksV2 || r?.data?.albumUnion?.tracks)?.items?.map((x) => ({ uid: x.uid, uri: x.track?.uri, name: x.track?.name,
+        artists: (x.track?.artists?.items || []).map((a) => ({ name: a.profile?.name })), images: [{ url: cover }] })).filter((t) => t.uri) || [];
+    }
+    return [];
+  }
+  function earlierSongs(context, played, current) {
+    const uri = context?.uri || '';
+    const first = played[0] || current;
+    if (!uri || !first || isDj(context)) return [];
+    if (trail.context !== uri) trail = { context: uri, songs: [] };
+    const overlap = trail.songs.findIndex((t) => idOf(t) === idOf(first));
+    trail.songs = [...(overlap > 0 ? trail.songs.slice(0, overlap) : []), ...played, ...(current ? [current] : [])];
+    const remembered = trail.songs.slice(0, Math.max(0, overlap));
+    if (safe(() => P.getShuffle(), false)) return remembered;
+    if (source.uri !== uri) {
+      const asked = source = { uri, songs: null };
+      sourceSongs(uri).then((songs) => {
+        if (stale() || source !== asked) return;
+        asked.songs = songs.filter(isSong);
+        renderFlow();
+      }).catch(() => {});
+    }
+    const list = source.songs || [];
+    const same = (a, b) => (a.uid && b.uid && a.uid === b.uid) || a.uri === b.uri;
+    let at = first.uid ? list.findIndex((t) => t.uid === first.uid) : -1;
+    if (at < 0) at = list.findIndex((t) => same(t, first));
+    // a list shown in another order than it plays in would put the wrong songs there
+    const then = played[0] ? played[1] || current : null;
+    if (at < 0 || (then && list[at + 1] && !same(list[at + 1], then))) return remembered;
+    return list.slice(Math.max(0, at - 1000), at);
+  }
+
   const flowBox = q(np, '.tn-flow'), track = q(flowBox, '.tn-track'), backNow = q(flowBox, '.tn-flow-now');
   const flowShown = () => npOpen && np.classList.contains('mode-queue');
   let flowSig = '', flowFrame = 0;
@@ -5739,7 +5815,7 @@ window.TessSidebar = (() => {
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
-    const list = [...played.map((t) => [t, 'played']), ...(current ? [[current, 'now']] : []), ...coming.map((t) => [t, 'coming'])];
+    const list = [...earlierSongs(context, played, current).map((t) => [t, 'played']), ...played.map((t) => [t, 'played']), ...(current ? [[current, 'now']] : []), ...coming.map((t) => [t, 'coming'])];
     const seen = new Map();
     const songs = list.map(([t, when]) => {
       const id = t.uid || t.uri, n = (seen.get(id) || 0) + 1;
@@ -5906,13 +5982,37 @@ window.TessSidebar = (() => {
     const uri = item()?.album?.uri;
     if (uri) { closeNP(); Spicetify.Platform.History.push('/album/' + uri.split(':')[2]); }
   };
-  q(np, '.tn-scrub').onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration()));
+  const npScrub = q(np, '.tn-scrub');
+  const scrubTo = (e) => {
+    const r = npScrub.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
+  };
+  const showScrub = (f) => {
+    const all = duration();
+    q(np, '.tn-scrub i').style.width = `${(f * 100).toFixed(2)}%`;
+    q(np, '.tn-cur').textContent = fmt(f * all);
+    q(np, '.tn-rem').textContent = '-' + fmt((1 - f) * all);
+  };
+  let npHeld = null;
+  npScrub.onpointerdown = (e) => {
+    if (e.button !== 0 || !item()) return;
+    try { npScrub.setPointerCapture(e.pointerId); } catch {}
+    npScrub.classList.add('held');
+    showScrub(npHeld = scrubTo(e));
+  };
+  npScrub.onpointermove = (e) => { if (npHeld !== null) showScrub(npHeld = scrubTo(e)); };
+  npScrub.onpointerup = npScrub.onpointercancel = (e) => {
+    if (npHeld === null) return;
+    const f = npHeld;
+    npHeld = null;
+    npScrub.classList.remove('held');
+    if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
     afterSeek();
   };
+  // a click that came without a press (assistive technology)
+  npScrub.onclick = (e) => { if (!e.detail) { P.seek(Math.round(scrubTo(e) * P.getDuration())); afterSeek(); } };
   const npVol = q(np, '.tn-vol');
-  npVol.oninput = () => P.setVolume(Number(npVol.value));
+  npVol.oninput = () => { P.setVolume(Number(npVol.value)); fillVolume(npVol); };
   listen(document, 'keydown', (e) => {
     if (!npOpen) return;
     if (e.key === 'Escape') closeNP();
@@ -6495,7 +6595,9 @@ window.TessSidebar = (() => {
       // layout size, not the on-screen box: a control mid-way through a scale animation keeps its real size
       const w = target.offsetWidth, h = target.offsetHeight;
       if (!target.isConnected || w < 8 || h < 8) continue;
-      const radius = Math.round(Math.min(parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0, w / 2, h / 2));
+      const look = getComputedStyle(target);
+      // the bar's left end lies under the cover, so the lens is cut for its right one
+      const radius = Math.round(Math.min(Math.max(parseFloat(look.borderTopLeftRadius) || 0, parseFloat(look.borderTopRightRadius) || 0), w / 2, h / 2));
       const key = `${w}x${h}r${radius}`;
       glassSizes.set(target, key);
       const apply = (id) => {
@@ -6613,7 +6715,7 @@ window.TessSidebar = (() => {
       if (win.closed) return;
       const ms = progress();
       mq('.m-prog i').style.width = Math.min(100, (ms / (P.getDuration() || 1)) * 100) + '%';
-      const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + 120) : -1;
+      const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + LINE_LEAD_MS) : -1;
       const text = i >= 0 ? lyrics.lines[i].text : '';
       if (mq('.m-lyric').textContent !== text) mq('.m-lyric').textContent = text;
       const strip = win.innerHeight < 200;
@@ -6743,11 +6845,18 @@ window.TessSidebar = (() => {
       if (!valid(j) && album) j = await ask(false);
       if (!valid(j)) return null;
       const out = [];
+      // [offset:n] in the file moves every line n ms earlier
+      const early = Number(j.syncedLyrics.match(/^\[offset:\s*([+-]?\d+)\]/m)?.[1]) || 0;
+      let open = null;
       for (const raw of j.syncedLyrics.split('\n')) {
         const m = raw.match(/\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/);
-        if (m && m[3].trim()) out.push({ start: (+m[1] * 60 + +m[2]) * 1000, text: m[3].trim() });
+        if (!m) continue;
+        const start = Math.max(0, (+m[1] * 60 + +m[2]) * 1000 - early), text = m[3].trim();
+        // a blank line marks where the singing stops: the words before it must not be spread over the break
+        if (open) { open.end = start; open = null; }
+        if (text) out.push(open = { start, text });
       }
-      out.forEach((l, i) => { l.end = out[i + 1]?.start ?? P.getDuration(); });
+      if (open) open.end = P.getDuration();
       return out.length ? out : null;
     } catch { return null; }
   }
@@ -6786,7 +6895,7 @@ window.TessSidebar = (() => {
       const raw = res?.lyrics?.lines || [];
       let lines = raw.map((l, i) => ({
         start: Number(l.startTimeMs),
-        end: Number(raw[i + 1]?.startTimeMs ?? duration()),
+        end: Number(l.endTimeMs) > Number(l.startTimeMs) ? Number(l.endTimeMs) : Number(raw[i + 1]?.startTimeMs ?? duration()),
         text: (l.words || '').trim(),
         // Spotify sends word/syllable timings on some tracks; keep them so the highlight can move word by word
         syllables: Array.isArray(l.syllables) && l.syllables.length
@@ -6840,8 +6949,15 @@ window.TessSidebar = (() => {
   ];
   q(side, '.tsl-open').onclick = () => openNP('lyrics');
 
+  // Roughly how long a word takes to sing, in syllables: vowel groups in Latin script, letters in others.
+  const syllables = (word) => {
+    const latin = word.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+    if (latin) return Math.max(1, (latin.replace(/(?<=[^aeiouy])e$/, '').match(/[aeiouy]+/g) || []).length);
+    return Math.max(1, (word.match(/\p{L}/gu) || []).length);
+  };
   // Some responses split syllables at spaces, others omit the spaces entirely. Keep the line's own
   // punctuation and spacing. A partial or out-of-order timing list must never change the words.
+  // Each piece has the moment it starts and the moment it has been sung; `timed` says those came with the lyrics.
   function linePieces(l) {
     const sy = l.syllables;
     if (sy?.length > 1) {
@@ -6854,11 +6970,56 @@ window.TessSidebar = (() => {
         last = start;
         pos = at + word.length;
       }
-      if (pieces.length === sy.length && pos === l.text.length) return pieces;
+      if (pieces.length === sy.length && pos === l.text.length) {
+        // no end comes with a syllable: it lasts until the next one, but not across a long break
+        pieces.forEach((p, i) => { p.end = Math.min(pieces[i + 1]?.start ?? l.end, p.start + 600 + 700 * syllables(p.text)); });
+        return { pieces, timed: true };
+      }
     }
+    // Only the line is timed. The time to the next line often holds a breath or a break, so spreading the words
+    // over all of it ran late. They are spread over the time the line takes to sing, long words getting longer.
     const words = l.text.match(/\S+\s*/g) || [];
-    const span = Math.max(1, l.end - l.start);
-    return words.map((text, i) => ({ text, start: l.start + (span * i) / words.length }));
+    const units = words.map(syllables);
+    if (units.length) units[units.length - 1] += 1; // the last word is held
+    const total = units.reduce((a, b) => a + b, 0);
+    const sung = Math.min(Math.max(1, l.end - l.start) * 0.95, 500 + 450 * total);
+    let done = 0;
+    return { timed: false, pieces: words.map((text, i) => {
+      const start = l.start + (sung * done) / total;
+      done += units[i];
+      return { text, start, end: l.start + (sung * done) / total };
+    }) };
+  }
+
+  // Full screen, each word fills from left to right over the time it is sung. The browser runs the fill itself, so it
+  // is smooth between the player's clock ticks; the clock only puts it right after a seek, a pause or a stall.
+  function stopFill(v) {
+    for (const a of v.fill || []) a.cancel();
+    v.fill = null;
+    v.fillLine = null;
+  }
+  function fillWords(v, node, ms, playing) {
+    if (reduced.matches || !node?._words) { stopFill(v); return; }
+    const from = node._starts[0];
+    if (v.fillLine !== node) {
+      stopFill(v);
+      v.fillLine = node;
+      v.fill = node._words.map((w, i) => {
+        const a = w.animate([{ backgroundPositionX: '100%' }, { backgroundPositionX: '0%' }],
+          { delay: node._starts[i] - from, duration: Math.max(80, node._ends[i] - node._starts[i]), fill: 'both' });
+        a.pause();
+        return a;
+      });
+    }
+    const at = ms - from;
+    for (const a of v.fill) {
+      const end = a.effect.getComputedTiming().endTime;
+      const run = playing && at < end;
+      // left alone while it agrees with the player, so a tick never makes it stutter
+      if (!run || a.playState !== 'running' || Math.abs(a.currentTime - at) > 80) a.currentTime = at;
+      if (run && a.playState !== 'running') a.play();
+      else if (!run && a.playState === 'running') { a.pause(); a.currentTime = at; }
+    }
   }
 
   // The side panel normally wakes once a second. Only a visible, playing line needs an earlier wake-up.
@@ -6878,6 +7039,7 @@ window.TessSidebar = (() => {
     noteEl.textContent = '';
     syncLabel();
     for (const v of views) {
+      stopFill(v);
       v.lines.innerHTML = '';
       v.lines.style.transform = '';
       v.last = -2;
@@ -6891,13 +7053,20 @@ window.TessSidebar = (() => {
           line.textContent = isGap ? '\u2022 \u2022 \u2022' : l.text;
         } else {
           // one span per timed syllable/word; line-synced lines spread their words evenly over the line instead
-          for (const piece of linePieces(l)) {
+          const { pieces, timed } = linePieces(l);
+          for (const piece of pieces) {
             const w = document.createElement('span');
             w.className = 'tn-word';
             w.textContent = piece.text;
+            // a word with its own time jumps there; otherwise the line's own click takes over
+            if (timed) {
+              w.classList.add('timed');
+              w.onclick = (e) => { e.stopPropagation(); P.seek(Math.round(piece.start) + 1); afterSeek(); };
+            }
             line.appendChild(w);
             (line._words ||= []).push(w);
             (line._starts ||= []).push(piece.start);
+            (line._ends ||= []).push(piece.end);
           }
           if (line._words) line.style.whiteSpace = 'pre-wrap';
         }
@@ -6945,7 +7114,8 @@ window.TessSidebar = (() => {
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') save(e); if (e.key === 'Escape') renderLyrics(); };
     row.onclick = (e) => e.stopPropagation();
     lineEl.textContent = '';
-    lineEl._starts = null;
+    lineEl._starts = lineEl._words = null;
+    views.forEach(stopFill);
     lineEl.appendChild(row);
     lineEl.onclick = null;
     input.focus();
@@ -6990,7 +7160,7 @@ window.TessSidebar = (() => {
       const st = +seg.dataset.start;
       seg.classList.toggle('past', st <= ms);
     }
-    const i = lyrics.lines.length ? lineAt(ms + 120) : -1;
+    const i = lyrics.lines.length ? lineAt(ms + LINE_LEAD_MS) : -1;
     const cur = i >= 0 ? String(lyrics.lines[i].start) : '';
     for (const seg of rib.children) seg.classList.toggle('on', seg.dataset.start === cur);
   }
@@ -7019,7 +7189,9 @@ window.TessSidebar = (() => {
   }
   // find out once whether Tess Mini is installed, and only then remember it as the native window
   miniReady().then((ok) => { nativeMini = ok; }).catch(() => {});
-  const LEAD_MS = 120;
+  // A line takes a moment to scroll into place and brighten, so it sets off that much before it is sung. A word's
+  // fill shows at once, and only makes up for the frame it takes to reach the screen.
+  const LINE_LEAD_MS = 220, WORD_LEAD_MS = 40;
   // re-sync: a per-song offset you nudge with the \u00b1 buttons (remembered)
   const syncOffsets = (() => { try { return JSON.parse(localStorage.getItem('tess:lyricSync') || '{}'); } catch { return {}; } })();
   const syncOffset = () => syncOffsets[item()?.uri] || 0;
@@ -7071,11 +7243,11 @@ window.TessSidebar = (() => {
     if (!lyrics.lines.length || lyrics.sync === 'UNSYNCED') return;
     if (lastLine === -2) views.forEach((v) => (v.last = -2));
     lastLine = -1;
-    const t = ms + LEAD_MS;
-    const i = lineAt(t);
+    const t = ms + WORD_LEAD_MS;
+    const i = lineAt(ms + LINE_LEAD_MS);
     pushMiniLyric(i >= 0 ? lyrics.lines[i].text : '');
     for (const v of views) {
-      if (!v.active()) continue;
+      if (!v.active()) { stopFill(v); continue; }
       const nodes = v.lines.children;
       if (i !== v.last) {
         v.last = i;
@@ -7105,6 +7277,8 @@ window.TessSidebar = (() => {
           if (!(v.manualUntil > performance.now())) v.lines.style.transform = `translateY(${-shift}px)`;
         }
       }
+      if (i < 0) stopFill(v);
+      else if (v === views[0]) fillWords(v, nodes[i], t, isPlaying());
       if (i >= 0) {
         const node = nodes[i];
         const starts = node?._starts;
@@ -7543,7 +7717,7 @@ window.TessSidebar = (() => {
     loadArt(art).then((img) => {
       if (stale() || artUrl() !== art) return;
       npArt = img;
-      html.style.setProperty('--tess-accent', img ? accentOf(img) : '#fff');
+      html.style.setProperty('--tess-accent', paletteOf(img).accent);
       relight();
       if (npOpen) setBackdrop(img, true);
     });
@@ -7580,6 +7754,7 @@ window.TessSidebar = (() => {
     setHTML(q(bar, '.tb-play'), playing ? I.pause : I.play);
     setHTML(q(np, '.tn-play'), playing ? I.pause : I.play);
     np.classList.toggle('paused', !playing);
+    if (playing && !html.classList.contains('tess-playing')) stirAmbient();
     html.classList.toggle('tess-playing', playing);
     refreshRecords();
     syncFilms();
@@ -7603,6 +7778,8 @@ window.TessSidebar = (() => {
     const vol = safe(() => P.getVolume(), 0);
     barVol.value = vol;
     npVol.value = vol;
+    fillVolume(barVol);
+    fillVolume(npVol);
     const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
     if (q(bar, '.tb-quality').textContent !== quality) q(bar, '.tb-quality').textContent = quality;
     if (q(np, '.tn-quality').textContent !== quality) q(np, '.tn-quality').textContent = quality;
@@ -7790,10 +7967,12 @@ window.TessSidebar = (() => {
       const dur = duration();
       npArm.place(ms);
       markRibbon(ms);
-      barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
-      const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
-      if (elapsed.textContent !== cur) elapsed.textContent = cur;
-      if (remaining.textContent !== rem) remaining.textContent = rem;
+      if (npHeld === null) {
+        barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
+        const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
+        if (elapsed.textContent !== cur) elapsed.textContent = cur;
+        if (remaining.textContent !== rem) remaining.textContent = rem;
+      }
     }
     updateLyrics(ms);
   }
@@ -7839,7 +8018,7 @@ window.TessSidebar = (() => {
       fade = null;
     }
     paintedArt = img;
-    paintGlow(glow, img, 0);
+    paintField(glow, paletteOf(img), [[0.3, 0.3, 0.55], [0.74, 0.36, 0.5], [0.52, 0.76, 0.46]]);
   }
 
   // Spotify briefly clears the player between songs. Confirm an empty player once,

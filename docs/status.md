@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## The player and the song's colour, 27 Dec 2026
+
+After Krish's MacBook pass: the app takes its colour from the playing cover again, the bar begins at the cover, the
+full-screen controls are larger, lyrics are timed to the singing and fill word by word, and the queue goes back to the
+start of the list (D-223 to D-225). Checked on the stand-in page only. Still to judge in real Spotify: whether the two
+late songs are now in time, how the queue reaches back on a real playlist or album, and the cost of the drifting light.
+
 ## Sign-in screen, 27 Dec 2026
 
 Spotify's sign-in gets the Tess look (#293, D-219, D-220). Checked on a stand-in that runs Spotify's own sign-in code with
