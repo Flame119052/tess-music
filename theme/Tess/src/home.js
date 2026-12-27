@@ -61,7 +61,7 @@
   };
   // ---------- now playing, two shortcuts and the optional DJ ----------
   const taste = window.TessTaste;
-  const masthead = el(`<header id="tess-home-masthead" class="contentSpacing">
+  const masthead = el(`<header id="tess-home-masthead">
     <div class="th-heading">
       <h1 class="thm-title"></h1>
       <div class="th-buttons">
@@ -216,9 +216,32 @@
       'untitled-' + [...shelves()].indexOf(shelf));
   }
   const homeHides = () => taste.hides().filter(key => key.startsWith('row:') || key.startsWith('pick:'));
+  // Twenty rows of the same square card are a wall. Rows take one of three shapes in turn: tall cards standing on their
+  // cover's colour for what is made for you, a compact list for what you just played, and Spotify's plain cards between.
+  // The shape is only an attribute; home.css does the rest with the sizes and colours Spotify already puts on the page.
+  const SHAPES = { madeFor: 'tall', topMixes: 'tall', timeOfDay: 'tall', recent: 'list', jumpBackIn: 'list' };
+  const TURNS = ['', 'tall', '', 'list'];
+  function shapeRows() {
+    let before = '', turn = 0;
+    for (const shelf of shelves()) {
+      if (shelf.dataset.tessHomeHidden !== undefined || !shelf.matches('[data-testid="component-shelf"]')) continue;
+      let shape = shelf.dataset.tessRow;
+      if (shape === undefined) {
+        const many = shelf.querySelectorAll('[data-encore-id="card"]').length >= 5;
+        shape = !many ? '' : SHAPES[shelfSource(shelf.querySelector('h2')?.textContent)] || TURNS[turn % TURNS.length];
+        if (shape && shape === before) shape = '';
+        if (many || shelf.querySelector('h2')) shelf.dataset.tessRow = shape;
+      }
+      turn++;
+      before = shape;
+    }
+  }
   function markShelves() {
     const hidden = new Set(homeHides());
     restore.hidden = !hidden.size;
+    // Spotify's own grid of what you play most and Tess's picks name the same things: one of them is enough
+    const grid = document.querySelector('[data-testid="home-page"] .view-homeShortcutsGrid-shortcuts');
+    shortcuts.classList.toggle('spare', !!grid && !hidden.has(shelfKey(grid)));
     for (const shelf of shelves()) {
       if (shelf.querySelector('[data-testid="component-shelf"]')) continue;
       const key = shelfKey(shelf);
@@ -227,9 +250,10 @@
       let button = shelf.querySelector('.th-hide');
       if (!button) {
         button = el('<button class="th-hide" title="Hide row">Hide</button>');
-        const anchor = heading?.closest('a') || heading;
-        if (anchor) anchor.after(button);
-        else shelf.prepend(button);
+        // beside Spotify's own "Show all", so it takes no line of its own
+        const all = [...(heading?.closest('[data-encore-id="listRow"]')?.querySelectorAll('a') || [])].find((a) => !heading.contains(a));
+        if (all) all.before(button);
+        else { button.classList.add('alone'); shelf.prepend(button); }
         button.onclick = () => {
           const uris = [...shelf.querySelectorAll('[id^="card-title-spotify:"]')].map(n => n.id.slice('card-title-'.length));
           for (const link of shelf.querySelectorAll('a[href]')) {
@@ -243,6 +267,7 @@
       }
       button.setAttribute('aria-label', 'Hide ' + (heading?.textContent || 'this row'));
     }
+    shapeRows();
   }
   function applyHides() {
     markShelves();
@@ -263,6 +288,7 @@
   onDispose(() => {
     for (const shelf of shelves()) {
       shelf.removeAttribute('data-tess-home-hidden');
+      shelf.removeAttribute('data-tess-row');
       shelf.querySelector('.th-hide')?.remove();
     }
   });
@@ -667,70 +693,35 @@
     otdDone = true;
   }
 
-  // Spotify keeps the scroller when it replaces Home. Each old handler would retain a whole page.
-  let stopHomeScroll;
-  onDispose(() => stopHomeScroll?.());
-
   // ---------- placement ----------
   function render() {
     if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
     document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd, #tess-home-picks').forEach((n) => { if (n !== masthead && n !== dial && n !== otd && n !== shortcuts) n.remove(); });
     html.classList.toggle('tess-home', isHome());
-    if (!isHome()) { stopHomeScroll?.(); return; }
+    if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
     if (!page) return;
-    // the sticky filter bar; found once per page (style lookups force layout, so check inline style first and
-    // defer scroll-parent lookup until after first paint)
-    let chipRow = document.querySelector('.tess-home-sticky');
-    if (!chipRow || !chipRow.isConnected) {
-      chipRow = document.querySelector('#main-view [data-encore-id="chip"]');
-      let cur = chipRow;
-      while (cur && cur.style?.position !== 'sticky') cur = cur.parentElement;
-      if (cur) chipRow = cur;
-      else { while (chipRow && getComputedStyle(chipRow).position !== 'sticky') chipRow = chipRow.parentElement; }
+    // Spotify's pinned filter row; found once per page (style lookups force layout, so check inline style first)
+    if (!document.querySelector('.tess-home-sticky')) {
+      const chip = document.querySelector('#main-view [data-encore-id="chip"]');
+      let row = chip;
+      while (row && row.style?.position !== 'sticky') row = row.parentElement;
+      if (!row) for (row = chip; row && getComputedStyle(row).position !== 'sticky';) row = row.parentElement;
+      row?.classList.add('tess-home-sticky');
     }
 
     masthead.querySelector('.thm-title').textContent = firstName ? `${greeting()}, ${firstName}` : greeting();
-    // Spotify's own background layer behind the pinned row is styled as Tess's frosted glass by CSS
-    // (.tess-home-sticky > div:empty): Spotify rewrites that layer's classes as you scroll, so a class added here
-    // would be wiped and leave a flat black slab.
-    if (dial.isConnected && masthead.isConnected && masthead.parentElement === chipRow && otd.isConnected && shortcuts.isConnected) return;
+    if (dial.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
     markShelves();
     showCurrent();
     const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
-    if (content && (content.firstElementChild !== dial || dial.nextElementSibling !== shortcuts)) {
-      content.prepend(dial, shortcuts);
+    if (content && (content.firstElementChild !== masthead || masthead.nextElementSibling !== dial || dial.nextElementSibling !== shortcuts)) {
+      content.prepend(masthead, dial, shortcuts); // the greeting scrolls away with the page; only the filters stay
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
       else if (items.length) layoutRing();
     }
-    if (content && shortcuts.nextElementSibling !== otd) shortcuts.after(otd);
-    // the greeting lives inside Spotify's sticky filter bar, so the two stay pinned to the top together
-    if (!chipRow && content && !masthead.isConnected) content.prepend(masthead);
-    if (chipRow && masthead.parentElement !== chipRow) { chipRow.prepend(masthead); chipRow.classList.add('tess-home-sticky'); }
-    if (chipRow && !chipRow.dataset.tessScroll) {
-      stopHomeScroll?.();
-      chipRow.dataset.tessScroll = '1';
-      const targetRow = chipRow;
-      let unlisten;
-      const frame = requestAnimationFrame(() => {
-        if (gone || !targetRow.isConnected) return;
-        let sc = targetRow.closest('.main-view-container__scroll-node');
-        if (!sc) {
-          sc = targetRow.parentElement;
-          while (sc && !/auto|scroll/.test(sc.style?.overflowY || getComputedStyle(sc).overflowY)) sc = sc.parentElement;
-        }
-        const onSc = () => targetRow.classList.toggle('tess-compact', sc.scrollTop > 40);
-        sc?.addEventListener('scroll', onSc, { passive: true });
-        unlisten = () => sc?.removeEventListener('scroll', onSc);
-      });
-      stopHomeScroll = () => {
-        cancelAnimationFrame(frame);
-        unlisten?.();
-        delete targetRow.dataset.tessScroll;
-        stopHomeScroll = null;
-      };
-    }
+    if (content && !otd.isConnected) (page.querySelector('.view-homeShortcutsGrid-shortcuts') || shortcuts).after(otd);
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
     idle(() => { if (!gone && isHome()) { if (catalogue.length) pick(); refreshDial(); } }, { timeout: 800 });
     idle(() => gone || fillOnThisDay(), { timeout: 2000 });

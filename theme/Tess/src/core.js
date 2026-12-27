@@ -302,7 +302,11 @@
   function loadArt(url) {
     if (!url) return Promise.resolve(null);
     if (!artImages.has(url)) {
-      artImages.set(url, new Promise((r) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = () => r(null); i.src = url; }));
+      // Spotify serves collages and small library covers from its own spotify: address, which refuses a request that
+      // asks for permission to read the pixels, and lets them be read without it. A few picture servers never give
+      // permission: their covers can still be painted, only not measured (see glowDim).
+      const load = (ask) => new Promise((r, no) => { const i = new Image(); if (ask) i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = no; i.src = url; });
+      artImages.set(url, (url.startsWith('spotify:') ? load(false) : load(true).catch(() => load(false).then((i) => { i.unreadable = true; return i; }))).catch(() => { artImages.delete(url); return null; }));
       if (artImages.size > 6) artImages.delete(artImages.keys().next().value);
     }
     return artImages.get(url);
@@ -4198,7 +4202,8 @@
   };
   const byRecent = (a, b) => (b.pinned - a.pinned) || (playedAt(b) - playedAt(a));
   const sidebar = window.TessSidebar.library({
-    timeline, el, q, listen, onDispose, kindOf, groupOf, subOf, libImage, libPath, byRecent, route, safe, imageUrl, loadArt,
+    timeline, el, q, listen, onDispose, kindOf, groupOf, subOf, libImage, libPath, byRecent, route, safe, imageUrl,
+    loadArt: (url) => loadArt(url).then((img) => (img?.unreadable ? null : img)), // the record reads and presses its pictures
   });
   const markTimeline = sidebar.markPlaying;
   function renderTimeline() {
