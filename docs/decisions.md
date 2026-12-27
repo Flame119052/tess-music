@@ -1296,6 +1296,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
   are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
   *Replaces* D-134's tint.
+- **D-200 · 27 Dec 2026 · Agent** — No Tess rule may match part of a class name and then go deeper (`[class*="tooltip"] *`)
+  (#200). With one such rule in the sheet, Chrome restyles everything inside any element whose class changes, anywhere in
+  Spotify. On a stand-in page with 6,000 elements one class change on the window's root cost 127–154 ms and now costs
+  about 1 ms. `tools/build.mjs` refuses such a rule. Matching part of a class name on the element itself stays allowed.
 - **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 - **D-153 · 25 Dec 2026 · Agent** — Wait for Spotify to create its preferences before attempting to put Tess back (#243). A fresh Spotify is stock and usable; consuming the retry before its first launch prevents recovery on the same version. Older failed attempts get one new attempt; known permission blocks keep their original cooldown. The doctor explains when Spotify or its preferences storage is missing.
