@@ -125,6 +125,53 @@ keeps firm skip, repetition and discovery limits outside the predictor.
 An explorer is close to chance. Real listening and a Mac timing run are still
 needed. The simulation cannot establish a listener's mood or real-world lift.
 
+### Does the extra model help?
+
+We kept the same rules and replayed another 32 seeds per pattern, each with
+the same outcomes for both pickers. Each returning listener has 80 past
+plays and 120 predictions. For a new listener we compare only the first
+choice. The table gives **percentage points gained at five** against rules
+alone. A win means the model got more top-five hits for that listener.
+
+| Pattern | Mean | Min | Max | Wins | Ties | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Album | 6.17 | 1.67 | 15.83 | 32 | 0 | 0 |
+| Morning/night | 7.21 | 3.33 | 15.83 | 32 | 0 | 0 |
+| Hopper | -1.43 | -4.17 | 2.50 | 5 | 0 | 27 |
+| Explorer | -0.08 | -4.17 | 3.33 | 11 | 9 | 12 |
+| New | 0.00 | 0.00 | 0.00 | 0 | 32 | 0 |
+| Changed taste | 5.76 | 0.00 | 12.50 | 31 | 1 | 0 |
+
+Weighting each pattern equally gives **+2.94 points**. A 95% interval from
+5,000 resamples of whole listeners within each pattern is **+2.63 to +3.26**.
+This describes variation between random seeds for these six artificial patterns.
+Changing the mix of people could change the result. In particular, playlist
+hoppers lose ground in 27 of 32 runs. The gain for regular album listeners,
+split schedules and changing favourites is consistent enough to keep the
+model for this draft. Nobody with fewer than 24 examples pays for a fit.
+
+### Size and time
+
+The predictor and its inputs add 3,300 source bytes (1,141 gzipped) compared
+with removing the model paths from the engine. The whole draft adds 46,283
+bytes of built JavaScript and 3,694 bytes of CSS over the original
+`next/all` base at `b2bba6d` (13,812 and 676 bytes gzipped respectively).
+The engine defines functions at load. It opens no store and builds no
+profile until a caller uses it.
+
+`node tools/test-taste.mjs` measures 100 calls after 20 warm-ups. On this
+shared Linux machine, the median for 1,000 candidates was 0.745 ms for
+Home, 1.117 ms for a fresh sidebar order and 1.712 ms for the Dial.
+Choosing twelve from 5,000 songs took 5.637 ms. These are warm numbers.
+
+A separate stress case changes the clock by a minute per call to expire
+the snapshot. It uses 800 plays, 48 recurring songs and 48 contexts. Under
+that load ranking 1,000 candidates took 2.395 ms for rules alone and 4.872
+ms with the model (0.750 and 0.640 ms warm). Rebuilding both sets of weights
+costs about 2.5 ms here. The difference between the warm calls is too small
+to draw conclusions from. The first call after a change exceeds the two
+millisecond target on Linux. A normal Mac still needs measuring.
+
 ---
 
 ## 1. The Dial on Home
@@ -166,8 +213,12 @@ A card with no cover image, or no `spotify:` id on its title, is dropped
 - Up to **100** items from your library, with `lastPlayedAt` and `addedAt`
   (`home.js:119-123`). Items without a real `http` image are skipped.
 
-If the two together produce fewer than four candidates, the Dial leaves the
-previous ring on screen rather than showing something thin (`home.js:161`).
+A short list makes a smaller ring. On Home the current song also has its
+own first card, even when it came from Search without a playlist. The other
+cards draw from the same pool plus up to 100 Liked Songs. Tess walks down
+the ranking until it has distinct covers, including the current song's art.
+Tess also avoids pairing an artist with their own album when Spotify supplies
+the credit. It can show fewer cards if every choice has the same picture.
 
 ### 1.2 How each candidate is scored
 
@@ -217,28 +268,17 @@ until 17:00, evening until 22:00, then night again (`dial-pick.js:81-88`).
 
 #### 1.2.1 What the Dial remembers
 
-Every time the ring is drawn it writes down the twelve items it showed. Every time
-you press Play on the ring it writes down that you played one (`home.js:130-144`,
-stored in `localStorage` under `tess:dialHistory`, last 400 entries).
+The selected cover and its two neighbours count as shown at most once
+per day while Home is visible. Starting a context elsewhere also counts
+as a play. Tess keeps the last 400 entries per signed-in account on this
+Mac. With no identity the list only lasts in memory. Clearing the listening
+record also clears these entries, feedback and hides.
 
-Each entry is then worth less as it ages: half its weight every **14 days**
-(`dial-pick.js:52`, `dial-pick.js:204`). From that:
-
-- **Played from the ring**: up to **+16** (`dial-pick.js:50`, `dial-pick.js:327`).
-  One play today is worth the full +16. It is still worth +8 a fortnight later,
-  and about +1.4 after seven weeks — which is when "You play this from the dial"
-  stops being the reason shown on the ring (`dial-pick.js:348`).
-- **Shown and never played**: up to **−12** (`dial-pick.js:51`,
-  `dial-pick.js:328`). Two shows on the same day already reach the full penalty.
-  Showing something twice and skipping it is enough to bury it for a month.
-- **What you play at this hour**: for each part of the day the Dial keeps a
-  running total per shelf and per kind of item. The shelf you use most in the
-  current part of day gets up to **+8**, the kind up to **+5**
-  (`dial-pick.js:53-54`, `dial-pick.js:333-340`).
-
-The "what you play at this hour" totals can only be credited to candidates that
-are on the page right now, because the history does not record which shelf an item
-came from (`dial-pick.js:210-215`).
+Plays earn up to 16 points, ignored appearances cost up to 12. Both lose
+half their weight every 14 days. The source and kind often chosen at this
+part of the day can add up to eight and five points respectively. They
+are matched against today's candidates because old entries store only
+identifiers and times.
 
 #### 1.2.2 Why the ring does not reshuffle every few minutes
 
@@ -305,78 +345,26 @@ and 11 are the next most visible.
 
 ### 1.5 When the ring refreshes
 
-- The ring is worked out when Home is first drawn, when you navigate back to Home,
-  and **immediately whenever the song changes** while Home is on screen
-  (`home.js:423`, `home.js:426-433`).
-- On top of that there is one hard limit: **at most once a minute** (`home.js:158`).
-  The timer is stamped before the data is fetched, so a slow fetch still counts.
-  Leave Home and come back inside a minute and you get the old ring back.
-- The **4-second beat** (`home.js:453`) re-checks that the greeting and the ring are
-  still where they belong, and stops early once they are (`home.js:403`) — so it is
-  not a periodic reshuffle.
-- If the newly chosen twelve are exactly the same list as the ones already on
-  screen, nothing is redrawn (`home.js:171-172`).
-- The **last ring is saved** and shown instantly on the next Home visit while the
-  new one is worked out (`home.js:189-192`, key `tess:dialItems`).
+Home reads on demand and normally reuses a list for a minute. Changes to
+the library and a new playing context can prompt an earlier read. A hidden
+window catches up when shown. Cards that survive keep their positions and
+the selection stays put until the listener chooses something else or starts
+another context. If a playing album or playlist is missing, Tess tries to
+bring it onto the ring while keeping Spotify DJ available.
 
-So the ring is a fresh choice at most once a minute, and otherwise stays exactly
-where it was, even while you scroll away and back. A pool of fewer than four
-candidates also blocks a refresh for that minute while the stale ring stays up
-(`home.js:161`).
+### 1.6 Hides and limits
 
-### 1.6 When you play something that is not on the ring
+**Hide** removes a Spotify Home row and stores its identity and up to 100
+visible members on this Mac. **Less like this** on a shortcut removes that
+specific choice. Both filters apply before Taste orders the sidebar, Home,
+Dial or DJ. **Show hidden** restores these Home choices. Hides never change
+the Spotify library or remove the current song from the player.
 
-This is the `songchange` handler (`home.js:426-433`), and it has three cases:
-
-1. **What started playing is already on the ring.** The ring turns to it and
-   selects it, animating the short way round (`home.js:249-255`).
-2. **It is not on the ring.** The one-minute timer is cleared and the ring is
-   rebuilt immediately (`home.js:432`). The new item is found among the candidates,
-   or reconstructed from the player's own metadata if it was never a candidate
-   (`home.js:167-169`, `home.js:181-187`), then pushed into **slot 0** — the last
-   item on the old ring is dropped to make room.
-3. **Nothing is playing** (paused with no context). The ring simply reselects what
-   it had.
-
-While the selected slot *is* what is playing, the middle of the ring switches to
-"Playing now" or "Paused", shows the song and artist instead of the playlist name,
-and puts the song's own cover on the record (`home.js:233-241`).
-
-Since #13 (13 Nov 2026) any new playlist/album/artist/show that starts playing is recorded as a play, wherever it
-was started, and only the selected item and its two neighbours are recorded as shown.
-
-### Known weaknesses / ideas
-
-- *(Fixed 13 Nov 2026, #13.)* **The Dial misses things played from elsewhere.** Play started from the sidebar,
-  search, or an album page never gets the +16 "you play this from the dial" lift,
-  because only the ring's own Play button records a play (`home.js:258`). It also
-  means the ring is rebuilt from scratch after a play from the sidebar instead of
-  learning from that play.
-- *(Fixed 13 Nov 2026, #13.)* **Every slot counts as "shown".** `noteShown` writes down all twelve (`home.js:133-138`),
-  but a person only really sees the two or three near the marker. Slots 6–11 are
-  punished as "shown and skipped" for something nobody looked at, and two days of
-  that reaches the full −12.
-- **Slot 0 is stolen.** Forcing something played elsewhere into slot 0 knocks off
-  the last item and breaks the contrast order built in 1.4 (`home.js:167-170`).
-- **Shelf names are English text.** A non-English Spotify, or a renamed shelf,
-  falls into `other` and loses 20–35 points of base score (`home.js:81-89`).
-- **Only shelves are read from the page.** Home shortcut tiles, banners and
-  "recently played" rows drawn differently are invisible to the Dial
-  (`home.js:93-95`).
-- **Hard ceilings on the pool**: 20 recent contexts and 100 library items
-  (`home.js:113`, `home.js:119`), and only library items with an `http` image.
-- *(Fixed 13 Nov 2026, #13.)* **The one-minute timer is wall-clock.** Leave Home and come back inside a minute
-  and the ring is the one chosen before your last play (`home.js:158`).
-- **No way to say "not this".** The only negative signal is "shown and not played",
-  which cannot tell "boring" from "I never scrolled that far".
-- **The DJ can never be dropped**, even on a day you never use it, and it always
-  gets its +6 (`dial-pick.js:291`, `dial-pick.js:415`).
-- **Memory lives in the browser.** `tess:dialHistory` is per-machine and per-profile
-  and disappears with site data; a fresh install starts with no habits at all.
-- **Ideas**: record which slot was played and how far the user spun, so "shown"
-  means "near the marker"; add a long-press "less of this"; store the shelf name in
-  the history entry so the hour-habit lift stops depending on today's page
-  (already listed in `docs/remaining.md`).
+Shelves can change titles and contents. Tess groups recognised rotating
+headings, then uses a stable link or title where possible. A renamed shelf
+without an identifier can appear again. English title clues miss other
+languages. Art matching uses image URLs and Spotify cover identifiers.
+A different upload of the same picture can still look identical.
 
 ---
 

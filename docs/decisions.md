@@ -1453,3 +1453,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   additions, a manual selection or Spotify DJ. If the native queue cannot be checked, stop. The related
   artist lookup can use the player’s current artist and Spotify’s own results only. Test native transitions,
   autoplay and optional related artist data in Spotify before shipping.
+- **27 Dec 2026 · Keep the bounded predictor for this draft (#191).** An extra 32 generated listeners per
+  pattern improved top-five hits by 2.94 percentage points on average. Playlist hoppers lost 1.43 points.
+  Measure real behaviour before expanding it. There is no fit at launch or before 24 choices.
+- **27 Dec 2026 · Keep the playing song visible on Home (#191).** Start with a player shortcut even without
+  a context. Skip duplicate pictures down the ranked list, including other sizes of the same Spotify cover.
+  Apply direct and row hides across all four recommendations. Store these decisions by account and reset
+  them with listening history. The sidebar owns the one shared tracker.
