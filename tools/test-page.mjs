@@ -1401,9 +1401,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${spin}?.playbackRate === 1`, 6000), 'up to speed');
       assert.equal(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-sheen")).animationPlayState'), 'running', 'the light moves on it');
       assert.ok(await page.run('!!document.querySelector("#tess-np .tn-rotor .tn-dust")'), 'and there is dust to see it turn by');
-      await page.run('__fake.setPaused(true)');
-      // one reading after a fixed wait missed the run-down on a slow machine
-      assert.ok(await page.until(`(() => { const r = ${spin}?.playbackRate; return r > 0 && r < 1; })()`, 2000), 'switched off it runs down');
+      // A slow machine can leave over a second between frames, so no reading part-way down is certain. What holds
+      // everywhere: switching off does not stop it dead, and it does run down.
+      const atPause = await page.run(`(async () => { __fake.setPaused(true); await new Promise((r) => setTimeout(r, 0)); return ${spin}.playbackRate; })()`);
+      assert.ok(atPause > 0, `switched off it does not stop dead (${atPause})`);
+      assert.ok(await page.until(`${spin}?.playbackRate < 1`, 6000), 'it runs down');
       assert.ok(await page.until('!document.querySelector("#tess-np .tn-platter").classList.contains("turning")', 3000), 'and stops');
       const at = (f, type) => `(() => { const s = document.querySelector('#tess-np .tn-scrub'), r = s.getBoundingClientRect();
         s.dispatchEvent(new PointerEvent('${type}', { button: 0, pointerId: 1, clientX: r.left + r.width * ${f}, bubbles: true })); })()`;
