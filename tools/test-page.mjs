@@ -1402,9 +1402,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-sheen")).animationPlayState'), 'running', 'the light moves on it');
       assert.ok(await page.run('!!document.querySelector("#tess-np .tn-rotor .tn-dust")'), 'and there is dust to see it turn by');
       await page.run('__fake.setPaused(true)');
-      await wait(400);
-      const slowing = await page.run(`${spin}.playbackRate`);
-      assert.ok(slowing > 0 && slowing < 1, `switched off it runs down (${slowing})`);
+      // one reading after a fixed wait missed the run-down on a slow machine
+      assert.ok(await page.until(`(() => { const r = ${spin}?.playbackRate; return r > 0 && r < 1; })()`, 2000), 'switched off it runs down');
       assert.ok(await page.until('!document.querySelector("#tess-np .tn-platter").classList.contains("turning")', 3000), 'and stops');
       const at = (f, type) => `(() => { const s = document.querySelector('#tess-np .tn-scrub'), r = s.getBoundingClientRect();
         s.dispatchEvent(new PointerEvent('${type}', { button: 0, pointerId: 1, clientX: r.left + r.width * ${f}, bubbles: true })); })()`;
