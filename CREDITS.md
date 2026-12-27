@@ -15,6 +15,12 @@ licences. Tess's own code is MIT (`LICENSE`); the patcher keeps its upstream lic
 - **Credit:** all credit for patching the Spotify client, the `Spicetify` JavaScript API and the class-name map
   belongs to the Spicetify project and its contributors.
 
+### liquid-glass — the refraction maths of Tess's glass
+- **What:** the refraction profile, displacement map and specular map in `theme/Tess/src/core.js` ("liquid glass") are
+  adapted from [archisvaze/liquid-glass](https://github.com/archisvaze/liquid-glass), © 2026 Archis Vaze. No images,
+  package or other code from that project is included, and nothing is downloaded at run time.
+- **Licence:** MIT; the full notice sits beside the adapted code and ships inside `theme.js`.
+
 ### Go libraries used by the patcher
 | Library | Licence |
 | --- | --- |
@@ -25,7 +31,7 @@ licences. Tess's own code is MIT (`LICENSE`); the patcher keeps its upstream lic
 
 and their own dependencies, listed in `patcher/go.mod` / `go.sum` under their own licences.
 
-Everything else (the theme and loader, installer, updater, doctor, rescue line, Tess Mini, the inbox, the companion
+Everything else (the rest of the theme and the loader, installer, updater, doctor, rescue line, Tess Mini, the inbox, the companion
 and its icons, the tools) was written for Tess.
 
 ## Design references (read and learned from; no code or text copied)

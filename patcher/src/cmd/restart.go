@@ -59,7 +59,7 @@ func SpotifyStart(flags ...string) {
 	case "linux":
 		exec.Command(filepath.Join(spotifyPath, "spotify"), flags...).Start()
 	case "darwin":
-		flags = append([]string{"-a", "/Applications/Spotify.app", "--args"}, flags...)
+		flags = darwinSpotifyOpenArgs(spotifyPath, flags)
 		exec.Command("open", flags...).Start()
 	}
 }
@@ -67,4 +67,14 @@ func SpotifyStart(flags ...string) {
 func SpotifyRestart(flags ...string) {
 	SpotifyKill()
 	SpotifyStart(flags...)
+}
+
+func darwinSpotifyOpenArgs(resources string, flags []string) []string {
+	resources = filepath.Clean(resources)
+	contents := filepath.Dir(resources)
+	bundle := filepath.Dir(contents)
+	if filepath.Base(resources) == "Resources" && filepath.Base(contents) == "Contents" && filepath.Ext(bundle) == ".app" {
+		return append([]string{"-a", bundle, "--args"}, flags...)
+	}
+	return append([]string{"-b", "com.spotify.client", "--args"}, flags...)
 }

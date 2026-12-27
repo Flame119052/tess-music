@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 
 const label = process.argv[2] || 'run';
-const targets = await (await fetch('http://[::1]:9222/json')).json();
+const targets = await (await fetch('http://localhost:9222/json')).json();
 const page = targets.find((t) => t.type === 'page' && t.url.includes('xpui'));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0; const pending = new Map();

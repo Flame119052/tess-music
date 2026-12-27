@@ -1,7 +1,7 @@
 // Drive the running Spotify app over the Chrome DevTools Protocol.
 // Usage: node tools/cdp.mjs eval '<js expression>'   |   node tools/cdp.mjs shot out.png
 const [cmd, arg] = process.argv.slice(2);
-const targets = await (await fetch('http://[::1]:9222/json')).json();
+const targets = await (await fetch('http://localhost:9222/json')).json();
 const page = targets.find(t => t.type === 'page' && t.url.includes('xpui')) || targets.find(t => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0; const pending = new Map();

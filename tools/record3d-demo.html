@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Records · Tess Music</title>
+<style>
+  :root { color-scheme: dark; font: 14px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; background: #121214; color: white }
+  body { margin: 0 auto; max-width: 1120px; padding: 32px }
+  header, nav, label { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+  header { justify-content: space-between }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -.75px }
+  p, label { margin: 6px 0; color: #bcbcbc }
+  button, select { font: inherit; border: 0; background: #ffffff19; border-radius: 20px; padding: 8px 16px; cursor: pointer }
+  button:hover, button[aria-pressed=true] { background: white; color: #121214 }
+  button:active { transform: scale(.96) }
+  select { border-right: 10px solid transparent; padding-right: 4px }
+  main { display: flex; align-items: center; justify-content: space-around; flex-wrap: wrap; margin: 32px auto }
+  figure { margin: 0; text-align: center }
+  canvas { display: block; max-width: 100%; aspect-ratio: auto; height: auto !important }
+  aside { display: flex; align-items: center; gap: 22px; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid #ffffff20; padding-top: 24px }
+  input { accent-color: white }
+</style>
+<header>
+  <div><h1>Your week on vinyl</h1><p id="readout">Move over the groove to find a play.</p></div>
+  <nav>
+    <button id="play">Spin</button>
+    <button id="day" aria-pressed="false">One day</button>
+    <select id="taste" aria-label="Listening history">
+      <option value="original">Mixed week</option><option value="one">One album</option>
+      <option value="eight">Eight albums</option><option value="many">300 songs</option>
+    </select>
+    <select id="hours" aria-label="Listening hours">
+      <option value="0">Blank</option><option value="1">1 hour</option>
+      <option value="8">8 hours</option><option selected value="11.36">11 h 22 min</option>
+      <option value="15">15 hours</option><option value="25">25 hours</option>
+      <option value="60">60 hours</option><option value="120">120 hours</option>
+    </select>
+  </nav>
+</header>
+<main>
+  <figure id="hero"></figure>
+  <figure id="black"></figure>
+</main>
+<aside>
+  <div id="jacket"></div>
+  <label>Played <input id="amount" type="range" min="0" max="100" value="86"></label>
+  <div id="medium"></div><div id="small"></div><div id="tiny"></div>
+</aside>
+<script src="../theme/Tess/src/record3d.js"></script>
+<script>
+  'use strict';
+  // All art, colours and play times are generated here. Open this file directly.
+  const hour = 3600000;
+  function random(seed) {
+    return () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
+  }
+
+  function cover(seed = 2) {
+    const rand = random(seed), image = document.createElement('canvas');
+    image.width = image.height = 720;
+    const c = image.getContext('2d', { willReadFrequently: true });
+    const forest = seed % 2;
+    const sky = c.createLinearGradient(0,0,0,550);
+    sky.addColorStop(0, forest ? '#214948' : '#f1b482');
+    sky.addColorStop(1, forest ? '#f5e1bd' : '#ffe5ae');
+    c.fillStyle = sky;
+    c.fillRect(0,0,720,720);
+    c.fillStyle = forest ? '#fbeacc' : '#ec4c24';
+    c.beginPath();
+    c.arc(450,263,151,0,Math.PI*2);
+    c.fill();
+    const ridges = forest ? ['#849686','#486e66','#173e3b','#102a2b'] : ['#d57741','#813a25','#322a28','#151b1c'];
+    ridges.forEach((tint,i) => {
+      c.fillStyle = tint;
+      c.beginPath();
+      c.moveTo(0,720);
+      let drift = 0;
+      for (let x = 0; x <= 720; x++) {
+        drift = .986*drift + (rand()-.49)*6;
+        c.lineTo(x,320+62*i+drift+64*Math.sin(x/135+i*3.1)+13*Math.cos(x/31+i));
+      }
+      c.lineTo(720,720);
+      c.fill();
+    });
+    c.fillStyle = '#fff2d6';
+    c.font = '600 30px Georgia, serif';
+    c.textAlign = 'center';
+    c.fillText(forest ? 'North of here' : 'Sundown',360,554);
+    const img = c.getImageData(0,0,720,720);
+    for (let i=0; i<img.data.length; i+=4) {
+      const grit = 22*(rand()-.5);
+      for (let j=0; j<3; j++) img.data[i+j] += grit;
+    }
+    c.putImageData(img,0,0);
+    return image;
+  }
+
+  function week(hours = 11.36, seed = 12) {
+    const rand = random(seed);
+    const inks = [
+      ['d73b18','f98747','f4aa6b','912d17','f6b979','862721'],
+      ['4b837b','84c8b3','214b47','a1c9a7','133534','ecc89a'],
+      ['e4932f','b04526','fbcb83','f6b24e','e3652d','742b16'],
+      ['644635','ecc798','e59e71','af4c35','9f724d','efd6ae'],
+      ['284445','548585','f9e4b7','172e30','28645e','e0b56c']
+    ].map(row => row.map(hex => hex.match(/../g).map(v => parseInt(v,16))));
+    const segments = [], totalMs = Math.round(hours*hour);
+    let at = 0, group = 0;
+    while (at < totalMs) {
+      if (rand() < .23) group = Math.floor(rand()*inks.length);
+      const pick = () => inks[group][Math.floor(rand()*6)];
+      const ms = Math.min(totalMs-at,Math.round((1.7+rand()*3.5)*60000));
+      segments.push({start:at,ms,colors:[pick(),pick(),pick()],id:segments.length});
+      at += ms;
+    }
+    return {segments,totalMs,now:totalMs};
+  }
+
+  // The same artwork goes through palette() and onto the label. Small
+  // editions share a print, with a different cut and paper for each single.
+  const editions = [
+    ['151515','adadad','ededed'], ['b32616','f68327','36150e'],
+    ['183d36','60aa8c','ede8be'], ['d09732','fbdc7a','672a14'],
+    ['3c111c','ad3348','f8ac86'], ['102827','357d80','88b4a1'],
+    ['171411','df863d','eed8a8'], ['722d16','e85d32','f5bc7b']
+  ];
+  function editionArt(id, size) {
+    const rand = random(17 + id*3731);
+    const art = document.createElement('canvas');
+    art.width = art.height = size;
+    const c = art.getContext('2d',{willReadFrequently:true});
+    const inks = editions[id < 8 ? id : Math.floor(rand()*8)].map(hex => '#'+hex);
+    if (id > 7) {
+      const hue = 340 + Math.round(92*rand());
+      inks[1] = 'hsl('+hue+' '+Math.round(30+rand()*55)+'% '+Math.round(28+rand()*50)+'%)';
+      if (rand() > .5) inks.reverse();
+    }
+    c.scale(size,size);
+    c.fillStyle = inks[0];
+    c.fillRect(0,0,1,1);
+    c.fillStyle = inks[2];
+    c.beginPath();
+    c.arc(.35+.3*rand(),.32+.18*rand(),.235+.07*rand(),0,Math.PI*2);
+    c.fill();
+    c.fillStyle = inks[1];
+    c.beginPath();
+    c.moveTo(0,.35+rand()*.32);
+    c.bezierCurveTo(.47,.35+rand()*.38,.67,.91,1,.46+rand()*.21);
+    c.lineTo(1,1);
+    c.lineTo(0,1);
+    c.fill();
+    c.fillStyle = inks[0];
+    for (let i=0; i<10; i++) c.fillRect(0,.72+i*.022,1,.002+i*.0018);
+    if (size>100) {
+      const img = c.getImageData(0,0,size,size);
+      for (let i=0; i<img.data.length; i+=4) {
+        const grit = 15*(rand()-.5);
+        for (let j=0; j<3; j++) img.data[i+j] += grit;
+      }
+      c.putImageData(img,0,0);
+    }
+    return art;
+  }
+
+  const sampled = new Map();
+  function collection(hours, taste) {
+    if (taste === 'original') return {...week(hours),label:hours ? cover() : null};
+    const segments = [], totalMs = Math.round(hours*hour);
+    let at = 0, id = 0;
+    const rand = random(1337);
+    // Keep the 300 songs in a 15-hour edition irregular. Equal durations
+    // would line up changes of colour at the same angle on every turn.
+    const weights = Array.from({length:Math.round(hours*20)}, () => 1+rand()*1.5);
+    const unit = totalMs / weights.reduce((sum,w) => sum+w,0);
+    for (let index = 0; index < weights.length; index++) {
+      const ms = index === weights.length-1 ? totalMs-at : Math.round(weights[index]*unit);
+      if (taste === 'eight') id = Math.floor(index/9)%8;
+      if (taste === 'many') id = (index*137)%300;
+      if (!sampled.has(id)) sampled.set(id,TessRecord3D.palette(editionArt(id,48)));
+      segments.push({start:at,ms,colors:sampled.get(id),id:taste==='many' ? id : id*12+index%9});
+      at += ms;
+    }
+    return {segments,totalMs,now:totalMs,label:totalMs ? editionArt(id,512) : null};
+  }
+
+  function mount(parent, kind, size, data, dpr = devicePixelRatio) {
+    const canvas = document.createElement('canvas');
+    parent.append(canvas);
+    const record = TessRecord3D.create(canvas, { kind, size, dpr });
+    record.set(data);
+    canvas.onpointermove = e => {
+      const x = e.offsetX / canvas.clientWidth, y = e.offsetY / canvas.clientHeight;
+      record.tilt(2*x-1,2*y-1);
+      const hit = record.hit(x*size,y*size);
+      if (hit) document.querySelector('#readout').textContent =
+        'Play ' + (hit.index+1) + ' · ' + Math.floor(hit.ms/hour) + ' h ' + Math.floor(hit.ms/60000%60) + ' min';
+    };
+    canvas.onpointerleave = () => record.tilt(0,0);
+    return { canvas, record };
+  }
+
+  function demo() {
+    const byId = id => document.getElementById(id);
+    const label = cover(), data = {...week(),label};
+    const hero = mount(byId('hero'),'week',530,data).record;
+    const lp = mount(byId('black'),'vinyl',480,{label:cover(1)}).record;
+    const sleeve = mount(byId('jacket'),'sleeve',188,{label}).record;
+    const previews = [hero, ...[['medium',220],['small',64],['tiny',40]].map(([id,size]) =>
+      mount(byId(id),'week',size,data).record)];
+    const slide = () => sleeve.out(byId('amount').value/100);
+    byId('amount').oninput = slide;
+    slide();
+    byId('play').onclick = () => { hero.spin(true); lp.spin(true); };
+    const day = byId('day'), hours = byId('hours'), taste = byId('taste');
+    function focus() {
+      const ms = +hours.value*hour;
+      const range = day.getAttribute('aria-pressed') === 'true' ? [ms*.26,ms*.46] : null;
+      previews.forEach(r => r.highlight(range));
+    }
+    day.onclick = () => {
+      day.setAttribute('aria-pressed',day.getAttribute('aria-pressed') !== 'true');
+      focus();
+    };
+    hours.onchange = () => {
+      const data = collection(+hours.value,taste.value);
+      previews.forEach(r => r.set(data));
+      focus();
+    };
+    taste.onchange = () => {
+      hours.value = taste.value === 'original' ? '11.36' : '15';
+      hours.onchange();
+    };
+  }
+  demo();
+</script>
+</html>

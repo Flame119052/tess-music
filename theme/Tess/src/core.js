@@ -1,6 +1,6 @@
 // Tess Music — Spicetify theme script.
 // Adds the floating playing bar, the full-screen Now Playing view with synced lyrics,
-// the artwork-tinted window, Tess settings, and the full-height artist header.
+// the window's panels, Tess settings, and the full-height artist header.
 // Everything reads from and drives Spotify's own player.
 (async function tess() {
   window.__tess?.dispose?.();
@@ -15,16 +15,41 @@
   // track through item()/meta(), which tolerate having none. Late services are picked up below; waiting for
   // CosmosAsync or GraphQL here only delayed the bar for no reason. The deadlines are a backstop: boot with
   // what Spotify has given us (the player bar's own buttons are all optional-chained) instead of never showing.
-  const ready = () =>
-    window.Spicetify?.Player &&
-    Spicetify.Platform?.History &&
-    document.querySelector('[data-testid="now-playing-bar"]');
-  const bootT0 = Date.now();
-  while (!ready() && Date.now() - bootT0 < 8000) await new Promise((r) => setTimeout(r, 100));
-  while ((!window.Spicetify?.Player || !Spicetify.Platform?.History) && Date.now() - bootT0 < 38000) await new Promise((r) => setTimeout(r, 100));
+  const hasGlobals = () => !!(window.Spicetify?.Player && Spicetify.Platform?.History);
+  const ready = () => hasGlobals() && !!document.querySelector('[data-testid="now-playing-bar"]');
+  // Watch the DOM so Tess mounts its bar in the same microtask (and frame) as Spotify's bar instead of polling
+  // every 100 ms (#200). Keep a light fallback timer for Spicetify's JS globals and the 8 s / 38 s deadlines.
+  const waitForBoot = () => {
+    if (ready()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const bootT0 = Date.now();
+      let done = false, mo = null, timer = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        mo?.disconnect();
+        clearInterval(timer);
+        resolve();
+      };
+      const check = () => {
+        if (disposed || window.__tess !== self) return finish();
+        const elapsed = Date.now() - bootT0;
+        if (ready() || (elapsed >= 8000 && hasGlobals()) || elapsed >= 38000) return finish();
+      };
+      mo = new MutationObserver(check);
+      mo.observe(document.documentElement || document, { childList: true, subtree: true });
+      timer = setInterval(check, 20);
+      onDispose(finish);
+      check();
+    });
+  };
+  // With the player already available, prepare the bar off the page while React is still drawing.
+  // Leave Spotify's UI alone until the bar and its controls can appear together.
+  const boot = waitForBoot();
+  if (!hasGlobals()) await boot;
   if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
-  if (!window.Spicetify?.Player || !Spicetify.Platform?.History) return; // Spotify never came up; leave it stock
-
+  if (!hasGlobals()) return; // Spotify never came up; leave it stock
+  const nextTurn = () => new Promise((r) => setTimeout(r, 0));
   // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
   // only the new one is told about songs. On a slow start Tess is already running by then, so a kept copy would
   // stay without a title, artwork or lyrics for good (#220). Always ask for whichever one is there now.
@@ -42,7 +67,8 @@
     let timer;
     return Promise.race([answer, new Promise((_, reject) => { timer = setTimeout(reject, ms); })]).finally(() => clearTimeout(timer));
   };
-  const isPlaying = () => !!safe(() => P.isPlaying(), false);
+  // With no song Spicetify still reports "playing", at a position of decades: nothing plays without a song.
+  const isPlaying = () => !!safe(() => P.data?.item && P.isPlaying(), false);
   const el = (html) => {
     const t = document.createElement('template');
     t.innerHTML = html.trim();
@@ -53,43 +79,41 @@
   // A copy of this script that is no longer the newest stops itself at its next tick, so two copies can never fight.
   // The same goes for one that was unloaded: whatever was already waiting to run must not put a piece of it back.
   const stale = () => disposed || window.__tess !== self;
+  const soon = (fn) => { Promise.resolve().then(() => { if (!stale()) fn(); }); };
   const every = (ms, fn) => { const id = setInterval(() => { if (stale()) return clearInterval(id); if (!document.hidden) fn(); }, ms); onDispose(() => clearInterval(id)); };
   // Run placement work the moment Spotify draws something (at most once a frame), with a slow timer as a backup.
   // Each step says what it depends on; a change only runs the steps it can affect, and steps read only what changed.
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
-  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar';
-  const TESS_OWNED = '#tess-bar, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-ambient';
-  const IGNORE = '[data-testid="now-playing-bar"], #tess-bar, #tess-np, #tess-timeline, .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
+  const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
+  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
+  const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 64;
-  const fullChange = () => ({ full: true, added: [], removed: [], changed: [], targets: [], attrs: new Map(), records: [] });
+  const fullChange = () => ({ full: true });
+  const subtreeMatches = (nodes, selector) => {
+    for (const n of nodes) {
+      if (n.nodeType === 1 && (n.matches(selector) || (n.firstElementChild && n.querySelector(selector)))) return true;
+    }
+    return false;
+  };
   const matchesDeps = (deps, records) => {
     for (const m of records) {
-      if (!deps) {
-        if (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1)) return true;
-        continue;
-      }
-      if (m.type === 'attributes' && (!deps.attrs || !deps.attrs.has(m.attributeName))) continue;
+      if (m.type === 'attributes' && !deps.attrs?.has(m.attributeName)) continue;
       const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (deps.roots && t && t.closest(deps.roots)) return true;
-      if (deps.selectors && t && t.matches(deps.selectors)) return true;
-      if (m.type === 'childList') {
-        for (const n of [...m.addedNodes, ...m.removedNodes]) {
-          if (n.nodeType !== 1) continue;
-          if (deps.roots && (n.matches(deps.roots) || (n.firstElementChild && n.querySelector(deps.roots)))) return true;
-          if (deps.selectors && (n.matches(deps.selectors) || (n.firstElementChild && n.querySelector(deps.selectors)))) return true;
-        }
-      }
+      if (deps.roots && t?.closest(deps.roots)) return true;
+      if (deps.selectors && t?.matches(deps.selectors)) return true;
+      if (m.type === 'childList' && (subtreeMatches(m.addedNodes, deps.subtree) || subtreeMatches(m.removedNodes, deps.subtree))) return true;
     }
     return false;
   };
   const runStep = (step, change) => { try { step.fn(change); } catch {} };
   let placeQueued = false, pendingFull = false, flushes = 0, rafId = 0;
-  let pendingRecords = [];
+  const pendingRecords = [];
+  const pendingSteps = new Set();
   let mainWatch = null;
   const styleWatchers = new Map();
   const buildChange = (records) => {
-    const added = [], removed = [], changed = [], targets = [], attrs = new Map();
+    const added = [], removed = [], changed = [], targets = [];
     for (const m of records) {
       const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
       if (t) targets.push(t);
@@ -98,11 +122,9 @@
         for (const n of m.removedNodes) if (n.nodeType === 1) removed.push(n);
       } else if (m.type === 'attributes' && t) {
         changed.push(t);
-        let s = attrs.get(t); if (!s) attrs.set(t, s = new Set());
-        s.add(m.attributeName);
       }
     }
-    return { full: false, added, removed, changed, targets, attrs, records };
+    return { full: false, added, removed, changed, targets };
   };
   function stopWatch() {
     if (rafId) cancelAnimationFrame(rafId);
@@ -110,6 +132,7 @@
     placeQueued = false;
     pendingFull = false;
     pendingRecords.length = 0;
+    pendingSteps.clear();
     mainWatch?.disconnect();
     mainWatch = null;
     for (const mo of styleWatchers.values()) mo.disconnect();
@@ -127,6 +150,7 @@
     if (target.matches('.Root__right-sidebar-peek')) attrs.push('href');
     if (target.matches('.before-scroll-node')) attrs.push('class');
     if (target.matches('#global-nav-bar')) attrs.push('role');
+    if (target.matches('.main-entityHeader-backgroundColor')) attrs.push('style');
     if (!attrs.length) return;
     const mo = new MutationObserver(acceptRecords);
     mo.observe(target, { attributes: true, attributeFilter: attrs, attributeOldValue: true, subtree: true });
@@ -134,21 +158,9 @@
   };
   const watchAttrsIn = (nodes) => {
     for (const n of nodes) {
-      if (n.nodeType !== 1) continue;
+      if (n.nodeType !== 1 || !n.isConnected) continue;
       if (n.matches(WATCH_SEL)) watchAttrs(n);
       if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) watchAttrs(t);
-    }
-  };
-  const unwatchNode = (target) => {
-    if (!styleWatchers.has(target) || target.isConnected) return;
-    styleWatchers.get(target).disconnect();
-    styleWatchers.delete(target);
-  };
-  const unwatchGoneIn = (nodes) => {
-    for (const n of nodes) {
-      if (n.nodeType !== 1) continue;
-      if (n.matches(WATCH_SEL)) unwatchNode(n);
-      if (n.firstElementChild) for (const t of n.querySelectorAll(WATCH_SEL)) unwatchNode(t);
     }
   };
   const runPlacers = (change = fullChange()) => {
@@ -161,8 +173,9 @@
       pendingRecords.length = 0;
     }
     for (const step of placers) {
-      if (change.full || matchesDeps(step.deps, change.records)) runStep(step, change);
+      if (change.full || pendingSteps.has(step)) runStep(step, change);
     }
+    pendingSteps.clear();
     if (change.full) pruneStyleWatchers();
   };
   const flushPlacers = () => {
@@ -189,12 +202,12 @@
   const ownIcon = (n) => n.nodeType === 1 && n.matches('[data-tess-ico]');
   const keepRecord = (m) => {
     const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-    if (!t || t.closest('[data-tess-ico]') || t.closest(TESS_OWNED)) return false;
+    if (!t || t.closest(IGNORE)) return false;
     // classList.add/setAttribute of a value already there still fires a record; ignore writes that changed nothing
     if (m.type === 'attributes' && m.oldValue === t.getAttribute(m.attributeName)) return false;
     if (m.type === 'childList') {
       const nodes = [...m.addedNodes, ...m.removedNodes].filter((n) => n.nodeType === 1);
-      if (nodes.length && nodes.every((n) => n.matches(TESS_OWNED) || n.closest(TESS_OWNED))) return false;
+      if (nodes.length && nodes.every((n) => n.matches(TESS_OWNED))) return false;
       if (m.addedNodes.length && [...m.addedNodes].every(ownIcon) && [...m.removedNodes].every(ownIcon)) return false;
     }
     // buttons in Spotify's own bar still matter (DJ button, save, quality), but its clock ticking does not
@@ -202,17 +215,25 @@
       const touched = t.closest('button') || [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1 && (n.matches('button') || (n.firstElementChild && n.querySelector('button'))));
       return !!touched;
     }
-    return !t.closest(IGNORE);
+    return true;
   };
   const acceptRecords = (records) => {
-    for (const m of records) if (m.type === 'childList') { watchAttrsIn(m.addedNodes); unwatchGoneIn(m.removedNodes); }
+    // Checking a handful of watched roots is cheaper than traversing a whole removed playlist.
+    if (records.some((m) => m.removedNodes.length)) pruneStyleWatchers();
     const kept = records.filter(keepRecord);
     if (!kept.length) return;
-    if (!placers.some((step) => matchesDeps(step.deps, kept))) return;
-    if (document.hidden || pendingFull || pendingRecords.length + kept.length > MAX_PENDING) {
+    for (const m of kept) if (m.addedNodes.length) watchAttrsIn(m.addedNodes);
+    if (pendingFull) return;
+    if (document.hidden || pendingRecords.length + kept.length > MAX_PENDING) {
       pendingFull = true;
+      pendingSteps.clear();
       pendingRecords.length = 0;
     } else {
+      // Remember the work for the frame. Don't walk every subtree a second time at paint.
+      for (const step of placers) {
+        if (!pendingSteps.has(step) && matchesDeps(step.deps, kept)) pendingSteps.add(step);
+      }
+      if (!pendingSteps.size) return;
       pendingRecords.push(...kept);
     }
     schedule();
@@ -225,13 +246,13 @@
   onDispose(stopWatch);
   // placers run the moment Spotify draws; one shared slow timer is the backup for all of them (it used to be one
   // timer per placer, a dozen of them waking the page several times a second between them)
-  const onDraw = (fn, deps = null) => {
-    const d = deps && (deps.roots || deps.selectors)
-      ? { roots: deps.roots?.join(','), selectors: deps.selectors?.join(','), attrs: deps.attrs ? new Set(deps.attrs) : null }
-      : null;
-    placers.push({ fn, deps: d });
+  const onDraw = (fn, { roots = [], selectors = [], attrs }) => {
+    placers.push({ fn, deps: {
+      roots: roots.join(','), selectors: selectors.join(','), subtree: [...roots, ...selectors].join(','),
+      attrs: attrs && new Set(attrs),
+    } });
   };
-  every(3000, () => runPlacers());
+
   const onVisibility = () => {
     if (document.hidden) {
       if (placeQueued || pendingRecords.length) {
@@ -239,6 +260,7 @@
         rafId = 0;
         placeQueued = false;
         pendingRecords.length = 0;
+        pendingSteps.clear();
         pendingFull = true;
       }
     } else if (!stale() && (pendingFull || pendingRecords.length)) schedule();
@@ -246,6 +268,32 @@
   document.addEventListener('visibilitychange', onVisibility);
   onDispose(() => document.removeEventListener('visibilitychange', onVisibility));
   const listen = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); onDispose(() => target.removeEventListener(type, fn, opts)); };
+  const emitterTarget = (em) => {
+    if (!em) return null;
+    if (typeof em.addListener === 'function') return em;
+    if (em._emitter && typeof em._emitter.addListener === 'function') return em._emitter;
+    return null;
+  };
+  const onEmitter = (em, names, fn) => {
+    const target = emitterTarget(em);
+    if (!target) return false;
+    const offs = [];
+    for (const name of names) {
+      try {
+        const wrapped = (e) => fn(name, e);
+        const ret = target.addListener(name, wrapped);
+        offs.push(() => { try { if (typeof ret === 'function') ret(); else target.removeListener?.(name, wrapped); } catch {} });
+      } catch {}
+    }
+    if (!offs.length) return false;
+    onDispose(() => offs.forEach((off) => off()));
+    return true;
+  };
+  // an empty src draws a broken-picture outline; no src at all draws nothing
+  const setArt = (img, url) => {
+    if (url) { if (img.getAttribute('src') !== url || (img.complete && !img.naturalWidth)) img.src = url; }
+    else img.removeAttribute('src');
+  };
   const imageUrl = (u) => (u && u.startsWith('spotify:image:') ? 'https://i.scdn.co/image/' + u.split(':')[2] : u || '');
   // Blurred-artwork backgrounds are painted small on a canvas and stretched by the GPU. It looks like a huge
   // CSS blur but costs a tiny fraction of the GPU memory and work.
@@ -254,13 +302,17 @@
   function loadArt(url) {
     if (!url) return Promise.resolve(null);
     if (!artImages.has(url)) {
-      artImages.set(url, new Promise((r) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = () => r(null); i.src = url; }));
+      // Spotify serves collages and small library covers from its own spotify: address, which refuses a request that
+      // asks for permission to read the pixels, and lets them be read without it. A few picture servers never give
+      // permission: their covers can still be painted, only not measured (see glowDim).
+      const load = (ask) => new Promise((r, no) => { const i = new Image(); if (ask) i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = no; i.src = url; });
+      artImages.set(url, (url.startsWith('spotify:') ? load(false) : load(true).catch(() => load(false).then((i) => { i.unreadable = true; return i; }))).catch(() => { artImages.delete(url); return null; }));
       if (artImages.size > 6) artImages.delete(artImages.keys().next().value);
     }
     return artImages.get(url);
   }
   const GLOW_LAYERS = [[0.5, 0.5, 1.5, 0.85, 1 / 70], [0.7, 0.5, 1.1, 0.55, -1 / 95], [0.25, 0.75, 0.9, 0.45, 1 / 120]];
-  function paintGlow(canvas, img, seconds, layers = GLOW_LAYERS) {
+  function paintGlow(canvas, img, seconds, layers = GLOW_LAYERS, look = `blur(9px) brightness(${glowDim(img)})`) {
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
     ctx.filter = 'none';
@@ -268,7 +320,9 @@
     ctx.fillStyle = '#0b0b0d';
     ctx.fillRect(0, 0, w, h);
     if (!img) return;
-    ctx.filter = 'blur(5px) saturate(160%)';
+    // the cover itself, blurred and turned down until text reads over it; nothing is painted on top, so a grey
+    // cover stays graphite and a red one stays red
+    ctx.filter = look;
     for (const [cx, cy, size, alpha, speed] of layers) {
       const d = size * Math.max(w, h);
       ctx.save();
@@ -279,7 +333,37 @@
       ctx.restore();
     }
   }
+  // Averaged over 6x6 (about what the blur leaves): the mean lands near sRGB 0.17 and the brightest area under 0.28.
+  const glowDims = new WeakMap();
+  function glowDim(img, mean = 43, top = 72, most = 0.85) {
+    if (!img) return 1;
+    const known = mean === 43;
+    let dim = known ? glowDims.get(img) : undefined;
+    if (dim !== undefined) return dim;
+    dim = 0.25;
+    try {
+      const d = pixels(img, 6);
+      let sum = 0, peak = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        sum += l;
+        peak = Math.max(peak, l);
+      }
+      dim = Math.min(most, mean / Math.max(1, sum / 36), top / Math.max(1, peak));
+    } catch {}
+    if (known) glowDims.set(img, dim);
+    return dim;
+  }
+  function pixels(img, size) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0, size, size);
+    return x.getImageData(0, 0, size, size).data;
+  }
   const item = () => P.data?.item;
+  const progress = () => (item() ? safe(() => P.getProgress(), 0) : 0);
+  const duration = () => (item() ? safe(() => P.getDuration(), 0) : 0);
   const meta = () => item()?.metadata || {};
   const artUrl = () => imageUrl(meta().image_xlarge_url || meta().image_large_url || meta().image_url);
   const fmt = (ms) => {
@@ -309,7 +393,7 @@
   };
 
   // ---------------- settings ----------------
-  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, tintWindow: true, sideLyrics: true, circadian: true };
+  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true };
   const settings = (() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tess:settings') || '{}') }; } catch { return { ...DEFAULTS }; }
   })();
@@ -319,7 +403,8 @@
   // Spicetify's helper waits for parts of Spotify's old layout (history buttons, the old bottom bar) by searching the
   // whole page about once a second until they appear. Spotify 1.3.9 renamed them, so those searches never ended:
   // ~25 ms of work every second, forever. Hidden stand-ins under the old names let every wait finish at once.
-  if (!document.getElementById('tess-spicetify-anchors')) {
+  const ensureSpicetifyAnchors = () => {
+    if (document.getElementById('tess-spicetify-anchors')) return;
     const anchors = document.createElement('div');
     anchors.id = 'tess-spicetify-anchors';
     anchors.hidden = true;
@@ -331,15 +416,10 @@
       + '<div class="volume-bar__icon-button"></div>'
       + '<div class="main-actionButtons"><button class="main-actionButtons-button" tabindex="-1"></button></div>';
     document.body.appendChild(anchors);
-  }
-  html.classList.add('tess');
-  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-tint', 'tess-hero-light', 'tess-playing',
-    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled'));
+  };
   const applySettings = () => {
-    html.classList.toggle('tess-tint', settings.tintWindow);
     html.classList.toggle('tess-side-lyrics-off', !settings.sideLyrics);
   };
-  applySettings();
 
   // Tess's options live in Spotify's own Settings page, in a "Theme" section built from Spotify's row markup.
   const THEME_ROWS = [
@@ -347,11 +427,19 @@
     ['panelVideo', 'Animated artwork in the Now Playing panel', 'Loops the Canvas inside the square cover in the right-hand panel.'],
     ['artistVideo', 'Moving video on artist pages', 'Fills the top of an artist’s page with a Canvas from their top songs; it blurs as you scroll.'],
     ['sideLyrics', 'Live lyrics in the Now Playing panel', 'Synced lyrics that follow the song. Off shows Spotify’s preview card.'],
-    ['tintWindow', 'Tint the window with the artwork colours', 'The panels pick up the colours of what’s playing.'],
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
-    ['circadian', 'Follow the time of day', 'Warm in the morning, neutral midday, golden in the evening, dim and low in blue at night.'],
+    ['circadian', 'Dimmer at night', 'The window gets a little darker after 8 pm.'],
   ];
-  const settingChanged = () => { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); window.dispatchEvent(new Event('tess:settings')); };
+  // Hooks bound by initRest() after the bar's first paint, allowing V8 to lazily pre-parse the ~3,000 lines
+  // of post-paint UI until after Spotify's bar and Tess's bar have painted together (#200).
+  const earlyClicks = [];
+  const hooks = {
+    openNP: (mode) => earlyClicks.push(() => hooks.openNP(mode)),
+    openMini: () => earlyClicks.push(() => hooks.openMini()),
+    closeNP: () => {}, applyNpStyle: () => {},
+    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, fitMarqueeBox: () => {},
+  };
+  const settingChanged = () => { saveSettings(); applySettings(); hooks.applyNpStyle(); hooks.syncTrack(); hooks.onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
 
     if (!route().startsWith('/preferences') || document.getElementById('tess-theme-settings')) return;
@@ -392,16 +480,17 @@
       settings.channel = settings.channel === 'beta' || settings.channel === 'dev' ? 'stable' : 'beta'; saveSettings();
       ch.textContent = settings.channel === 'beta' ? 'Beta updates from the next Spotify start' : 'Stable updates from the next Spotify start';
       ch.disabled = true;
-      Spicetify.showNotification?.('Quit and reopen Spotify to switch update channel.');
+      window.TessLink?.ui.notify('Quit and reopen Spotify to switch update channel.');
     };
     const again = el('<button class="tess-set-link">Show welcome</button>');
-    again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} onboarding(); };
+    again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); };
     const news = el('<button class="tess-set-link">What\u2019s new</button>');
-    news.onclick = () => whatsNew(true);
+    news.onclick = () => hooks.whatsNew(true);
     meta.append(ch, again, news);
+    window.TessSidebar.settings(meta, el);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
-      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); Spicetify.showNotification?.('Copied. Paste it in Terminal and press Return.'); };
+      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); window.TessLink?.ui.notify('Copied. Paste it in Terminal and press Return.'); };
       meta.append(fix);
     }
     section.querySelector('h2').after(meta);
@@ -415,12 +504,12 @@
   const oldInstall = !!window.__tessVersion && window.__tessVersion !== 'dev' && window.__tessLoader !== 2;
   if (oldInstall && !localStorage.getItem('tess:oldInstallNoted')) {
     try { localStorage.setItem('tess:oldInstallNoted', '1'); } catch {}
-    later(8000, () => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'));
+    later(8000, () => window.TessLink?.ui.notify('Tess: run the install line once more to finish updating (Settings → Tess).'));
   }
   let pendingThemeScroll = false;
   function openSettings() {
     pendingThemeScroll = true;
-    if (typeof closeNP === 'function') closeNP();
+    hooks.closeNP();
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
     else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); pendingThemeScroll = false; }
   }
@@ -455,15 +544,13 @@
     if (car.hasAttribute('data-tess-arrows')) return;
     pruneArrowSubs();
     car.setAttribute('data-tess-arrows', '');
-    const sync = () => {
-      car.toggleAttribute('data-tess-overflow', sc.scrollWidth > sc.clientWidth + 4);
-      car.toggleAttribute('data-at-start', sc.scrollLeft <= 4);
-      car.toggleAttribute('data-at-end', sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 4);
-    };
-    car.__tessArrowSync = sync;
+    // measuring and marking are apart, so a pass over many shelves measures them all in one layout
+    const measure = () => { const { scrollWidth: all, clientWidth: seen, scrollLeft: at } = sc; return [all > seen + 4, at <= 4, at + seen >= all - 4]; };
+    const show = ([over, start, end]) => { car.toggleAttribute('data-tess-overflow', over); car.toggleAttribute('data-at-start', start); car.toggleAttribute('data-at-end', end); };
+    const sync = () => show(measure());
+    car.__tessArrows = { measure, show };
     sc.addEventListener('scroll', sync, { passive: true });
     arrowSubs.add({ car, sc, sync });
-    sync();
   }
   // the arrows sit in their own little box beside the scroll area, so ancestors are no help — the smallest
   // box wrapping both is the shelf to mark, and the scroll-timeline animation already names the scroller
@@ -473,14 +560,13 @@
     for (let n = hint.parentElement, depth = 0; n && depth < 10; n = n.parentElement, depth++) if (n.contains(sc)) return n;
     return null;
   };
-  let lastScrollHints = 0;
   // Spotify's own artist line under the title in the Now Playing panel: when its structure is a known clipping
   // wrapper around one line holding every artist link, mark that line and its clipping parent so fitMarquees
   // scrolls the whole line as one piece. Leave anything unrecognised alone.
   let sideMarquee = null, sideMarqueeMut = null, sideMarqueeRes = null;
   function sideMarqueeRefit() {
     if (stale() || !sideMarquee) return;
-    fitMarqueeBox(sideMarquee.box);
+    hooks.fitMarqueeBox(sideMarquee.box);
   }
   function watchSideMarquee(box, line) {
     if (!sideMarqueeMut) {
@@ -568,8 +654,10 @@
     // only the Now Playing view's title and artist get the end fade; never the Queue or Recently played rows,
     // whose narrower subtitles it cut off ("Music video • Seafre")
     peek.querySelectorAll('#queue-panel [data-tess-mask], #history-panel [data-tess-mask]').forEach((n) => n.removeAttribute('data-tess-mask'));
+    markAbout(peek);
     for (const a of peek.querySelectorAll('a[href^="/album/"], a[href^="/artist/"], a[href^="/episode/"], a[href^="/show/"]')) {
-      if (a.closest('#queue-panel, #history-panel')) continue;
+      // the About card wraps its words; the end fade below would take its side edges off
+      if (a.closest('#queue-panel, #history-panel, [data-tess-about]')) continue;
       mark(a.parentElement?.parentElement, 'data-tess-mask');
       if (a.matches('a[href^="/artist/"]')) {
         mark(a.parentElement?.parentElement?.parentElement, 'data-tess-mask');
@@ -578,11 +666,72 @@
     }
     for (const c of peek.querySelectorAll('[data-testid="cover-art-image"]')) mark(c.parentElement?.parentElement, 'data-tess-cover-card');
   };
-  const markLibRows = () => {
+  const picture = (node) => (node?.style.backgroundImage.match(/url\("?([^")]+)"?\)/) || [])[1] || node?.querySelector('img')?.getAttribute('src') || '';
+  // Spotify sometimes puts a gradient and a photo on the same element. Use just the URL,
+  // on a separate row from the words, and leave the original inline style intact.
+  const markPhoto = (node) => {
+    const url = node.style.backgroundImage.match(/url\("(?:[^"\\]|\\.)*"\)/)?.[0] || 'none';
+    if (node.style.getPropertyValue('--tess-photo') !== url) node.style.setProperty('--tess-photo', url);
+  };
+  // Spotify's About the artist card (side panel) is its one card with a clickable layer laid over it and its title as a
+  // button inside a heading. Its class names are hashed, so it is found by that shape.
+  const markAbout = (peek) => {
+    for (const a of peek.querySelectorAll('a[href^="/artist/"]')) {
+      let card = a.parentElement;
+      while (card && card !== peek && !card.querySelector(':scope > [aria-hidden="true"]:empty')) card = card.parentElement;
+      const body = a.parentElement;
+      const head = body?.previousElementSibling;
+      if (!card || card === peek || !card.querySelector('h2 button') || !head) continue;
+      mark(head, 'data-tess-about-head');
+      mark(body, 'data-tess-about-body');
+      if (body.lastElementChild !== a) mark(body.lastElementChild, 'data-tess-about-bio');
+      mark(card, 'data-tess-about');
+      markPhoto(head);
+    }
+  };
+  // The artist-details sheet: a labelled dialog whose figures and biography sit side by side.
+  const markSheet = () => {
+    for (const d of document.querySelectorAll('dialog[aria-label], [role="dialog"][aria-label]')) {
+      const bio = d.querySelector('div[dir="auto"]');
+      // an artist with no biography still has the details card under where it would be
+      const column = (bio || d.querySelector('h2')?.parentElement)?.parentElement;
+      const columns = column?.parentElement;
+      if (!columns || columns.children.length !== 2 || columns.lastElementChild !== column || !/\d/.test(columns.firstElementChild.textContent)) continue;
+      mark(columns, 'data-tess-sheet-columns');
+      mark(columns.firstElementChild, 'data-tess-sheet-figures');
+      mark(column, 'data-tess-sheet-story');
+      for (const c of column.children) if (c !== bio && c.querySelector('h2')) mark(c, 'data-tess-sheet-card');
+      const slides = [...d.querySelectorAll('ul > li')].filter((li) => li.querySelector('img'));
+      // each photo keeps its whole frame, over a soft copy of itself where Spotify left grey bars
+      for (const li of slides) {
+        mark(li.parentElement, 'data-tess-sheet-strip');
+        mark(li, 'data-tess-sheet-slide');
+        const url = picture(li);
+        if (url) li.style.setProperty('--tess-slide', `url("${url}")`);
+      }
+      mark(d, 'data-tess-sheet');
+    }
+  };
+  const markLibRows = (change) => {
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     if (!lib) return;
-    // library: the row that is playing (Spotify colours its title)
-    for (const row of lib.querySelectorAll('[data-encore-id="listRow"]')) {
+    // Spotify moves titles between existing rows. Check both parents and any new rows, once each.
+    const selector = '[data-encore-id="listRow"]';
+    const rows = new Set();
+    if (!change || change.full) {
+      for (const row of lib.querySelectorAll(selector)) rows.add(row);
+    } else {
+      for (const target of change.targets) {
+        const row = target.closest(selector);
+        if (row && lib.contains(row)) rows.add(row);
+      }
+      for (const node of change.added) {
+        if (!lib.contains(node) && !node.contains(lib)) continue;
+        if (node.matches(selector)) rows.add(node);
+        for (const row of (node.contains(lib) ? lib : node).querySelectorAll(selector)) rows.add(row);
+      }
+    }
+    for (const row of rows) {
       const on = !!row.querySelector('[data-encore-id="listRowTitle"][class*="bright-accent"]');
       if (on !== row.hasAttribute('data-tess-row-playing')) row.toggleAttribute('data-tess-row-playing', on);
     }
@@ -594,18 +743,24 @@
       for (const b of panel.querySelectorAll('[data-encore-id="buttonPrimary"]')) {
         mark(b.parentElement, 'data-tess-jam-btn-host');
         const card = b.parentElement?.parentElement;
-        if (card && !card.querySelector('ul')) mark(card, 'data-tess-jam-card');
+        // an empty queue has the same shape, but it is the whole panel and gets no box
+        if (card && !card.querySelector('ul') && panel.querySelector('li[role="row"]')) mark(card, 'data-tess-jam-card');
       }
     }
   };
   const markArtist = () => {
-    // the hero background can sit in .before-scroll-node, which Spotify sometimes places outside the artist page
+    for (const card of document.querySelectorAll('[data-testid="artist-page"] button[aria-label][style*="background-image"]')) markPhoto(card);
+    // Some releases place the hero outside the page, under the scroll container.
     const hero = document.querySelector('.before-scroll-node > div > .tess-hero-bg');
     mark(hero?.parentElement, 'data-tess-hero-host');
     // artist page: Spotify's colour blocks around the play row and under the page stay clear over the hero
     const artist = document.querySelector('[data-testid="artist-page"]');
     if (!artist) return;
-    for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty, .T2XRKvkWneSSMSOCEo40')) mark(n.parentElement, 'data-tess-artist-clear');
+    for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty')) mark(n.parentElement, 'data-tess-artist-clear');
+    // everything under the play row; the header and the play row are .contentSpacing too. Its parent is Spotify's opaque page fill.
+    const body = artist.querySelector('.contentSpacing:not([data-testid="action-bar"], .main-entityHeader-contentWrapper)');
+    mark(body, 'data-tess-artist-body');
+    mark(body?.parentElement, 'data-tess-artist-clear');
   };
   const markCardImg = (img) => {
     if (!img.closest('[data-testid="home-page"]')) return;
@@ -631,11 +786,11 @@
   // Spotify's shelf arrows fade in with an animation tied to each shelf's scroll position. Those animations are
   // always "running", so every arrow was its own GPU layer (~40 of them, plus everything forced over them),
   // composited every frame. The same affordance now comes from marks on the carousel — arrows show whenever the
-  // shelf can scroll and the dead-end one fades — with no per-arrow layers, re-checked every 2 s
+  // shelf can scroll and the dead-end one fades — with no per-arrow layers
   // (reading the page's animations is not free).
   const markScrollHints = () => {
-    if (!(typeof ScrollTimeline !== 'undefined' && performance.now() - lastScrollHints > 2000)) return;
-    lastScrollHints = performance.now();
+    if (typeof ScrollTimeline === 'undefined' || document.hidden) return;
+    const found = [];
     for (const an of document.getAnimations()) {
       if (!(an.timeline instanceof ScrollTimeline)) continue;
       const t = an.effect?.target;
@@ -650,33 +805,83 @@
       if (!(sc instanceof Element) || sc.scrollWidth <= sc.clientWidth + 4) continue;
       const car = commonRoot(t, sc);
       if (!car) continue;
-      mark(t, 'data-tess-scrollhint');
       const cr = car.getBoundingClientRect();
-      mark(t, 'data-tess-hint', box.left + box.width / 2 < cr.left + cr.width / 2 ? 'prev' : 'next');
+      found.push([t, car, sc, box.left + box.width / 2 < cr.left + cr.width / 2 ? 'prev' : 'next']);
+    }
+    for (const [t, car, sc, side] of found) {
+      mark(t, 'data-tess-scrollhint');
+      mark(t, 'data-tess-hint', side);
       mark(car, 'data-tess-carousel');
       wireCarouselArrows(car, sc);
     }
     // shelves grow as art streams in, so re-check scrollability on the same slow pass
-    for (const car of document.querySelectorAll('[data-tess-carousel]')) car.__tessArrowSync?.();
+    const cars = [...document.querySelectorAll('[data-tess-carousel]')].filter((car) => car.__tessArrows);
+    const sizes = cars.map((car) => car.__tessArrows.measure());
+    cars.forEach((car, i) => car.__tessArrows.show(sizes[i]));
   };
+  // Never while Spotify is still drawing: measuring a half-built page makes the browser lay it out again and again.
+  // The arrows only matter once someone points at a shelf, so they wait until the drawing has been quiet for a moment.
+  let hintTimer = 0;
+  const queueScrollHints = () => { clearTimeout(hintTimer); hintTimer = setTimeout(markScrollHints, 450); };
+  onDispose(() => clearTimeout(hintTimer));
+  // How light a colour looks, 0 to 255.
+  const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Spotify paints an album or playlist header in the cover's colour. On a pale one its text turns dark.
+  const HEADERS = ':is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-container';
+  const markHeaderInk = () => {
+    for (const head of document.querySelectorAll(HEADERS)) {
+      // behind Tess's own cover wall and its empty-playlist tile the header is always dark
+      const paint = head.matches('.tp-header, [data-tess-empty-cover]') ? null : head.querySelector('.main-entityHeader-backgroundColor');
+      const rgb = paint && getComputedStyle(paint).backgroundColor.match(/[\d.]+/g)?.map(Number);
+      if (rgb && (rgb[3] ?? 1) > 0.5 && luma(rgb) > 150) mark(head, 'data-tess-ink', 'dark');
+      else head.removeAttribute('data-tess-ink');
+    }
+  };
+  onDraw(markHeaderInk, { roots: ['.main-entityHeader-container'], attrs: ['style', 'class'] });
   onDraw(markContainers, { selectors: ['.Root', '#main-view', '#global-nav-bar', '[data-testid="now-playing-bar"]', '#Desktop_LeftSidebar_Id', '#Desktop_LeftSidebar_Id header', '#tess-timeline'] });
   onDraw(markPeek, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
+  // Related music videos (#192). The row is found by its video cards, which needs no language and no class names;
+  // the label only matters for a row that has none, and Spotify draws no block at all for that today.
+  const markVideoRows = () => {
+    const peek = document.querySelector('.Root__right-sidebar-peek');
+    if (!peek) return;
+    const grids = new Set([...peek.querySelectorAll('[data-video-preview-card]')].map((card) => card.closest('[role="grid"]')));
+    const labels = [safe(() => Spicetify.Locale.get('npv.related-videos.title')), 'Related music videos'];
+    for (const grid of peek.querySelectorAll('[role="grid"][aria-label]')) if (labels.includes(grid.getAttribute('aria-label')) || grid.hasAttribute('data-tess-video-row')) grids.add(grid);
+    for (const grid of grids) {
+      if (!grid) continue;
+      mark(grid, 'data-tess-video-row');
+      mark(grid.parentElement, 'data-tess-video-track');
+      let block = grid;
+      for (let up = 0; up < 5 && block.parentElement !== peek && !block.querySelector('h2'); up++) block = block.parentElement;
+      // only ever this one block: a single heading over a single row
+      if (block.querySelectorAll('h2').length !== 1) continue;
+      const empty = !grid.querySelector('[role="row"]');
+      // write only on a change: this runs on every draw
+      if (block.hasAttribute('data-tess-videos-empty') !== empty) block.toggleAttribute('data-tess-videos-empty', empty);
+    }
+  };
+  onDraw(markVideoRows, { roots: ['.Root__right-sidebar-peek'] });
+  onDispose(() => {
+    for (const attr of ['data-tess-video-row', 'data-tess-video-track', 'data-tess-videos-empty']) document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
+  });
+  onDraw(markSheet, { roots: ['dialog', '[role="dialog"]'] });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
   onDraw(markHomeCards, { roots: ['[data-testid="home-page"] [data-encore-id="card"]'], selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
-  onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
+  onDraw(queueScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
   // Spotify's Settings is one long page. Tess groups its sections, puts a list of the groups on the left (it follows
   // where you are and jumps on click), and turns each section into a rounded glass card.
   const SET_GROUPS = [
     ['Tess Music', 'sparkle', '#e0457b', ['Tess Music']],
-    ['General', 'gear', '#8e8e93', ['Account', 'Language', 'Explicit content', 'Autoplay']],
-    ['Playback', 'play', '#ff9f0a', ['Audio quality', 'Playback', 'Shuffle', 'Crossfade']],
-    ['Library & display', 'stack', '#0a84ff', ['Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Zoom level']],
-    ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Social', 'Privacy']],
-    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Compatibility', 'Local Files']],
+    ['General', 'gear', '#8e8e93', ['Account', 'Language', 'Explicit content', 'Content preferences', 'Parental controls', 'Autoplay']],
+    ['Playback', 'play', '#ff9f0a', ['Audio output', 'Audio quality', 'Playback', 'Shuffle', 'Crossfade', 'Volume controls', 'Listening controls', 'Track transitions']],
+    ['Library & display', 'stack', '#0a84ff', ['Display preferences', 'Library preferences', 'Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Video and Canvas', 'Zoom level']],
+    ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Listening visibility', 'Profile visibility', 'Social', 'Privacy']],
+    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
   ];
   let setNav = null;
   function buildSettingsNav() {
@@ -695,6 +900,7 @@
     if (page.querySelector('.tess-set-nav')) return;
     const groups = [];
     const placed = new Set();
+    // Spotify mixes these sections, so a group starts at whichever of its sections comes first on the page
     for (const [name, icon, colour, titles] of SET_GROUPS) {
       const items = secs.filter((sct) => titles.includes(sct.querySelector('h2').textContent.trim()));
       if (!items.length) continue;
@@ -705,16 +911,17 @@
     if (rest.length) groups.push({ name: 'More', icon: 'more', colour: '#636366', first: rest[0], items: rest });
     const nav = el('<nav class="tess-set-nav" aria-label="Settings sections"></nav>');
     for (const g of groups) {
-      const b = el(`<button><span class="ico" style="--c:${g.colour}">${SET_ICONS[g.icon]}</span><span></span></button>`);
+      const b = el(`<button><span class="ico" style="--c:${g.colour}">${settingsIcons()[g.icon]}</span><span></span></button>`);
       b.lastChild.textContent = g.name;
       b.onclick = () => g.first.scrollIntoView({ behavior: 'smooth', block: 'start' });
       g.button = b;
       nav.appendChild(b);
     }
     page.prepend(nav);
+    page.setAttribute('data-tess-set', '');
     setNav = groups;
     markSettingsNav();
-    onDispose(() => nav.remove());
+    onDispose(() => { nav.remove(); page.removeAttribute('data-tess-set'); });
   }
   // the group you're looking at is highlighted
   function markSettingsNav() {
@@ -751,7 +958,7 @@
       li.style.order = m ? m[0] : 15;
       if (m?.[2]) li.classList.add('tess-mi-group');
       const btn = li.querySelector('.main-contextMenu-menuItemButton');
-      if (m && btn && !btn.querySelector('.tess-mi-ico')) btn.prepend(el(`<span class="tess-mi-ico">${SET_ICONS[m[1]]}</span>`));
+      if (m && btn && !btn.querySelector('.tess-mi-ico')) btn.prepend(el(`<span class="tess-mi-ico">${settingsIcons()[m[1]]}</span>`));
     }
     const widget = document.querySelector('[data-testid="user-widget-link"]');
     const head = el('<li class="tess-mi-head" role="presentation"><button><img alt=""><span><b></b><small>View profile</small></span></button></li>');
@@ -767,11 +974,11 @@
     menuItem.register();
     onDispose(() => menuItem.deregister());
   };
-  if (Spicetify.Menu?.Item) addMenuItem();
 
   // small glyphs for Settings and the account menu, same family as the player's icons
   const sico = (body) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-  const SET_ICONS = {
+  let icons;
+  const settingsIcons = () => icons ||= {
     sparkle: sico('<path d="M12 3.5l1.9 5.2 5.1 1.9-5.1 1.9L12 17.7l-1.9-5.2L5 10.6l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
     gear: sico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
     play: sico('<path d="M8 5.5v13l10-6.5z"/>'),
@@ -811,112 +1018,90 @@
   };
 
 
-  // ---------------- window tint (album colors behind the panels) ----------------
-  // Aurora: soft light fields in the artwork's colours behind the panels. Painted ONCE per song (and when the time
-  // of day changes) onto a tiny 96x54 canvas, cross-faded from the previous one; the slow drift is a CSS transform
-  // on the graphics chip, so it costs the main thread nothing and nothing re-renders while it moves.
-  const ambient = mount(el('<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="54"></canvas><canvas width="96" height="54"></canvas></div>'));
-  const auroraCanvases = [...ambient.querySelectorAll('canvas')];
-  let auroraFront = 0;
-  let auroraColors = [[40, 50, 90], [70, 40, 90], [30, 60, 80], [20, 20, 30]];
-  // the window hums with the song's colours, or the artist's photo while you're on their page
-  let songColors = auroraColors;
-  let artistColors = null;
-  function paletteOf(img) {
+  // ---------------- window and panels ----------------
+  // The window takes its light from the cover that is playing: the cover is blurred once onto a tiny canvas, stretched
+  // by the GPU and left alone, so it costs one paint per song and nothing in between. The panels are clear glass over
+  // it and need no blur of their own, because what lies behind them is already soft.
+  // A page with a cover of its own (playlist, album) and the Dial can ask for their light instead: `self.light(url)`.
+  // With no song at all the Dial's front cover lights it (`self.restLight(url)`): an empty player is no reason for a black window.
+  let pageLight = '', restLight = '';
+  const lightNow = () => pageLight || artUrl() || restLight;
+  const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
+  self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
+  self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
+  const ambient = el(`<div id="tess-ambient" aria-hidden="true">${'<canvas width="96" height="60"></canvas>'.repeat(2)}<i></i></div>`);
+  const AMBIENT_LAYERS = [[0.5, 0.42, 1.7, 1, 0], [0.16, 0.2, 1, 0.5, 0], [0.86, 0.3, 0.9, 0.4, 0]];
+  let ambientArt = null;
+  // How bright the window's light may be. glowDim weighs a cover as it is, but the light is drawn in stronger colours,
+  // and a pure red gets far brighter that way: the quietest words (white at 60%) must still read on it at 4.5 to 1.
+  const RICH = 1.7;
+  function ambientDim(img) {
+    let dim = glowDim(img, 60, 96, 1.7);
     try {
-      const c = document.createElement('canvas');
-      c.width = c.height = 4;
-      const x = c.getContext('2d');
-      x.drawImage(img, 0, 0, 4, 4);
-      const d = x.getImageData(0, 0, 4, 4).data;
-      const out = [];
-      for (const k of [0, 12, 40, 52]) out.push([d[k], d[k + 1], d[k + 2]]);
-      return out;
-    } catch { return null; }
+      const d = pixels(img, 6), sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) {
+        const grey = 0.213 * d[i] + 0.715 * d[i + 1] + 0.072 * d[i + 2];
+        for (let k = 0; k < 3; k++) sum[k] += Math.max(0, Math.min(255, grey + (d[i + k] - grey) * RICH)) / 36;
+      }
+      const lin = (v) => ((v / 255 + 0.055) / 1.055) ** 2.4;
+      const light = (f) => 0.2126 * lin(f(sum[0])) + 0.7152 * lin(f(sum[1])) + 0.0722 * lin(f(sum[2]));
+      // under the thinnest part of the veil at the top of the window
+      const shown = (v) => Math.min(255, v * dim) * 0.9 + 1.6;
+      while (dim > 0.1 && (light((v) => 153 + 0.4 * shown(v)) + 0.05) / (light(shown) + 0.05) < 4.6) dim -= 0.02;
+    } catch {}
+    return dim;
   }
-  // Colour psychology. The artwork sets the hue; the hour bends it (soft warm light in the morning, clean neutral
-  // light midday, golden in the evening, dim and low in blue at night so it doesn't fight your sleep); vivid
-  // artwork drifts a little faster, muted artwork calmer; it holds still while paused.
-  const DAYPARTS = [
-    // [from hour, tone rgb, how much tone to mix in, brightness, blue kept]
-    [5, [255, 176, 110], 0.15, 1.05, 0.96],  // morning: warm, gentle sunrise light
-    [11, [200, 215, 235], 0.1, 1.08, 1],     // midday: clean, neutral, bright
-    [16, [255, 150, 90], 0.16, 1.0, 0.92],   // golden hour / evening: warm amber
-    [20, [120, 70, 60], 0.12, 0.86, 0.82],   // night: a little dimmer and warmer, the song's colour still clear
-  ];
-  const daypart = () => {
-    const h = new Date().getHours();
-    return [...DAYPARTS].reverse().find((d) => h >= d[0]) || DAYPARTS[3];
-  };
-  function paintFields(canvas, colors, seed) {
-    const x = canvas.getContext('2d');
-    const w = canvas.width, h = canvas.height;
-    // the whole window carries the colour: a dim wash of the average first (no black corners), then the fields,
-    // placed evenly round the window so every panel sits over some of the light
-    const avg = [0, 1, 2].map((j) => colors.reduce((t, c) => t + c[j], 0) / colors.length);
-    x.filter = 'none';
-    x.fillStyle = `rgb(${avg.map((v) => Math.round(v * 0.32)).join(',')})`;
-    x.fillRect(0, 0, w, h);
-    x.filter = 'blur(9px) saturate(140%)';
-    const spots = [[0.18, 0.3], [0.82, 0.28], [0.3, 0.8], [0.78, 0.78]];
-    colors.forEach((c, i) => {
-      const a = seed + i * 1.7;
-      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.9)`;
-      x.beginPath();
-      x.ellipse(w * (spots[i % 4][0] + 0.08 * Math.cos(a)), h * (spots[i % 4][1] + 0.08 * Math.sin(a)), w * 0.38, h * 0.5, a, 0, Math.PI * 2);
-      x.fill();
-    });
-    if (false) colors.forEach((c, i) => {
-      const a = seed + i * 1.7;
-      x.fillStyle = `rgba(${c.map(Math.round).join(',')},0.95)`;
-      x.beginPath();
-      x.ellipse(w * (0.5 + 0.4 * Math.cos(a)), h * (0.5 + 0.42 * Math.sin(a * 1.3)), w * 0.5, h * 0.62, a, 0, Math.PI * 2);
-      x.fill();
-    });
+  function paintAmbient(url, img) {
+    if (stale() || ambientArt === url) return;
+    ambientArt = url;
+    const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
+    const first = !ambient.querySelector('canvas.on');
+    const canvas = ambient.children[first ? shown : spare];
+    if (img) paintGlow(canvas, img, 0, AMBIENT_LAYERS, `blur(13px) saturate(${RICH}) brightness(${ambientDim(img).toFixed(2)})`);
+    for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
+    if (!first) ambient.classList.toggle('second');
   }
-  let auroraKey = '';
-  function paintAurora() {
-    if (!settings.tintWindow || stale()) return;
-    const [from, tone, mix, bright, blue] = settings.circadian ? daypart() : [0, [0, 0, 0], 0, 1, 1];
-    const key = JSON.stringify(auroraColors) + from + settings.circadian;
-    if (key === auroraKey) return;
-    auroraKey = key;
-    const colors = auroraColors.map((c) => c.map((v, j) => Math.min(255, (v * (1 - mix) + tone[j] * mix) * bright * (j === 2 ? blue : 1))));
-    const sat = auroraColors.reduce((s, c) => s + (Math.max(...c) - Math.min(...c)), 0) / (auroraColors.length * 255);
-    ambient.style.setProperty('--drift', Math.round(80 - sat * 40) + 's');
-    const back = auroraCanvases[1 - auroraFront];
-    paintFields(back, colors, (Date.now() / 6e4) % 6);
-    back.classList.add('on');
-    auroraCanvases[auroraFront].classList.remove('on');
-    auroraFront = 1 - auroraFront;
-    // the same picture also becomes the page's own background, so every panel and the top bar sit on it
-    // regardless of how Spotify stacks its layers
-    html.style.setProperty('--tess-aurora', `url("${back.toDataURL()}")`);
-    // Apple's glass takes a whisper of the scene's colour; desaturate the dominant hue so it tints without dying
-    const t = colors[0];
-    const lum = Math.round(t[0] * 0.2126 + t[1] * 0.7152 + t[2] * 0.0722);
-    const tint = t.map((v) => Math.round(v * 0.55 + lum * 0.45));
-    html.style.setProperty('--tess-glass-tint', `rgba(${tint[0]}, ${tint[1]}, ${tint[2]}, 0.16)`);
+  // What is playing or switched on is marked in the cover's own strongest colour, lifted until it reads as text on the
+  // dark window. A cover without colour gives white.
+  function accentOf(img) {
+    try {
+      const d = pixels(img, 12);
+      let best = null, top = 0.13;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
+        const score = c * (1 - Math.abs(l - 0.55));
+        if (score <= top) continue;
+        top = score;
+        const h = hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4;
+        best = [Math.round(h * 60), Math.round(Math.min(0.85, Math.max(0.45, c / (1 - Math.abs(2 * l - 1)))) * 100)];
+      }
+      return best ? `hsl(${best[0]} ${best[1]}% 74%)` : '#fff';
+    } catch { return '#fff'; }
   }
-  every(60000, paintAurora); // picks up the next part of the day
+  function paintWindow() {
+    if (stale()) return;
+    const hour = new Date().getHours();
+    html.classList.toggle('tess-night', !!settings.circadian && (hour >= 20 || hour < 5));
+  }
 
   // ---------------- floating playing bar ----------------
-  const bar = mount(el(`
+  const bar = el(`
     <div id="tess-bar" role="region" aria-label="Now playing">
+      <button class="tb-art" aria-label="Open full screen player"><img alt=""></button>
+      <div class="tb-now">
+        <div class="tb-meta">
+          <div class="tb-title"><span></span></div>
+          <div class="tb-sub tess-marquee"><span></span></div>
+        </div>
+        <button class="tb-heart" aria-label="Add to playlist">${I.unsaved}</button>
+      </div>
       <div class="tb-ctl">
         <button class="tb-shuffle" aria-label="Shuffle">${I.shuffle}</button>
         <button class="tb-prev" aria-label="Previous">${I.prev}</button>
         <button class="tb-play" aria-label="Play or pause">${I.play}</button>
         <button class="tb-next" aria-label="Next">${I.next}</button>
         <button class="tb-repeat" aria-label="Repeat">${I.repeat}</button>
-      </div>
-      <div class="tb-now">
-        <button class="tb-art" aria-label="Open full screen player"><img alt=""></button>
-        <div class="tb-meta">
-          <div class="tb-title"><span></span><button class="tb-heart" aria-label="Add to playlist">${I.unsaved}</button></div>
-          <div class="tb-sub tess-marquee"><span></span></div>
-        </div>
-        <div class="tb-prog"><i></i></div>
       </div>
       <div class="tb-tools">
         <span class="tb-quality"></span>
@@ -926,43 +1111,183 @@
         <button class="tb-devices" aria-label="Connect to a device">${I.devices}</button>
         <button class="tb-mini" aria-label="Open Miniplayer">${I.mini}</button>
         <div class="tb-vol">${I.volume}<input type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
+        <button class="tb-more" aria-label="More controls" aria-haspopup="menu" aria-expanded="false" aria-controls="tess-more">${I.more}</button>
       </div>
-    </div>`));
+      <div class="tb-prog"><i></i><b></b><span class="tb-time"></span></div>
+    </div>`);
 
   const q = (root, s) => root.querySelector(s);
   const saveButton = () =>
     [...document.querySelectorAll('[data-testid="now-playing-widget-v2"] button, [data-testid="now-playing-widget"] button')]
       .find((b) => /playlist|liked songs/i.test(b.getAttribute('aria-label') || ''));
-  const toggleSave = () => { saveButton()?.click(); later(400, syncState); };
+  const toggleSave = () => { saveButton()?.click(); soon(() => hooks.syncState()); later(400, () => hooks.syncState()); };
+  const afterSeek = () => soon(() => hooks.afterSeek?.());
 
   q(bar, '.tb-play').onclick = () => P.togglePlay();
   q(bar, '.tb-prev').onclick = () => P.back();
   q(bar, '.tb-next').onclick = () => P.next();
-  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
-  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
+  q(bar, '.tb-shuffle').onclick = () => { P.toggleShuffle(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
+  q(bar, '.tb-repeat').onclick = () => { P.toggleRepeat(); soon(() => hooks.syncState()); later(150, () => hooks.syncState()); };
   q(bar, '.tb-heart').onclick = toggleSave;
-  q(bar, '.tb-art').onclick = () => openNP('lyrics');
-  q(bar, '.tb-lyrics').onclick = () => openNP('lyrics');
+  q(bar, '.tb-art').onclick = () => hooks.openNP('lyrics');
+  q(bar, '.tb-lyrics').onclick = () => hooks.openNP('lyrics');
   // While the DJ plays, Spotify's own bar has a DJ button (no label, the DJ's icon) that asks the DJ to switch it up.
   // Tess shows its own copy of that button and clicks Spotify's, so it does exactly what Spotify's does.
   const stockDj = () => [...document.querySelectorAll('[data-testid="now-playing-bar"] button:not([aria-label]):not([data-testid])')]
-    .find((b) => b.querySelector('svg'));
+    .find((b) => b.querySelector('svg') && !b.closest('[data-testid^="now-playing-widget"]'));
   q(bar, '.tb-dj').onclick = () => stockDj()?.click();
   q(bar, '.tb-queue').onclick = () => spotifyButton('[data-testid="control-button-queue"]')?.click();
-  q(bar, '.tb-mini').onclick = () => openMini();
+  q(bar, '.tb-mini').onclick = () => hooks.openMini();
+  q(bar, '.tb-more').onclick = (e) => earlyClicks.push(() => q(bar, '.tb-more').onclick(e));
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
-  q(bar, '.tb-prog').onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration()));
+  // press or drag along the top edge of the bar; the time under the pointer shows above it, and the song jumps on release
+  const prog = q(bar, '.tb-prog');
+  const progAt = (e) => { const r = prog.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  let scrub = null; // where along the line the press is
+  const showTime = (e) => {
+    const f = progAt(e), tip = q(bar, '.tb-time');
+    tip.textContent = `${fmt(f * duration())} of ${fmt(duration())}`;
+    tip.style.transform = `translate(${Math.round(f * prog.clientWidth)}px) translateX(-50%)`;
+    return f;
+  };
+  const placeLine = (f) => {
+    q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
+    q(bar, '.tb-prog b').style.transform = `translateX(${Math.round(f * prog.clientWidth)}px)`;
+  };
+  prog.onpointerdown = (e) => {
+    if (e.button !== 0 || !item()) return;
+    try { prog.setPointerCapture(e.pointerId); } catch {}
+    prog.classList.add('held');
+    placeLine(scrub = showTime(e));
+  };
+  prog.onpointermove = (e) => { const f = showTime(e); if (scrub !== null) placeLine(scrub = f); };
+  prog.onpointerup = prog.onpointercancel = (e) => {
+    if (scrub === null) return;
+    const f = scrub;
+    scrub = null;
+    prog.classList.remove('held');
+    if (e.type === 'pointerup') P.seek(Math.round(f * P.getDuration()));
+    afterSeek();
   };
   const barVol = q(bar, '.tb-vol input');
   barVol.oninput = () => P.setVolume(Number(barVol.value));
 
+  await boot;
+  if (stale() || !hasGlobals()) return;
+  html.classList.add('tess');
+  onDispose(() => html.style.removeProperty('--tess-accent'));
+  onDispose(() => html.classList.remove('tess', 'tess-artist', 'tess-discography', 'tess-hero-light', 'tess-playing',
+    'tess-side-lyrics-off', 'tess-lib-wide', 'tess-lib-rail', 'tess-on-settings', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled', 'tess-night'));
+  applySettings();
+  paintWindow();
+  mount(ambient);
+  mount(bar);
+  // Populate the floating bar immediately with zero layout reads so it paints in the same frame as Spotify's bar (#200).
+  bar.classList.add('tess-liquid');
+  (() => {
+    const m = meta();
+    const art = artUrl();
+    const title = item() ? m.title || item().name || '' : 'Nothing playing';
+    bar.classList.toggle('empty', !item());
+    const album = m.album_title || '';
+    const sub = [m.artist_name, album.toLowerCase() !== title.toLowerCase() && album].filter(Boolean).join(' — ');
+    setArt(q(bar, '.tb-art img'), art);
+    q(bar, '.tb-title span').textContent = title;
+    q(bar, '.tb-sub span').textContent = sub;
+    const playing = isPlaying();
+    const playBtn = q(bar, '.tb-play');
+    playBtn.dataset.v = playing ? I.pause : I.play;
+    playBtn.innerHTML = playBtn.dataset.v;
+    html.classList.toggle('tess-playing', playing);
+    q(bar, '.tb-shuffle').classList.toggle('active', !!safe(() => P.getShuffle(), false));
+    const repeat = safe(() => P.getRepeat(), 0);
+    q(bar, '.tb-repeat').classList.toggle('active', repeat > 0);
+    q(bar, '.tb-repeat').classList.toggle('one', repeat === 2);
+    const sb = item() ? saveButton() : null;
+    const saved = sb ? /bright-accent/.test(sb.className) : !!item() && safe(() => P.getHeart(), false);
+    const hb = q(bar, '.tb-heart');
+    hb.classList.toggle('active', saved);
+    hb.dataset.v = saved ? I.saved : I.unsaved;
+    hb.innerHTML = hb.dataset.v;
+    hb.setAttribute('aria-label', saved ? 'Saved — change where it is saved' : 'Add to playlist');
+    barVol.value = safe(() => P.getVolume(), 0);
+    const quality = document.querySelector('[data-testid="context-item-info-quality"]')?.textContent?.trim() || '';
+    q(bar, '.tb-quality').textContent = quality;
+    const sd = item() ? stockDj() : null;
+    const djBtn = q(bar, '.tb-dj');
+    djBtn.hidden = !sd;
+    if (sd) {
+      const svg = sd.querySelector('svg')?.outerHTML || '';
+      djBtn.dataset.icon = svg;
+      djBtn.innerHTML = svg;
+      djBtn.style.setProperty('--dj', sd.style.backgroundColor || '');
+    }
+    const dur = duration() || 1;
+    const f = Math.min(1, Math.max(0, progress() / dur));
+    q(bar, '.tb-prog i').style.transform = `scaleX(${f.toFixed(4)})`;
+    markContainers();
+  })();
+  // A zero-delay timer alone can run before Chrome paints. Post it from the frame, with a
+  // backstop for a window minimised before that frame arrives.
+  if (!document.hidden) await new Promise((resolve) => {
+    const frame = requestAnimationFrame(() => { clearTimeout(timer); setTimeout(resolve, 0); });
+    const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 120);
+  });
+  if (stale()) return;
+  await initRest();
+  return;
+
+  async function initRest() {
+  ensureSpicetifyAnchors();
+  every(60000, paintWindow);
+  if (Spicetify.Menu?.Item) addMenuItem();
+
   // ---------------- full-screen now playing ----------------
-  const ARM_SVG = '<svg class="tn-arm" viewBox="0 0 60 220" aria-hidden="true"><circle cx="30" cy="22" r="18" fill="rgba(255,255,255,.18)" stroke="rgba(255,255,255,.5)"/><circle cx="30" cy="22" r="6" fill="#ddd"/><path d="M30 22 L30 170 L44 200" stroke="#e8e8ea" stroke-width="5" fill="none" stroke-linecap="round"/><rect x="36" y="194" width="16" height="22" rx="3" fill="#cfcfd4"/></svg>';
+  // Distances are fractions of the record canvas. The bearing is (30,25) and the tip
+  // (30,233) in a 60 × 250 viewBox. The same triangle works during a zoom or resize.
+  const armMarkup = (id) => `
+    <svg class="tn-arm" viewBox="0 0 60 250" role="slider" tabindex="0" aria-label="Seek with tonearm"
+         aria-valuemin="0" aria-valuemax="100">
+      <defs>
+        <linearGradient id="${id}-steel">
+          <stop stop-color="#303135"/><stop offset=".14" stop-color="#999a9d"/>
+          <stop offset=".34" stop-color="#fafafa"/><stop offset=".54" stop-color="#b9bbbf"/>
+          <stop offset=".74" stop-color="#66676a"/><stop offset=".88" stop-color="#404145"/><stop offset="1" stop-color="#a8a9ac"/>
+        </linearGradient>
+        <linearGradient id="${id}-joint" x2=".42" y2="1">
+          <stop stop-color="#f8f8fa"/><stop offset=".31" stop-color="#9d9ea0"/>
+          <stop offset=".54" stop-color="#404145"/><stop offset=".78" stop-color="#1b1b1e"/><stop offset="1" stop-color="#737478"/>
+        </linearGradient>
+        <g id="${id}-wand">
+          <path d="M30 7V185Q30 192 26 198L22 205" stroke="#18181a" stroke-width="8" fill="none"/>
+          <rect x="26.6" y="6" width="6.8" height="180" fill="url(#${id}-steel)"/>
+          <path d="M30 184Q30 192 26 198L22 205" stroke="url(#${id}-steel)" stroke-width="6.8" fill="none"/>
+          <rect x="16" y="1" width="28" height="15" rx="3" fill="url(#${id}-steel)" stroke="#141417"/>
+          <path d="M17 5H43M17 8H43M17 11H43" stroke="#0007"/>
+          <circle cx="30" cy="25" r="13" fill="url(#${id}-joint)" stroke="#18181a"/>
+          <circle cx="30" cy="25" r="9" fill="#262629" stroke="#000"/>
+          <circle cx="30" cy="25" r="5.6" fill="url(#${id}-steel)"/>
+          <path d="M27 25H33" stroke="#38383b" stroke-width="1.5"/>
+          <rect x="25.6" y="40" width="8.8" height="9" rx="1" fill="url(#${id}-steel)" stroke="#161619"/>
+          <g transform="rotate(-16 30 233)">
+            <path d="M30 226V233" stroke="#c4c5c8" stroke-width="1.5"/>
+            <rect x="24" y="215" width="12" height="13" rx="1.5" fill="#98999c" stroke="#161619"/>
+            <path d="M30 212L50 221H55" stroke="#bcbec0" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+            <path d="M27 201H33L39 212V224H21V212Z" fill="url(#${id}-joint)" stroke="#111"/>
+            <path d="M28 202H32L37 212V222H23V212Z" fill="#232326"/>
+            <path d="M28 207V214M32 207V214" stroke="#090909" stroke-width="2"/>
+            <circle cx="26" cy="218" r="1.6" fill="#bebec0"/><circle cx="34" cy="218" r="1.6" fill="#bebec0"/>
+          </g>
+        </g>
+      </defs>
+      <circle cx="30" cy="25" r="19" fill="#101012" stroke="url(#${id}-joint)" stroke-width="3"/>
+      <use class="tn-shade" href="#${id}-wand"/>
+      <use class="tn-wand" href="#${id}-wand"/>
+      <path d="M30 12V225" stroke="transparent" stroke-width="54"/>
+    </svg>`;
   const np = mount(el(`
     <div id="tess-np" class="mode-lyrics" aria-hidden="true">
-      <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas><div class="tn-shade"></div></div>
+      <div class="tn-bg"><canvas class="tn-glow" width="128" height="72"></canvas></div>
       <div class="tn-pill tl">
         <button class="tn-close" aria-label="Close">${I.close}</button>
         <button class="tn-mini" aria-label="Open Miniplayer">${I.mini}</button>
@@ -976,27 +1301,28 @@
       </div>
       <div class="tn-stage">
         <div class="tn-player">
-          <div class="tn-flow" aria-hidden="true"></div>
-          <div class="tn-disc"><div class="tn-cover"><img alt=""><video muted loop playsinline></video><i class="tn-spindle"></i></div>${ARM_SVG}</div>
-          <div class="tn-meta">
-            <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
-            <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
-            <button class="tn-round tn-more" aria-label="Go to album">${I.more}</button>
-          </div>
-          <div class="tn-scrub"><i></i><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
-          <div class="tn-times"><span class="tn-cur">0:00</span><span class="tn-quality"></span><span class="tn-rem">-0:00</span></div>
-          <div class="tn-btns">
-            <button class="tn-shuffle tn-sm" aria-label="Shuffle">${I.shuffle}</button>
-            <button class="tn-prev" aria-label="Previous">${I.prev}</button>
-            <button class="tn-play" aria-label="Play or pause">${I.pause}</button>
-            <button class="tn-next" aria-label="Next">${I.next}</button>
-            <button class="tn-repeat tn-sm" aria-label="Repeat">${I.repeat}</button>
+          <div class="tn-flow"><div class="tn-track" aria-label="Queue: every song, in running order"></div><button class="tn-flow-now" hidden>Back to now</button></div>
+          <div class="tn-disc"><div class="tn-body"><div class="tn-cover"><img alt=""><video muted loop playsinline></video></div><div class="tn-platter"><div class="tn-rotor"><img alt=""></div></div></div>${armMarkup('tn-full')}</div>
+          <div class="tn-controls">
+            <div class="tn-meta">
+              <div class="tn-text"><h2></h2><p class="tess-marquee"><span></span></p></div>
+              <button class="tn-round tn-heart" aria-label="Add to playlist">${I.unsaved}</button>
+              <button class="tn-round tn-more" aria-label="Go to album">${I.more}</button>
+            </div>
+            <div class="tn-scrub"><i></i><div class="tn-ribbon"></div><span class="tn-peek"></span></div>
+            <div class="tn-times"><span class="tn-cur">0:00</span><span class="tn-quality"></span><span class="tn-rem">-0:00</span></div>
+            <div class="tn-btns">
+              <button class="tn-shuffle tn-sm" aria-label="Shuffle">${I.shuffle}</button>
+              <button class="tn-prev" aria-label="Previous">${I.prev}</button>
+              <button class="tn-play" aria-label="Play or pause">${I.pause}</button>
+              <button class="tn-next" aria-label="Next">${I.next}</button>
+              <button class="tn-repeat tn-sm" aria-label="Repeat">${I.repeat}</button>
+            </div>
           </div>
         </div>
         <div class="tn-lyrics"><div class="tn-lines"></div><div class="tn-note"></div>
           <div class="tn-sync" aria-label="Lyrics timing"><button data-d="-0.5" aria-label="Lyrics earlier">−</button><button class="tn-sync-now" aria-label="Lyrics follow the song">In sync</button><button data-d="0.5" aria-label="Lyrics later">+</button></div>
         </div>
-        <div class="tn-queue"><h4>Playing Next</h4><div class="tn-qlist"></div></div>
       </div>
       <div class="tn-pill bl tn-nolyr" hidden>${I.lyrics}<span>No lyrics for this song</span></div>
       <div class="tn-pill br">
@@ -1010,36 +1336,162 @@
   // (display: none), so its record, lyrics, video and glass cost nothing while you use the rest of the app.
   let npSleep = 0;
   let npArm = null, sideArm = null;
-  function openNP(mode) {
+  // Capture what is on screen *before* cancelling the last move. Changing
+  // modes halfway through a move starts at that exact position. No snapshots
+  // cover the controls, and only the two endpoints require layout.
+  const controls = q(np, '.tn-controls');
+  const travel = { duration: 520, easing: 'cubic-bezier(.22,.8,.24,1)' };
+  const moves = new Map();
+  let origin, openingFrame = 0, flowSleep = 0;
+  function travelTo(node, from, destination) {
+    if (!from?.width || reduced.matches) return;
+    moves.get(node)?.cancel();
+    moves.delete(node);
+    const box = node.getBoundingClientRect();
+    if (!box.width) return;
+    const still = !destination && ['left', 'top', 'width', 'height'].every(k => Math.abs(from[k] - box[k]) < .5);
+    if (still) return;
+    const relative = r => {
+      const dx = r.left - box.left + (r.width - box.width) / 2;
+      const dy = r.top - box.top + (r.height - box.height) / 2;
+      return `translate(${dx}px,${dy}px) scale(${r.width / box.width},${r.height / box.height})`;
+    };
+    const animation = node.animate([{ transform: relative(from) }, { transform: relative(destination || box) }], travel);
+    moves.set(node, animation);
+    animation.onfinish = () => { if (moves.get(node) === animation) moves.delete(node); };
+  }
+  function changeStage(change) {
+    if (!npOpen || openingFrame || reduced.matches) return change();
+    const media = npDisc.getBoundingClientRect(), buttons = controls.getBoundingClientRect();
+    change();
+    travelTo(npDisc, media);
+    travelTo(controls, buttons);
+  }
+  function openNP(mode, source = q(bar, '.tb-art')) {
     if (stale()) return;
     clearTimeout(npSleep);
-    if (np.classList.contains('asleep')) { np.classList.remove('asleep'); void np.offsetWidth; npArm?.reset(); }
-    renderFlow();
+    cancelAnimationFrame(openingFrame);
+    const asleep = np.classList.contains('asleep');
+    origin = source;
+    // The record flies in from the bar and lands beside the arm, which never leaves the deck. Reopening
+    // halfway through closing turns the whole deck round instead, from exactly where it had got to.
+    const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
+    const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
-    setMode(mode || 'lyrics');
+    np.classList.remove('asleep');
+    np.classList.toggle('landing', asleep);
+    np.classList.remove('nowhere', 'cover-home');
     np.classList.add('open');
     np.setAttribute('aria-hidden', 'false');
-    renderQueue();
-    requestAnimationFrame(fitMarquees);
-    if (np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
-    loop();
+    openingFrame = requestAnimationFrame(() => {
+      openingFrame = 0;
+      if (!npOpen || stale()) return;
+      travelTo(flying, from);
+      if (buttons) travelTo(controls, buttons);
+      setBackdrop(npArt, false);
+      syncProgress();
+      runClock();
+      if (asleep) later(300, () => np.classList.remove('landing'));
+    });
+    setMode(mode || 'lyrics');
+    if (asleep) fitMarqueeBox(q(np, '.tn-text p')); // before the first frame, so a long line never starts cut short
   }
   function closeNP() {
+    if (!npOpen) return;
+    clearTimeout(flowSleep);
+    cancelAnimationFrame(openingFrame);
+    openingFrame = 0;
+    npArm.cancelDrag();
+    levelCover();
+    const target = (origin?.isConnected ? origin : q(bar, '.tb-art')).getBoundingClientRect();
+    let from = npDisc.getBoundingClientRect();
+    if (flowShown()) {
+      const now = cards[playingIndex];
+      const shown = !!now && visibleCards.has(now) && Math.abs(playingIndex - focusIndex) < 1;
+      if (shown) from = now.getBoundingClientRect();
+      np.classList.toggle('cover-home', shown);
+      np.classList.toggle('nowhere', !shown);
+    } else np.classList.toggle('nowhere', !target.width);
+    if (target.width) travelTo(npDisc, from, target);
     npOpen = false;
+    runClock();
+    refreshRecords();
     np.classList.remove('open');
-    q(np, '.tn-cover video').pause();
+    syncFilms();
     np.setAttribute('aria-hidden', 'true');
     clearTimeout(npSleep);
-    npSleep = setTimeout(() => { if (!npOpen) np.classList.add('asleep'); }, 650);
+    npSleep = later(600, () => {
+      if (npOpen) return;
+      np.classList.add('asleep');
+      npArm.park();
+      endSwap();
+      clearFlow();
+      fade?.cancel();
+      fade = null;
+      previousGlow.hidden = true;
+    });
   }
+  onDispose(() => { cancelAnimationFrame(openingFrame); clearTimeout(flowSleep); });
   np.classList.add('asleep');
+  const filmShows = () => np.classList.contains('has-canvas') && !np.classList.contains('mode-queue');
+  // Under the queue the lyrics are out of the page at once and stop following the song. A still copy of them fades
+  // behind the covers as they arrive, and hands its place back if you change your mind halfway.
+  const words = q(np, '.tn-lyrics');
+  let leaving = null;
+  const pose = (node) => { const { opacity, transform } = getComputedStyle(node); return { opacity, transform }; };
+  function wordsLeave() {
+    if (!npOpen || reduced.matches || !words.checkVisibility()) return;
+    const from = pose(words);
+    if (from.opacity < .02) return;
+    leaving?.remove();
+    const copy = leaving = words.cloneNode(true);
+    copy.className = 'tn-words-leaving';
+    copy.inert = true;
+    words.after(copy);
+    copy.animate([from, { opacity: 0, transform: 'translateX(28px)' }], { duration: 460, easing: 'ease-out' }).onfinish = () => {
+      copy.remove();
+      if (leaving === copy) leaving = null;
+    };
+  }
+  function wordsReturn() {
+    if (!leaving) return;
+    if (words.checkVisibility()) words.animate([pose(leaving), {}], { duration: 460, easing: 'ease-out' });
+    leaving.remove();
+    leaving = null;
+  }
   function setMode(m) {
-    np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
-    np.classList.add('mode-' + m);
-    q(np, '.tn-lyr').classList.toggle('on', m === 'lyrics');
-    q(np, '.tn-q').classList.toggle('on', m === 'queue');
-    if (m === 'queue') { renderQueue(); renderFlow(); }
+    clearTimeout(flowSleep);
+    const queue = m === 'queue';
+    if (!queue && cards.length) flowSleep = later(550, clearFlow);
+    const old = npOpen && !openingFrame && queue && !reduced.matches && npDisc.getBoundingClientRect();
+    // The row hangs off the player's column. While that column moves away, the covers fade where they are; and in the
+    // Artwork look the playing cover is not swapped for its double, it simply goes on as the big one.
+    const parting = npOpen && !queue && np.classList.contains('mode-queue') && cards.length;
+    const row = parting && flowBox.getBoundingClientRect();
+    np.classList.toggle('cover-back', !!parting && playingIndex === focusIndex && npLook() === 'cover');
+    flowBox.style.translate = '';
+    if (queue) wordsLeave();
+    changeStage(() => {
+      np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
+      np.classList.add('mode-' + m);
+      q(np, '.tn-lyr').classList.toggle('on', m === 'lyrics');
+      q(np, '.tn-q').classList.toggle('on', queue);
+      if (queue) {
+        npArm.cancelDrag();
+        q(np, '.tn-cover video').pause();
+        openFlow();
+      }
+      syncFilms();
+    });
+    if (row) {
+      const moved = flowBox.getBoundingClientRect();
+      flowBox.style.translate = `${row.left - moved.left}px ${row.top - moved.top}px`;
+    }
+    if (m === 'lyrics') wordsReturn();
+    if (old) travelTo(nowCard() || cards[0] || npDisc, old);
+    refreshRecords();
     lastLine = -2;
+    if (!openingFrame) syncProgress();
     requestAnimationFrame(fitMarquees);
   }
   q(np, '.tn-close').onclick = closeNP;
@@ -1051,214 +1503,609 @@
     np.classList.toggle('vinyl', look === 'vinyl');
     np.classList.toggle('look-canvas', look === 'canvas');
     document.querySelector('.tess-cover-wrap')?.classList.toggle('look-canvas', look === 'canvas');
-    npArm?.reset();
-    sideArm?.reset();
+    if (look !== 'vinyl') { npArm?.cancelDrag(); sideArm?.cancelDrag(); }
     document.querySelector('.tess-cover-wrap')?.classList.toggle('vinyl', look === 'vinyl');
     document.querySelectorAll('.tn-look button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.look === look)));
+    if (npArm) { npArm.place(progress()); refreshRecords(); }
     placeSideArm();
   };
-  const setNpLook = (look) => {
+  const setNpLook = (look, inPanel = false) => {
     settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
     if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    // pressing Video on the panel's own cover means a video there, whatever Settings had it at
+    if (inPanel && look === 'canvas') settings.panelVideo = true;
     saveSettings();
-    applyNpStyle();
+    levelCover();
+    if (look !== 'vinyl') leaveSwap();
+    else if (swap.length === 1) endSwap();
+    changeStage(applyNpStyle);
     syncTrack();
   };
-  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look); });
+  const bindLookButtons = (root) => root.querySelectorAll('.tn-look button').forEach((b) => { b.onclick = () => setNpLook(b.dataset.look, root !== np); });
   bindLookButtons(np);
   applyNpStyle();
 
   // Vinyl tonearm: its angle is the track position (outer groove at the start, inner groove at the end), it rests
   // off the record while paused, and you can pick it up: drop it on the record to play from that spot, or lift it
   // off to pause. The same arm works on the full-screen record and the small one in the Now Playing panel.
-  function createArm(host, disc, armEl, isVinyl, restGap = 26, bounds = null) {
-    let REST = -28, START = 2, END = 24;
-    let measured = false;
-    let drag = null;
-    // The stylus moves inward at an even pace, like a real groove: its distance from the record's centre goes from the
-    // outer edge (song start) to the label's edge (song end) in step with the song. The arm's angle is worked out from
-    // that distance; an angle moving evenly with time would leave the stylus nearly still near the label for the last
-    // part of the song, because near the end of the arm's swing turning it barely changes the distance.
-    // table: [angle, distance] from the outer groove to the label, distance always falling.
-    let table = [[2, 1], [24, 0]];
-    const angleForDist = (r) => {
-      const t = table;
-      if (r >= t[0][1]) return t[0][0];
-      for (let i = 1; i < t.length; i++) {
-        if (r >= t[i][1]) { const [a0, d0] = t[i - 1], [a1, d1] = t[i]; return a0 + (a1 - a0) * (d0 - r) / ((d0 - d1) || 1); }
-      }
-      return t[t.length - 1][0];
-    };
-    const distForAngle = (a) => {
-      const t = table;
-      if (a <= t[0][0]) return t[0][1];
-      for (let i = 1; i < t.length; i++) {
-        if (a <= t[i][0]) { const [a0, d0] = t[i - 1], [a1, d1] = t[i]; return d0 + (d1 - d0) * (a - a0) / ((a1 - a0) || 1); }
-      }
-      return t[t.length - 1][1];
-    };
-    // the pivot from the arm's unrotated box (its rotated bounding box moves as it turns)
-    const pivot = () => {
-      const p = armEl.parentElement.getBoundingClientRect();
-      const w = armEl.clientWidth || armEl.getBBox?.().width || 0;
-      const h = armEl.clientHeight || 0;
-      const left = parseFloat(getComputedStyle(armEl).left) || (p.width - w);
-      const top = parseFloat(getComputedStyle(armEl).top) || 0;
-      return [p.left + left + w / 2, p.top + top + h * 0.1];
-    };
-    const armBox = (angle) => {
-      const [px, py] = pivot();
-      const w = armEl.clientWidth || armEl.getBBox?.().width || 0;
-      const h = armEl.clientHeight || 0;
-      const a = angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-      for (const [x, y] of [[-w / 2, -h * 0.1], [w / 2, -h * 0.1], [w / 2, h * 0.9], [-w / 2, h * 0.9]]) {
-        const rx = px + x * c - y * s, ry = py + x * s + y * c;
-        if (rx < left) left = rx;
-        if (rx > right) right = rx;
-        if (ry < top) top = ry;
-        if (ry > bottom) bottom = ry;
-      }
-      return { left, right, top, bottom };
-    };
-    const fitRest = () => {
-      REST = START - restGap;
-      if (!bounds) return;
-      const b = bounds();
-      if (!b) return;
-      const inside = (a) => {
-        const box = armBox(a);
-        return box.left >= b.left && box.right <= b.right && box.top >= b.top && box.bottom <= b.bottom;
-      };
-      if (inside(REST)) return;
-      for (let a = REST; a <= START; a += 0.25) { if (inside(a)) { REST = a; return; } }
-      REST = START;
-    };
-    function measure() {
-      // rects are honest only once the player's opening scale has landed — transforms do not fire
-      // ResizeObserver, so measuring mid-animation built an angle table that stayed wrong for good.
-      if (getComputedStyle(host).transform !== 'none') { measured = false; return; }
-      // measured on the disc box rather than the cover: the cover scales itself down while paused, and
-      // a table built against that smaller record left the stylus hanging off the vinyl afterwards
-      const rec = disc.getBoundingClientRect();
-      if (!rec.width) { measured = false; return; }
-      const [px, py] = pivot();
-      const sc = (armEl.clientWidth || 96) / 60;
-      const tx = (44 - 30) * sc, ty = (205 - 22) * sc;
-      const cx = rec.left + rec.width / 2, cy = rec.top + rec.height / 2;
-      const dist = (deg) => { const a = deg * Math.PI / 180; const x = px + tx * Math.cos(a) - ty * Math.sin(a); const y = py + tx * Math.sin(a) + ty * Math.cos(a); return Math.hypot(x - cx, y - cy); };
-      // the arm swings inward as its angle grows; only the part of the swing where the distance keeps falling counts
-      let dMin = -40, minD = Infinity;
-      for (let d = -40; d <= 80; d += 0.25) { const r = dist(d); if (r < minD) { minD = r; dMin = d; } }
-      const rOuter = rec.width / 2 * 0.95;
-      const rInner = Math.max(rec.width * 0.205, minD + 2);   // the label's edge, or as close to it as the arm reaches
-      const next = [];
-      for (let d = -40; d <= dMin; d += 0.25) { const r = dist(d); if (r <= rOuter + 2 && r >= rInner - 0.01) next.push([d, r]); }
-      if (next.length < 2) { measured = false; return; }
-      table = next;
-      START = angleForDist(rOuter); END = angleForDist(rInner); REST = START - restGap;
-      table = [[START, rOuter], ...next.filter(([d]) => d > START && d < END), [END, rInner]];
-      fitRest();
-      measured = true;
+  function createArm(disc, armEl, isVinyl, rest = -2) {
+    // Solve the pivot–centre–stylus triangle both ways. Matching the renderer's
+    // radii keeps the tip on the groove even at the last second of a song.
+    const outer = .455 * .956, inner = .455 * .399;
+    const bearing = Math.hypot(.4, .4), length = 208 * .003, deg = 180 / Math.PI;
+    const angleAt = r => 45 - deg * Math.acos((bearing ** 2 + length ** 2 - r ** 2) / (2 * bearing * length));
+    const radiusAt = a => Math.sqrt(bearing ** 2 + length ** 2 - 2 * bearing * length * Math.cos((45 - a) / deg));
+    const start = angleAt(outer), end = angleAt(inner);
+    const clamp = f => Math.max(0, Math.min(1, f));
+    let drag = null, angle = rest, settled = 0;
+    function turn(a) {
+      // A long swing gets its time. The clock's next small step must not cut it short.
+      if (!drag && Math.abs(angle - a) > 1) settled = performance.now() + 760;
+      armEl.classList.toggle('parking', !drag && performance.now() < settled);
+      angle = a;
+      armEl.style.transform = `rotate(${a}deg)`;
     }
-    // song position → stylus distance (even pace from the outer groove to the label) → arm angle
-    const frac = (ms) => Math.max(0, Math.min(1, ms / (P.getDuration() || 1)));
-    const angleFor = (ms) => {
-      const t = table, rOut = t[0][1], rIn = t[t.length - 1][1];
-      return angleForDist(rOut - (rOut - rIn) * frac(ms));
-    };
-    function place(ms) {
+    // A small record that has stopped turning keeps its arm still too, so nothing is drawn at rest. A seek or a
+    // cancelled drag always puts the arm back on the song (now).
+    function place(ms, now = false) {
       if (drag || !isVinyl()) return;
-      if (!measured) measure();
-      armEl.style.transform = `rotate(${isPlaying() ? angleFor(ms) : REST}deg)`;
+      const f = clamp(ms / (duration() || 1));
+      const next = isPlaying() ? angleAt(outer - (outer - inner) * f) : rest;
+      if (!now && angle !== rest && next !== rest) {
+        if (disc !== npDisc && !disc.classList.contains('turning')) return;
+        if (Math.abs(next - angle) < 1 && performance.now() < settled) return;
+      }
+      if (angle !== next || !armEl.style.transform) turn(next);
+      const value = String(Math.round(f * 100));
+      if (armEl.getAttribute('aria-valuenow') !== value) armEl.setAttribute('aria-valuenow', value);
     }
-    const pointerAngle = (e) => { const [cx, cy] = pivot(); return Math.atan2(cx - e.clientX, e.clientY - cy) * 180 / Math.PI; };
-    const armAngleNow = () => parseFloat((armEl.style.transform.match(/-?[\d.]+/) || [REST])[0]);
-    const releaseCapture = (id) => { try { if (armEl.hasPointerCapture?.(id)) armEl.releasePointerCapture(id); } catch {} };
-    const letGo = () => {
-      if (!drag) return;
+    const pointerAngle = e => {
+      const r = disc.getBoundingClientRect();
+      return Math.atan2(r.left + .9 * r.width - e.clientX, e.clientY - r.top - .1 * r.height) * deg;
+    };
+    function letGo() {
       const id = drag.pointerId;
       drag = null;
       armEl.classList.remove('held');
-      releaseCapture(id);
-    };
-    const cancelDrag = () => {
+      if (armEl.hasPointerCapture?.(id)) armEl.releasePointerCapture(id);
+    }
+    function cancelDrag() {
       if (!drag) return;
       letGo();
-      place(safe(() => P.getProgress(), 0));
-    };
-    armEl.addEventListener('pointerdown', (e) => {
-      if (drag) return;
+      place(progress(), true);
+    }
+    // Take hold of the arm where it is on screen, part way through a swing or a change of record included.
+    function grasp() {
+      const m = new DOMMatrixReadOnly(getComputedStyle(armEl).transform);
+      for (const a of armEl.getAnimations()) if (!a.transitionProperty) a.cancel();
+      settled = 0;
+      if (!m.isIdentity) turn(Math.max(rest, Math.min(end, Math.atan2(m.b, m.a) * deg)));
+    }
+    armEl.addEventListener('pointerdown', e => {
+      if (drag || e.button !== 0 || !isVinyl()) return;
+      e.stopPropagation();
       e.preventDefault();
+      grasp();
       try { armEl.setPointerCapture(e.pointerId); } catch {}
-      drag = { pointerId: e.pointerId, offset: armAngleNow() - pointerAngle(e) };
+      drag = { pointerId: e.pointerId, offset: angle - pointerAngle(e) };
       armEl.classList.add('held');
     });
-    armEl.addEventListener('pointermove', (e) => {
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      const a = Math.max(REST, Math.min(END + 2, pointerAngle(e) + drag.offset));
-      drag.angle = a;
-      armEl.style.transform = `rotate(${a}deg)`;
+    armEl.addEventListener('pointermove', e => {
+      if (drag?.pointerId !== e.pointerId) return;
+      const a = pointerAngle(e) + drag.offset;
+      // Crossing the top of the bearing mustn't jump straight to the last groove.
+      turn(Math.max(rest, Math.min(end, a + 360 * Math.round((angle - a) / 360))));
     });
-    armEl.addEventListener('pointerup', (e) => {
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      const a = drag.angle ?? REST;
+    armEl.addEventListener('pointerup', e => {
+      if (drag?.pointerId !== e.pointerId) return;
       letGo();
-      if (a < START - 4 || (bounds && a <= REST + 0.5)) { if (isPlaying()) P.pause(); }
-      else {
-        const t = table, rOut = t[0][1], rIn = t[t.length - 1][1];
-        const f = Math.max(0, Math.min(1, (rOut - distForAngle(a)) / ((rOut - rIn) || 1)));
-        P.seek(Math.round(f * P.getDuration()));
-        if (!isPlaying()) P.play();
+      if (angle < start - 1) {
+        if (isPlaying()) P.pause();
+        place(progress(), true);
+        return;
       }
+      const f = clamp((outer - radiusAt(angle)) / (outer - inner));
+      P.seek(Math.round(f * duration()));
+      if (!isPlaying()) P.play();
+      afterSeek();
     });
-    armEl.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
-    armEl.addEventListener('lostpointercapture', (e) => { if (drag && e.pointerId === drag.pointerId) cancelDrag(); });
+    armEl.addEventListener('keydown', e => {
+      const delta = { ArrowLeft: -5000, ArrowDown: -5000, ArrowRight: 5000, ArrowUp: 5000, Home: -Infinity, End: Infinity }[e.key];
+      if (delta == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      P.seek(Math.max(0, Math.min(duration(), progress() + delta)));
+      afterSeek();
+    });
+    for (const event of ['pointercancel', 'lostpointercapture']) armEl.addEventListener(event, e => {
+      if (drag?.pointerId === e.pointerId) cancelDrag();
+    });
     listen(window, 'blur', cancelDrag);
     listen(document, 'visibilitychange', () => { if (document.hidden) cancelDrag(); });
     onDispose(cancelDrag);
-    // re-measure whenever the record changes size or the player is narrowed (queue open), not only on
-    // window resize — and only a completed measurement counts, so a transient bail retried next draw
-    const observer = new ResizeObserver(() => {
-      if (!isVinyl()) return;
-      measure();
-      if (bounds && !drag) place(safe(() => P.getProgress(), 0));
-    });
-    observer.observe(disc); observer.observe(host);
-    onDispose(() => observer.disconnect());
-    return { place, reset: () => { measured = false; } };
+    // Back on its post while nobody is looking, ready to swing over when the player opens.
+    const park = () => { if (!drag) { turn(rest); settled = 0; armEl.classList.remove('parking'); } };
+    return { place, cancelDrag, park };
   }
-  npArm = createArm(np, q(np, '.tn-disc'), q(np, '.tn-arm'), () => np.classList.contains('vinyl'));
-  function placeSideArm() {
-    if (!sideArm || !coverWrap?.isConnected) return;
-    sideArm.place(safe(() => P.getProgress(), 0));
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const decks = [];
+  let spinUntil = 0, spinRest = 0, spinSong, wasPlaying = false;
+  function refreshRecords() {
+    const playing = isPlaying(), song = item()?.uri;
+    if (playing && (!wasPlaying || song !== spinSong)) {
+      spinUntil = performance.now() + 12000;
+      clearTimeout(spinRest);
+      spinRest = later(12000, refreshRecords);
+    }
+    wasPlaying = playing;
+    spinSong = song;
+    for (const deck of decks) deck.update();
+  }
+  onDispose(() => clearTimeout(spinRest));
+  listen(document, 'visibilitychange', refreshRecords);
+  listen(reduced, 'change', refreshRecords);
+
+  function createRecord(disc, rotor, enabled, full = false) {
+    // In a head-on view of black vinyl the highlights and concentric grooves
+    // are fixed in the room. Only the spiral and paper turn. Composite that
+    // centre from one real draw instead of rerunning a full Retina shader at 60 Hz.
+    const face = el('<div class="tn-wax" aria-hidden="true"></div>');
+    const spiral = el('<canvas class="tn-runout" aria-hidden="true"></canvas>');
+    const pin = el('<i class="tn-pin" aria-hidden="true"></i>');
+    disc.prepend(face);
+    disc.append(pin);
+    rotor.prepend(spiral);
+    let size = 0, pixels = 0, visible = false, hovered = false, record = null, releaseTimer = 0;
+    let rate = 0, target = 0, ramp = 0;
+    function motor(on, stop) {
+      const next = on ? 1 : 0;
+      if (target === next && (!stop || !rate && !ramp)) return;
+      cancelAnimationFrame(ramp);
+      ramp = 0;
+      target = next;
+      const animation = !stop && rotor.getAnimations().find(a => a.animationName === 'tn-spin');
+      if (!animation) {
+        rate = 0;
+        disc.classList.remove('turning');
+        return;
+      }
+      disc.classList.add('turning');
+      const from = rate, start = performance.now();
+      const accelerate = now => {
+        const f = Math.max(0, Math.min(1, (now - start) / (on ? 520 : 600)));
+        rate = from + (target - from) * f;
+        animation.updatePlaybackRate(rate);
+        if (f < 1) ramp = requestAnimationFrame(accelerate);
+        else { ramp = 0; if (!on) disc.classList.remove('turning'); }
+      };
+      accelerate(start);
+    }
+    function release() {
+      record?.dispose();
+      record = null;
+      pixels = 0;
+      face.replaceChildren();
+      spiral.width = spiral.height = 0;
+      disc.classList.remove('pressed');
+    }
+    function update() {
+      const active = enabled() && size > 0 && visible;
+      const showing = active && !document.hidden && full === npOpen;
+      const turn = showing && !reduced.matches && wasPlaying && (full || hovered || performance.now() < spinUntil);
+      if (full) motor(turn, !showing || reduced.matches);
+      else disc.classList.toggle('turning', turn);
+      if (!active) {
+        if (record && !releaseTimer) releaseTimer = later(600, () => { releaseTimer = 0; release(); });
+        return;
+      }
+      clearTimeout(releaseTimer);
+      releaseTimer = 0;
+      const dpr = devicePixelRatio;
+      if (!showing || pixels === Math.round(size * dpr) || !window.TessRecord3D) return;
+      pixels = Math.round(size * dpr);
+      record?.dispose();
+      // Keep the last good face until its replacement has actually drawn.
+      const sheet = document.createElement('canvas');
+      face.append(sheet);
+      while (face.childElementCount > 2) face.children[1].remove();
+      record = window.TessRecord3D.create(sheet, { kind: 'vinyl', size, dpr, onDraw() {
+        if (sheet.previousElementSibling) sheet.previousElementSibling.remove();
+        const n = Math.round(sheet.width * .346);
+        spiral.width = spiral.height = n;
+        const inset = (sheet.width - n) / 2;
+        spiral.getContext('2d').drawImage(sheet, inset, inset, n, n, 0, 0, n, n);
+        disc.classList.add('pressed');
+      } });
+    }
+    const resize = new ResizeObserver(([e]) => { size = e.contentRect.width; update(); });
+    // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
+    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
+    resize.observe(disc);
+    seen.observe(disc);
+    if (!full) {
+      disc.addEventListener('pointerenter', () => { hovered = true; update(); placeSideArm(); });
+      disc.addEventListener('pointerleave', () => { hovered = false; update(); });
+    }
+    decks.push({ update });
+    listen(window, 'resize', update);
+    onDispose(() => {
+      cancelAnimationFrame(ramp);
+      clearTimeout(releaseTimer);
+      resize.disconnect();
+      seen.disconnect();
+      release();
+    });
+  }
+  const npDisc = q(np, '.tn-disc');
+  const npVinyl = () => npOpen && np.classList.contains('vinyl') && !np.classList.contains('mode-queue');
+  npArm = createArm(npDisc, q(npDisc, '.tn-arm'), npVinyl, -6);
+  const platter = q(npDisc, '.tn-platter'), jacket = q(npDisc, '.tn-cover');
+  createRecord(platter, q(platter, '.tn-rotor'), npVinyl, true);
+  // Keep the old paper on the platter until it has lifted clear. Both labels
+  // share the motor, so a skip in either direction preserves angular velocity.
+  const label = q(platter, 'img');
+  let swap = [];
+  function endSwap() {
+    for (const a of swap) a.cancel();
+    swap = [];
+    q(platter, '.tn-old-label')?.remove();
+  }
+  // Another look, part way through a change of record: the one in the air fades from where it is.
+  function leaveSwap() {
+    if (!swap.length) return;
+    const { transform, opacity } = getComputedStyle(platter);
+    endSwap();
+    swap = [platter.animate([{ transform, opacity }, { transform, opacity: 0 }], { duration: 480, easing: 'ease-out' })];
+    swap[0].onfinish = endSwap;
+  }
+  function changeRecord(art, uri) {
+    if (uri === label.dataset.song && label.getAttribute('src') === (art || null)) return;
+    const replace = label.dataset.song && label.dataset.song !== uri && npVinyl() && !document.hidden && !reduced.matches;
+    label.dataset.song = uri || '';
+    if (!replace) endSwap();
+    else {
+      npArm.cancelDrag();
+      const arm = q(npDisc, '.tn-arm');
+      const level = 'perspective(1200px) translateX(0) rotateY(0deg) scale(1)', off = 'rotate(-6deg)';
+      // Skipping again halfway carries on from the record and arm on screen, with the paper that is showing.
+      const again = swap.length > 1 && swap[1].playState === 'running', seen = getComputedStyle(platter);
+      const from = again ? { transform: seen.transform === 'none' ? level : seen.transform, opacity: seen.opacity } : { transform: level, opacity: 1 };
+      const armFrom = getComputedStyle(arm).transform;
+      const old = q(platter, '.tn-old-label');
+      const last = again && old && getComputedStyle(old).opacity === '1' ? old.cloneNode() : label.cloneNode();
+      endSwap();
+      last.className = 'tn-old-label';
+      label.after(last);
+      const timing = { duration: 580, easing: 'linear' };
+      const ease = 'cubic-bezier(.27,.1,.28,1)';
+      swap = [
+        last.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, easing: 'steps(1, end)', duration: 280, fill: 'forwards' }),
+        platter.animate([
+          { ...from, offset: 0, easing: again ? ease : 'linear' },
+          ...(again ? [] : [{ ...from, offset: .16, easing: ease }]),
+          { transform: 'perspective(1200px) translateX(-14%) rotateY(15deg) scale(.93)', opacity: 0, offset: .48 },
+          { transform: 'perspective(1200px) translateX(12%) rotateY(-12deg) scale(.94)', opacity: 0, offset: .49, easing: ease },
+          { transform: level, opacity: 1, offset: .87 },
+          { transform: level, opacity: 1, offset: 1 },
+        ], timing),
+        arm.animate([
+          { transform: armFrom === 'none' ? off : armFrom, easing: ease },
+          { transform: off, offset: .23 },
+          { transform: off, offset: .67, easing: ease },
+          { offset: 1 },
+        ], timing),
+      ];
+      swap[1].onfinish = endSwap;
+    }
+    setArt(label, art);
+  }
+  onDispose(endSwap);
+
+  let tiltFrame = 0;
+  npDisc.addEventListener('pointermove', e => {
+    if (reduced.matches || npLook() !== 'cover' || tiltFrame || e.pointerType === 'touch') return;
+    tiltFrame = requestAnimationFrame(() => {
+      tiltFrame = 0;
+      if (!npOpen || stale() || npLook() !== 'cover') return;
+      const r = npDisc.getBoundingClientRect();
+      if (!r.width) return;
+      const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+      jacket.style.transform = `perspective(1400px) rotateX(${-y * 7}deg) rotateY(${x * 7}deg)`;
+    });
+  });
+  function levelCover() {
+    cancelAnimationFrame(tiltFrame);
+    tiltFrame = 0;
+    jacket.style.transform = '';
+  }
+  npDisc.addEventListener('pointerleave', levelCover);
+  onDispose(levelCover);
+  function placeSideArm(now) {
+    if (sideArm && coverWrap.isConnected) sideArm.place(progress(), now);
   }
 
-  // Cover Flow of the queue around the cover: what played before on the left, what's next on the right.
-  // Click a card to jump to it.
-  function renderFlow() {
-    const st = safe(() => Spicetify.Platform.PlayerAPI.getState()) || {};
-    const prev = (st.previousItems || []).slice(-3);
-    const next = (st.nextItems || []).filter((t) => t.uri?.startsWith('spotify:track') || t.uri?.startsWith('spotify:episode')).slice(0, 4);
-    const flow = q(np, '.tn-flow');
-    const cards = [...prev.map((t, i) => [t, i - prev.length]), ...next.map((t, i) => [t, i + 1])];
-    flow.replaceChildren(...cards.map(([t, k]) => {
-      const c = el('<button class="tn-card"><img alt=""><span><b></b><small></small></span></button>');
-      const a = Math.abs(k), dir = Math.sign(k);
-      // fanned out to each side, turned toward the middle, further ones smaller and dimmer
-      c.style.transform = `translateX(${dir * (62 + (a - 1) * 34)}%) translateZ(${-a * 160}px) rotateY(${-dir * 32}deg) scale(${1 - a * 0.08})`;
-      c.style.opacity = String(1 - a * 0.25);
-      c.style.zIndex = String(10 - a);
-      q(c, 'img').src = imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || '');
-      q(c, 'b').textContent = t.name || '';
-      q(c, 'small').textContent = (t.artists || []).map((a) => a.name).join(', ');
-      c.onclick = async () => {
-        if (k < 0) { for (let n = 0; n < -k; n++) await P.back(); }
-        else { for (let n = 0; n < k; n++) await P.next(); }
-      };
-      return c;
-    }));
+  // ---------------- the queue: every song, in running order (#173) ----------------
+  // The lists Spotify itself counts as the DJ, the ones it shows "The DJ doesn't have a queue" for.
+  const DJ_LISTS = ['37i9dQZF1EYkqdzj48dyYq', '37i9dQZF1EYkqdzj8OSOas', '37i9dQZF1EYkqdzjdvy3mw', '37i9dQZF1EYkqdzjicdiyA', '37i9dQZF1EYkqdzjmSSxKE', '37i9dQZF1EYkqdzjrzxMWI'].map((id) => 'spotify:playlist:' + id);
+  const isDj = (context) => !!context && (DJ_LISTS.includes(context.uri) || context.metadata?.lexicon_set_type === 'your_dj');
+  // Spotify's list also holds markers that are not songs, and the DJ's spoken links.
+  const isSong = (t) => /^spotify:(track|episode|local):/.test(t?.uri || '') && t.metadata?.is_narration !== 'true';
+  // The one place the running order is read. Spotify 1.3.14 has no Spicetify.Queue, so the player itself is asked:
+  // what has played from its state, what is coming from its queue (songs added by hand play first).
+  function queueNow() {
+    const api = safe(() => Spicetify.Platform.PlayerAPI);
+    const st = safe(() => api.getState()) || {};
+    const { current, queued, nextUp } = window.TessLink.queue.snapshot();
+    return { context: st.context || P.data?.context, current: current || st.item || item(),
+      played: Array.isArray(st.previousItems) ? st.previousItems.filter(isSong) : [], coming: [...queued, ...nextUp].filter(isSong) };
   }
+
+  const flowBox = q(np, '.tn-flow'), track = q(flowBox, '.tn-track'), backNow = q(flowBox, '.tn-flow-now');
+  const flowShown = () => npOpen && np.classList.contains('mode-queue');
+  let flowSig = '', flowFrame = 0;
+  const nowCard = () => track.querySelector('.tn-card[data-when="now"]');
+  const centreOf = (node) => node.offsetLeft + node.offsetWidth / 2;
+  const viewCentre = () => track.scrollLeft + track.clientWidth / 2;
+  const centreOn = (node, behavior = 'auto') => { if (node) track.scrollTo({ left: centreOf(node) - track.clientWidth / 2, behavior: reduced.matches ? 'instant' : behavior }); };
+  // Measuring across the whole row prevents fractional-pixel rounding from accumulating over a long queue.
+  const cardPitch = (cards) => cards.length > 1
+    ? (cards.at(-1).offsetLeft - cards[0].offsetLeft) / (cards.length - 1) : cards[0]?.offsetWidth || 1;
+
+  function playFromQueue(t, when, context) {
+    if (when === 'now') { if (!isPlaying()) P.play(); return; }
+    const api = safe(() => Spicetify.Platform.PlayerAPI);
+    // The player can only skip forward to a given song. A song already played starts its list again from there; one
+    // that was never part of the list (added by hand, or by Autoplay) plays on its own.
+    const restart = () => (api?.play && context?.uri && t.uid && !isDj(context) && !['queue', 'autoplay'].includes(t.provider)
+      ? api.play({ uri: context.uri }, {}, { skipTo: { uri: t.uri, uid: t.uid } })
+      : P.playUri(t.uri));
+    const go = when === 'coming' && api?.skipTo ? () => api.skipTo(t) : restart;
+    Promise.resolve().then(go).catch(() => P.playUri(t.uri)).catch(() => {});
+  }
+
+  // One camera for the row. Move the origin from each card's centre to the
+  // window centre before projecting. The native scroller still owns momentum,
+  // accessibility and hit testing, even part way through a turn.
+  let cards = [], focusIndex = 0, playingIndex = -1;
+  let visibleCards = new Set(), entry = [];
+  function finishEntry() {
+    for (const a of entry) a.cancel();
+    for (const [node, a] of moves) if (node.classList.contains('tn-card')) { a.cancel(); moves.delete(node); }
+    entry = [];
+  }
+  // A cover's place depends only on how far it is from the middle of the window. That path is worked out once, and
+  // each cover on screen holds a paused animation of it which the row scrubs. Writing a transform instead made Chrome
+  // match every style rule again for each cover on every frame (about 9 ms here).
+  const placed = new Map();
+  let path = null;
+  const poseAt = (d, size, pitch) => {
+    const side = Math.sin(Math.max(-1, Math.min(1, d)) * Math.PI / 2);
+    const lens = 3.6 * size, depth = size * (.84 * side * side + .39 * Math.abs(d));
+    const x = size * (.51 * d + .34 * side) * (1 + depth / lens);
+    return `translateX(${-d * pitch}px) perspective(${lens}px) translate3d(${x}px,0px,${-depth}px) rotateY(${-side * 53}deg)`;
+  };
+  function unplace() {
+    for (const a of placed.values()) a.cancel();
+    placed.clear();
+  }
+  function placeCard(c, d, size, pitch, reach) {
+    const end = reach + 1;
+    if (path?.size !== size || path.pitch !== pitch || path.end !== end) {
+      unplace();
+      const stops = [];
+      for (let at = -end; at <= end; at += Math.abs(at) < 1 || at === -1 ? 1 / 16 : 1 / 4) stops.push(at);
+      path = { size, pitch, end, effect: new KeyframeEffect(null, stops.map(at => ({ offset: (at + end) / (2 * end), transform: poseAt(at, size, pitch), zIndex: String(1000 - Math.round(Math.abs(at) * 16)) })), { duration: 2000 * end, fill: 'both' }) };
+    }
+    let a = placed.get(c);
+    if (!a) {
+      const effect = new KeyframeEffect(path.effect);
+      effect.target = c;
+      a = new Animation(effect, document.timeline);
+      a.pause();
+      placed.set(c, a);
+    }
+    a.currentTime = Math.max(0, Math.min(2000 * end, (d + end) * 1000));
+  }
+  function layoutFlow(opening = false) {
+    if (!flowShown() || !cards.length) return;
+    const size = cards[0].offsetWidth, pitch = cardPitch(cards), first = centreOf(cards[0]), mid = viewCentre();
+    if (!size || !pitch) return;
+    const position = (mid - first) / pitch;
+    const reach = Math.ceil(track.clientWidth / size + 1);
+    const visible = new Set();
+    focusIndex = Math.max(0, Math.min(cards.length - 1, Math.round(position)));
+    const from = Math.max(0, focusIndex - reach), to = Math.min(cards.length - 1, focusIndex + reach);
+    for (let i = from; i <= to; i++) {
+      const c = cards[i], d = i - position;
+      visible.add(c);
+      if (!visibleCards.has(c)) {
+        c.style.visibility = c.style.contentVisibility = 'visible';
+        const img = c.firstElementChild;
+        if (img.dataset.src && !img.hasAttribute('src')) img.src = img.dataset.src;
+      }
+      placeCard(c, d, size, pitch, reach);
+      c.toggleAttribute('data-centre', i === focusIndex);
+      const tab = i === focusIndex ? 0 : -1;
+      if (c.tabIndex !== tab) c.tabIndex = tab;
+      if (opening && !reduced.matches && i !== focusIndex) {
+        const behind = `translateX(${-d * pitch}px) perspective(${3.6 * size}px) translate3d(0px,0px,${-size * .4}px) rotateY(0deg)`;
+        entry.push(c.animate([{ transform: behind }, { transform: poseAt(d, size, pitch) }], { duration: 540, easing: 'cubic-bezier(.2,.8,.2,1)' }));
+      }
+    }
+    for (const c of visibleCards) if (!visible.has(c)) {
+      c.style.visibility = c.style.contentVisibility = 'hidden';
+      placed.get(c)?.cancel();
+      placed.delete(c);
+      c.removeAttribute('data-centre');
+      c.tabIndex = -1;
+    }
+    visibleCards = visible;
+    const near = playingIndex < 0 || Math.abs(playingIndex - position) < 1.2;
+    if (backNow.hidden !== near) backNow.hidden = near;
+  }
+  const moveFlow = () => {
+    if (!flowShown() || flowFrame) return;
+    flowFrame = requestAnimationFrame(function drawQueue() { flowFrame = 0; layoutFlow(); });
+  };
+
+  // Out of sight, a cover keeps its place in the row but its picture and words cost nothing to style or lay out.
+  const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
+  function renderFlow(fresh = false) {
+    if (!flowShown()) return;
+    const { context, current, played, coming } = queueNow();
+    const list = [...played.map((t) => [t, 'played']), ...(current ? [[current, 'now']] : []), ...coming.map((t) => [t, 'coming'])];
+    const seen = new Map();
+    const songs = list.map(([t, when]) => {
+      const id = t.uid || t.uri, n = (seen.get(id) || 0) + 1;
+      seen.set(id, n);
+      return { t, when, key: `${id}#${n}` };
+    });
+    const note = coming.length ? '' : isDj(context) ? 'The DJ picks each song as it goes, so there is nothing lined up yet.' : 'Nothing queued. Spotify Autoplay picks what comes next.';
+    const sig = JSON.stringify([songs.map((s) => [s.key, s.when, s.t.name, s.t.metadata?.title, s.t.artists, s.t.images, s.t.metadata?.image_url]), note, context?.uri]);
+    if (sig === flowSig && !fresh) return;
+    flowSig = sig;
+    finishEntry();
+    const old = new Map(cards.map(c => [c.dataset.key, c]));
+    // Where the person was looking, so a change of song does not pull the row away from what they scrolled to.
+    let kept = null, before = null;
+    if (!fresh && old.size) {
+      const mid = viewCentre(), now = nowCard();
+      before = now?.dataset.key;
+      if (now && Math.abs(centreOf(now) - mid) > cardPitch(cards) * 1.2) {
+        const near = cards[focusIndex];
+        kept = { key: near.dataset.key, off: centreOf(near) - mid };
+      }
+    }
+    playingIndex = songs.findIndex(song => song.when === 'now');
+    cards = songs.map(({ t, when, key }) => {
+      const c = old.get(key) || blankCard.cloneNode(true);
+      c.dataset.key = key;
+      c.dataset.when = when;
+      c.setAttribute('aria-current', String(when === 'now'));
+      const img = q(c, 'img'), src = (when === 'now' && artUrl()) || imageUrl(t.images?.[0]?.url || t.album?.images?.[0]?.url || t.metadata?.image_url || '');
+      if (img.dataset.src !== src) {
+        img.dataset.src = src;
+        if (src && visibleCards.has(c)) img.src = src;
+        else img.removeAttribute('src');
+      }
+      const who = (t.artists || []).map((a) => a.name).filter(Boolean).join(', ');
+      q(c, 'b').textContent = t.name || t.metadata?.title || '';
+      q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' · ') : who;
+      c.title = [q(c, 'b').textContent, who].filter(Boolean).join(' — ');
+      c.onclick = () => playFromQueue(t, when, context);
+      return c;
+    });
+    const nodes = [...cards];
+    if (note) { const n = el('<p class="tn-flow-note"></p>'); n.textContent = note; nodes.push(n); }
+    track.replaceChildren(...nodes);
+    const by = (key) => nodes.find((n) => n.dataset?.key === key);
+    const stay = kept && by(kept.key);
+    if (stay) track.scrollLeft = centreOf(stay) - kept.off - track.clientWidth / 2;
+    else {
+      const now = nowCard(), was = before && by(before);
+      if (was && was !== now) { centreOn(was); centreOn(now, 'smooth'); }
+      else centreOn(now || nodes[0]);
+    }
+    layoutFlow(fresh);
+  }
+
+  function openFlow() {
+    finishEntry();
+    renderFlow(true);
+  }
+  function clearFlow() {
+    finishEntry();
+    cancelAnimationFrame(flowFrame);
+    flowFrame = 0;
+    flowSig = '';
+    cards = [];
+    visibleCards.clear();
+    unplace();
+    track.replaceChildren();
+    flowBox.style.translate = '';
+    np.classList.remove('cover-back');
+  }
+  onDispose(clearFlow);
+  track.addEventListener('scroll', moveFlow, { passive: true });
+  track.addEventListener('wheel', (e) => {
+    finishEntry();
+    // Horizontal trackpad momentum is native. A mouse wheel moves along the row too.
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault();
+    track.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? track.clientWidth : 1);
+  }, { passive: false });
+  // Leave taps on the original button. After a deliberate drag, capture
+  // on the track so a release over a different cover cannot play it.
+  let pull = null;
+  track.addEventListener('pointerdown', e => {
+    if (e.button || !e.isPrimary || e.pointerType === 'touch') return;
+    track.scrollTo({ left: track.scrollLeft, behavior: 'instant' });
+    pull = { id: e.pointerId, x: e.clientX, start: track.scrollLeft, time: e.timeStamp, speed: 0 };
+  });
+  listen(window, 'pointermove', e => {
+    if (pull?.id !== e.pointerId) return;
+    const dx = pull.x - e.clientX;
+    if (!track.hasPointerCapture(e.pointerId)) {
+      if (Math.abs(dx) < 5) return;
+      finishEntry();
+      track.setPointerCapture(e.pointerId);
+    }
+    const dt = Math.max(1, e.timeStamp - pull.time);
+    pull.speed = .3 * pull.speed + .7 * dx / dt;
+    pull.time = e.timeStamp;
+    pull.x = e.clientX;
+    pull.start += dx;
+    track.scrollLeft = pull.start;
+  });
+  listen(window, 'pointerup', e => {
+    if (pull?.id !== e.pointerId) return;
+    if (track.hasPointerCapture(e.pointerId) && flowShown() && cards.length) {
+      const coast = reduced.matches || e.timeStamp - pull.time > 90 ? 0 : Math.max(-6, Math.min(6, pull.speed)) * 165;
+      const nearest = Math.round((viewCentre() + coast - centreOf(cards[0])) / cardPitch(cards));
+      centreOn(cards[Math.max(0, Math.min(cards.length - 1, nearest))], 'smooth');
+    }
+    pull = null;
+  });
+  for (const event of ['pointercancel', 'lostpointercapture', 'blur']) listen(window, event, e => {
+    if (event === 'blur' || pull?.id === e.pointerId) pull = null;
+  });
+  track.addEventListener('keydown', e => {
+    const i = { ArrowRight: focusIndex + 1, ArrowLeft: focusIndex - 1, Home: 0, End: cards.length - 1 }[e.key];
+    if (!cards[i]) return;
+    e.preventDefault();
+    finishEntry();
+    centreOn(cards[i]);
+    layoutFlow();
+    cards[i].focus({ preventScroll: true });
+  });
+  backNow.onclick = () => { finishEntry(); centreOn(nowCard(), 'smooth'); };
+  listen(window, 'resize', () => {
+    if (flowShown()) { finishEntry(); centreOn(cards[focusIndex]); layoutFlow(); }
+  });
+
+  // While the DJ plays, Spotify's side panel says there is no queue. When Spotify does hand over the DJ's next songs
+  // the full-screen queue shows them, so that card goes: the two must not tell different stories.
+  const DJ_CARD_KEY = 'web-player.your-dj.npv.queue.title';
+  function markDjCard() {
+    const marked = document.querySelector('[data-tess-dj-card]');
+    if (!isDj(P.data?.context) || !queueNow().coming.length) { marked?.removeAttribute('data-tess-dj-card'); return; }
+    if (marked) return;
+    // Spotify's own words in the person's language; its class names change with every version
+    const titles = [safe(() => Spicetify.Locale.get(DJ_CARD_KEY)), "The DJ doesn't have a queue"].filter((t) => t && t !== DJ_CARD_KEY);
+    for (const side of document.querySelectorAll('.Root__right-sidebar, .Root__right-sidebar-peek')) {
+      const title = [...side.querySelectorAll('h2, h3, h4, div, span, p')].find((n) => !n.firstElementChild && titles.includes(n.textContent.trim()));
+      if (!title) continue;
+      let card = title;
+      for (let up = 0; up < 3 && card.textContent.trim() === title.textContent.trim(); up++) card = card.parentElement;
+      // never anything bigger than the card itself
+      if (card !== side && card.textContent.length < 400) card.setAttribute('data-tess-dj-card', '');
+      return;
+    }
+  }
+  onDraw(markDjCard, { roots: ['.Root__right-sidebar', '.Root__right-sidebar-peek'] });
+  onDispose(() => document.querySelector('[data-tess-dj-card]')?.removeAttribute('data-tess-dj-card'));
+
+
   q(np, '.tn-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
   q(np, '.tn-gear').onclick = openSettings;
   q(np, '.tn-lyr').onclick = () => setMode(np.classList.contains('mode-lyrics') ? 'none' : 'lyrics');
@@ -1266,8 +2113,8 @@
   q(np, '.tn-play').onclick = () => P.togglePlay();
   q(np, '.tn-prev').onclick = () => P.back();
   q(np, '.tn-next').onclick = () => P.next();
-  q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); later(150, syncState); };
-  q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); later(150, syncState); };
+  q(np, '.tn-shuffle').onclick = () => { P.toggleShuffle(); soon(syncState); later(150, syncState); };
+  q(np, '.tn-repeat').onclick = () => { P.toggleRepeat(); soon(syncState); later(150, syncState); };
   q(np, '.tn-heart').onclick = toggleSave;
   q(np, '.tn-more').onclick = () => {
     const uri = item()?.album?.uri;
@@ -1276,6 +2123,7 @@
   q(np, '.tn-scrub').onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration()));
+    afterSeek();
   };
   const npVol = q(np, '.tn-vol');
   npVol.oninput = () => P.setVolume(Number(npVol.value));
@@ -1288,19 +2136,56 @@
   // A subtitle only scrolls when it is too long to fit; the scroll loops while it is on screen and restarts
   // from the left whenever the text changes (the animation only resets if 'scrolling' leaves and returns).
   function fitMarqueeBox(box) {
+    if (!npOpen && box.closest('#tess-np')) return;
     const own = box.classList.contains('tess-marquee');
     const span = own ? box.firstElementChild : box.querySelector('[data-tess-marquee-text]');
     if (!span) return;
-    const overflow = span.scrollWidth - box.clientWidth;
+    // the bar drops the format label before it makes its artist line scroll
+    if (box.matches('#tess-bar .tb-sub')) {
+      // If it still overflows with the format hidden, showing the format can only make it worse.
+      if (bar.hasAttribute('data-noq') && span.scrollWidth - box.clientWidth <= 4) delete bar.dataset.noq;
+      if (!bar.hasAttribute('data-noq') && span.scrollWidth - box.clientWidth > 4) bar.dataset.noq = '';
+    }
+    const overflow = span.scrollWidth - box.clientWidth + (parseFloat(getComputedStyle(box).paddingLeft) || 0);
+    const wasScrolling = own ? box.classList.contains('scrolling') : box.hasAttribute('data-tess-scrolling');
     if (box.dataset.txt !== span.textContent) {
       box.dataset.txt = span.textContent;
-      if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
-      void box.offsetWidth;
+      if (wasScrolling && overflow > 4) {
+        // Rewind the same animation without removing its class and forcing a second layout.
+        for (const animation of span.getAnimations()) if (animation.animationName === 'tess-marquee') animation.currentTime = 0;
+      }
     }
-    if (overflow > 4) { if (own) box.classList.add('scrolling'); else box.setAttribute('data-tess-scrolling', ''); }
-    else if (own) box.classList.remove('scrolling'); else box.removeAttribute('data-tess-scrolling');
-    box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + 24)}px`);
+    if (own) box.classList.toggle('scrolling', overflow > 4);
+    else box.toggleAttribute('data-tess-scrolling', overflow > 4);
+    let tail = 24;
+    if (own && box.closest('.tn-text')) {
+      // The marquee rests for three seconds. Put its right edge in the last gap that fits, so a
+      // half word is never left on screen during that pause. Measure relative to the moving span.
+      let edge = 0;
+      if (overflow > 4 && span.firstChild?.nodeType === Node.TEXT_NODE) {
+        // Ranges include the player's opening zoom, but the mask uses unscaled CSS pixels.
+        const scale = box.getBoundingClientRect().width / box.offsetWidth || 1;
+        const range = document.createRange(), start = span.getBoundingClientRect().left;
+        range.setStart(span.firstChild, 0);
+        const inset = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+        for (const gap of span.textContent.matchAll(/\s+/g)) {
+          range.setEnd(span.firstChild, gap.index + gap[0].length);
+          const right = inset + (range.getBoundingClientRect().right - start) / scale;
+          if (right > box.clientWidth) break;
+          // Keep the separator with the album and leave the first pixel of the next word outside the mask.
+          if (span.textContent[gap.index - 1] !== '—') edge = right - 0.5;
+        }
+      }
+      if (edge) {
+        box.style.setProperty('--tess-word-edge', edge + 'px');
+        tail = box.clientWidth - edge + 5;
+      } else box.style.removeProperty('--tess-word-edge');
+    }
+    box.style.setProperty('--tess-marquee-shift', `-${Math.max(0, overflow + tail)}px`);
   }
+  const textWidth = new ResizeObserver(() => fitMarqueeBox(q(np, '.tn-text p')));
+  textWidth.observe(q(np, '.tn-text p'));
+  onDispose(() => textWidth.disconnect());
   function fitMarquees() {
     for (const box of document.querySelectorAll('.tess-marquee, [data-tess-marquee]')) fitMarqueeBox(box);
   }
@@ -1342,8 +2227,7 @@
           <div class="tw-step" data-step="2">
             <h2>The window</h2>
             <div class="tw-toggles">
-              <label><span><b>Colour from the music</b><small>The window takes on the colours of what's playing.</small></span><input type="checkbox" data-key="tintWindow"></label>
-              <label><span><b>Follow the time of day</b><small>Warm mornings, neutral afternoons, low blue at night.</small></span><input type="checkbox" data-key="circadian"></label>
+              <label><span><b>Dimmer at night</b><small>The window gets a little darker after 8 pm.</small></span><input type="checkbox" data-key="circadian"></label>
               <label><span><b>Moving artist pages</b><small>Artist pages open on a looping video when there is one.</small></span><input type="checkbox" data-key="artistVideo"></label>
               <label><span><b>Live lyrics beside the music</b><small>Synced lyrics in the Now Playing panel.</small></span><input type="checkbox" data-key="sideLyrics"></label>
             </div>
@@ -1464,89 +2348,397 @@
     card.focus({ preventScroll: true });
   }
 
+  // ---------------- layout by available room (#268) ----------------
+  // The page column wins. The side panels are capped, the queue / now-playing panel floats over the page as a sheet
+  // when docking it would leave the page less than PAGE_MIN, and the bar sits inside the page column, giving up its
+  // lesser controls to a "More" menu as it narrows. All of it is Tess's own CSS marks: Spotify's elements stay where
+  // React put them and its saved panel sizes are never written. (The library's narrow rail is Spotify's own.)
+  const PAGE_MIN = 640;
+  const floating = () => html.dataset.tessLayout === 'float';
+  const sidePanel = () => document.querySelector('.Root__right-sidebar');
+  const sideShown = () => (sidePanel()?.offsetWidth || 0) > 60;
+  const setVar = (name, value) => { if (html.style.getPropertyValue(name) !== value) html.style.setProperty(name, value); };
+  function setSheet(open) {
+    if (!floating()) return;
+    html.dataset.tessSheet = open ? 'open' : 'closed';
+    q(bar, '.tb-queue').setAttribute('aria-pressed', String(open));
+  }
+  let sideWas;
+  const columnWatch = new ResizeObserver(() => fitLayout());
+  // a capped library keeps its size when Spotify asks for another width, so the request itself is watched too
+  const askWatch = new MutationObserver(() => fitLayout());
+  // the bar's artist line scrolls only while it does not fit, and the bar's width settles after the window's
+  const subWatch = new ResizeObserver(() => fitMarqueeBox(q(bar, '.tb-sub')));
+  subWatch.observe(q(bar, '.tb-sub'));
+  const watched = new WeakSet();
+  onDispose(() => {
+    columnWatch.disconnect();
+    askWatch.disconnect();
+    subWatch.disconnect();
+    delete html.dataset.tessLayout;
+    delete html.dataset.tessSheet;
+    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
+    html.removeAttribute('data-tess-narrow');
+  });
+  const LEAST = { lib: 250, side: 280 };
+  let lastAsk = { lib: 0, side: 0, w: 0 };
+  let mover = '';
+  // no cap while both fit beside a PAGE_MIN page; otherwise the mover gives way, or each gives up its share
+  function fitPanels(want, room, mover) {
+    const over = want.lib + want.side - room;
+    if (over <= 0) return { ...want };
+    const spare = (k) => Math.max(0, want[k] - LEAST[k]);
+    const out = { ...want };
+    if (mover && spare(mover) >= over) out[mover] -= over;
+    else {
+      const both = spare('lib') + spare('side') || 1;
+      for (const k of ['lib', 'side']) out[k] -= Math.min(spare(k), (over * spare(k)) / both);
+    }
+    return { lib: Math.floor(out.lib), side: Math.floor(out.side) };
+  }
+  function fitLayout() {
+    const nav = document.querySelector('.Root__nav-bar');
+    const main = document.querySelector('.Root__main-view');
+    if (!nav || !main) return;
+    if (!watched.has(nav)) askWatch.observe(nav, { attributes: true, attributeFilter: ['style'] });
+    for (const n of [nav, main, sidePanel()]) if (n && !watched.has(n)) { watched.add(n); columnWatch.observe(n); }
+    // worked out from what Spotify asks for, not from what is on screen, so the two layouts cannot chase each other
+    const asked = parseFloat(getComputedStyle(nav).getPropertyValue('--left-sidebar-width')) || nav.offsetWidth;
+    const askedSide = parseFloat(sidePanel()?.querySelector('.main-nowPlayingView-container')?.style.width) || (sideShown() ? LEAST.side : 0);
+    // its expanded view is the one state without an "Expand" button, and is never capped; a wide drag keeps the button
+    const expanded = asked > 440 && !nav.querySelector('button[aria-label="Expand Your Library"]');
+    const room = innerWidth - PAGE_MIN - 32;
+    const float = !expanded && Math.min(asked, LEAST.lib) + LEAST.side > room;
+    const want = { lib: asked, side: float ? 0 : askedSide };
+    // the panel he is dragging gives way, never the other one; a window resize takes from both
+    if (lastAsk.w !== innerWidth) mover = '';
+    else if (want.lib !== lastAsk.lib) mover = 'lib';
+    else if (want.side !== lastAsk.side) mover = 'side';
+    lastAsk = { ...want, w: innerWidth };
+    const caps = fitPanels(want, room, mover);
+    setVar('--tess-lib-cap', expanded || caps.lib >= want.lib ? 'none' : caps.lib + 'px');
+    setVar('--tess-side-cap', float || caps.side >= want.side ? 'none' : caps.side + 'px');
+    if (float !== floating()) {
+      html.dataset.tessLayout = float ? 'float' : 'dock';
+      if (float) setSheet(false);
+      else { delete html.dataset.tessSheet; q(bar, '.tb-queue').removeAttribute('aria-pressed'); }
+      sideWas = sideShown();
+    }
+    // something asked for the panel: show the sheet
+    const shown = sideShown();
+    if (float && shown && sideWas === false) setSheet(true);
+    sideWas = shown;
+    // When the library takes over, the right panel can still be docked. Centre on the visible shelf.
+    const r = (expanded ? nav : main).getBoundingClientRect();
+    html.toggleAttribute('data-tess-narrow', r.width < 760);
+    if (r.width < 360) {
+      html.style.removeProperty('--tess-col-c');
+      html.style.removeProperty('--tess-col-w');
+    } else {
+      setVar('--tess-col-c', Math.round(r.left + r.width / 2) + 'px');
+      setVar('--tess-col-w', Math.min(920, Math.round(r.width - 32)) + 'px');
+    }
+    fitBar();
+  }
+  function fitBar() {
+    const w = bar.offsetWidth;
+    if (!w) return;
+    const fit = String(w >= 860 ? 0 : w >= 720 ? 1 : w >= 600 ? 2 : 3);
+    if (bar.dataset.fit === fit) return;
+    bar.dataset.fit = fit;
+    closeMore();
+  }
+  q(bar, '.tb-queue').onclick = () => {
+    const stock = spotifyButton('[data-testid="control-button-queue"]');
+    if (!floating()) return stock?.click();
+    const queueUp = sideShown() && (stock?.getAttribute('aria-pressed') === 'true' || !!document.querySelector('#Desktop_PanelContainer_Id[aria-label="Queue"]'));
+    if (queueUp) return setSheet(html.dataset.tessSheet !== 'open');
+    stock?.click();
+    setSheet(true);
+  };
+  listen(document, 'pointerdown', (e) => {
+    if (!floating() || html.dataset.tessSheet !== 'open' || !(e.target instanceof Element)) return;
+    if (!e.target.closest('.Root__right-sidebar, #tess-bar, #tess-more, #tess-np, #global-nav-bar, [data-tippy-root], #context-menu, [role="menu"], [role="dialog"]')) setSheet(false);
+  }, true);
+  listen(document, 'keydown', (e) => {
+    if (e.key === 'Escape' && !npOpen && floating() && html.dataset.tessSheet === 'open') setSheet(false);
+  });
+  // Spotify's friend activity button toggles the panel: with the sheet tucked away, the first press only brings it out
+  listen(document, 'click', (e) => {
+    const b = e.target instanceof Element && e.target.closest('#global-nav-bar button[aria-label*="ctivity"]');
+    if (!b || !floating()) return;
+    if (html.dataset.tessSheet === 'closed' && b.getAttribute('aria-pressed') === 'true' && sideShown()) { e.preventDefault(); e.stopPropagation(); }
+    setSheet(true);
+  }, true);
+
+  // ---------------- the bar's "More" menu ----------------
+  // [bar control it stands for, label, the bar width step (data-fit) from which the bar hides it]
+  const MORE = [['shuffle', 'Shuffle', 2], ['repeat', 'Repeat', 2], ['dj', 'DJ: switch it up', 2], ['lyrics', 'Lyrics', 3], ['queue', 'Queue', 3], ['devices', 'Connect to a device', 2], ['mini', 'Miniplayer', 1]];
+  const moreBtn = q(bar, '.tb-more');
+  const moreMenu = mount(el(`
+    <div id="tess-more" role="menu" aria-label="More controls" hidden>
+      ${MORE.map(([k, label]) => `<button type="button" role="${k === 'shuffle' || k === 'repeat' ? 'menuitemcheckbox' : 'menuitem'}" data-k="${k}" tabindex="-1">${I[k] || I.more}<span>${label}</span><em></em></button>`).join('')}
+      <div class="tm-vol">${I.volume}<input type="range" min="0" max="1" step="0.01" aria-label="Volume" tabindex="-1"></div>
+      <div class="tm-quality"></div>
+    </div>`));
+  const moreVol = q(moreMenu, '.tm-vol input');
+  moreVol.oninput = () => P.setVolume(Number(moreVol.value));
+  function syncMore() {
+    const fit = Number(bar.dataset.fit) || 0;
+    for (const item of moreMenu.querySelectorAll('button')) {
+      const [k, , from] = MORE.find((m) => m[0] === item.dataset.k);
+      const own = q(bar, '.tb-' + k);
+      item.hidden = fit < from || own.hidden;
+      if (k === 'shuffle' || k === 'repeat') {
+        const on = own.classList.contains('active');
+        item.setAttribute('aria-checked', String(on));
+        q(item, 'em').textContent = !on ? 'Off' : own.classList.contains('one') ? 'One' : 'On';
+      }
+    }
+    q(moreMenu, '.tm-vol').hidden = fit < 1;
+    moreVol.value = barVol.value;
+    q(moreMenu, '.tm-quality').textContent = fit >= 1 ? q(bar, '.tb-quality').textContent : '';
+  }
+  function closeMore(refocus) {
+    const menu = document.getElementById('tess-more');
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    moreBtn.setAttribute('aria-expanded', 'false');
+    if (refocus) moreBtn.focus();
+  }
+  const moreItems = () => [...moreMenu.querySelectorAll('button:not([hidden]), .tm-vol:not([hidden]) input')];
+  moreBtn.onclick = (e) => {
+    if (!moreMenu.hidden) return closeMore();
+    syncMore();
+    moreMenu.hidden = false;
+    moreBtn.setAttribute('aria-expanded', 'true');
+    const b = bar.getBoundingClientRect();
+    moreMenu.style.bottom = Math.round(innerHeight - b.top + 10) + 'px';
+    moreMenu.style.right = Math.max(8, Math.round(innerWidth - b.right)) + 'px';
+    // from the keyboard (no pointer), focus goes into the menu
+    if (!e.detail) moreItems()[0]?.focus();
+  };
+  moreMenu.addEventListener('click', (e) => {
+    const item = e.target.closest('button[data-k]');
+    if (!item) return;
+    q(bar, '.tb-' + item.dataset.k).click();
+    if (item.dataset.k === 'shuffle' || item.dataset.k === 'repeat') later(200, syncMore);
+    else closeMore(e.detail === 0);
+  });
+  moreMenu.addEventListener('keydown', (e) => {
+    const all = moreItems(), i = all.indexOf(document.activeElement);
+    const to = e.key === 'ArrowDown' ? all[(i + 1) % all.length] : e.key === 'ArrowUp' ? all[(i - 1 + all.length) % all.length]
+      : e.key === 'Home' ? all[0] : e.key === 'End' ? all[all.length - 1] : null;
+    if (to) { e.preventDefault(); e.stopPropagation(); to.focus(); }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMore(true); }
+  });
+  listen(document, 'pointerdown', (e) => { if (e.target instanceof Element && !e.target.closest('#tess-more, .tb-more')) closeMore(); }, true);
+
+  // the full-screen player's left pill follows the player's edge
+  const npWatch = new ResizeObserver(() => {
+    const left = q(np, '.tn-player').offsetLeft;
+    // only in the two-column looks: a centred player would drag the pill into the one on the right
+    if (left) np.style.setProperty('--np-left', Math.max(92, left < np.offsetWidth / 4 ? left : 0) + 'px');
+  });
+  npWatch.observe(q(np, '.tn-player'));
+  npWatch.observe(q(np, '.tn-stage'));
+  onDispose(() => npWatch.disconnect());
+  listen(window, 'resize', () => { closeMore(); fitLayout(); });
+  onDraw(fitLayout, { selectors: ['.Root__nav-bar', '.Root__main-view', '.Root__right-sidebar', '.Root__top-container'], roots: ['.Root__right-sidebar'] });
+  // The shared placement timer also covers columns that appear late.
+  fitLayout();
+
   // ---------------- liquid glass ----------------
-  // Apple's Liquid Glass bends what's behind it near its edges (a lens), keeps the middle clear, and catches light on
-  // the rim. Each glass surface gets a displacement map drawn for its own size and corner radius: red/green encode how
-  // far to push each pixel, strongest in a band along the edge and zero in the centre. The filter is used as the
-  // element's backdrop-filter, so it refracts the real content underneath, then softly blurs and saturates it.
+  // Each floating control gets an SVG filter drawn for its own size and corner radius, used as its backdrop-filter:
+  // the page behind it is softened, bent where the rim is curved (refraction through a glass bezel), and a thin
+  // specular line catches light on that rim. The middle stays flat so text on it stays readable.
+  //
+  // The refraction profile, displacement map and specular map are adapted from archisvaze/liquid-glass
+  // (https://github.com/archisvaze/liquid-glass):
+  //
+  //   MIT License. Copyright (c) 2026 Archis Vaze
+  //
+  //   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  //   documentation files (the "Software"), to deal in the Software without restriction, including without
+  //   limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+  //   Software, and to permit persons to whom the Software is furnished to do so, subject to the following
+  //   conditions: The above copyright notice and this permission notice shall be included in all copies or
+  //   substantial portions of the Software.
+  //
+  //   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+  //   TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+  //   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+  //   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  //   DEALINGS IN THE SOFTWARE.
   const svgNS = 'http://www.w3.org/2000/svg';
   const glassDefs = document.createElementNS(svgNS, 'svg');
+  // Encodes can finish after a visibility change. Inserting a filter is not a Spotify layout change.
+  glassDefs.id = 'tess-glass-defs';
   glassDefs.setAttribute('width', '0');
   glassDefs.setAttribute('height', '0');
   glassDefs.style.position = 'absolute';
   mount(glassDefs);
-  function lensMap(w, h, r, edge) {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const x = c.getContext('2d');
-    const img = x.createImageData(w, h);
+  const IOR = 1.6;
+  // dark stays as it is, bright is pressed down: white text on the glass keeps 4.5:1 even over a white page
+  const TONE = '0 0.23 0.42 0.54 0.6';
+  // how far a ray entering a convex squircle bezel lands from where it went in, sampled from the rim inwards
+  function refractionProfile(thickness, bezel, samples = 96) {
+    const eta = 1 / IOR;
+    const height = (x) => Math.pow(1 - Math.pow(1 - x, 4), 0.25);
+    const out = new Float64Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const x = (i + 0.5) / samples;
+      const y = height(x);
+      const slope = (height(Math.min(1, x + 0.0001)) - y) / 0.0001;
+      const mag = Math.hypot(slope, 1);
+      const nx = -slope / mag, ny = -1 / mag;
+      const k = 1 - eta * eta * (1 - ny * ny);
+      if (k < 0) continue;
+      const bend = eta * ny + Math.sqrt(k);
+      const dy = eta - bend * ny;
+      out[i] = (-bend * nx) * ((y * bezel + thickness) / dy);
+    }
+    return out;
+  }
+  // red/green: how far each pixel of the rim samples inwards. specular: the light along the rim.
+  function lensMaps(w, h, r, bezel) {
+    const profile = refractionProfile(bezel * 1.5, bezel);
+    const max = Math.max(1, ...profile.map(Math.abs));
+    const canvas = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    const map = canvas(), spec = canvas();
+    const mapData = map.getContext('2d').createImageData(w, h), specData = spec.getContext('2d').createImageData(w, h);
+    const lx = Math.cos(Math.PI / 3), ly = Math.sin(Math.PI / 3);
+    // The map is neutral except at the rim. Skip the interior even on a large menu.
+    const band = Math.ceil(Math.max(bezel, r));
+    const neutral = new Uint32Array(new Uint8Array([128, 128, 0, 255]).buffer)[0];
+    const colour = new Uint32Array(mapData.data.buffer), shine = new Uint32Array(specData.data.buffer);
+    colour.fill(neutral);
     for (let py = 0; py < h; py++) {
+      const skipMid = py >= band && py < h - band && band * 2 < w;
       for (let px = 0; px < w; px++) {
-        // distance to the rounded-rect border, and the outward normal there
-        const qx = Math.max(Math.abs(px + 0.5 - w / 2) - (w / 2 - r), 0);
-        const qy = Math.max(Math.abs(py + 0.5 - h / 2) - (h / 2 - r), 0);
-        const inside = r - Math.hypot(qx, qy);
-        const d = Math.min(inside, Math.min(px, w - px, py, h - py) + (qx || qy ? 0 : 0));
-        const t = Math.max(0, 1 - Math.max(0, d) / edge); // 1 at the edge, 0 past the band
-        const k = t * t * (3 - 2 * t);                     // smooth falloff
-        let nx = Math.sign(px + 0.5 - w / 2) * (qx ? qx / (Math.hypot(qx, qy) || 1) : (Math.abs(px + 0.5 - w / 2) > w / 2 - edge ? 1 : 0));
-        let ny = Math.sign(py + 0.5 - h / 2) * (qy ? qy / (Math.hypot(qx, qy) || 1) : (Math.abs(py + 0.5 - h / 2) > h / 2 - edge ? 1 : 0));
+        if (skipMid && px === band) px = w - band;
         const i = (py * w + px) * 4;
-        // pull the edge inward: samples come from further inside, which magnifies/bends like a thick lens
-        img.data[i] = 128 - nx * k * 127;
-        img.data[i + 1] = 128 - ny * k * 127;
-        img.data[i + 2] = 128;
-        img.data[i + 3] = 255;
+        const x = px + 0.5 < r ? px + 0.5 - r : px + 0.5 > w - r ? px + 0.5 - (w - r) : 0;
+        const y = py + 0.5 < r ? py + 0.5 - r : py + 0.5 > h - r ? py + 0.5 - (h - r) : 0;
+        let nx, ny, fromRim;
+        if (x && y) {
+          const dist = Math.hypot(x, y);
+          nx = x / dist; ny = y / dist; fromRim = r - dist;
+        }
+        else {
+          // along the straight sides the nearest rim is the closest edge
+          const l = px + 0.5, t = py + 0.5, right = w - l, bottom = h - t;
+          fromRim = Math.min(l, t, right, bottom);
+          nx = fromRim === l ? -1 : fromRim === right ? 1 : 0;
+          ny = nx ? 0 : fromRim === t ? -1 : 1;
+        }
+        // The entire straight run between corners samples the same point on the rim profile.
+        const repeat = px === band && w > 2 * band;
+        if (fromRim < 0 || fromRim >= bezel) {
+          if (repeat) px = w - band - 1;
+          continue;
+        }
+        const d = profile[Math.min(profile.length - 1, (fromRim / bezel * profile.length) | 0)] / max;
+        mapData.data[i] = 128 - nx * d * 127;
+        mapData.data[i + 1] = 128 - ny * d * 127;
+        const facing = Math.abs(nx * lx - ny * ly);
+        const edge = Math.max(0, 1 - fromRim / 2.2);
+        const light = facing * Math.sqrt(edge);
+        specData.data[i] = specData.data[i + 1] = specData.data[i + 2] = 255;
+        specData.data[i + 3] = 215 * light * light;
+        if (repeat) {
+          const start = py * w + px, end = (py + 1) * w - band;
+          colour.fill(colour[start], start + 1, end);
+          shine.fill(shine[start], start + 1, end);
+          px = w - band - 1;
+        }
       }
     }
-    x.putImageData(img, 0, 0);
-    return c.toDataURL();
+    map.getContext('2d').putImageData(mapData, 0, 0);
+    spec.getContext('2d').putImageData(specData, 0, 0);
+    return { map, spec, max };
   }
   const glassCache = new Map();
-  function glassFilter(w, h, r) {
-    w = Math.max(8, Math.round(w)); h = Math.max(8, Math.round(h)); r = Math.min(Math.round(r), Math.floor(Math.min(w, h) / 2));
-    const key = `${w}x${h}r${r}`;
-    if (glassCache.has(key)) return glassCache.get(key);
-    const id = 'tess-glass-' + glassCache.size;
+  let glassSerial = 0;
+  // Encode both full-size maps off the main thread. A resize may overtake an earlier encode.
+  const encodeMap = (canvas) => new Promise((resolve) => canvas.toBlob(resolve));
+  const dropGlass = (v) => {
+    v.node.remove();
+    v.urls.forEach((url) => URL.revokeObjectURL(url));
+  };
+  onDispose(() => { glassCache.forEach(dropGlass); glassCache.clear(); });
+  const glassPending = new Map();
+  async function makeGlass(w, h, r, key) {
+    const id = 'tess-glass-' + glassSerial++;
+    const short = Math.min(w, h);
+    const bezel = Math.max(6, Math.min(16, Math.round(short * 0.28)));
+    const maps = lensMaps(w, h, r, bezel);
+    const blobs = await Promise.all([encodeMap(maps.map), encodeMap(maps.spec)]);
+    if (stale() || blobs.some((b) => !b)) return;
+    const [map, spec] = blobs.map((b) => URL.createObjectURL(b));
+    const { max } = maps;
     const f = document.createElementNS(svgNS, 'filter');
     f.setAttribute('id', id);
     f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
     f.setAttribute('color-interpolation-filters', 'sRGB');
     f.innerHTML = `
-      <feImage href="${lensMap(w, h, r, Math.min(22, Math.min(w, h) / 2.4))}" x="0" y="0" width="${w}" height="${h}" result="map"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(70, Math.min(w, h) * 1.2)}" xChannelSelector="R" yChannelSelector="G" result="r"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(62, Math.min(w, h) * 1.05)}" xChannelSelector="R" yChannelSelector="G" result="g"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="${Math.min(54, Math.min(w, h) * 0.9)}" xChannelSelector="R" yChannelSelector="G" result="b"/>
-      <feColorMatrix in="r" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rr"/>
-      <feColorMatrix in="g" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="gg"/>
-      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bb"/>
-      <feBlend in="rr" in2="gg" mode="screen" result="rg"/>
-      <feBlend in="rg" in2="bb" mode="screen" result="bent"/>
-      <feGaussianBlur in="bent" stdDeviation="0.9" result="soft"/>
-      <feColorMatrix in="soft" type="saturate" values="1.8"/>`;
+      <feGaussianBlur in="SourceGraphic" stdDeviation="${short > 48 ? 7 : 5}" edgeMode="duplicate" result="soft"/>
+      <feImage href="${map}" x="0" y="0" width="${w}" height="${h}" result="map"/>
+      <feDisplacementMap in="soft" in2="map" scale="${Math.min(max * 1.4, short * 0.9).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feColorMatrix in="bent" type="saturate" values="1" result="sat"/>
+      <feComponentTransfer in="sat" result="rich"><feFuncR type="table" tableValues="${TONE}"/><feFuncG type="table" tableValues="${TONE}"/><feFuncB type="table" tableValues="${TONE}"/></feComponentTransfer>
+      <feImage href="${spec}" x="0" y="0" width="${w}" height="${h}" result="spec"/>
+      <feBlend in="spec" in2="rich" mode="screen"/>`;
     glassDefs.appendChild(f);
-    glassCache.set(key, id);
+    glassCache.set(key, { id, node: f, urls: [map, spec] });
+    // a window drag passes through many sizes: drop the filters nothing uses any more
+    if (glassCache.size > 24) {
+      const used = new Set([...document.querySelectorAll('.tess-liquid')].map((n) => n.style.getPropertyValue('--tess-lens')));
+      for (const [k, v] of glassCache) if (k !== key && !used.has(`url(#${v.id})`)) { dropGlass(v); glassCache.delete(k); }
+    }
     return id;
   }
-  const GLASS = '#tess-bar, #tess-np .tn-pill, #global-nav-bar form[role="search"], #global-nav-bar button[aria-label="Home"], .tess-hero-switch, #tess-spot .ts-panel, .tess-side-look';
-  const glassed = new WeakMap();
-  const glassObserver = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      const r = target.getBoundingClientRect();
-      if (r.width < 8 || r.height < 8) continue;
-      const radius = parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0;
-      const id = glassFilter(r.width, r.height, Math.min(radius, r.height / 2));
-      target.style.setProperty('--tess-lens', `url(#${id})`);
+  const GLASS = '#tess-bar, #tess-more, #tess-menu, #global-nav-bar form[role="search"], #tess-spot .ts-panel';
+  const glassed = new WeakSet();
+  const glassDue = new Set();
+  const glassSizes = new WeakMap();
+  let glassTimer = 0;
+  function drawGlass() {
+    glassTimer = 0;
+    for (const target of glassDue) {
+      // layout size, not the on-screen box: a control mid-way through a scale animation keeps its real size
+      const w = target.offsetWidth, h = target.offsetHeight;
+      if (!target.isConnected || w < 8 || h < 8) continue;
+      const radius = Math.round(Math.min(parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0, w / 2, h / 2));
+      const key = `${w}x${h}r${radius}`;
+      glassSizes.set(target, key);
+      const apply = (id) => {
+        if (id && !stale() && target.isConnected && glassSizes.get(target) === key)
+          target.style.setProperty('--tess-lens', `url(#${id})`);
+      };
+      if (glassCache.has(key)) apply(glassCache.get(key).id);
+      else {
+        if (!glassPending.has(key)) glassPending.set(key, makeGlass(w, h, radius, key).finally(() => glassPending.delete(key)));
+        glassPending.get(key).then(apply);
+      }
     }
+    glassDue.clear();
+  }
+  const glassObserver = new ResizeObserver((entries) => {
+    for (const { target } of entries) glassDue.add(target);
+    // a first size is drawn at once; a size that keeps changing is drawn when it settles
+    const fresh = [...glassDue].some((n) => !n.style.getPropertyValue('--tess-lens'));
+    clearTimeout(glassTimer);
+    glassTimer = setTimeout(drawGlass, fresh ? 0 : 140);
   });
-  onDispose(() => glassObserver.disconnect());
+  onDispose(() => { glassObserver.disconnect(); clearTimeout(glassTimer); });
   const applyGlass = (change) => {
     const c = change || fullChange();
     const add = (n) => {
       if (!n || n.nodeType !== 1 || glassed.has(n)) return;
-      glassed.set(n, true);
+      glassed.add(n);
       n.classList.add('tess-liquid');
-      glassObserver.observe(n);
+      glassObserver.observe(n, { box: 'border-box' });
     };
     if (c.full) { for (const n of document.querySelectorAll(GLASS)) add(n); return; }
     for (const n of [...c.added, ...c.changed]) {
@@ -1578,7 +2770,7 @@
     } catch { return false; }
   }
   function miniURL(path) { return `${MINI}${path}?k=${encodeURIComponent(miniKey)}`; }
-  let askingSpotify = false; // Tess's own click on Spotify's button, which the click listener below must let through
+  let ownMiniOpening = false;
   async function openMini() {
     try {
       if (!await miniReady(true)) throw new Error('no mini');
@@ -1588,17 +2780,24 @@
     if (stale()) return;
     if (mini && !mini.closed) { mini.focus(); return; }
     if (!window.documentPictureInPicture) {
-      askingSpotify = true;
-      try { spotifyButton('[data-testid="pip-toggle-button"]')?.click(); } finally { askingSpotify = false; }
+      spotifyButton('[data-testid="pip-toggle-button"]')?.click();
       return;
     }
-    mini = await documentPictureInPicture.requestWindow({ width: 340, height: 380 });
+    ownMiniOpening = true;
+    try { mini = await documentPictureInPicture.requestWindow({ width: 340, height: 380 }); } finally { ownMiniOpening = false; }
     if (stale()) return mini.close();
     const d = mini.document;
     const css = d.createElement('style');
     css.textContent = MINI_CSS;
     d.head.appendChild(css);
-    d.body.innerHTML = `
+    const stop = miniFace(mini, d.body);
+    mini.addEventListener('pagehide', () => { stop(); mini = null; });
+  }
+
+  // The small player's face and its wiring, the same in both windows. Returns what stops it. Its timer is the small
+  // window's own: that one stays on screen, and keeps time, while Spotify's main window is minimised.
+  function miniFace(win, face, each = () => {}) {
+    face.innerHTML = `
       <div class="m-art"><img alt=""><div class="m-glow"></div></div>
       <div class="m-lyric"></div>
       <div class="m-glass">
@@ -1610,38 +2809,97 @@
           <button class="m-next" aria-label="Next">${I.next}</button>
         </div>
       </div>`;
-    const mq = (sel) => d.querySelector(sel);
+    const mq = (sel) => face.querySelector(sel);
     mq('.m-prev').onclick = () => P.back();
     mq('.m-next').onclick = () => P.next();
     mq('.m-play').onclick = () => P.togglePlay();
-    mq('.m-prog').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration())); };
+    mq('.m-prog').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); P.seek(Math.round(((e.clientX - r.left) / r.width) * P.getDuration())); afterSeek(); };
     mq('.m-art').ondblclick = () => { window.focus(); openNP('lyrics'); };
+    let title = '';
     const sync = () => {
-      if (!mini || mini.closed) return;
+      if (win.closed) return;
       mq('.m-art img').src = artUrl();
-      mq('.m-text b').textContent = item()?.name || meta().title || '';
+      title = item()?.name || meta().title || '';
       mq('.m-text small').textContent = meta().artist_name || '';
       mq('.m-play').innerHTML = isPlaying() ? I.pause : I.play;
     };
     const tick = () => {
-      if (!mini || mini.closed) return;
-      const ms = P.getProgress();
+      if (win.closed) return;
+      const ms = progress();
       mq('.m-prog i').style.width = Math.min(100, (ms / (P.getDuration() || 1)) * 100) + '%';
       const i = lyrics.lines.length && lyrics.sync !== 'UNSYNCED' ? lineAt(ms + 120) : -1;
       const text = i >= 0 ? lyrics.lines[i].text : '';
       if (mq('.m-lyric').textContent !== text) mq('.m-lyric').textContent = text;
-      d.body.classList.toggle('strip', mini.innerHeight < 200);
+      const strip = win.innerHeight < 200;
+      face.classList.toggle('strip', strip);
+      // a strip has no room above the controls, so the line takes the title's place, as in Tess Mini
+      const head = (strip && text) || title;
+      if (mq('.m-text b').textContent !== head) mq('.m-text b').textContent = head;
+      each();
     };
     sync();
-    const id = setInterval(tick, 250);
+    tick();
+    const id = win.setInterval(tick, 250);
     P.addEventListener('songchange', sync);
     P.addEventListener('onplaypause', sync);
-    mini.addEventListener('pagehide', () => { clearInterval(id); P.removeEventListener('songchange', sync); P.removeEventListener('onplaypause', sync); mini = null; });
+    return () => { win.clearInterval(id); P.removeEventListener('songchange', sync); P.removeEventListener('onplaypause', sync); };
   }
-  onDispose(() => { try { mini?.close(); } catch {} });
+
+  // Spotify's own miniplayer is a window the app opens for itself, so Tess's stylesheet never reaches it (#174). The
+  // face goes over it inside a shadow root: neither side's styles touch the other, and Spotify's view stays underneath.
+  let undress = () => {};
+  onDispose(() => undress());
+  function dressSpotifyMini(win) {
+    if (stale() || !win || win.closed || win === mini || win.document.querySelector('.tess-mini, body > .m-art')) return;
+    const d = win.document;
+    const host = d.createElement('div');
+    host.className = 'tess-mini';
+    host.style.cssText = 'position:fixed;z-index:2147483647';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<style>:host{all:initial}${MINI_CSS}</style><div class="m-face over"></div><button class="m-swap"></button>`;
+    d.body.appendChild(host);
+    const face = root.querySelector('.m-face');
+    const swap = root.querySelector('.m-swap');
+    let theirs = false;
+    let shown = '';
+    const show = () => {
+      // a video or an advert is Spotify's to show
+      const video = !!d.querySelector('[data-testid="video-player-document-pip"]') || item()?.type === 'ad' || String(item()?.uri).startsWith('spotify:ad:');
+      const state = `${theirs}${video}`;
+      if (state === shown) return;
+      shown = state;
+      face.hidden = theirs || video;
+      swap.hidden = video;
+      swap.setAttribute('aria-label', theirs ? "Show Tess's miniplayer" : "Show Spotify's controls");
+      swap.title = swap.getAttribute('aria-label');
+      swap.innerHTML = theirs ? I.mini : I.more;
+    };
+    swap.onclick = () => { theirs = !theirs; show(); };
+    const stop = miniFace(win, face, show);
+    const off = () => { stop(); host.remove(); };
+    win.addEventListener('pagehide', off);
+    undress = off;
+  }
+  if (window.documentPictureInPicture) {
+    listen(documentPictureInPicture, 'enter', (e) => {
+      const own = ownMiniOpening, win = e.window;
+      later(0, () => { if (!own) dressSpotifyMini(win); });
+    });
+    // one may already be open when the theme starts
+    later(0, () => dressSpotifyMini(documentPictureInPicture.window));
+  }
+
   const MINI_CSS = `
     *{box-sizing:border-box;margin:0}
     html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    [hidden]{display:none!important}
+    button:hover{opacity:.82}
+    button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:999px}
+    .m-swap{position:fixed;top:10px;right:10px;width:30px;height:30px;border-radius:999px;background:rgba(20,20,24,.6);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+    .over .m-lyric{right:52px}
+    .over.strip .m-glass{right:46px}
+    .strip:not([hidden])~.m-swap{top:calc(50% - 15px);right:8px}
     .m-art{position:absolute;inset:0}
     .m-art img{width:100%;height:100%;object-fit:cover;display:block}
     .m-glow{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.25),transparent 30%,transparent 45%,rgba(0,0,0,.55))}
@@ -1649,7 +2907,7 @@
     .m-lyric:empty{opacity:0}
     .m-glass{position:absolute;left:10px;right:10px;bottom:10px;padding:12px 14px 10px;border-radius:22px;
       background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.06));
-      -webkit-backdrop-filter:blur(26px) saturate(1.9);backdrop-filter:blur(26px) saturate(1.9);
+      -webkit-backdrop-filter:blur(26px) saturate(1.2);backdrop-filter:blur(26px) saturate(1.2);
       box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(0,0,0,.2),inset 0 0 0 1px rgba(255,255,255,.12),0 10px 30px rgba(0,0,0,.35)}
     .m-text{display:flex;flex-direction:column;gap:2px;min-width:0}
     .m-text b,.m-text small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1662,10 +2920,10 @@
     button{all:unset;cursor:pointer;display:grid;place-items:center;color:#fff;transition:transform .2s}
     button:active{transform:scale(.88)}
     .m-play svg{width:20px;height:22px}
-    body.strip .m-lyric{display:none}
-    body.strip .m-glass{top:8px;bottom:8px;left:8px;right:8px;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;align-items:center;column-gap:12px;padding:8px 14px}
-    body.strip .m-prog{grid-column:1/-1;margin:6px 0 0}
-    body.strip .m-ctl{gap:18px}
+    .strip .m-lyric{display:none}
+    .strip .m-glass{top:8px;bottom:8px;left:8px;right:8px;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;align-items:center;column-gap:12px;padding:8px 14px}
+    .strip .m-prog{grid-column:1/-1;margin:6px 0 0}
+    .strip .m-ctl{gap:18px;grid-area:1/2}
   `;
 
   // ---------------- lyrics (Spotify's own, time-synced) ----------------
@@ -1722,7 +2980,7 @@
     }
     if (uri === lyrics.uri) return;
     const mine = lyrics = { uri, sync: 'LOADING', lines: [] };
-    np.classList.remove('no-lyrics');
+    // Keep the existing layout until the replacement lyrics resolve.
     q(np, '.tn-nolyr').hidden = true;
     linesEl.innerHTML = '';
     noteEl.textContent = '';
@@ -1742,8 +3000,12 @@
       const raw = res?.lyrics?.lines || [];
       let lines = raw.map((l, i) => ({
         start: Number(l.startTimeMs),
-        end: Number(raw[i + 1]?.startTimeMs ?? P.getDuration()),
+        end: Number(raw[i + 1]?.startTimeMs ?? duration()),
         text: (l.words || '').trim(),
+        // Spotify sends word/syllable timings on some tracks; keep them so the highlight can move word by word
+        syllables: Array.isArray(l.syllables) && l.syllables.length
+          ? l.syllables.map((s) => ({ start: Number(s?.startTimeMs ?? NaN), text: String(s?.words || '') }))
+          : null,
       }));
       let source = 'spotify';
       if (!lines.length) {
@@ -1787,10 +3049,37 @@
     </div>`);
   onDispose(() => side.remove());
   const views = [
-    { lines: linesEl, last: -2, active: () => npOpen && np.classList.contains('mode-lyrics') },
-    { lines: q(side, '.tsl-lines'), last: -2, active: () => side.isConnected && !npOpen },
+    { lines: linesEl, last: -2, wordK: -1, wordLine: -1, active: () => npOpen && np.classList.contains('mode-lyrics') },
+    { lines: q(side, '.tsl-lines'), last: -2, wordK: -1, wordLine: -1, active: () => side.isConnected && !npOpen },
   ];
   q(side, '.tsl-open').onclick = () => openNP('lyrics');
+
+  // Some responses split syllables at spaces, others omit the spaces entirely. Keep the line's own
+  // punctuation and spacing. A partial or out-of-order timing list must never change the words.
+  function linePieces(l) {
+    const sy = l.syllables;
+    if (sy?.length > 1) {
+      let pos = 0, last = l.start;
+      const pieces = [];
+      for (const { start, text } of sy) {
+        const word = text.trim(), at = l.text.indexOf(word, pos);
+        if (!word || at < 0 || !Number.isFinite(start) || start < last || start >= l.end || l.text.slice(pos, at).trim()) break;
+        pieces.push({ text: l.text.slice(pos, at + word.length), start });
+        last = start;
+        pos = at + word.length;
+      }
+      if (pieces.length === sy.length && pos === l.text.length) return pieces;
+    }
+    const words = l.text.match(/\S+\s*/g) || [];
+    const span = Math.max(1, l.end - l.start);
+    return words.map((text, i) => ({ text, start: l.start + (span * i) / words.length }));
+  }
+
+  // The side panel normally wakes once a second. Only a visible, playing line needs an earlier wake-up.
+  let wordTimer = 0;
+  const stopWordTimer = () => { clearTimeout(wordTimer); wordTimer = 0; };
+  onDispose(stopWordTimer);
+  listen(document, 'visibilitychange', () => { if (document.hidden) stopWordTimer(); });
 
   function renderLyrics() {
     np.classList.toggle('unsynced', lyrics.sync === 'UNSYNCED');
@@ -1798,7 +3087,7 @@
     side.hidden = !lyrics.lines.length;
     // no lyrics: a small note in the corner, and the record, artwork or video takes the whole stage instead
     const none = !lyrics.lines.length && lyrics.sync !== 'LOADING';
-    np.classList.toggle('no-lyrics', none);
+    if (none !== np.classList.contains('no-lyrics')) changeStage(() => np.classList.toggle('no-lyrics', none));
     q(np, '.tn-nolyr').hidden = !none;
     noteEl.textContent = '';
     syncLabel();
@@ -1806,12 +3095,27 @@
       v.lines.innerHTML = '';
       v.lines.style.transform = '';
       v.last = -2;
+      v.wordK = -1;
+      v.wordLine = -1;
       for (let li = 0; li < lyrics.lines.length; li++) {
         const l = lyrics.lines[li];
         const isGap = !l.text || /^♪+$/.test(l.text.replace(/\s/g, ''));
         const line = el(`<div class="tn-line${isGap ? ' gap' : ''}"></div>`);
-        line.textContent = isGap ? '• • •' : l.text;
-        if (lyrics.sync !== 'UNSYNCED') line.onclick = () => P.seek(l.start + 1);
+        if (isGap || lyrics.sync === 'UNSYNCED') {
+          line.textContent = isGap ? '• • •' : l.text;
+        } else {
+          // one span per timed syllable/word; line-synced lines spread their words evenly over the line instead
+          for (const piece of linePieces(l)) {
+            const w = document.createElement('span');
+            w.className = 'tn-word';
+            w.textContent = piece.text;
+            line.appendChild(w);
+            (line._words ||= []).push(w);
+            (line._starts ||= []).push(piece.start);
+          }
+          if (line._words) line.style.whiteSpace = 'pre-wrap';
+        }
+        if (lyrics.sync !== 'UNSYNCED') line.onclick = () => { P.seek(l.start + 1); afterSeek(); };
         // fallback lyrics are the user's to fix: double-click edits the words and lets the timing be nudged
         if (lyrics.editable && !isGap) {
           line.title = 'Double-click to fix this line';
@@ -1822,6 +3126,7 @@
     }
     lastLine = -2;
     renderRibbon();
+    updateLyrics(progress());
   }
 
   // Inline fix for one line: words on the left, a timing nudge on the right; saved fixes land in
@@ -1854,6 +3159,7 @@
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') save(e); if (e.key === 'Escape') renderLyrics(); };
     row.onclick = (e) => e.stopPropagation();
     lineEl.textContent = '';
+    lineEl._starts = null;
     lineEl.appendChild(row);
     lineEl.onclick = null;
     input.focus();
@@ -1868,7 +3174,7 @@
     q(np, '.tn-ribbon').replaceChildren();
     return;
     const rib = q(np, '.tn-ribbon');
-    const dur = P.getDuration() || 1;
+    const dur = duration() || 1;
     const lines = lyrics.sync === 'LINE_SYNCED' || lyrics.sync === 'SYLLABLE_SYNCED' ? lyrics.lines.filter((l) => l.text && !/^♪+$/.test(l.text)) : [];
     np.classList.toggle('has-ribbon', lines.length > 2);
     rib.replaceChildren(...lines.map((l) => {
@@ -1956,7 +3262,7 @@
     v.manualUntil = 0;
     v.last = -2;
     lastLine = -2;
-    updateLyrics(P.getProgress());
+    updateLyrics(progress());
     syncLabel();
   }
   np.querySelectorAll('.tn-sync button[data-d]').forEach((b) => { b.onclick = () => nudgeSync(+b.dataset.d); });
@@ -1974,6 +3280,7 @@
     syncLabel();
   }, { passive: false });
   function updateLyrics(ms) {
+    if (wordTimer) stopWordTimer();
     ms += syncOffset() * 1000;
     if (!lyrics.lines.length || lyrics.sync === 'UNSYNCED') return;
     if (lastLine === -2) views.forEach((v) => (v.last = -2));
@@ -1986,6 +3293,19 @@
       const nodes = v.lines.children;
       if (i !== v.last) {
         v.last = i;
+        // Read layout geometry BEFORE toggling classes/filters so we don't force a synchronous layout recalc (#200).
+        const target = nodes[Math.max(i, 0)];
+        let shift = null;
+        if (target) {
+          shift = target.offsetTop;
+          // in the small panel card, never scroll past the point where the last line reaches the card's bottom,
+          // so the end of a song (and its closing "• • •") still shows the final lyrics instead of empty space
+          if (v.lines.classList.contains('tsl-lines')) {
+            const win = v.lines.parentElement.clientHeight;
+            const start = v.lines.offsetTop;
+            shift = Math.max(0, Math.min(shift, v.lines.scrollHeight + start - win + 12));
+          }
+        }
         for (let j = 0; j < nodes.length; j++) {
           const d = Math.abs(j - Math.max(i, 0));
           nodes[j].classList.toggle('on', j === i);
@@ -1994,25 +3314,38 @@
           nodes[j].style.filter = j === i || d > 3 ? 'none' : `blur(${(d * 0.8).toFixed(1)}px)`;
           nodes[j].classList.toggle('far', d > 3);
         }
-        const target = nodes[Math.max(i, 0)];
-        if (target) {
-          let shift = target.offsetTop;
-          // in the small panel card, never scroll past the point where the last line reaches the card's bottom,
-          // so the end of a song (and its closing "• • •") still shows the final lyrics instead of empty space
-          if (v.lines.classList.contains('tsl-lines')) {
-            const win = v.lines.parentElement.clientHeight;
-            const start = v.lines.offsetTop;
-            shift = Math.max(0, Math.min(shift, v.lines.scrollHeight + start - win + 12));
-          }
+        if (shift !== null) {
           v.lastShift = shift;
           if (!(v.manualUntil > performance.now())) v.lines.style.transform = `translateY(${-shift}px)`;
         }
       }
       if (i >= 0) {
-        const l = lyrics.lines[i];
-        const span = Math.max(400, l.end - l.start);
-        const p = Math.min(1, Math.max(0, (t - l.start) / Math.min(span, 400 + l.text.length * 130)));
-        nodes[i]?.style.setProperty('--p', (p * 100).toFixed(1) + '%');
+        const node = nodes[i];
+        const starts = node?._starts;
+        if (starts && starts.length) {
+          // highlight each word/syllable as its time passes; only touch the spans that changed
+          let k = 0;
+          while (k < starts.length && starts[k] <= t) k++;
+          const next = starts[k] ?? lyrics.lines[i + 1]?.start;
+          if (!npOpen && !document.hidden && next > t && next - t < 1000 && isPlaying()) {
+            wordTimer = later(Math.max(16, Math.ceil(next - t)), () => {
+              wordTimer = 0;
+              if (!document.hidden && !npOpen && side.isConnected && isPlaying()) updateLyrics(progress());
+            });
+          }
+          if (v.wordLine !== i || v.wordK !== k) {
+            const ws = node._words;
+            if (v.wordLine !== i) {
+              for (let w = 0; w < ws.length; w++) ws[w].classList.toggle('sung', w < k);
+            } else if (k > v.wordK) {
+              for (let w = Math.max(0, v.wordK); w < k; w++) ws[w].classList.add('sung');
+            } else {
+              for (let w = k; w < v.wordK; w++) ws[w].classList.remove('sung');
+            }
+            v.wordLine = i;
+            v.wordK = k;
+          }
+        }
       }
     }
   }
@@ -2023,27 +3356,39 @@
     <div class="tess-cover-wrap">
       <div class="tess-disc">
         <button class="tess-side-cover" aria-label="Open full screen player"><img alt=""><video class="tess-video" muted loop playsinline></video></button>
-        ${ARM_SVG}
+        ${armMarkup('tn-side')}
       </div>
       <div class="tn-look tess-side-look" role="radiogroup" aria-label="Now Playing panel look"><button data-look="cover">Artwork</button><button data-look="canvas">Video</button><button data-look="vinyl">Vinyl</button></div>
+      <button class="tess-side-mini" aria-label="Spotify's miniplayer" title="Spotify's miniplayer" hidden>${I.mini}</button>
     </div>`);
   const sideCover = q(coverWrap, '.tess-side-cover');
-  const sideArmBounds = () => {
-    const panel = coverWrap.closest('.Root__right-sidebar-peek') || coverWrap.parentElement;
-    if (!panel) return null;
-    const r = panel.getBoundingClientRect();
-    if (!r.width) return null;
-    const m = 4;
-    return { left: r.left + m, right: r.right - m, top: r.top + m, bottom: r.bottom - m };
-  };
-  sideArm = createArm(coverWrap, q(coverWrap, '.tess-disc'), q(coverWrap, '.tn-arm'), () => coverWrap.classList.contains('vinyl'), 12, sideArmBounds);
+  const film = q(np, '.tn-cover video'), preview = q(sideCover, 'video');
+  function syncFilms() {
+    const playing = isPlaying() && !document.hidden;
+    for (const [video, shown] of [[film, npOpen && filmShows()], [preview, !npOpen && sideCover.isConnected && sideCover.classList.contains('has-canvas')]]) {
+      if (!video.dataset.fileId) continue;
+      if (playing && shown) { if (video.paused) video.play().catch(() => {}); }
+      else video.pause();
+    }
+  }
+  listen(document, 'visibilitychange', syncFilms);
+  // Spotify offers its miniplayer on the cover this one replaces, and on the bar Tess hides (#174)
+  const sideMini = q(coverWrap, '.tess-side-mini');
+  const offerMini = () => { sideMini.hidden = !spotifyButton('[data-testid="pip-toggle-button"]'); };
+  sideMini.onclick = () => spotifyButton('[data-testid="pip-toggle-button"]')?.click();
+  coverWrap.addEventListener('pointerenter', offerMini);
+  const sideDisc = q(coverWrap, '.tess-disc');
+  const sideVinyl = () => coverWrap.classList.contains('vinyl');
+  sideArm = createArm(sideDisc, q(coverWrap, '.tn-arm'), sideVinyl);
+  createRecord(sideDisc, sideCover, sideVinyl);
   bindLookButtons(coverWrap);
   onDispose(() => coverWrap.remove());
   onDispose(() => document.querySelectorAll('.tess-npv-root, .tess-npv-col').forEach((n) => n.classList.remove('tess-npv-root', 'tess-npv-col')));
   let sideCoverSync = 0;
   function syncSideCover() {
     const syncId = ++sideCoverSync;
-    q(sideCover, 'img').src = artUrl();
+    offerMini();
+    setArt(q(sideCover, 'img'), artUrl());
     const uri = item()?.uri;
     const v = q(sideCover, 'video');
     sideCover.classList.remove('has-canvas');
@@ -2054,6 +3399,7 @@
       const markCanvas = (ok) => {
         if (stale() || syncId !== sideCoverSync || item()?.uri !== uri) return;
         sideCover.classList.toggle('has-canvas', ok && v.dataset.fileId === fileId);
+        syncFilms();
       };
       playCanvas(v, fileId, markCanvas).then(markCanvas);
     });
@@ -2082,8 +3428,6 @@
   listen(document, 'click', (e) => {
     const b = e.target instanceof Element && e.target.closest('button');
     const label = b?.getAttribute('aria-label') || '';
-    if (b?.dataset.testid === 'pip-toggle-button' && askingSpotify) return;
-    if (b?.dataset.testid === 'pip-toggle-button' && !b.closest('#tess-bar, #tess-np')) { e.preventDefault(); e.stopImmediatePropagation(); openMini(); return; }
     if (!/^(Expand Now Playing view|Lyrics|Open lyrics|Show lyrics)$/i.test(label) || b.closest('#tess-bar, #tess-np, .tess-side-lyrics')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -2093,11 +3437,11 @@
     if (!(e.target instanceof Element) || !e.target.closest('.Root__right-sidebar-peek [data-testid="cover-art-slot"], .tess-side-cover')) return;
     e.preventDefault();
     e.stopPropagation();
-    openNP('lyrics');
+    openNP('lyrics', sideDisc);
   }, true);
 
   // Put the Tess lyrics card in place of Spotify's preview, and make the cover open the full-screen player.
-  onDraw(() => {
+  const placeSidePanel = () => {
     // fast path: everything already where it belongs
     if (coverWrap.isConnected && coverWrap.parentElement?.isConnected && (side.isConnected || !document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]')) && coverWrap.nextElementSibling?.classList.contains('tess-npv-col')) return;
     const spotifyLyrics = document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]');
@@ -2129,28 +3473,10 @@
       const videoMode = [...column.querySelectorAll('button')].some((b) => /switch to audio/i.test(b.textContent || b.getAttribute('aria-label') || ''));
       root.classList.toggle('tess-mv-mode', videoMode);
     }
-  });
+  };
+  onDraw(placeSidePanel, { roots: ['.Root__right-sidebar-peek'] });
   // after the step above, which marks the column it looks in
   onDraw(markSideMarquee, { roots: ['.Root__right-sidebar-peek'], attrs: ['href'] });
-
-  // ---------------- queue ----------------
-  function renderQueue() {
-    const list = q(np, '.tn-qlist');
-    const next = (Spicetify.Queue?.nextTracks || []).filter((t) => t?.contextTrack?.metadata?.title).slice(0, 30);
-    list.innerHTML = '';
-    if (!next.length) {
-      list.appendChild(el('<p class="tn-qempty">Nothing queued. Spotify Autoplay picks what comes next.</p>'));
-      return;
-    }
-    for (const t of next) {
-      const m = t.contextTrack.metadata;
-      const row = el('<div class="tn-qrow"><img alt=""><div><b></b><span></span></div></div>');
-      row.querySelector('img').src = imageUrl(m.image_url || m.image_small_url);
-      row.querySelector('b').textContent = m.title;
-      row.querySelector('span').textContent = m.artist_name || '';
-      list.appendChild(row);
-    }
-  }
 
   // ---------------- canvas video ----------------
   // Spotify's built-in Chromium cannot decode the H.264 canvas MP4s, so this does what
@@ -2223,7 +3549,8 @@
         video.muted = true;
         video.playsInline = true;
         // the full-screen player's video plays only while the player is open (openNP starts it)
-        const wanted = !video.closest('#tess-np') || npOpen;
+        const wanted = video === film ? npOpen && !flowShown() && isPlaying() && !document.hidden
+          : video === preview ? !npOpen && isPlaying() && !document.hidden : true;
         video.autoplay = wanted;
         // don't wait on play(): it can sit unresolved while the window is in the background
         if (wanted) video.play().catch(() => {});
@@ -2347,49 +3674,60 @@
   // ---------------- state sync ----------------
   const songKey = () => [item()?.uri, item()?.name, meta().title, meta().artist_name, meta().album_title, artUrl()].join('|');
   let shownSong = '';
+  let deferDjAlign = false;
+  let deferInitialMarquee = false;
   function syncTrack() {
     shownSong = songKey();
     const m = meta();
     const art = artUrl();
-    const title = m.title || item()?.name || '';
+    const title = item() ? m.title || item().name || '' : 'Nothing playing';
+    bar.classList.toggle('empty', !item());
+    np.classList.toggle('empty', !item());
     const album = m.album_title || '';
-    const sub = album && album.toLowerCase() !== title.toLowerCase() ? `${m.artist_name} — ${album}` : m.artist_name || '';
-    q(bar, '.tb-art img').src = art;
+    const sub = [m.artist_name, album.toLowerCase() !== title.toLowerCase() && album].filter(Boolean).join(' — ');
+    setArt(q(bar, '.tb-art img'), art);
     q(bar, '.tb-title span').textContent = title;
     q(bar, '.tb-sub span').textContent = sub;
-    q(np, '.tn-cover img').src = art;
+    setArt(q(np, '.tn-cover img'), art);
+    if (npOpen) changeRecord(art, item()?.uri);
+    else {
+      const paper = q(np, '.tn-rotor img');
+      paper.dataset.song = item()?.uri || '';
+      setArt(paper, art);
+    }
     q(np, '.tn-text h2').textContent = title;
     q(np, '.tn-text p span').textContent = sub;
-    const artCss = art ? `url("${art}")` : 'none';
-    np.style.setProperty('--art', artCss);
     loadArt(art).then((img) => {
-      if (artUrl() !== art) return;
+      if (stale() || artUrl() !== art) return;
       npArt = img;
-      paintGlow(q(np, '.tn-glow'), img, performance.now() / 1000);
-      // the window tint is static: fade out, repaint, fade in
-      songColors = paletteOf(img) || songColors;
-      if (!artistColors) { auroraColors = songColors; paintAurora(); }
+      html.style.setProperty('--tess-accent', img ? accentOf(img) : '#fff');
+      relight();
+      if (npOpen) setBackdrop(img, true);
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
-    np.classList.remove('has-canvas');
+    if (npOpen && np.classList.contains('has-canvas')) changeStage(() => np.classList.remove('has-canvas'));
+    else np.classList.remove('has-canvas');
     const wantsCanvas = npLook() === 'canvas';
     const stillWanted = () => !stale() && item()?.uri === uri && wantsCanvas === (npLook() === 'canvas');
     (wantsCanvas ? songVideo(uri) : Promise.resolve('')).then((fileId) => {
       if (!stillWanted()) return;
       const markCanvas = (ok) => {
         if (!stillWanted()) return;
-        np.classList.toggle('has-canvas', ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl');
-        if (!ok || !npOpen) video.pause();
+        const show = ok && video.dataset.fileId === fileId && settings.coverVideo && settings.npStyle !== 'vinyl';
+        if (npOpen && show !== np.classList.contains('has-canvas')) changeStage(() => np.classList.toggle('has-canvas', show));
+        else np.classList.toggle('has-canvas', show);
+        if (!ok || !npOpen || np.classList.contains('mode-queue') || document.hidden || !isPlaying()) video.pause();
       };
       playCanvas(video, fileId, markCanvas).then(markCanvas);
     });
     loadLyrics();
-    if (npOpen) renderFlow();
+    renderFlow();
+    markDjCard();
     syncSideCover();
-    if (npOpen) renderQueue();
     syncState();
-    requestAnimationFrame(fitMarquees);
+    if (typeof deferInitialMarquee === 'undefined' || !deferInitialMarquee) requestAnimationFrame(fitMarquees);
+    watchSongDetails();
   }
 
   function syncState() {
@@ -2400,7 +3738,11 @@
     setHTML(q(np, '.tn-play'), playing ? I.pause : I.play);
     np.classList.toggle('paused', !playing);
     html.classList.toggle('tess-playing', playing);
-    placeSideArm();
+    refreshRecords();
+    syncFilms();
+    runClock();
+    if (npOpen) npArm.place(progress());
+    else placeSideArm();
     const shuffle = safe(() => P.getShuffle(), false);
     const repeat = safe(() => P.getRepeat(), 0);
     for (const b of [q(bar, '.tb-shuffle'), q(np, '.tn-shuffle')]) b.classList.toggle('active', !!shuffle);
@@ -2408,12 +3750,12 @@
       b.classList.toggle('active', repeat > 0);
       b.classList.toggle('one', repeat === 2);
     }
-    const sb = saveButton();
-    const saved = sb ? /bright-accent/.test(sb.className) : safe(() => P.getHeart(), false);
+    const sb = item() ? saveButton() : null;
+    const saved = sb ? /bright-accent/.test(sb.className) : !!item() && safe(() => P.getHeart(), false);
     for (const b of [q(bar, '.tb-heart'), q(np, '.tn-heart')]) {
       b.classList.toggle('active', saved);
       setHTML(b, saved ? I.saved : I.unsaved);
-      b.setAttribute('aria-label', saved ? 'Saved — change where it is saved' : 'Add to playlist');
+      mark(b, 'aria-label', saved ? 'Saved — change where it is saved' : 'Add to playlist');
     }
     const vol = safe(() => P.getVolume(), 0);
     barVol.value = vol;
@@ -2424,13 +3766,15 @@
     syncDj();
   }
   function syncDj() {
-    const b = q(bar, '.tb-dj'), sd = stockDj();
-    b.hidden = !sd;
-    if (!sd) { alignDj(); return; }
+    const b = q(bar, '.tb-dj'), sd = item() ? stockDj() : null;
+    const moved = sd !== djAnchor || (sd && b.hidden);
+    if (b.hidden !== !sd) b.hidden = !sd;
+    if (!sd) { if (djAnchor && !deferDjAlign) alignDj(); return; }
     const svg = sd.querySelector('svg')?.outerHTML || '';
     if (b.dataset.icon !== svg) { b.dataset.icon = svg; b.innerHTML = svg; }
     b.style.setProperty('--dj', sd.style.backgroundColor || '');
-    alignDj();
+    // Size changes are covered by ResizeObserver. A play/pause alone never moves the button.
+    if (moved && !deferDjAlign) alignDj();
   }
 
   // Spotify anchors its popovers to its own hidden DJ button, so nudges like the "Want different
@@ -2440,7 +3784,8 @@
   let djShift = { x: 0, y: 0 };
   let djAnchor = null;
   function alignDj() {
-    const sd = stockDj(), b = q(bar, '.tb-dj');
+    const sd = item() ? stockDj() : null, b = q(bar, '.tb-dj');
+    if (sd && b.hidden) { syncDj(); return; }
     if (!sd || b.hidden) {
       if (djAnchor) { djAnchor.style.removeProperty('transform'); djAnchor = null; }
       djShift = { x: 0, y: 0 };
@@ -2463,6 +3808,10 @@
       window.dispatchEvent(new Event('resize'));
     }
   }
+  const djSize = new ResizeObserver(alignDj);
+  djSize.observe(bar);
+  djSize.observe(q(bar, '.tb-tools'));
+  onDispose(() => djSize.disconnect());
   onDraw(alignDj, { selectors: ['[data-testid="now-playing-bar"]', '[data-testid="now-playing-bar"] *'], attrs: ['aria-label'] });
 
   // React must keep its original SVG so it can reconcile and remove it on the next render.
@@ -2488,7 +3837,7 @@
     ['Enter Full screen', '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>'],
     ['Exit Full screen', '<path d="M4 14.5h6v6M4 9.5h6v-5M20 9.5h-6v-5M20 14.5h-6v6"/>'],
   ]);
-  const FILLED_ICONS = new Set(['Browse', 'Now playing view']);
+  const FILLED_ICONS = new Set(['Now playing view']);
   const stockSel = [...STOCK_ICONS.keys()].map((l) => `button[aria-label="${l}"]`).join(',')
     + ', button[aria-label^="Play"], button[aria-label^="Pause"], button[aria-label*="lyrics" i]';
   const stockIcons = new Map();
@@ -2496,6 +3845,7 @@
     const previous = stockIcons.get(b);
     if (!previous) return;
     previous.orig.removeAttribute('data-tess-orig-ico');
+    b.removeAttribute('data-tess-stock');
     previous.icon.remove();
     stockIcons.delete(b);
   };
@@ -2528,6 +3878,7 @@
     }
     if (orig.getAttribute('data-tess-orig-ico') !== '1') orig.setAttribute('data-tess-orig-ico', '1');
     if (orig.nextElementSibling !== icon) orig.after(icon);
+    if (!b.hasAttribute('data-tess-stock')) b.setAttribute('data-tess-stock', '');
     if (!previous || previous.orig !== orig || previous.icon !== icon) stockIcons.set(b, { orig, icon });
     return true;
   };
@@ -2559,8 +3910,9 @@
   }
   onDraw(restyleStockIcons, { roots: ['button'], attrs: ['aria-label'] });
   onDispose(() => {
-    for (const { orig, icon } of stockIcons.values()) {
+    for (const [b, { orig, icon }] of stockIcons) {
       orig.removeAttribute('data-tess-orig-ico');
+      b.removeAttribute('data-tess-stock');
       icon.remove();
     }
     stockIcons.clear();
@@ -2569,63 +3921,253 @@
   // The bar's progress line moves about a pixel a second, so it is updated only when it would move a whole pixel
   // (checked twice a second, a GPU-only transform change). A smooth 60 fps animation of it, or a width change four
   // times a second, had kept the whole window redrawing for as long as anything played.
-  let barScale = -1;
+  let barScale = -1, progressWidth = 300;
+  const line = q(bar, '.tb-prog i'), head = q(bar, '.tb-prog b');
+  const progressSize = new ResizeObserver(([entry]) => {
+    progressWidth = Math.round(entry.contentRect.width) || 300;
+    animateBarProgress();
+  });
+  progressSize.observe(line.parentElement);
+  onDispose(() => progressSize.disconnect());
   function animateBarProgress() {
-    const line = q(bar, '.tb-prog i');
-    const dur = P.getDuration() || 1;
-    const f = Math.min(1, Math.max(0, P.getProgress() / dur));
-    const px = Math.round(f * (line.parentElement.clientWidth || 300));
-    if (px === barScale) return;
+    const dur = duration() || 1;
+    const f = Math.min(1, Math.max(0, progress() / dur));
+    const px = Math.round(f * progressWidth);
+    if (px === barScale || scrub !== null) return;
     barScale = px;
     line.style.transform = `scaleX(${f.toFixed(4)})`;
+    head.style.transform = `translateX(${px}px)`;
   }
   const checkBarDrift = animateBarProgress;
-  listen(document, 'visibilitychange', animateBarProgress);
+
+  const barFill = q(np, '.tn-scrub i'), elapsed = q(np, '.tn-cur'), remaining = q(np, '.tn-rem');
   function syncProgress() {
-    const ms = safe(() => P.getProgress(), 0);
-    const dur = safe(() => P.getDuration(), 0) || 1;
-    const pct = Math.min(100, (ms / dur) * 100) + '%';
+    const ms = progress();
     if (npOpen) {
+      const dur = duration();
       npArm.place(ms);
       markRibbon(ms);
-      q(np, '.tn-scrub i').style.width = pct;
-      q(np, '.tn-cur').textContent = fmt(ms);
-      q(np, '.tn-rem').textContent = '-' + fmt(dur - ms);
-      updateLyrics(ms);
+      barFill.style.width = Math.min(100, (ms / (dur || 1)) * 100).toFixed(2) + '%';
+      const cur = fmt(ms), rem = '-' + fmt(Math.max(0, dur - ms));
+      if (elapsed.textContent !== cur) elapsed.textContent = cur;
+      if (remaining.textContent !== rem) remaining.textContent = rem;
+    }
+    updateLyrics(ms);
+  }
+
+  // The compositor turns the platter. Only the readout, words and needle
+  // need the player clock, and Spotify's seek events still update immediately.
+  let clockTimer = 0;
+  function runClock() {
+    if (npOpen && !document.hidden && isPlaying()) {
+      if (!clockTimer) clockTimer = later(80, () => {
+        clockTimer = 0;
+        if (!npOpen || document.hidden || !isPlaying()) return;
+        syncProgress();
+        runClock();
+      });
+    } else {
+      clearTimeout(clockTimer);
+      clockTimer = 0;
     }
   }
+  listen(document, 'visibilitychange', runClock);
+  onDispose(() => { clearTimeout(clockTimer); clearTimeout(npSleep); });
 
-  let alive = true;
-  onDispose(() => { alive = false; });
-  let npArt = null;
-  let lastGlow = 0;
-  function loop(now = performance.now()) {
-    if (!npOpen || !alive) return;
-    if (isPlaying() && now - lastGlow > 42) { lastGlow = now; paintGlow(q(np, '.tn-glow'), npArt, now / 1000); }
-    syncProgress();
-    requestAnimationFrame(loop);
+  let npArt = null, paintedArt, fade;
+  const glow = q(np, '.tn-glow'), previousGlow = glow.cloneNode();
+  previousGlow.className = 'tn-previous';
+  previousGlow.hidden = true;
+  glow.after(previousGlow);
+  function setBackdrop(img, blend) {
+    if (img === paintedArt) return;
+    if (blend && paintedArt && !reduced.matches && !document.hidden) {
+      // On another skip, start at the colour on screen, even halfway through a fade.
+      const ctx = previousGlow.getContext('2d');
+      ctx.globalAlpha = fade ? 1 - Number(getComputedStyle(previousGlow).opacity) : 1;
+      ctx.drawImage(glow, 0, 0);
+      fade?.cancel();
+      previousGlow.hidden = false;
+      fade = previousGlow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)' });
+      fade.onfinish = () => { previousGlow.hidden = true; fade = null; };
+    } else {
+      fade?.cancel();
+      previousGlow.hidden = true;
+      fade = null;
+    }
+    paintedArt = img;
+    paintGlow(glow, img, 0);
   }
 
-  let songDue = false;
-  const onSong = () => { songDue = true; later(50, () => { songDue = false; syncTrack(); }); };
+  // Spotify briefly clears the player between songs. Confirm an empty player once,
+  // cancelling the check when a new track arrives, even if it is the same song.
+  let emptyTimer = 0;
+  const cancelEmpty = () => { clearTimeout(emptyTimer); emptyTimer = 0; };
+  onDispose(cancelEmpty);
+  function confirmEmpty() {
+    if (item()) { cancelEmpty(); return false; }
+    if (!emptyTimer && songKey() !== shownSong) emptyTimer = later(1000, () => {
+      emptyTimer = 0;
+      if (!stale() && !document.hidden && !item() && songKey() !== shownSong) {
+        syncTrack();
+        syncProgress();
+        animateBarProgress();
+        window.dispatchEvent(new Event('tess:song'));
+      }
+    });
+    return true;
+  }
+  let songDue = false, trackDirty = false, songAnnounced = false;
+  let songWatchTimer = 0, songWatchTries = 0;
+  let playerDirty = false, playerQueued = false, queueDirty = false, queueQueued = false;
+  // A songchange can arrive alongside Spotify's own player update for the same change, in either order. Both go
+  // through one queued pass, and a songchange still redraws the song when its URI did not change (a retried
+  // artwork or Canvas lookup). While the pass is queued, the missed-song check stays quiet.
+  const onSong = () => {
+    songDue = true;
+    trackDirty = true;
+    songAnnounced = true;
+    if (!schedulePlayerSync()) soon(() => { songDue = false; songAnnounced = false; });
+  };
+  // A loaded song can still be missing its title, artist or artwork for a moment (#220), and its details can
+  // arrive without an event. While it is playing and visible, look again every 250 ms until the screen matches;
+  // idle, paused and hidden windows do not poll. After ten seconds the slow backup takes over.
+  const songDetailsMissing = () => {
+    const it = item();
+    if (!it) return false;
+    const m = meta();
+    return !(m.title || it.name) || !m.artist_name || !artUrl();
+  };
+  const songBehind = () => !!item() && (songKey() !== shownSong || songDetailsMissing());
+  function stopSongWatch() {
+    songWatchTries = 0;
+    if (!songWatchTimer) return;
+    clearTimeout(songWatchTimer);
+    songWatchTimer = 0;
+  }
+  function watchSongDetails(startup = false) {
+    if (startup) songWatchTries = 0;
+    if (songWatchTimer || stale() || document.hidden || songWatchTries >= 40) return;
+    if (!startup && (!isPlaying() || !songBehind())) return;
+    songWatchTimer = setTimeout(() => {
+      songWatchTimer = 0;
+      if (stale() || document.hidden || !isPlaying()) return;
+      songWatchTries++;
+      catchMissedSong();
+      watchSongDetails();
+    }, 250);
+  }
+  onDispose(stopSongWatch);
   // The wrapper says nothing about a song that was already loaded when it connected, or whose details came later.
   function catchMissedSong() {
-    if (songDue || !item() || songKey() === shownSong) return;
-    syncTrack();
-    window.dispatchEvent(new Event('tess:song'));
+    if (songDue || confirmEmpty()) return;
+    if (songKey() !== shownSong) {
+      trackDirty = false;
+      songWatchTries = 0;
+      syncTrack();
+      window.dispatchEvent(new Event('tess:song'));
+    }
+    watchSongDetails();
   }
+  function syncPlayerNow() {
+    if (stale()) return;
+    if (document.hidden) { playerDirty = true; return; }
+    const key = songKey();
+    const force = trackDirty, announced = songAnnounced;
+    trackDirty = false;
+    songAnnounced = false;
+    if (!confirmEmpty() && (force || key !== shownSong)) {
+      const changed = !!item() && key !== shownSong;
+      songWatchTries = 0;
+      syncTrack();
+      if (changed && !announced) window.dispatchEvent(new Event('tess:song'));
+    } else {
+      syncState();
+      renderFlow();
+    }
+    // Before the wrapper binds, an update can arrive with no item. Keep the startup check alive.
+    if (item() && !isPlaying()) stopSongWatch();
+    else watchSongDetails();
+    syncProgress();
+    animateBarProgress();
+  }
+  function schedulePlayerSync() {
+    if (stale()) return false;
+    if (document.hidden) { playerDirty = true; return false; }
+    if (playerQueued) return true;
+    playerQueued = true;
+    Promise.resolve().then(() => {
+      playerQueued = false;
+      songDue = false;
+      if (stale()) return;
+      if (document.hidden) { playerDirty = true; return; }
+      playerDirty = false;
+      syncPlayerNow();
+    });
+    return true;
+  }
+  function scheduleQueueSync() {
+    if (stale()) return;
+    if (document.hidden) { queueDirty = true; return; }
+    if (queueQueued) return;
+    queueQueued = true;
+    Promise.resolve().then(() => {
+      queueQueued = false;
+      if (stale()) return;
+      if (document.hidden) { queueDirty = true; return; }
+      queueDirty = false;
+      renderFlow();
+      markDjCard();
+    });
+  }
+  const onPlayerEvent = (name) => {
+    if (stale()) return;
+    if (name === 'queue_update') scheduleQueueSync();
+    else schedulePlayerSync();
+  };
+  const playerBound = new Set();
+  const followPlayerEvents = () => {
+    const api = safe(() => Spicetify.Platform?.PlayerAPI, null);
+    if (!api) return false;
+    let ok = false;
+    const ems = [safe(() => api.getEvents?.(), null), safe(() => api._events, null), safe(() => api._queue?._events, null)];
+    for (const em of ems) {
+      const target = emitterTarget(em);
+      if (!target || playerBound.has(target)) continue;
+      playerBound.add(target);
+      if (onEmitter(em, ['update', 'queue_update'], onPlayerEvent)) ok = true;
+    }
+    return ok;
+  };
   P.addEventListener('songchange', onSong);
   onDispose(() => P.removeEventListener('songchange', onSong));
-  P.addEventListener('onplaypause', syncState);
-  onDispose(() => P.removeEventListener('onplaypause', syncState));
-  every(250, () => { catchMissedSong(); if (!npOpen) { updateLyrics(safe(() => P.getProgress(), 0)); placeSideArm(); } });
-  every(500, () => { if (!npOpen) checkBarDrift(); });
-  // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
-  listen(document, 'visibilitychange', () => {
-    if (!document.hidden && npOpen && np.classList.contains('has-canvas')) q(np, '.tn-cover video').play().catch(() => {});
+  // A change of song also emits onplaypause. Read the final state once at the end of the turn.
+  const onPlayPause = () => { schedulePlayerSync(); };
+  P.addEventListener('onplaypause', onPlayPause);
+  onDispose(() => P.removeEventListener('onplaypause', onPlayPause));
+  // Progress/lyrics while music plays, and slow backups for a missed event; idle or hidden does no work.
+  every(1000, () => {
+    if (npOpen || !isPlaying()) return;
+    updateLyrics(progress());
+    placeSideArm();
+    checkBarDrift();
   });
-  every(2000, syncState);
-  syncTrack();
+  every(2000, () => { if (!item() || isPlaying()) catchMissedSong(); });
+  // one early look also catches a song that was already loaded before the wrapper connected; it does not repeat
+  watchSongDetails(true);
+  every(30000, () => { syncState(); if (npOpen) scheduleQueueSync(); });
+  // coming back to the window: resume the full-screen Canvas if the player is open (Spotify pauses videos while hidden)
+  const resyncPlayer = () => {
+    if (stale() || document.hidden) return;
+    playerDirty = false; queueDirty = false;
+    syncPlayerNow();
+    watchSongDetails();
+    markDjCard();
+    if (npOpen && filmShows() && isPlaying()) q(np, '.tn-cover video').play().catch(() => {});
+  };
+  listen(document, 'visibilitychange', () => { if (document.hidden) stopSongWatch(); else resyncPlayer(); });
+  listen(window, 'online', resyncPlayer);
+  followPlayerEvents();
   // Requests made before Spotify could answer them came back empty and are not repeated for the same song, so ask
   // again once each service turns up. Only a slow start gets here (#220).
   let routeRetryQueued = false;
@@ -2646,20 +4188,21 @@
       syncTrack();
       retryArtist();
     } },
-    { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
+    { ready: () => window.TessLink?.graphql.has('canvas'), again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
       retryArtist();
     } },
+    { ready: () => Spicetify.Platform.UserAPI, again: () => checkAccount() },
     { ready: () => Spicetify.Platform.LibraryAPI, again: () => {
       safe(followLibrary);
       loadLibrary();
       window.dispatchEvent(new Event('tess:library'));
     } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
-    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
-    { ready: () => safe(() => Spicetify.Queue), again: () => { if (npOpen) { renderQueue(); renderFlow(); } } },
+    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { followPlayerEvents(); catchMissedSong(); syncState(); renderFlow(); markDjCard(); } },
+    { ready: () => window.TessLink?.has('queue'), again: () => { followPlayerEvents(); renderFlow(); markDjCard(); } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
@@ -2675,40 +4218,43 @@
   }
 
   // ---------------- library: a timeline of what you've played ----------------
-  // Your library as a listening history: Pinned first, then Today / Yesterday / This week / This month / Earlier,
-  // on a thread whose node lights up on what's playing. A multi-select filter chooses which kinds of items show.
-  // (The expanded and collapsed library modes stay Spotify's own.)
+  await nextTurn();
+  if (stale()) return;
   const KINDS = [
     ['mine', 'Your playlists'], ['others', 'Saved playlists'], ['spotify', 'Made by Spotify'], ['blend', 'Blends'],
     ['album', 'Albums'], ['artist', 'Artists'], ['show', 'Podcasts'], ['audiobook', 'Audiobooks'],
     ['event', 'Events'], ['folder', 'Folders'], ['local', 'Local Files'],
   ];
   const kindOf = (i) => {
+    if (i._tessKind) return i._tessKind;
+    let k;
     if (i.type === 'playlist') {
       // Spotify generates every Blend in the 37i9dQZF1EJ… id range; trust the uri before the name
-      if (i.uri?.startsWith('spotify:playlist:37i9dQZF1EJ')) return 'blend';
-      const own = (i.owner?.name || i.owner?.displayName || '').toLowerCase();
-      if (own === 'spotify') return / \+ /.test(i.name) ? 'blend' : 'spotify';
-      return i.isOwnedBySelf ? 'mine' : 'others';
-    }
-    if (i.type === 'album' || i.type === 'pre-release-album') return 'album';
-    if (i.type === 'concert') return 'event';
-    if (i.type === 'local-files') return 'local';
-    if (i.type === 'episode' || i.type === 'show') return 'show';
-    return i.type;
+      if (i.uri?.startsWith('spotify:playlist:37i9dQZF1EJ')) k = 'blend';
+      else {
+        const own = (i.owner?.name || i.owner?.displayName || '').toLowerCase();
+        if (own === 'spotify') k = / \+ /.test(i.name) ? 'blend' : 'spotify';
+        else k = i.isOwnedBySelf ? 'mine' : 'others';
+      }
+    } else if (i.type === 'album' || i.type === 'pre-release-album') k = 'album';
+    else if (i.type === 'concert') k = 'event';
+    else if (i.type === 'local-files') k = 'local';
+    else if (i.type === 'episode' || i.type === 'show') k = 'show';
+    else k = i.type;
+    i._tessKind = k;
+    return k;
   };
   const libFilter = new Set((() => { try { return JSON.parse(localStorage.getItem('tess:libFilter') || 'null'); } catch { return null; } })() || KINDS.map((k) => k[0]));
   const saveLibFilter = () => { try { localStorage.setItem('tess:libFilter', JSON.stringify([...libFilter])); } catch {} };
 
   const timeline = el(`
     <section id="tess-timeline" aria-label="Your Library">
-      <header class="tt-river-head"><h2>Your Library</h2><p class="tt-river-sub"></p></header>
       <div class="tt-bar">
         <label class="tt-search"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input type="search" placeholder="Search" aria-label="Search your library"></label>
         <button class="tt-filter" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><path d="M1.5 3h13l-5 6v4.5l-3 1.5V9z"/></svg><span>Show</span><i></i></button>
+        <div class="tt-pop" hidden><div class="tt-chips"></div><div class="tt-pop-foot"><button class="tt-all">All</button><button class="tt-none">None</button></div></div>
       </div>
-      <div class="tt-pop" hidden><div class="tt-chips"></div><div class="tt-pop-foot"><button class="tt-all">All</button><button class="tt-none">None</button></div></div>
-      <div class="tt-list" role="list"></div>
+      <div class="tt-list"></div>
     </section>`);
   onDispose(() => timeline.remove());
   onDispose(() => document.querySelectorAll('.tess-lib-hidden').forEach((n) => n.classList.remove('tess-lib-hidden')));
@@ -2719,6 +4265,98 @@
   let libSig = '';
   let libLoadGen = 0;
   let libBare = true; // nothing to list (yet), so Spotify's own library shows instead of an empty column
+  let libDirty = false;
+  let libNeedsRefresh = false;
+  let libApplyQueued = false;
+  let libUrisSeen = new Set();
+  let libApplyCount = 0;
+  let libLastApplyMs = 0;
+  let libLastSyncAt = 0;
+  let libRefreshQueued = false;
+  let libRootQueued = false;
+  // Everything a row shows, cached per item so a 1,000-item read only re-hashes the items that changed.
+  const libItemSig = (it) => [
+    it.uri, it.lastPlayedAt || '', it.pinned ? 1 : 0, it.name || '', libImage(it), it._tessFolder || '',
+    it.type || '', it.owner?.name || '', it.owner?.displayName || '', it.artists?.[0]?.name || '',
+    it._tessUndated ? 1 : 0, it._tessRoot ? 1 : 0, it._tessFallback ? 1 : 0,
+  ].join('|');
+  const libSigOf = (list) => {
+    let s = '';
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      s += (it._tessLibSig || (it._tessLibSig = libItemSig(it))) + '\n';
+    }
+    return s;
+  };
+  function scheduleLibApply() {
+    if (stale()) return;
+    if (document.hidden) { libDirty = true; return; }
+    if (libApplyQueued) return;
+    libApplyQueued = true;
+    Promise.resolve().then(() => {
+      libApplyQueued = false;
+      if (stale()) return;
+      if (document.hidden) { libDirty = true; return; }
+      applyLibraryUpdate();
+    });
+  }
+  function applyLibraryUpdate() {
+    const t0 = performance.now();
+    const old = libUrisSeen;
+    const now = new Set();
+    for (let i = 0; i < libItems.length; i++) now.add(libItems[i].uri);
+    const changed = [];
+    for (const u of now) if (!old.has(u)) changed.push(u);
+    for (const u of old) if (!now.has(u)) changed.push(u);
+    libUrisSeen = now;
+    if (!libSig) libSig = libSigOf(libItems);
+    // Scroll position needs no save/restore: both scroll containers have overflow-anchor off, so adding, removing
+    // or moving a row leaves scrollTop alone. Reading or writing it here forced a layout of all 1,000 rows.
+    renderTimeline();
+    resolveMissingCovers();
+    libLastApplyMs = performance.now() - t0;
+    libApplyCount++;
+    if (old.size) window.dispatchEvent(new CustomEvent('tess:library-change', { detail: { uris: changed, count: libItems.length } }));
+  }
+  function setLibraryItems(all) {
+    if (stale()) return;
+    if (libBare || !all.length) { libBare = !all.length; placeTimeline(); }
+    const sig = libSigOf(all);
+    if (sig === libSig) return;
+    // Reuse the existing item objects for rows whose data did not change, so their row, group and path caches
+    // survive a full LibraryAPI read (only the changed rows need work).
+    const prev = new Map(libItems.map((i) => [i.uri, i]));
+    libItems = all.map((raw) => {
+      const old = prev.get(raw.uri);
+      return old && old._tessLibSig === raw._tessLibSig ? old : raw;
+    });
+    libSig = sig;
+    scheduleLibApply();
+  }
+  function queueLibReload() {
+    if (stale()) return;
+    if (document.hidden) { libNeedsRefresh = true; return; }
+    if (libRefreshQueued) return;
+    libRefreshQueued = true;
+    Promise.resolve().then(() => {
+      libRefreshQueued = false;
+      if (stale()) return;
+      if (document.hidden) { libDirty = true; return; }
+      loadLibrary();
+    });
+  }
+  function queueRootSync() {
+    if (stale()) return;
+    if (document.hidden) { libNeedsRefresh = true; return; }
+    if (libRootQueued) return;
+    libRootQueued = true;
+    Promise.resolve().then(() => {
+      libRootQueued = false;
+      if (stale()) return;
+      if (document.hidden) { libDirty = true; return; }
+      syncRootlist();
+    });
+  }
 
   const libImage = (it) => {
     const u = it.images?.[0]?.url || it.images?.[0]?.uri || it.image?.url || (typeof it.image === 'string' ? it.image : '') || '';
@@ -2726,22 +4364,44 @@
     if (u.startsWith('spotify:image:')) return imageUrl(u);
     return u.startsWith('http') ? u : '';
   };
+  const libPathCache = new Map();
   const libPath = (uri) => {
-    if (uri === 'spotify:local-files') return '/collection/local-files';
-    try { return Spicetify.URI.fromString(uri).toURLPath(true); } catch { const [, t, id] = uri.split(':'); return `/${t}/${id}`; }
+    let p = libPathCache.get(uri);
+    if (p !== undefined) return p;
+    if (uri === 'spotify:local-files') p = '/collection/local-files';
+    else {
+      try { p = Spicetify.URI.fromString(uri).toURLPath(true); } catch { const [, t, id] = uri.split(':'); p = `/${t}/${id}`; }
+    }
+    libPathCache.set(uri, p);
+    return p;
   };
+  // Today's group label depends on the date, not on every item; compute the day once per update and remember
+  // each item's group so a 1,000-row update does not parse 1,000 dates and call toLocaleDateString 1,000 times.
+  let libDayKey = 0, libTodayStart = 0;
+  const startLibraryDay = () => {
+    const now = new Date();
+    libDayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    libTodayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  };
+  const forgetLibItem = (it) => { delete it._tessKind; delete it._tessGroup; delete it._tessGroupDay; delete it._tessPlayed; delete it._tessLibSig; };
   const groupOf = (it) => {
     if (it.pinned) return 'Pinned';
     // fallback items with no date anywhere are undated, not unplayed (#212): one neutral group, rootlist order
-    if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'Not played yet';
-    const then = new Date(it.lastPlayedAt), now = new Date();
-    const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const days = Math.round((day(now) - day(then)) / 864e5);
-    if (days <= 0) return 'Today';
-    if (days === 1) return 'Yesterday';
-    if (days < 7) return 'This week';
-    if (days < 31) return 'This month';
-    return then.getFullYear() === now.getFullYear() ? then.toLocaleDateString(undefined, { month: 'long' }) : String(then.getFullYear());
+    if (!it.lastPlayedAt) return it._tessUndated ? 'In your library' : 'More from your library';
+    if (!libDayKey) startLibraryDay();
+    if (it._tessGroupDay === libDayKey && it._tessGroup !== undefined) return it._tessGroup;
+    const then = new Date(it.lastPlayedAt);
+    const thenStart = new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime();
+    const days = Math.round((libTodayStart - thenStart) / 864e5);
+    let g;
+    if (days <= 0) g = 'Today';
+    else if (days === 1) g = 'Yesterday';
+    else if (days < 7) g = 'This week';
+    else if (days < 31) g = 'This month';
+    else g = then.getFullYear() === new Date(libTodayStart).getFullYear() ? then.toLocaleDateString(undefined, { month: 'long' }) : String(then.getFullYear());
+    it._tessGroupDay = libDayKey;
+    it._tessGroup = g;
+    return g;
   };
   const subOf = (it) => {
     const k = kindOf(it);
@@ -2768,7 +4428,7 @@
       }
       const seen = new Set();
       const out = [];
-      const add = (it) => {
+      const add = (it, folder = null) => {
         if (!it?.uri || !it?.name || seen.has(it.uri)) return;
         seen.add(it.uri);
         const rec = recent.get(it.uri);
@@ -2778,9 +4438,10 @@
           pinned: !!it.pinned,
           lastPlayedAt,
           _tessUndated: !lastPlayedAt,
+          _tessFolder: folder,
           images: libImage(it) ? it.images : (rec?.img ? [{ url: rec.img }] : it.images),
         });
-        if (nested && it.type === 'folder') for (const child of it.items || []) add(child);
+        if (nested && it.type === 'folder') for (const child of it.items || []) add(child, it.uri);
       };
       for (const it of roots?.items || roots || []) add(it);
       return out;
@@ -2816,7 +4477,27 @@
     libBare = !libItems.length;
     placeTimeline();
     libSig = '';
-    renderTimeline();
+    scheduleLibApply();
+  }
+  // Merge rootlist metadata into rows already on screen (rename, cover, pin, folder move) without a full
+  // LibraryAPI read; the #239 removal rules stay in noteRootlist/reconcileRootlist.
+  function mergeRootlist(list) {
+    const gone = noteRootlist(list);
+    let changed = reconcileRootlist(gone);
+    const byUri = new Map(list.map((i) => [i.uri, i]));
+    for (const it of libItems) {
+      const r = byUri.get(it.uri);
+      if (!r) continue;
+      let dirty = false;
+      if (r.name && r.name !== it.name) { it.name = r.name; dirty = true; }
+      const rimg = libImage(r);
+      if (rimg && rimg !== libImage(it)) { it.images = r.images; dirty = true; }
+      if (typeof r.pinned === 'boolean' && r.pinned !== !!it.pinned) { it.pinned = r.pinned; dirty = true; }
+      const folder = r._tessFolder || null;
+      if ((it._tessFolder || null) !== folder) { it._tessFolder = folder; dirty = true; }
+      if (dirty) { forgetLibItem(it); changed = true; }
+    }
+    return changed;
   }
   let libMe = null;
   async function libUser() {
@@ -2845,16 +4526,14 @@
       owned = item.isOwnedBySelf === true || (item.isOwnedBySelf !== false && sameUser(item, await libUser()));
       if (stale() || rgen !== rootReadGen) return false;
     }
-    const gone = noteRootlist(list);
-    let changed = reconcileRootlist(gone);
-    if (owned && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
+    let changed = mergeRootlist(list);
+    if (owned && !libTombstones.has(uri) && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
       libItems = [{ ...item, _tessRoot: true }, ...libItems];
       changed = true;
     }
     if (changed) {
       libLoadGen++;
       afterRootlistChange();
-      resolveMissingCovers();
     }
     return !!item;
   }
@@ -2862,8 +4541,7 @@
     const rgen = ++rootReadGen;
     const list = await readRootlist({ recent: false, nested: true });
     if (!list || stale() || rgen !== rootReadGen) return;
-    const gone = noteRootlist(list);
-    if (reconcileRootlist(gone)) {
+    if (mergeRootlist(list)) {
       libLoadGen++;
       afterRootlistChange();
     }
@@ -2918,13 +4596,9 @@
         }
       }
       if (gen !== libLoadGen || stale()) return; // a newer reload started meanwhile; don't let this older read overwrite it
-      if (libBare === !!all.length) { libBare = !all.length; placeTimeline(); }
-      const sig = all.map((i) => i.uri + i.lastPlayedAt + i.pinned + i.name).join('|');
-      if (sig === libSig) return;
-      libSig = sig;
-      libItems = all;
-      renderTimeline();
-      resolveMissingCovers();
+      if (libTombstones.size) all = all.filter((i) => !libTombstones.has(i.uri));
+      libLastSyncAt = Date.now();
+      setLibraryItems(all);
     } catch {}
   }
 
@@ -2944,14 +4618,12 @@
   };
   async function resolveLibCover(it) {
     if (libCoverCache.has(it.uri)) return libCoverCache.get(it.uri);
-    const def = COVER_DEF[it.uri?.split(':')[1]] && Spicetify.GraphQL?.Definitions?.[COVER_DEF[it.uri.split(':')[1]]];
+    const defName = COVER_DEF[it.uri?.split(':')[1]];
     let url = '';
-    if (def) {
-      try {
-        const r = await Spicetify.GraphQL.Request(def, { uri: it.uri });
-        const ent = r?.data && Object.values(r.data)[0];
-        url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
-      } catch {}
+    if (defName && window.TessLink?.graphql.has(defName)) {
+      const r = await window.TessLink.graphql.request(defName, { uri: it.uri });
+      const ent = r?.data && Object.values(r.data)[0];
+      url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
     }
     libCoverCache.set(it.uri, url);
     return url;
@@ -2972,14 +4644,14 @@
           // paint the current item, not the one captured when the batch started: a LibraryAPI
           // swap in between replaces libItems, and the stale objects would lose their covers
           // on the next render
-          const cur = libItems.find((x) => x.uri === it.uri) || it;
+          const cur = libItems.find((x) => x.uri === it.uri);
+          if (!cur) return;
           cur.images = [{ url }];
-          const row = ttList.querySelector(`.tt-item[data-uri="${it.uri}"]`);
+          forgetLibItem(cur);
+          const row = ttList.querySelector(`.tt-item[data-uri="${CSS.escape(it.uri)}"]`);
           if (!row) return;
-          for (const n of row.querySelectorAll('.tt-art, .ts-cover, .ts-thumb, .ts-face')) n.style.backgroundImage = `url("${url}")`;
-          row.querySelector('.tt-art')?.classList.remove('tt-local');
-          row.classList.remove('ts-local');
-          if (row.classList.contains('ts-sleeve')) spineColor(url, (c) => row.style.setProperty('--spine', c.join(',')));
+          for (const n of row.querySelectorAll('.tt-art, .tt-disc')) n.style.backgroundImage = `url("${url}")`;
+          q(row, '.tt-art').classList.remove('tt-local');
         }));
       }
     } finally {
@@ -2988,20 +4660,33 @@
     }
   }
 
+  const chipEls = new Map();
   function renderChips() {
-    const present = new Set(libItems.map(kindOf));
+    const counts = new Map();
+    for (const i of libItems) { const k = kindOf(i); counts.set(k, (counts.get(k) || 0) + 1); }
+    const present = new Set(counts.keys());
     const box = q(ttPop, '.tt-chips');
-    box.innerHTML = '';
+    const keep = new Set();
+    const seq = [];
     for (const [k, label] of KINDS) {
       if (!present.has(k)) continue;
-      const n = libItems.filter((i) => kindOf(i) === k).length;
-      const chip = el(`<button class="tt-chip" role="checkbox"><span></span><small></small></button>`);
+      keep.add(k);
+      let chip = chipEls.get(k);
+      if (!chip) {
+        chip = el(`<button class="tt-chip" role="checkbox"><span></span><small></small></button>`);
+        q(chip, 'span').textContent = label;
+        chip.onclick = () => { libFilter.has(k) ? libFilter.delete(k) : libFilter.add(k); saveLibFilter(); renderChips(); renderTimeline(); };
+        chipEls.set(k, chip);
+      }
       chip.setAttribute('aria-checked', String(libFilter.has(k)));
-      q(chip, 'span').textContent = label;
-      q(chip, 'small').textContent = n;
-      chip.onclick = () => { libFilter.has(k) ? libFilter.delete(k) : libFilter.add(k); saveLibFilter(); renderChips(); renderTimeline(); };
-      box.appendChild(chip);
+      const countText = String(counts.get(k));
+      const small = q(chip, 'small');
+      if (small.textContent !== countText) small.textContent = countText;
+      seq.push(chip);
     }
+    for (const [k, chip] of chipEls) if (!keep.has(k)) { chip.remove(); chipEls.delete(k); }
+    for (let i = 0; i < seq.length; i++) { const at = box.children[i]; if (at !== seq[i]) box.insertBefore(seq[i], at || null); }
+    for (const ch of [...box.children]) if (!seq.includes(ch)) ch.remove();
     const hiddenKinds = [...present].filter((k) => !libFilter.has(k)).length;
     q(timeline, '.tt-filter i').textContent = hiddenKinds ? String(present.size - hiddenKinds) : '';
     q(timeline, '.tt-filter').classList.toggle('narrowed', hiddenKinds > 0);
@@ -3017,247 +4702,23 @@
   listen(ttSearch, 'input', () => renderTimeline());
 
   // pinned first, then most recently played by time (not by text)
-  const playedAt = (i) => { const t = i.lastPlayedAt ? new Date(i.lastPlayedAt).getTime() : 0; return Number.isFinite(t) ? t : 0; };
+  const playedAt = (i) => {
+    if (i._tessPlayed !== undefined) return i._tessPlayed;
+    const t = i.lastPlayedAt ? new Date(i.lastPlayedAt).getTime() : 0;
+    return (i._tessPlayed = Number.isFinite(t) ? t : 0);
+  };
   const byRecent = (a, b) => (b.pinned - a.pinned) || (playedAt(b) - playedAt(a));
+  const sidebar = window.TessSidebar.library({
+    timeline, el, q, listen, onDispose, kindOf, groupOf, subOf, libImage, libPath, byRecent, route, safe, imageUrl,
+    loadArt: (url) => loadArt(url).then((img) => (img?.unreadable ? null : img)), // the record reads and presses its pictures
+  });
+  const markTimeline = sidebar.markPlaying;
   function renderTimeline() {
+    startLibraryDay();
     renderChips();
-    if (html.classList.contains('tess-lib-wide')) { renderShelves(); return; }
-    timeline.classList.remove('shelves');
     const needle = ttSearch.value.trim().toLowerCase();
-    const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
-    shown.sort(byRecent);
-    const frag = document.createDocumentFragment();
-    const wide = html.classList.contains('tess-lib-wide');
-    timeline.classList.toggle('river', wide);
-    if (wide) {
-      const kinds = shown.reduce((m, i) => { const k = kindOf(i); m[k] = (m[k] || 0) + 1; return m; }, {});
-      q(timeline, '.tt-river-sub').textContent = `${shown.length} items · ${(kinds.artist || 0)} artists · ${(kinds.mine || 0) + (kinds.others || 0) + (kinds.spotify || 0) + (kinds.blend || 0)} playlists · ${kinds.album || 0} albums`;
-    }
-    let group = '';
-    let chapter = null;
-    let ruler = wide ? el('<div class="tt-ruler"></div>') : null;
-    for (const it of shown) {
-      const g = groupOf(it);
-      if (g !== group) {
-        group = g;
-        if (wide) {
-          chapter = el('<section class="tt-chapter"><h3></h3><small></small><div class="tt-covers"></div></section>');
-          q(chapter, 'h3').textContent = g;
-          q(chapter, 'small').textContent = `${shown.filter((x) => groupOf(x) === g).length}`;
-          frag.appendChild(chapter);
-          const tick = el('<button class="tt-tick"><i></i><span></span></button>');
-          q(tick, 'span').textContent = g;
-          const target = chapter;
-          tick.onclick = () => target.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
-          ruler.appendChild(tick);
-        } else {
-          const h = el('<div class="tt-group" role="presentation"></div>');
-          h.textContent = g;
-          frag.appendChild(h);
-        }
-      }
-      const row = el('<div class="tt-item" role="listitem" tabindex="0"><span class="tt-art"></span><span class="tt-text"><b></b><small></small></span></div>');
-      row.dataset.uri = it.uri;
-      row.dataset.name = it.name;
-      row.title = it.name;
-      const art = q(row, '.tt-art');
-      const img = libImage(it);
-      if (img) art.style.backgroundImage = `url("${img}")`;
-      else art.classList.add('tt-local');
-      if (it.type === 'artist') row.classList.add('round');
-      q(row, 'b').textContent = it.name;
-      q(row, 'small').textContent = subOf(it);
-      row.onclick = () => Spicetify.Platform.History.push(libPath(it.uri));
-      row.ondblclick = () => Spicetify.Player.playUri(it.uri);
-      row.onkeydown = (e) => { if (e.key === 'Enter') row.onclick(); };
-      if (wide && chapter) {
-        const covers = q(chapter, '.tt-covers');
-        if (!covers.children.length) row.classList.add('lead');
-        covers.appendChild(row);
-      } else frag.appendChild(row);
-    }
-    q(timeline, '.tt-ruler')?.remove();
-    if (ruler) timeline.appendChild(ruler);
-    if (!shown.length) {
-      const empty = el('<div class="tt-empty"></div>');
-      empty.textContent = libItems.length ? 'Nothing matches. Change what’s shown with the filter above.' : '';
-      frag.appendChild(empty);
-    }
-    ttList.replaceChildren(frag);
-    markTimeline();
-    requestAnimationFrame(flow);
-  }
-
-  // Cover Flow: in the river, covers turn toward you as they pass the middle (transforms only, once per frame
-  // while scrolling); the mouse wheel moves through time sideways.
-  let flowQueued = false;
-  function flow() {
-    flowQueued = false;
-    if (!timeline.classList.contains('river')) return;
-    // two rows of covers fill the height the river has
-    const cell = Math.max(130, Math.min(380, Math.floor((ttList.clientHeight - 170) / 2)));
-    ttList.style.setProperty('--cell', cell + 'px');
-    const box = ttList.getBoundingClientRect();
-    const mid = box.left + box.width / 2;
-    for (const c of ttList.querySelectorAll('.tt-item')) {
-      const r = c.getBoundingClientRect();
-      if (r.right < box.left - 200 || r.left > box.right + 200) continue;
-      const d = Math.max(-1, Math.min(1, (r.left + r.width / 2 - mid) / (box.width / 2)));
-      c.style.setProperty('--ry', (-d * 18).toFixed(1) + 'deg');
-      c.style.setProperty('--tz', (-Math.abs(d) * 60).toFixed(0) + 'px');
-    }
-    const ticks = timeline.querySelectorAll('.tt-tick');
-    const chapters = ttList.querySelectorAll('.tt-chapter');
-    let active = 0;
-    chapters.forEach((ch, i) => { if (ch.getBoundingClientRect().left < mid) active = i; });
-    ticks.forEach((t, i) => t.classList.toggle('on', i === active));
-  }
-  listen(ttList, 'scroll', () => { if (!flowQueued) { flowQueued = true; requestAnimationFrame(flow); } }, { passive: true });
-  listen(ttList, 'wheel', (e) => {
-    if (!timeline.classList.contains('river') || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-    e.preventDefault();
-    ttList.scrollLeft += e.deltaY * 1.4;
-  }, { passive: false });
-
-  // ---------------- full-size library: Glass Shelves ----------------
-  // One glass shelf per kind. Each record stands by its spine: a strip in the cover's own colour with the title
-  // running up it and a small cover at the foot, like a real sleeve on a shelf. Hover (or focus) slides the sleeve
-  // out to show the whole cover, with the record peeking from it. Artists stand as round portraits.
-  const spineColors = (() => { try { return JSON.parse(localStorage.getItem('tess:spines') || '{}'); } catch { return {}; } })();
-  let spineSaveTimer = 0;
-  function spineColor(url, apply) {
-    if (spineColors[url]) { apply(spineColors[url]); return; }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const c = document.createElement('canvas'); c.width = c.height = 6;
-        const x = c.getContext('2d'); x.drawImage(img, 0, 0, 6, 6);
-        const d = x.getImageData(0, 0, 6, 6).data;
-        // the most colourful of the cover's tones, not the muddy average
-        let best = [40, 40, 46], score = -1;
-        for (let i = 0; i < d.length; i += 4) {
-          const r = d[i], g = d[i + 1], b = d[i + 2];
-          const sat = Math.max(r, g, b) - Math.min(r, g, b), lum = (r + g + b) / 3;
-          const sc = sat * (1 - Math.abs(lum - 120) / 160);
-          if (sc > score) { score = sc; best = [r, g, b]; }
-        }
-        spineColors[url] = best;
-        clearTimeout(spineSaveTimer);
-        spineSaveTimer = setTimeout(() => { try { localStorage.setItem('tess:spines', JSON.stringify(spineColors)); } catch {} }, 1500);
-        apply(best);
-      } catch {}
-    };
-    img.src = url;
-  }
-  const SHELVES = [
-    ['Playlists', (k) => k === 'mine' || k === 'others' || k === 'spotify' || k === 'folder' || k === 'local'],
-    ['Blends', (k) => k === 'blend'],
-    ['Albums', (k) => k === 'album'],
-    ['Artists', (k) => k === 'artist'],
-    ['Podcasts & books', (k) => k === 'show' || k === 'audiobook'],
-    ['Events', (k) => k === 'event'],
-  ];
-  // Shelves read like a Mac dock: spines near the pointer swell and their titles grow, so names are easy to read
-  // without pulling every record out. Transforms only, once a frame.
-  let magQueued = false, magX = 0, magRow = null;
-  listen(ttList, 'mousemove', (e) => {
-    const row = e.target.closest?.('.ts-shelfrow');
-    if (!row) return;
-    magRow = row; magX = e.clientX;
-    if (!magQueued) { magQueued = true; requestAnimationFrame(magnify); }
-  }, { passive: true });
-  listen(ttList, 'mouseleave', () => { ttList.querySelectorAll('.ts-sleeve').forEach((s) => s.style.removeProperty('--mag')); });
-  function magnify() {
-    magQueued = false;
-    if (!magRow) return;
-    for (const s of magRow.querySelectorAll('.ts-sleeve')) {
-      const r = s.getBoundingClientRect();
-      const d = Math.abs(r.left + r.width / 2 - magX);
-      const m = Math.max(0, 1 - d / 170);
-      s.style.setProperty('--mag', (m * m * (3 - 2 * m)).toFixed(3));
-    }
-  }
-  // shelves deal in one after another on expand: each gets a beat (--shelf-i), and its records tip in behind it
-  function stagger() {
-    let i = 0;
-    ttList.querySelectorAll('.ts-shelf').forEach((shelf, s) => {
-      shelf.style.setProperty('--shelf-i', s);
-      shelf.querySelectorAll('.ts-sleeve, .ts-artist').forEach((rec, j) => {
-        if (i > 90) return;
-        rec.style.animationDelay = (s * 90 + j * 12) + 'ms';
-        rec.classList.add('ts-arrive');
-        i++;
-      });
-    });
-  }
-
-  function renderShelves() {
-    timeline.classList.remove('river');
-    timeline.classList.add('shelves');
-    // only a real expand lands the shelves; typing or a library change mid-session just re-renders them
-    if (libArrived) {
-      libArrived = false;
-      timeline.classList.add('arriving');
-      setTimeout(() => timeline.classList.remove('arriving'), 1600);
-    }
-    q(timeline, '.tt-ruler')?.remove();
-    const needle = ttSearch.value.trim().toLowerCase();
-    const shown = libItems.filter((i) => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
-    shown.sort(byRecent);
-    const kinds = shown.reduce((m, i) => { const k = kindOf(i); m[k] = (m[k] || 0) + 1; return m; }, {});
-    const blends = kinds.blend || 0;
-    q(timeline, '.tt-river-sub').textContent = `${shown.length} items · ${kinds.artist || 0} artists · ${shown.length - (kinds.artist || 0) - (kinds.album || 0) - blends - (kinds.event || 0)} playlists · ${kinds.album || 0} albums` + (blends ? ` · ${blends} blends` : '');
-    const frag = document.createDocumentFragment();
-    for (const [label, test] of SHELVES) {
-      const items = shown.filter((i) => test(kindOf(i)));
-      if (!items.length) continue;
-      const shelf = el('<section class="ts-shelf"><header><h3></h3><small></small></header><div class="ts-shelfrow"></div><i class="ts-plank"></i></section>');
-      q(shelf, 'h3').textContent = label;
-      q(shelf, 'small').textContent = items.length;
-      const row = q(shelf, '.ts-shelfrow');
-      for (const it of items) {
-        const img = libImage(it);
-        const isArtist = it.type === 'artist';
-        const rec = el(isArtist
-          ? '<div class="tt-item ts-artist" tabindex="0"><span class="ts-face"></span><b></b></div>'
-          : '<div class="tt-item ts-sleeve" tabindex="0"><span class="ts-disc"></span><span class="ts-cover"></span><span class="ts-spine"><b></b><i class="ts-thumb"></i></span><span class="ts-name" aria-hidden="true"><b></b></span></div>');
-        rec.dataset.uri = it.uri;
-        rec.dataset.name = it.name;
-        rec.title = `${it.name} — ${subOf(it)}`;
-        q(rec, 'b').textContent = it.name;
-        if (isArtist) {
-          if (img) q(rec, '.ts-face').style.backgroundImage = `url("${img}")`;
-        } else {
-          q(rec, '.ts-name b').textContent = it.name;
-          if (img) {
-            q(rec, '.ts-cover').style.backgroundImage = `url("${img}")`;
-            q(rec, '.ts-thumb').style.backgroundImage = `url("${img}")`;
-            spineColor(img, (c) => rec.style.setProperty('--spine', c.join(',')));
-          } else rec.classList.add('ts-local');
-          if (it.pinned) rec.classList.add('ts-pinned');
-        }
-        rec.onclick = () => Spicetify.Platform.History.push(libPath(it.uri));
-        rec.ondblclick = () => Spicetify.Player.playUri(it.uri);
-        rec.onkeydown = (e) => { if (e.key === 'Enter') rec.onclick(); };
-        row.appendChild(rec);
-      }
-      frag.appendChild(shelf);
-    }
-    ttList.replaceChildren(frag);
-    markTimeline();
-    stagger();
-  }
-
-  function markTimeline() {
-    const ctx = P.data?.context?.uri || P.data?.context_uri || '';
-    const here = route();
-    for (const row of ttList.querySelectorAll('.tt-item')) {
-      const u = row.dataset.uri;
-      if (!u) continue;
-      row.classList.toggle('playing', !!ctx && (ctx === u || (u === 'spotify:local-files' && /local-files/.test(ctx))));
-      row.classList.toggle('here', here === libPath(u));
-    }
+    const shown = libItems.filter(i => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
+    sidebar.render(libItems, shown, html.classList.contains('tess-lib-wide'), html.classList.contains('tess-lib-rail'));
   }
 
   // Put the timeline in place of Spotify's list (when the library is at its normal width).
@@ -3279,28 +4740,30 @@
     if (!lib.dataset.tessSized) {
       lib.dataset.tessSized = '1';
       libWidthObserver.observe(lib);
-      libWidth = lib.getBoundingClientRect().width;
     }
     const width = libWidth;
-    const wasWide = html.classList.contains('tess-lib-wide');
-    html.classList.toggle('tess-lib-wide', width > 640);
-    if (wasWide !== html.classList.contains('tess-lib-wide') && libItems.length) renderTimeline();
-    html.classList.toggle('tess-lib-rail', width < 160);
+    const wasWide = html.classList.contains('tess-lib-wide'), wasRail = html.classList.contains('tess-lib-rail');
+    const wide = html.classList.toggle('tess-lib-wide', width > 640);
+    const rail = html.classList.toggle('tess-lib-rail', width < 160);
+    if (wasWide !== wide || wasRail !== rail) renderTimeline();
     const head = lib.querySelector('header')?.parentElement;
     const listBlock = head?.nextElementSibling && head.nextElementSibling !== timeline ? head.nextElementSibling : timeline.nextElementSibling;
     if (!head) return;
     if (timeline.previousElementSibling !== head) { head.after(timeline); mark(timeline.parentElement, 'data-tess-clear-bg'); }
-    timeline.hidden = libBare;
+    // Keep Spotify's own empty state and creation controls below a blank
+    // pressing. A library that is still starting keeps the whole column.
+    timeline.classList.toggle('tt-bare', libBare);
+    timeline.hidden = libBare && !libLastSyncAt;
     head.querySelector('[role="listbox"]')?.closest('header ~ div, header + *')?.classList.toggle('tess-lib-hidden', !libBare);
     if (listBlock && listBlock !== timeline) listBlock.classList.toggle('tess-lib-hidden', !libBare);
     const sig = route() + '|' + (P.data?.context?.uri || '');
     if (sig !== lastMarkSig) { lastMarkSig = sig; markTimeline(); }
   };
   let lastMarkSig = '';
-  onDraw(placeTimeline);
+  onDraw(placeTimeline, { roots: ['#Desktop_LeftSidebar_Id'] });
   placeTimeline();
   // Expand / minimise / collapse the library as one morph (View Transitions) instead of a jump.
-  let libMorphing = false, libArrived = false;
+  let libMorphing = false;
   listen(document, 'click', (e) => {
     const btn = e.target instanceof Element && e.target.closest('#Desktop_LeftSidebar_Id button, #Desktop_LeftSidebar_Id ~ * button');
     const label = btn?.getAttribute('aria-label') || '';
@@ -3308,7 +4771,6 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     libMorphing = true;
-    libArrived = /^Expand/.test(label);
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     const before = lib?.getBoundingClientRect().width;
     const vt = document.startViewTransition(async () => {
@@ -3321,37 +4783,137 @@
     // if the window hides mid-morph, finished can stall forever — never leave the latch stuck
     setTimeout(() => { libMorphing = false; }, 1500);
   }, true);
-  // Spotify announces every library change (pin, unpin, save, remove, rename); reload right away on those,
-  // coalesced so a burst of changes is one reload. The slow timer is only a backup.
-  let libReloadQueued = false;
-  const queueLibReload = () => {
-    if (libReloadQueued) return;
-    libReloadQueued = true;
-    Promise.resolve().then(() => { libReloadQueued = false; loadLibrary(); });
+  // Spotify announces every library change (pin, unpin, save, remove, rename); apply in place right away,
+  // coalesced to one update before the next paint. The slow timer is only a backup.
+  const urisIn = (d) => {
+    const out = [];
+    const add = (v) => {
+      if (!v) return;
+      if (typeof v === 'string') out.push(v);
+      else if (Array.isArray(v)) v.forEach(add);
+      else if (typeof v === 'object' && v.uri) out.push(v.uri);
+    };
+    if (Array.isArray(d?.uris)) d.uris.forEach(add);
+    if (Array.isArray(d?.items)) d.items.forEach(add);
+    if (d?.uri) add(d.uri);
+    return [...new Set(out)];
   };
-  const onLibChange = (e) => {
-    // a pin or unpin carries its answer, so show it immediately; then confirm with one fresh read
+  const libTombstones = new Set();
+  const applyLibOperation = (d) => {
+    if (!d || typeof d !== 'object') return false;
+    const op = String(d.operation || '').toLowerCase();
+    if (op === 'remove' || op === 'delete' || op === 'unfollow') {
+      const uris = urisIn(d);
+      if (!uris.length) return false;
+      const gone = new Set(uris);
+      for (const u of uris) libTombstones.add(u);
+      const before = libItems.length;
+      libItems = libItems.filter((i) => !gone.has(i.uri));
+      libLoadGen++; // an older library answer must not bring a deleted item back
+      if (libItems.length === before) return true;
+      libSig = '';
+      scheduleLibApply();
+      queueLibReload();
+      return true;
+    }
+    if (op === 'add' || op === 'save' || op === 'follow') {
+      const items = Array.isArray(d.items) ? d.items.filter((x) => x && typeof x === 'object' && x.uri) : [];
+      if (!items.length || items.some((x) => !x.name)) return false;
+      let changed = false;
+      for (const raw of items) {
+        libTombstones.delete(raw.uri);
+        if (libItems.some((i) => i.uri === raw.uri)) continue;
+        libItems = [{ ...raw, _tessAdded: true }, ...libItems];
+        changed = true;
+      }
+      if (changed) { libLoadGen++; libSig = ''; scheduleLibApply(); return true; }
+    }
+    return false;
+  };
+  const onLibChange = (name, e) => {
+    if (stale()) return;
     const d = e?.data;
-    if (e?.type === 'update_pin' && d?.uri) {
+    if (name === 'update_pin' && d?.uri) {
       const it = libItems.find((i) => i.uri === d.uri);
-      if (it && it.pinned !== d.isPinned) { it.pinned = d.isPinned; libSig = ''; renderTimeline(); }
+      if (it) {
+        if (!!it.pinned !== !!d.isPinned) { it.pinned = !!d.isPinned; forgetLibItem(it); libSig = ''; scheduleLibApply(); }
+        return;
+      }
+      queueLibReload();
+      return;
+    }
+    if (name !== 'update_pin' && !document.hidden) soon(syncState);
+    if (name === 'operation_complete') {
+      const type = { save: 'save', unsave: 'unsave', remove: 'unsave' }[d?.operation];
+      if (type && window.TessTaste?.feedback) {
+        for (const uri of urisIn(d)) safe(() => window.TessTaste.feedback({ type, uri }));
+      }
+      if (applyLibOperation(d)) return;
     }
     queueLibReload();
   };
-  const LIB_EVENTS = ['update', 'update_pin', 'update_item', 'operation_complete'];
+  const LIB_EVENTS = ['update', 'update_pin', 'operation_complete'];
   const followLibrary = () => {
-    const libEvents = Spicetify.Platform.LibraryAPI.getEvents();
-    for (const name of LIB_EVENTS) libEvents.addListener(name, onLibChange);
-    onDispose(() => { for (const name of LIB_EVENTS) libEvents.removeListener(name, onLibChange); });
+    const lib = Spicetify.Platform.LibraryAPI;
+    const em = safe(() => lib.getEvents?.(), null) || safe(() => lib._events, null);
+    return onEmitter(em, LIB_EVENTS, onLibChange);
   };
   safe(followLibrary);
   // Rootlist changes are the same signal for the account's own playlists; not every Spotify build exposes them.
+  const applyRootOperation = (d) => {
+    if (!d || typeof d !== 'object') return;
+    const op = String(d.operation || '').toLowerCase();
+    const items = Array.isArray(d.items) ? d.items.filter((x) => x && typeof x === 'object' && x.uri) : [];
+    if (!items.length) return;
+    if (op === 'remove' || op === 'delete' || op === 'unfollow') {
+      const gone = new Set(items.map((x) => x.uri));
+      for (const u of gone) libTombstones.add(u);
+      const before = libItems.length;
+      libItems = libItems.filter((i) => !gone.has(i.uri));
+      libLoadGen++; // an older library or rootlist answer must not bring a deleted item back
+      if (libItems.length !== before) { libSig = ''; scheduleLibApply(); }
+      return;
+    }
+    let changed = false;
+    const have = new Map(libItems.map((i) => [i.uri, i]));
+    let added = false;
+    for (const raw of items) {
+      const it = have.get(raw.uri);
+      if (it) {
+        let dirty = false;
+        if (raw.name && raw.name !== it.name) { it.name = raw.name; dirty = true; }
+        const img = libImage(raw);
+        if (img && img !== libImage(it)) { it.images = raw.images; dirty = true; }
+        if (typeof raw.pinned === 'boolean' && raw.pinned !== !!it.pinned) { it.pinned = raw.pinned; dirty = true; }
+        if (raw.type === 'playlist' && (op === 'move' || op === 'update')) {
+          const folder = raw._tessFolder || (raw.folderUri || null);
+          if ((it._tessFolder || null) !== folder) { it._tessFolder = folder; dirty = true; }
+        }
+        if (dirty) { forgetLibItem(it); changed = true; }
+      } else if ((op === 'add' || op === 'create') && raw.type === 'playlist' && raw.name && raw.isOwnedBySelf !== false && !raw.folderUri) {
+        libTombstones.delete(raw.uri);
+        libItems = [{ ...raw, _tessRoot: true }, ...libItems];
+        have.set(raw.uri, raw);
+        changed = true;
+        added = true;
+      }
+    }
+    if (changed) {
+      if (added) libLoadGen++; // a library read that started before the playlist existed must not drop it
+      libSig = '';
+      scheduleLibApply();
+    }
+  };
+  const onRootEvent = (name, e) => {
+    if (stale()) return;
+    if (name === 'operation_complete') applyRootOperation(e?.data);
+    queueRootSync();
+  };
+  const ROOT_EVENTS = ['update', 'operation_complete'];
   const followRootlist = () => {
-    const rootEvents = Spicetify.Platform.RootlistAPI?.getEvents?.();
-    if (!rootEvents?.addListener) return;
-    const onRoot = () => { syncRootlist(); };
-    for (const name of LIB_EVENTS) { try { rootEvents.addListener(name, onRoot); } catch {} }
-    onDispose(() => { for (const name of LIB_EVENTS) { try { rootEvents.removeListener?.(name, onRoot); } catch {} } });
+    const api = Spicetify.Platform?.RootlistAPI;
+    const em = safe(() => api?.getEvents?.(), null) || safe(() => api?._events, null);
+    return onEmitter(em, ROOT_EVENTS, onRootEvent);
   };
   safe(followRootlist);
   // A new playlist opens its own page before (or without) a library event: a route to a playlist Tess doesn't
@@ -3362,6 +4924,8 @@
     const path = route();
     if (path === from) return;
     lastLibRoute = path;
+    // A route change need not touch the sidebar DOM. Keep its selection in the same frame.
+    if (!document.hidden) markTimeline();
     const m = path.match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (m) {
       const uri = 'spotify:playlist:' + m[1];
@@ -3375,10 +4939,41 @@
     }
   });
   onDispose(() => typeof unlistenLibRoute === 'function' && unlistenLibRoute());
-  every(60000, loadLibrary);
+  // Back from hidden or back online: apply anything queued while hidden and catch up on events Spotify may have
+  // dropped. While hidden the listeners only mark state dirty and do no DOM work or reads.
+  let libWasHidden = false;
+  const resyncLibrary = () => {
+    if (stale()) return;
+    if (libDirty) { libDirty = false; applyLibraryUpdate(); }
+    libNeedsRefresh = false;
+    queueRootSync();
+    queueLibReload();
+  };
+  listen(document, 'visibilitychange', () => {
+    if (document.hidden) { libWasHidden = true; return; }
+    if (libWasHidden) { libWasHidden = false; markTimeline(); resyncLibrary(); }
+    else if (libDirty || libNeedsRefresh) resyncLibrary();
+  });
+  listen(window, 'online', () => { libWasHidden = false; resyncLibrary(); });
+  // A slow backup only for a missed event; all real changes arrive through Spotify's own events.
+  const checkAccount = window.TessSidebar.connect({
+    listen, onEmitter, onDispose, stale, safe, within,
+    switched() {
+      libMe = null;
+      libLastSyncAt = 0;
+      libLoadGen++;
+      rootReadGen++;
+      rootListSeen.clear();
+      libTombstones.clear();
+      libCoverCache.clear();
+      setLibraryItems([]);
+      queueLibReload();
+    },
+  });
+  every(60000, () => { checkAccount(); syncRootlist(); loadLibrary(); });
   loadLibrary();
-  // what's playing lights up now; a few seconds later the library reloads so it moves to Today
-  const onLibSong = () => { markTimeline(); later(3000, loadLibrary); };
+  // what's playing lights up now; a few seconds later the library confirms so it moves to Today
+  const onLibSong = () => { markTimeline(); later(3000, queueLibReload); };
   P.addEventListener('songchange', onLibSong);
   onDispose(() => P.removeEventListener('songchange', onLibSong));
 
@@ -3433,7 +5028,7 @@
       } catch { spotItems = []; }
     } else {
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.searchModalResults, { searchTerm: term, offset: 0, limit: 10, numberOfTopResults: 10, includeAudiobooks: true, includeArtistHasConcertsField: false, includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false });
+        const r = await window.TessLink?.graphql.request('searchModalResults', { searchTerm: term, offset: 0, limit: 10, numberOfTopResults: 10, includeAudiobooks: true, includeArtistHasConcertsField: false, includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false });
         if (seq !== spotSeq) return;
         spotItems = (r?.data?.searchV2?.topResultsV2?.itemsV2 || []).map((x) => {
           const d = x.item?.data || {};
@@ -3534,7 +5129,7 @@
     const path = (() => { try { return Spicetify.URI.fromString(it.uri).toURLPath(true); } catch { return ''; } })();
     const entries = [
       ['Play', () => Spicetify.Player.playUri(it.uri)],
-      isTrack && ['Add to queue', () => Spicetify.addToQueue([{ uri: it.uri }])],
+      isTrack && ['Add to queue', () => window.TessLink?.queue.add([{ uri: it.uri }])],
       path && ['Open', () => Spicetify.Platform.History.push(path)],
       ['Save to Your Library', () => Spicetify.Platform.LibraryAPI.add({ uris: [it.uri] })],
       ['Copy link', () => navigator.clipboard.writeText('https://open.spotify.com' + (path || ''))],
@@ -3613,9 +5208,9 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
+    if (!window.TessLink?.graphql.has('canvas')) return '';
     if (!trackCanvasCache.has(trackUri)) {
-      const p = Promise.resolve().then(() => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri }))
+      const p = Promise.resolve().then(() => window.TessLink.graphql.request('canvas', { trackUri }))
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
         .catch(() => '');
       trackCanvasCache.set(trackUri, p);
@@ -3633,7 +5228,7 @@
   }, true);
   async function artistCanvas(artistUri) {
     if (!artistUri) return '';
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.queryArtistOverview)) return '';
+    if (!window.TessLink?.graphql.has('queryArtistOverview')) return '';
     const cached = canvasCache.get(artistUri);
     if (cached) {
       canvasCache.delete(artistUri);
@@ -3643,12 +5238,12 @@
     const p = (async () => {
       let fileId = '';
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, {
+        const r = await window.TessLink.graphql.request('queryArtistOverview', {
           uri: artistUri, locale: '', includePrerelease: false,
         });
         const tracks = r?.data?.artistUnion?.discography?.topTracks?.items || [];
         // ask about all six at once; take the first in chart order that has a video
-        const found = await Promise.all(tracks.slice(0, 6).map((t) => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri: t.track.uri })
+        const found = await Promise.all(tracks.slice(0, 6).map((t) => window.TessLink.graphql.request('canvas', { trackUri: t.track.uri })
           .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
           .catch(() => '')));
         fileId = found.find(Boolean) || '';
@@ -3657,7 +5252,7 @@
           // Spotify's "related music videos" row reads) lists a wider set of tracks with the video attached
           const feedUri = r?.data?.artistUnion?.watchFeedEntrypoint?.entrypointUri;
           if (feedUri) {
-            const feed = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.watchFeedEntity, { watchFeedUri: feedUri }).catch(() => null);
+            const feed = await window.TessLink.graphql.request('watchFeedEntity', { watchFeedUri: feedUri }).catch(() => null);
             const item = feed?.data?.getWatchFeedForEntity?.items?.find((it) => it?.data?.canvas?.fileId && String(it.data.canvas.type).startsWith('VIDEO'));
             fileId = item?.data?.canvas?.fileId || '';
           }
@@ -3678,31 +5273,19 @@
     return [...root.querySelectorAll('div')].find((d) => /url\(/.test(getComputedStyle(d).backgroundImage));
   }
 
-  // Light or dark text, picked from how bright the bottom of the header is.
-  const probe = document.createElement('canvas');
-  probe.width = 32;
-  probe.height = 12;
-  function headerIsLight(source) {
+  // The title has its own surface. Only a dark photo needs a hairline outside its edge.
+  function framePhoto(source) {
     try {
-      const ctx = probe.getContext('2d', { willReadFrequently: true });
-      const w = source.videoWidth || source.naturalWidth;
-      const h = source.videoHeight || source.naturalHeight;
-      if (!w || !h) return null;
-      ctx.drawImage(source, 0, h * 0.62, w, h * 0.3, 0, 0, 32, 12);
-      const d = ctx.getImageData(0, 0, 32, 12).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-      return sum / (d.length / 4) > 168;
-    } catch {
-      return null;
-    }
+      const d = pixels(source, 1);
+      html.classList.toggle('tess-hero-light', luma(d) > 150);
+      self.light(source.currentSrc || source.src);
+    } catch {}
   }
-
-  let heroTimer = 0;
   let heroStall = 0;
   let heroVideo = null;
-  onDispose(() => { clearInterval(heroTimer); clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
+  onDispose(() => { clearTimeout(heroStall); if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; } });
   function setHeroHeight() {
+    if (!html.classList.contains('tess-artist')) return;
     const mv = document.querySelector('#main-view');
     if (!mv) return;
     // end the header so the play/follow row sits just above the floating bar on the first screen
@@ -3720,6 +5303,7 @@
   }
   onDispose(() => {
     html.style.removeProperty('--tess-hero-h');
+    document.querySelectorAll('[data-tess-hero-source]').forEach((n) => n.removeAttribute('data-tess-hero-source'));
     document.querySelectorAll('video.tess-hero-video').forEach((v) => releaseCanvas(v));
     document.querySelectorAll('.tess-hero-switch, .tess-hero-made, .tess-hero-video').forEach((n) => n.remove());
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
@@ -3769,14 +5353,11 @@
     html.classList.toggle('tess-artist', isArtist);
     html.classList.toggle('tess-discography', /^\/artist\/[^/]+\/discography(?:\/|$)/.test(path));
     html.classList.toggle('tess-on-settings', path.startsWith('/preferences'));
-    html.classList.remove('tess-hero-light', 'tess-hero-past', 'tess-artist-portrait', 'tess-titled');
+    html.classList.remove('tess-hero-light', 'tess-hero-past', 'tess-artist-portrait');
+    clearBandTitle();
     document.querySelectorAll('.tess-hero-made').forEach((n) => n.remove());
-    html.style.setProperty('--tess-scroll-p', '0');
-    clearInterval(heroTimer);
-    if (!isArtist) {
-      if (artistColors) { artistColors = null; auroraColors = songColors; paintAurora(); }
-      return;
-    }
+    document.querySelectorAll('[data-tess-hero-source]').forEach((n) => n.removeAttribute('data-tess-hero-source'));
+    if (!isArtist) return;
     setHeroHeight();
     // Start the video straight away, before Spotify has even drawn the header, into a video element that waits
     // offstage. The still picture is never hidden while it loads: it shows at once and the video fades in over it
@@ -3823,57 +5404,36 @@
       bg = findHeaderBackground();
       if (!bg) await new Promise((r) => setTimeout(r, tries < 20 ? 50 : 200));
     }
-    if (!bg && fresh()) {
-      // No header photo (smaller artists): build one from their portrait, softly blurred and enlarged, so the page
-      // still opens on a full-height picture; the portrait itself is centred above the name.
-      const hdr = document.querySelector('[data-testid="artist-page"] .main-entityHeader-container');
-      const portrait = hdr?.querySelector('img')?.src;
-      const holder = document.querySelector('.before-scroll-node');
-      if (hdr && portrait && holder) {
-        holder.querySelectorAll('.tess-hero-made').forEach((n) => n.remove());
-        const wrap = el('<div class="tess-hero-made"><div class="tess-hero-bg tess-hero-portrait"></div></div>');
-        wrap.firstElementChild.style.backgroundImage = `url("${portrait}")`;
-        holder.appendChild(wrap);
-        html.classList.add('tess-artist-portrait');
-        bg = wrap.firstElementChild;
-      }
+    if (!fresh()) return;
+    const hdr = lastArtistPage?.querySelector('.main-entityHeader-container');
+    const portrait = hdr?.querySelector('img')?.src;
+    const picture = bg && getComputedStyle(bg).backgroundImage.match(/url\("(?:[^"\\]|\\.)*"\)/)?.[0];
+    if (!hdr || (!picture && !portrait)) {
+      if (heroVideo) { releaseCanvas(heroVideo); heroVideo = null; }
+      return;
     }
-    if (!bg || !fresh()) return;
-    bg.classList.add('tess-hero-bg');
-    // the Photo / Video switch, top right of the header; shown only when this artist has a video
+    // Spotify keeps the source behind its scroll view. Put only its picture in the header so the
+    // name, controls and scrolling page never have to be drawn on top of it.
+    const wrap = el('<div class="tess-hero-made" aria-hidden="true"><div class="tess-hero-bg"></div></div>');
+    if (bg) mark(bg.closest('.before-scroll-node'), 'data-tess-hero-source');
+    bg = wrap.firstElementChild;
+    bg.style.backgroundImage = picture || `url("${portrait}")`;
+    if (!picture) html.classList.add('tess-artist-portrait');
+    hdr.prepend(wrap);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => { if (fresh()) framePhoto(img); };
+    img.src = picture ? picture.slice(5, -2) : portrait;
     document.querySelectorAll('.tess-hero-switch').forEach((n) => n.remove());
     const hasVideo = settings.artistVideo && !!(await artistCanvas(artistUri));
     if (!fresh()) return;
     if (hasVideo) {
       placeHeroSwitch(artistUri, bg.parentElement);
     }
-    const fitHero = () => {
-      setHeroHeight();
-      // the video stays behind the whole page, like Apple Music; scrolling blurs and dims it instead of cutting it off
-      const mv = document.querySelector('#main-view');
-      if (!mv || !bg.isConnected) return;
-      const h = Math.round(mv.getBoundingClientRect().bottom - bg.parentElement.getBoundingClientRect().top);
-      // the picture fills the whole page area (CSS); clear any fixed height an older version set
-      bg.style.removeProperty('height');
-      bg.parentElement.style.removeProperty('height');
-      void h;
-    };
-    fitHero();
+    setHeroHeight();
     heroScroll(artistScroller());
-    later(400, fitHero);
-    later(1200, fitHero);
-
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (fresh()) { artistColors = paletteOf(img); if (artistColors) { auroraColors = artistColors; paintAurora(); } }
-      const light = headerIsLight(img);
-      if (light !== null && fresh()) html.classList.toggle('tess-hero-light', light);
-    };
-    img.src = (getComputedStyle(bg).backgroundImage.match(/url\("?(.*?)"?\)/) || [])[1] || '';
-
-    bg.querySelectorAll('video.tess-hero-video').forEach((old) => { releaseCanvas(old); old.remove(); });
-    bg.classList.remove('video-ready');
+    // The follow row can grow once Spotify has loaded the artist's controls.
+    for (const delay of [400, 1200]) later(delay, () => { if (fresh()) setHeroHeight(); });
     if (!wantVideo) return;
     const v = await early;
     if (!fresh()) return;
@@ -3905,28 +5465,16 @@
       if (heroVideo === v) heroVideo = null;
       releaseCanvas(v);
     });
-    {
-      heroTimer = setInterval(() => {
-        if (!v.isConnected) return clearInterval(heroTimer);
-        // reading pixels back from the GPU isn't free: only while the title is over the video and the window is visible
-        if (document.hidden || heroP > 0.4 || !v.classList.contains('ready')) return;
-        const light = headerIsLight(v);
-        if (light !== null) html.classList.toggle('tess-hero-light', light);
-      }, 4000);
-    }
   }
-  // Scroll drives two things on artist pages: Spotify's top strip stays hidden while the hero fills the page,
-  // and --tess-scroll-p (0 at the top, 1 once the header is gone) blurs and dims the video behind.
-  let heroP = 0;
   function heroScroll(scroller) {
     if (!html.classList.contains('tess-artist') || !scroller?.contains(document.querySelector('[data-testid="artist-page"]'))) return;
     const hero = parseInt(getComputedStyle(html).getPropertyValue('--tess-hero-h')) || 600;
     html.classList.toggle('tess-hero-past', scroller.scrollTop > hero - 160);
-    heroP = Math.min(1, Math.max(0, scroller.scrollTop / (hero * 0.75)));
-    html.style.setProperty('--tess-scroll-p', heroP.toFixed(3));
-    // once the video is a soft blur there's no point decoding it
     const v = document.querySelector('video.tess-hero-video.ready');
-    if (v) { if (heroP > 0.97) { if (!v.paused) v.pause(); } else if (v.paused && !document.hidden) v.play().catch(() => {}); }
+    if (!v) return;
+    const offscreen = v.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top;
+    if (offscreen || document.hidden) { if (!v.paused) v.pause(); }
+    else if (v.paused) v.play().catch(() => {});
   }
   const artistScroller = () => {
     let e = document.querySelector('[data-testid="artist-page"]');
@@ -3936,44 +5484,81 @@
   // The strip across the top of a page appears together with the page's name, once the page's own big title has
   // scrolled up under it (Apple Music's way). Spotify showed its strip early and the name only later, so for a long
   // stretch it was a blank band; on some pages the name never appeared.
+  function clearBandTitle() {
+    document.querySelector('[data-tess-titled]')?.removeAttribute('data-tess-titled');
+  }
+  onDispose(clearBandTitle);
   function bandTitle(scroller) {
-    if (html.classList.contains('tess-discography')) return;
+    if (html.classList.contains('tess-discography') || html.classList.contains('tess-artist')) return;
     if (!scroller.closest?.('.main-view-container, #main-view') && !scroller.querySelector?.('.main-view-container')) return;
     const band = document.querySelector('.main-topBar-container');
     if (!band) return;
     const title = scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
     const past = title ? title.getBoundingClientRect().bottom < band.getBoundingClientRect().bottom + 4 : scroller.scrollTop > 240;
-    html.classList.toggle('tess-titled', past && scroller.scrollTop > 0);
+    band.toggleAttribute('data-tess-titled', past && scroller.scrollTop > 0);
   }
   listen(document, 'scroll', (e) => {
-    if (!(e.target instanceof Element)) return;
+    if (!(e.target instanceof Element) || e.target.closest('#tess-timeline, #tess-np, .Root__right-sidebar-peek')) return;
     heroScroll(e.target);
     bandTitle(e.target);
     if (setNav) markSettingsNav();
-    // track lists: the sticky column header turns to glass only while it is actually stuck
-    const head = e.target.querySelector?.('.main-trackList-trackListHeader');
-    if (head) head.classList.toggle('tess-stuck', head.getBoundingClientRect().top <= parseFloat(getComputedStyle(head).top) + e.target.getBoundingClientRect().top + 1 && e.target.scrollTop > 0);
   }, { capture: true, passive: true });
   const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
   listen(window, 'resize', () => {
+    if (!html.classList.contains('tess-artist')) return;
     setHeroHeight();
     later(100, () => {
+      if (!html.classList.contains('tess-artist')) return;
       if (route() === lastRoutedPath) { setHeroHeight(); heroScroll(artistScroller()); return; }
       onRoute();
     });
   });
+  Object.assign(hooks, { afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, libArrived }) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
+  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
+  // Split initial placement across short turns after first paint so no single Tess task exceeds 10 ms (#200).
+  // Start the DOM MutationObserver after initial placement so startup writes do not trigger a duplicate flushPlacers.
+  await nextTurn();
+  if (stale()) return;
+  deferDjAlign = true;
+  deferInitialMarquee = true;
+  syncTrack();
+  deferDjAlign = false;
+  deferInitialMarquee = false;
+  for (const click of earlyClicks.splice(0)) click();
+  await nextTurn();
+  if (stale()) return;
+  markContainers();
+  markPeek();
+  markVideoRows();
+  markHeaderInk();
+  markSheet();
+  markLibRows();
+  markQueuePanels();
+  markArtist();
+  markHomeCards(fullChange());
+  placeSidePanel();
+  await nextTurn();
+  if (stale()) return;
+  restyleStockIcons(fullChange());
+  await nextTurn();
+  if (stale()) return;
+  markSideMarquee();
+  await nextTurn();
+  if (stale()) return;
+  applyGlass(fullChange());
+  fitMarquees();
+  await nextTurn();
+  if (stale()) return;
+  startWatch();
+  every(3000, () => runPlacers());
+  alignDj();
+  onRoute();
   onboarding();
   whatsNew();
-  onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
-  applyGlass();
-  startWatch();
-  sweepStale();
-  placeTimeline();
-  onRoute();
-  runPlacers();
   // tells the loader this release started cleanly, so it can be kept as the last good copy
   window.__tessReady = true;
+  }
 })();
