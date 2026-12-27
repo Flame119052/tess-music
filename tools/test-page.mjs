@@ -158,6 +158,39 @@ const readable = async (page, what, least = 4.5, part = '') => {
   const ratio = await contrast(page, what, part);
   assert.ok(ratio >= least, `${what}${part} reads at ${ratio}:1, needs ${least}:1`);
 };
+// ---------- every Tess control does its own job and nothing else ----------
+// What would be heard or seen as a change: the music moving, or another page opening.
+const MOVED = /^(next|back|togglePlay|play$|play |pause|playUri|seek|skipTo|origin\.play|PlayerAPI\.play|addToQueue|PlayerAPI\.addToQueue|toggleShuffle|toggleRepeat|setShuffle|setRepeat|push|goBack|queue-button|devices-button|dj-button|spotify-miniplayer|saved|hid)\b/;
+// Spotify's own corner of its bar as it really is: the save button is marked, and "Hide in this playlist", which skips
+// the song, can stand before it.
+const spotifyCorner = (page, label = 'Add to Liked Songs') => page.run(`(() => {
+  const w = document.querySelector('[data-testid="now-playing-widget-v2"]');
+  const press = (b, f) => b.addEventListener('click', f);
+  w.innerHTML = '<button aria-label="Hide in this playlist"></button><button data-testid="add-button" aria-checked="false" aria-label="${label}"></button>';
+  press(w.firstChild, () => { (__fake.logs ||= []).push('hid'); Spicetify.Player.next(); });
+  press(w.lastChild, () => { (__fake.logs ||= []).push('saved'); });
+})()`);
+// Where a press on each edge and the middle of a control really lands.
+const covered = (page, selector) => page.run(`(() => {
+  const n = document.querySelector(${JSON.stringify(selector)}), r = n.getBoundingClientRect();
+  return [['centre', .5, .5], ['top', .5, .15], ['bottom', .5, .85], ['left', .15, .5], ['right', .85, .5]].flatMap(([name, x, y]) => {
+    const hit = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y);
+    return n === hit || n.contains(hit) ? [] : [name + ' is under ' + (hit?.outerHTML.slice(0, 80) || 'nothing')];
+  });
+})()`);
+const pressed = async (page, selector) => {
+  const at = await page.run(`(() => {
+    const n = document.querySelector(${JSON.stringify(selector)});
+    if (!n?.checkVisibility({ visibilityProperty: true })) return null;
+    const r = n.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  assert.ok(at, `${selector} is on screen`);
+  const before = await page.run('(__fake.logs || []).length');
+  await clickAt(page, at.x, at.y);
+  await wait(350);
+  return (await page.run(`(__fake.logs || []).slice(${before})`)).filter((l) => MOVED.test(l)).map((l) => l.split(' ')[0]);
+};
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
@@ -4614,5 +4647,216 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.equal(await page.run(`getComputedStyle(document.querySelector('#main-view [data-testid="action-bar-row"] [data-encore-id="buttonPrimary"] svg')).color`), 'rgb(0, 0, 0)', path);
       }
     }),
+    it('the plus saves the song: it never hides it or skips', 'normal', async (page) => {
+      for (const label of ['Add to Liked Songs', 'Add to Your Library', 'Hinzufügen']) {
+        await spotifyCorner(page, label);
+        assert.deepEqual(await pressed(page, '#tess-bar .tb-heart'), ['saved'], `bar, "${label}"`);
+      }
+      await page.run(`document.querySelector('#tess-bar .tb-lyrics').click()`);
+      await settle(page, 900);
+      assert.deepEqual(await pressed(page, '#tess-np .tn-heart'), ['saved'], 'full screen');
+      // nothing to save with: the plus does nothing at all
+      await page.run(`document.querySelector('[data-testid="now-playing-widget-v2"] [data-testid="add-button"]').remove()`);
+      assert.deepEqual(await pressed(page, '#tess-np .tn-heart'), []);
+    }),
+    it('the plus shows saved when Spotify says the song is saved', 'normal', async (page) => {
+      await spotifyCorner(page);
+      await page.run(`document.querySelector('[data-testid="add-button"]').setAttribute('aria-checked', 'true'); __fake.setTrack(__fake.tracks.t2)`);
+      assert.ok(await page.until(`document.querySelector('#tess-bar .tb-heart').classList.contains('active')`, 4000));
+    }),
+    ...[[1920, 1080], [1440, 900], [1100, 750], [800, 600]].map(([width, height]) => it(`bar and full-screen controls at ${width}: none is covered, and each does only its own job`, 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await spotifyCorner(page);
+      await page.run(`(() => {
+        const bar = document.querySelector('[data-testid="now-playing-bar"]');
+        const press = (sel, name) => bar.querySelector(sel).addEventListener('click', () => (__fake.logs ||= []).push(name));
+        press('[data-testid="control-button-queue"]', 'queue-button');
+        press('[aria-label="Connect to a device"]', 'devices-button');
+        press('[data-testid="pip-toggle-button"]', 'spotify-miniplayer');
+        const dj = document.createElement('button');
+        dj.innerHTML = '<svg></svg>';
+        dj.addEventListener('click', () => (__fake.logs ||= []).push('dj-button'));
+        bar.append(dj);
+        window.dispatchEvent(new Event('resize'));
+        __fake.setTrack(__fake.tracks.t1);
+      })()`);
+      assert.ok(await page.until(`document.querySelector('#tess-bar').dataset.fit && !document.querySelector('#tess-bar .tb-dj').hidden`, 4000));
+      await settle(page, 600);
+      const wrong = [];
+      // [control, what it may set off]
+      const job = async (selector, may = []) => {
+        for (const where of await covered(page, selector)) wrong.push(`${selector}: ${where}`);
+        const did = await pressed(page, selector);
+        if (did.join() !== may.join()) wrong.push(`${selector} did [${did}], its job is [${may}]`);
+      };
+      const known = (root, list) => page.run(`[...document.querySelectorAll('${root} button')]
+        .filter((b) => b.checkVisibility({ visibilityProperty: true }) && !b.matches(${JSON.stringify(list.join())}))
+        .map((b) => b.className)`);
+      const bar = { heart: ['saved'], shuffle: ['toggleShuffle'], prev: ['back'], play: ['togglePlay'], next: ['next'], repeat: ['toggleRepeat'], dj: ['dj-button'], queue: ['queue-button'], devices: ['devices-button'], mini: null, lyrics: null, art: null, more: null };
+      assert.deepEqual(await known('#tess-bar', Object.keys(bar).map((k) => '.tb-' + k)), [], 'every bar button has a job listed here');
+      for (const [name, may] of Object.entries(bar)) {
+        if (may && await page.run(`document.querySelector('#tess-bar .tb-${name}').checkVisibility()`)) await job('#tess-bar .tb-' + name, may);
+      }
+      if (await page.run(`document.querySelector('#tess-bar .tb-more').checkVisibility()`)) {
+        await job('#tess-bar .tb-more');
+        for (const k of await page.run(`[...document.querySelectorAll('#tess-more button:not([hidden])')].map((b) => b.dataset.k)`)) {
+          if (!await page.run(`!document.getElementById('tess-more').hidden`)) await pressed(page, '#tess-bar .tb-more');
+          if (bar[k]) await job(`#tess-more button[data-k="${k}"]`, bar[k]);
+        }
+        if (await page.run(`!document.getElementById('tess-more').hidden`)) await pressed(page, '#tess-bar .tb-more');
+      }
+      for (const open of ['.tb-art', '.tb-lyrics']) {
+        if (!await page.run(`document.querySelector('#tess-bar ${open}').checkVisibility()`)) continue;
+        await job('#tess-bar ' + open);
+        await settle(page, 900);
+        await pressed(page, '#tess-np .tn-close');
+        await settle(page, 700);
+      }
+      await job('#tess-bar .tb-art');
+      await settle(page, 900);
+      for (const [name, may] of [['heart', ['saved']], ['shuffle', ['toggleShuffle']], ['prev', ['back']], ['play', ['togglePlay']], ['next', ['next']], ['repeat', ['toggleRepeat']], ['q', []], ['heart', ['saved']], ['play', ['togglePlay']], ['q', []], ['lyr', []], ['lyr', []], ['devices', ['devices-button']]]) {
+        await job('#tess-np .tn-' + name, may);
+        await settle(page, 500);
+      }
+      for (const sel of ['#tess-np .tn-sync button[data-d="-0.5"]', '#tess-np .tn-sync button[data-d="0.5"]']) {
+        if (await page.run(`document.querySelector('${sel}').checkVisibility({ visibilityProperty: true, opacityProperty: true })`)) await job(sel);
+      }
+      for (const look of await page.run(`[...document.querySelectorAll('#tess-np .tn-look button')].filter((b) => b.checkVisibility()).map((b) => b.dataset.look)`)) {
+        await job(`#tess-np .tn-look button[data-look="${look}"]`);
+        await settle(page, 700);
+      }
+      await job('#tess-np .tn-more', ['push']);
+      assert.deepEqual(wrong, []);
+    })),
+    it('Home and the library: hiding, choosing and opening never start the music', 'layout', async (page) => {
+      assert.ok(await page.until(`${rows} > 3 && document.querySelector('.th-choice') && document.querySelectorAll('#tess-dial .td-cover').length > 2`, 8000));
+      await settle(page, 800);
+      const wrong = [];
+      const job = async (selector, may = []) => {
+        await page.run(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center' })`);
+        await settle(page, 200);
+        // some buttons only show once the pointer is there
+        const { x, y } = await page.run(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await settle(page, 300);
+        for (const where of await covered(page, selector)) wrong.push(`${selector}: ${where}`);
+        const did = await pressed(page, selector);
+        if (did.join() !== may.join()) wrong.push(`${selector} did [${did}], its job is [${may}]`);
+      };
+      await job('.th-choice .th-less');
+      await job('#tess-dial .td-open', ['push']);
+      await page.run(`__fake.setPath('/')`);
+      await settle(page, 800);
+      if (await page.run(`!!document.querySelector('.th-hide')?.checkVisibility()`)) await job('.th-hide');
+      await job('#tess-timeline .tt-item', ['push']);
+      await page.run(`__fake.setPath('/')`);
+      await settle(page, 800);
+      if (await page.run(`!!document.querySelector('#tess-timeline .tt-hide')`)) {
+        await page.run(`document.querySelector('#tess-timeline .tt-hide').focus()`);
+        await job('#tess-timeline .tt-hide');
+      }
+      assert.deepEqual(wrong, []);
+    }),
+    it('the Dial: a quick second click plays only the cover the first one was on', 'layout', async (page) => {
+      assert.ok(await page.until(`document.querySelectorAll('#tess-dial .td-cover').length > 3`, 8000));
+      await settle(page, 600);
+      // two quick clicks, the second counted by the browser as a double click
+      const press = (i, detail) => page.run(`document.querySelectorAll('#tess-dial .td-cover')[${i}].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: ${detail} }))`);
+      const played = () => page.run(`(__fake.logs || []).filter((l) => /^(playUri|togglePlay|PlayerAPI.play)/.test(l)).length`);
+      await press(1, 1);
+      await press(2, 2);
+      await wait(400);
+      assert.equal(await played(), 0, 'the ring turned under the pointer: nothing plays');
+      await press(3, 1);
+      await press(3, 2);
+      await wait(400);
+      assert.equal(await played(), 1, 'a double click on one cover still plays it');
+    }),
+    it('the panel, library tools, settings and full-screen queue and words: nothing moves the music unasked', 'normal', async (page) => {
+      const wrong = [];
+      const job = async (selector, may = []) => {
+        const did = await pressed(page, selector);
+        if (did.join() !== may.join()) wrong.push(`${selector} did [${did}], its job is [${may}]`);
+      };
+      const shows = (selector) => page.run(`!!document.querySelector(${JSON.stringify(selector)})?.checkVisibility({ visibilityProperty: true })`);
+      assert.ok(await page.until(`${rows} > 3 && document.querySelector('.tess-side-cover')`, 8000));
+      await settle(page, 800);
+      await job('.tt-filter');
+      for (const chip of ['.tt-none', '.tt-all', '.tt-chips button']) if (await shows(chip)) await job(chip);
+      await job('.tt-filter');
+      for (const look of ['cover', 'canvas', 'vinyl', 'cover']) if (await shows(`.tess-side-look button[data-look="${look}"]`)) await job(`.tess-side-look button[data-look="${look}"]`);
+      for (const sel of ['.tsl-open', '.tess-side-cover']) {
+        if (!await shows(sel)) continue;
+        await job(sel);
+        await settle(page, 900);
+        await pressed(page, '#tess-np .tn-close');
+        await settle(page, 700);
+      }
+      await page.run(`document.querySelector('#tess-bar .tb-lyrics').click()`);
+      await settle(page, 900);
+      // a line of the words jumps there, and only there
+      assert.ok(await page.until(`document.querySelectorAll('#tess-np .tn-line').length > 3`));
+      const line = await page.run(`(() => { const r = document.querySelector('#tess-np .tn-line.active, #tess-np .tn-line').getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; })()`);
+      const from = await page.run('(__fake.logs || []).length');
+      await clickAt(page, line.x, line.y);
+      await wait(300);
+      assert.deepEqual((await page.run(`(__fake.logs || []).slice(${from})`)).filter((l) => MOVED.test(l)).map((l) => l.split(' ')[0]), ['seek'], 'a line of the words');
+      await job('#tess-np .tn-q');
+      await settle(page, 900);
+      // a waiting cover in the queue plays that song; the other buttons there do not
+      if (await shows('#tess-np .tn-flow-now')) await job('#tess-np .tn-flow-now');
+      await job('#tess-np .tn-gear', ['push']);
+      await settle(page, 900);
+      for (const sel of await page.run(`[...document.querySelectorAll('#tess-theme-settings button')].map((b, i) => (b.dataset.sweep = i, b.matches('.tw-erase, .tess-set-link') ? null : '#tess-theme-settings button[data-sweep="' + i + '"]')).filter(Boolean)`)) {
+        if (!await shows(sel)) continue;
+        await page.run(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: 'center' })`);
+        await job(sel);
+      }
+      assert.deepEqual(wrong, []);
+    }),
+    it('Home play buttons start what they name and nothing else', 'layout', async (page) => {
+      assert.ok(await page.until(`document.querySelector('.th-choice .th-pick') && document.querySelectorAll('#tess-dial .td-cover').length > 2 && !document.querySelector('.th-current').hidden`, 8000));
+      await settle(page, 800);
+      const wrong = [];
+      for (const [selector, may] of [['.th-current', ['togglePlay']], ['.th-choice .th-pick', ['playUri']], ['#tess-dial .td-play', null], ['#tess-otd .otd-song', ['PlayerAPI.play']]]) {
+        if (!await page.run(`!!document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`)) continue;
+        await page.run(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center' })`);
+        await settle(page, 300);
+        const did = await pressed(page, selector);
+        if (may ? did.join() !== may.join() : !(did.length === 1 && /^(playUri|togglePlay)$/.test(did[0]))) wrong.push(`${selector} did [${did}]`);
+      }
+      assert.deepEqual(wrong, []);
+    }),
+    ...[[1440, 900], [1100, 750]].map(([width, height]) => it(`transport buttons at ${width}: each glyph sits in the middle of its circle, evenly spaced round Play`, 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      const measure = (prefix, column) => page.run(`(() => {
+        const mid = (r) => r.left + r.width / 2;
+        const out = {};
+        for (const name of ['shuffle', 'prev', 'play', 'next', 'repeat']) {
+          const b = document.querySelector('${prefix}' + name);
+          const shapes = [...b.querySelectorAll('svg path, svg rect')].map((n) => n.getBoundingClientRect());
+          const left = Math.min(...shapes.map((r) => r.left)), right = Math.max(...shapes.map((r) => r.right));
+          out[name] = { glyph: (left + right) / 2 - mid(b.getBoundingClientRect()), at: mid(b.getBoundingClientRect()) };
+        }
+        out.column = mid(document.querySelector('${column}').getBoundingClientRect());
+        return out;
+      })()`);
+      const check = async (prefix, column, where) => {
+        const m = await measure(prefix, column);
+        // Play's triangle leans right on purpose: a triangle centred by its box looks left of centre
+        for (const [name, most] of [['shuffle', .1], ['prev', .1], ['play', .25], ['next', .1], ['repeat', .1]]) {
+          assert.ok(Math.abs(m[name].glyph) <= most, `${where} ${name} is ${m[name].glyph.toFixed(2)}px off centre`);
+        }
+        assert.ok(Math.abs(m.play.at - m.column) < .1, `${where}: Play is ${(m.play.at - m.column).toFixed(2)}px off the middle`);
+        assert.ok(Math.abs((m.play.at - m.prev.at) - (m.next.at - m.play.at)) < .1, `${where}: Previous and Next are evenly spaced`);
+        assert.ok(Math.abs((m.play.at - m.shuffle.at) - (m.repeat.at - m.play.at)) < .1, `${where}: Shuffle and Repeat are evenly spaced`);
+      };
+      assert.ok(await page.until('document.querySelector("#tess-bar").dataset.fit', 4000));
+      await settle(page, 600);
+      await check('#tess-bar .tb-', '#tess-bar', 'bar');
+      await page.run(`document.querySelector('#tess-bar .tb-art').click()`);
+      await settle(page, 1800);
+      await check('#tess-np .tn-', '#tess-np .tn-scrub', 'full screen');
+    })),
   ]);
 });

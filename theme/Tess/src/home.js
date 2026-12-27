@@ -485,6 +485,7 @@
     if (!frame) { last = performance.now(); frame = requestAnimationFrame(turnFrame); }
   }
   onDispose(() => cancelAnimationFrame(frame));
+  let lastCover;
   function syncCoverNode(c, it, i) {
     const img = c.querySelector('img');
     if (img.getAttribute('src') !== it.img) {
@@ -500,7 +501,10 @@
     // the front cover opens; any other comes to the front; a double click plays
     c.onclick = (e) => {
       if (dragged) return;
-      if (e.detail > 1) play(items[i]);
+      // the ring turns under the pointer, so a quick second click can land on another cover: that is not a double click
+      const twice = e.detail > 1 && lastCover === c;
+      lastCover = c;
+      if (twice) play(items[i]);
       else if (i === index) open(items[i]);
       else turnTo(i);
     };
