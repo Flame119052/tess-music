@@ -49,6 +49,7 @@ var cutPages = map[string]string{
 	"cut off in the reference":  `<html><body><script src="/app.js`,
 	"cut off before the close":  `<html><body><script src="/app.js"`,
 	"only an inline script":     `<html><body><script></script></body></html>`,
+	"cut off after one script":  `<html><body><script src="/app.js"></script><script`,
 }
 
 // Only a real xpui.spa may replace a backup: a sign-in archive left beside the unpacked player must not.
@@ -96,6 +97,7 @@ func TestSwapRefusesABrokenSignIn(t *testing.T) {
 		"page with empty script":  {"login/index.html": page, "login/app.js": ""},
 		"one byte page":           {"login/index.html": "<"},
 		"page cut off":            {"login/index.html": `<html><body><script`, "login/app.js": "x"},
+		"cut off after a script":  {"login/index.html": `<html><body><script src="/app.js"></script><script`, "login/app.js": "x"},
 		"archived page cut off":   {"login.spa": zipOf(map[string]string{"index.html": `<html><body><script`, "app.js": "x"})},
 	} {
 		setupApps(t)

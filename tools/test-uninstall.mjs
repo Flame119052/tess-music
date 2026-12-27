@@ -250,7 +250,8 @@ test('uninstall', { concurrency: 6 }, async (t) => {
     // Cut off, or a page without its script: switching either in leaves a blank window (#293).
     ...[['a cut-off player', 'xpui.spa', spa('x').subarray(0, 60)], ['a cut-off sign-in app', 'login.spa', spa('x').subarray(0, 60)],
       ['a sign-in page without its script', 'login.spa', zip({ 'index.html': '<html><body><script src="/login.js"></script></body></html>' })],
-      ['a sign-in page cut off at its script tag', 'login.spa', zip({ 'index.html': '<html><body><script', 'login.js': 'x' })]]
+      ['a sign-in page cut off at its script tag', 'login.spa', zip({ 'index.html': '<html><body><script', 'login.js': 'x' })],
+      ['a sign-in page cut off after a whole script', 'login.spa', zip({ 'index.html': '<html><body><script src="/login.js"></script><script', 'login.js': 'x' })]]
       .flatMap(([what, file, bytes]) => [
         it(`${what} in the safety copy: the patcher's backup is used`, async (s) => {
           writeFileSync(join(s.original, file), bytes);
