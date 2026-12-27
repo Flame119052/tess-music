@@ -35,4 +35,18 @@ for (const [out, srcs] of Object.entries(parts)) {
     : text.replace(/[^\x00-\x7f]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   writeFileSync(dir + out, ascii);
 }
+// "[class*=x] *" has every class change anywhere restyle everything inside that element: opening a page restyled the
+// whole window five times. Matching on part of a class name is fine on the element itself, never on what holds it.
+const cut = (text, at) => { // splits outside brackets
+  const out = ['']; let depth = 0;
+  for (const c of text) {
+    if ('(['.includes(c)) depth++; else if (')]'.includes(c)) depth--;
+    if (!depth && at.includes(c)) out.push(''); else out[out.length - 1] += c;
+  }
+  return out.map((t) => t.trim()).filter(Boolean);
+};
+const bad = [];
+for (const [, list] of readFileSync(dir + 'user.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g))
+  if (/\[class[*^$~|]?=/.test(list)) for (const one of cut(list, ',')) if (cut(one, ' \n>+~').slice(0, -1).some((part) => /\[class[*^$~|]?=/.test(part))) bad.push(one.replace(/\s+/g, ' '));
+if (bad.length) { console.error('A rule matches part of a class name and then goes deeper, which makes every class change slow:\n  ' + bad.join('\n  ')); process.exit(1); }
 console.log('built user.css, theme.js');

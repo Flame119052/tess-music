@@ -208,6 +208,7 @@ export async function openBrowser(chromePath) {
 
   let pages = 0;
   return {
+    port: address.split(':').pop(), // for a tool that connects by itself, such as tools/trace-page.mjs
     // first: a script that runs before the page's own; slow: CPU slowdown; reduced: the Mac asks for less motion
     async open(scenario, { first = '', slow = 1, reduced = false, loader = false, query = '', profile = false, trace = false } = {}) {
       const target = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();
