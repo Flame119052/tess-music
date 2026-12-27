@@ -2464,6 +2464,81 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     }),
 
+    it('playlist run: pointing along a short playlist moves nothing and leaves no gap', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('document.querySelector("#tess-shelf .sh-stage canvas")?.getBoundingClientRect().width > 100', 5000));
+      await wait(500);
+      // which columns of the drawing hold a song, along its foot
+      const painted = `(() => { const c = document.querySelector('#tess-shelf canvas'), d = c.getContext('2d').getImageData(0, c.height - 6, c.width, 1).data;
+        let out = ''; for (let x = 0; x < c.width; x += 2) out += d[x * 4 + 3] ? '1' : '0'; return out; })()`;
+      const rest = await page.run(painted);
+      assert.ok(rest.split('0').join('').length > rest.length * 0.95, 'the songs fill the whole width');
+      const box = await page.run('(() => { const r = document.querySelector("#tess-shelf .sh-stage").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()');
+      for (const at of [0.1, 0.55, 0.9]) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box[0] + box[2] * at, y: box[1] + box[3] - 8 });
+        await wait(400);
+        const over = await page.run(painted);
+        assert.ok([...over].filter((v, i) => v !== rest[i]).length <= 3, `nothing moves with the pointer at ${at}`);
+      }
+      assert.equal(await page.run('document.querySelectorAll("#tess-shelf .sh-stage img").length'), 0, 'no cover pops up over the songs');
+    }),
+
+    it('playlist run: drag through it and let go to play; dragged away, nothing plays', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "run"', 5000));
+      await page.run(`window.__played = []; Spicetify.Platform.PlayerAPI.play = async (...a) => { __played.push(a[2].skipTo.uri); }`);
+      await wait(300);
+      const box = await page.run('(() => { const r = document.querySelector("#tess-shelf .sh-stage").getBoundingClientRect(); return [r.left, r.top + r.height / 2, r.width]; })()');
+      const mouse = (type, share, y = box[1]) => page.send('Input.dispatchMouseEvent', { type, x: box[0] + box[2] * share, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+      // 214, 240 and 300 seconds
+      await mouse('mousePressed', 0.1);
+      await mouse('mouseMoved', 0.45);
+      assert.ok(await page.until('document.querySelector("#tess-shelf .sh-say").textContent.startsWith("Paper Planes")'), 'it says what is under the drag');
+      assert.deepEqual(await page.run('__played'), [], 'nothing plays until you let go');
+      await mouse('mouseMoved', 0.9);
+      await mouse('mouseReleased', 0.9);
+      assert.ok(await page.until('__played.length === 1'));
+      assert.deepEqual(await page.run('__played'), ['spotify:track:t3']);
+      await mouse('mousePressed', 0.1);
+      await mouse('mouseMoved', 0.1, box[1] + 300);
+      await mouse('mouseReleased', 0.1, box[1] + 300);
+      await wait(200);
+      assert.equal(await page.run('__played.length'), 1, 'let go far away: nothing');
+      // the artist with two songs is named under it, and plays from their first
+      assert.equal(await page.run('document.querySelector("#tess-shelf .sh-cast button").textContent'), 'The Testers2');
+      await page.run('document.querySelector("#tess-shelf .sh-cast button").click()');
+      assert.ok(await page.until('__played.at(-1) === "spotify:track:t1"'));
+    }),
+
+    it('library: what Spotify remembers fills the panel, without minutes, and erasing hides it', 'spotify-stats', async (page) => {
+      const spot = 'document.querySelector("#tess-timeline .tw-spot")';
+      assert.ok(await page.until(`${spot} && !${spot}.hidden && ${spot}.textContent.includes('Top Song 1') && ${spot}.textContent.includes('Favourite 1') && ${spot}.textContent.includes('Heard On The Phone')`, 6000), 'Spotify\'s lists show');
+      assert.equal(await page.run(`[...${spot}.querySelectorAll('.tw-recent .tw-song')].length`), 2, 'a song heard twice is listed once');
+      assert.doesNotMatch(await page.run(`${spot}.textContent`), /\d+\s*(min|hr|sec)/, 'no minutes Spotify never gave');
+      assert.equal(await page.run(`${spot}.querySelector('.tw-artists').checkVisibility()`), true);
+      await page.run(`__tessListening.store.erase()`);
+      assert.ok(await page.until(`${spot}.hidden`, 3000), 'erasing the record takes it away');
+      await page.run(`window.dispatchEvent(new Event('tess:listening-ready'))`);
+      await wait(600);
+      assert.equal(await page.run(`${spot}.textContent.includes('Heard On The Phone') || ${spot}.textContent.includes('Top Song')`), false, 'and it stays away');
+    }),
+
+    it('library: without Spotify\'s listening lists the panel stays quiet and whole', 'normal', async (page) => {
+      assert.ok(await page.until('__fake.logs.some((l) => l.includes("/v1/me/top/tracks"))', 6000), 'it asks');
+      await wait(500);
+      assert.equal(await page.run('document.querySelector("#tess-timeline .tw-artists").hidden && document.querySelector("#tess-timeline .tw-top").hidden'), true);
+    }),
+
+    it('library: an opened day starts right under its record, not halfway down an empty panel', 'normal', async (page) => {
+      assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
+      await page.run(`__tessListening.store.note({uri:'spotify:track:a', context:'spotify:playlist:pl1', name:'One', at:__tessListening.store.week().start + 500, ms:120000})`);
+      assert.ok(await page.until(`!document.querySelector('.tw-turn').disabled`));
+      await page.run(`document.querySelector('.tw-turn').click()`);
+      assert.ok(await page.until(`document.querySelector('.tw-tracks .tt-item')`, 3000));
+      const gap = await page.run(`document.querySelector('.tw-detail').getBoundingClientRect().top - document.querySelector('.tw-turn').getBoundingClientRect().bottom`);
+      assert.ok(gap < 48, `the day is ${Math.round(gap)} points under the record`);
+    }),
+
     it('playlist page: an older contents answer cannot overwrite a newer one', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
       assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));

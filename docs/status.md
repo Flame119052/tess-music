@@ -24,6 +24,12 @@ can explore by day, past weeks, and a separate sort on each library shelf. Setti
 Checks use generated art and listening on a stand-in page. Real Spotify, VoiceOver and Mac performance remain
 open. This draft has not shipped.
 
+## Playlist run and library panel, 27 Dec 2026
+
+On a branch awaiting review: the playlist shelf is now a still strip of the whole playlist to drag through, and the
+library shows Spotify's own recent and top listening under Tess's record. Checked on the stand-in page only. Whether
+the real Spotify answers the recent-songs and top-list requests from inside the app is unconfirmed (D-222, D-223).
+
 ## Listening on Home, 27 Dec 2026
 
 The `next/taste` draft on top of `next/all` adds a current-song shortcut, distinct covers, lasting Home

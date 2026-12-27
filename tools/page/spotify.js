@@ -741,6 +741,19 @@
           setTimeout(() => { resolve(lyricsFor('old')); }, 400);
         });
       }
+      // Spotify's own record of your listening: only some stand-ins have it, like real accounts and versions
+      if (url.startsWith('https://api.spotify.com/v1/me/')) {
+        if (scenario !== 'spotify-stats') return Promise.reject(new Error('not available'));
+        const pic = (id) => [{ url: `${location.origin}/art/${id}.svg` }];
+        const track = (id, name, artist) => ({ uri: 'spotify:track:' + id, name, artists: [{ name: artist }], album: { images: pic(id) } });
+        if (url.includes('recently-played')) return Promise.resolve({ items: [
+          { track: track('phone1', 'Heard On The Phone', 'Phone Artist'), played_at: new Date(Date.now() - 3600000).toISOString() },
+          { track: track('phone1', 'Heard On The Phone', 'Phone Artist'), played_at: new Date(Date.now() - 7200000).toISOString() },
+          { track: track('phone2', 'Another One', 'Second Artist'), played_at: new Date(Date.now() - 86400000).toISOString() },
+        ] });
+        if (url.includes('top/tracks')) return Promise.resolve({ items: [1, 2, 3].map((i) => track('top' + i, 'Top Song ' + i, 'The Testers')) });
+        return Promise.resolve({ items: [1, 2, 3, 4, 5].map((i) => ({ uri: 'spotify:artist:fav' + i, name: 'Favourite ' + i, images: pic('fav' + i) })) });
+      }
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
       if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
       if (url.includes('/manifests/')) {

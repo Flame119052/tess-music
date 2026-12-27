@@ -289,7 +289,75 @@ window.TessSidebar = (() => {
     return { create, clear() { queue.length = 0; palettes.clear(); } };
   }
 
-  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, totals }) {
+  // What Spotify itself remembers about your listening: songs and places played lately, and your top songs and
+  // artists of the last four weeks or so. Asked of Spotify from inside Spotify, held in memory only, never mixed into
+  // Tess's own record, and never given minutes (Spotify doesn't say any). Spotify may refuse or lack any of these:
+  // that part is then simply not there. After the record is erased, nothing from before the erasing is shown again.
+  function spotifyStats({ changed, safe }) {
+    const API = 'https://api.spotify.com/v1/me/';
+    const MONTH = 28 * 86400000;
+    let data = {}, asked = {}, ticket = 0;
+    const key = () => 'tess:spot:erased:' + (window.__tessListening?.account || '');
+    const erasedAt = () => Number(safe(() => localStorage.getItem(key()))) || 0;
+    const within = (p) => Promise.race([p, new Promise((resolve) => setTimeout(resolve, 8000, null))]);
+    const picture = (images) => images?.at(-1)?.url || images?.[0]?.url || images?.[0]?.uri || '';
+    const song = (t) => t?.uri && t.name ? { uri: t.uri, name: t.name, type: 'track', artist: t.artists?.[0]?.name || '',
+      images: [{ url: picture(t.album?.images) }] } : null;
+    const get = async (path, shape) => {
+      const answer = await Spicetify.CosmosAsync.get(API + path);
+      return Array.isArray(answer?.items) ? answer.items.map(shape).filter(Boolean) : null;
+    };
+    const sources = {
+      songs: [5 * 60000, () => get('player/recently-played?limit=30', (i) => {
+        const item = song(i.track);
+        return item && { ...item, at: Date.parse(i.played_at) || 0 };
+      })],
+      places: [5 * 60000, async () => (await Spicetify.Platform.RecentlyPlayedAPI.getContexts())?.map((c) => {
+        const at = Number(c.timestampMs) || 0;
+        return c?.uri && c.name ? { uri: c.uri, name: c.name, type: c.type || c.uri.split(':')[1], images: c.images || [], at: at && at < 1e12 ? at * 1000 : at } : null;
+      }).filter(Boolean)],
+      top: [6 * 3600000, () => get('top/tracks?time_range=short_term&limit=5', song)],
+      artists: [6 * 3600000, () => get('top/artists?time_range=short_term&limit=5',
+        (a) => a?.uri && a.name ? { uri: a.uri, name: a.name, type: 'artist', images: [{ url: picture(a.images) }] } : null)],
+    };
+    return {
+      // Cheap to call often: each part is asked again only once it is old, a refusal included.
+      ask() {
+        if (!window.__tessListening || document.hidden) return;
+        for (const [name, [age, read]] of Object.entries(sources)) {
+          if (Date.now() - (asked[name] ?? -Infinity) < age) continue;
+          if (name === 'places' ? !safe(() => Spicetify.Platform.RecentlyPlayedAPI) : !safe(() => Spicetify.CosmosAsync)) continue;
+          asked[name] = Date.now();
+          const mine = ticket;
+          within((async () => read())()).catch(() => null).then((list) => {
+            if (mine !== ticket || !list) return;
+            data[name] = list;
+            changed();
+          });
+        }
+      },
+      // `known` are the things Tess's own record already shows: they are not said twice.
+      read(known) {
+        const erased = erasedAt();
+        const shown = (item) => !safe(() => window.TessTaste.hidden({ uri: item.uri }), false);
+        const top = Date.now() - erased > MONTH;
+        const songs = data.songs?.length ? data.songs : data.places || [];
+        const seen = new Set(known);
+        return {
+          artists: top ? (data.artists || []).filter(shown) : [],
+          top: top ? (data.top || []).filter(shown) : [],
+          recent: songs.filter((item) => (!erased || item.at > erased) && shown(item) && !seen.has(item.uri) && seen.add(item.uri)).slice(0, 8),
+        };
+      },
+      erase() {
+        safe(() => localStorage.setItem(key(), String(Date.now())));
+        this.clear();
+      },
+      clear() { data = {}; asked = {}; ticket++; },
+    };
+  }
+
+  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, totals, safe }) {
     const board = el(`<section class="tw-week" aria-label="Listening record">
       <div class="tw-caption"><h2></h2><p></p><button hidden>Back to this week</button></div>
       <button class="tw-turn" type="button" aria-pressed="false" aria-describedby="tw-hint">
@@ -297,6 +365,12 @@ window.TessSidebar = (() => {
       <span id="tw-hint">Use the arrow keys to explore days. Enter pins a day. Escape returns.</span>
       <div class="tw-line"><b></b><span>Loading your listening record…</span></div>
       <div class="tw-detail" hidden><div class="tw-head"><h3></h3><small></small><button hidden>All days</button></div><div class="tw-tracks"></div></div>
+      <div class="tw-spot" role="group" aria-label="Your listening, from Spotify" hidden>
+        <section class="tw-artists" hidden><h3>Artists on repeat</h3><div class="tw-faces"></div></section>
+        <section class="tw-top" hidden><h3>Top songs</h3><div></div></section>
+        <section class="tw-recent" hidden><h3>Also played lately</h3><div></div></section>
+        <p></p>
+      </div>
       <div class="tw-archive" hidden><h3>Finished records</h3><div class="tw-weeks"></div></div>
       <button class="tw-jump">Browse library ↓</button>
     </section>`);
@@ -407,6 +481,46 @@ window.TessSidebar = (() => {
         if (!detail.hidden) mostPlayed();
         else if (tracks.firstChild) tracks.replaceChildren();
       }
+    }
+    const stats = spotifyStats({ safe, changed: () => { if (!disposed) paintSpotify(); } });
+    const spot = q(board, '.tw-spot');
+    let spotKey;
+    function paintSpotify() {
+      if (rail) return;
+      const known = loaded ? [...(current?.segments || []).map(s => s.uri), ...(current?.contexts || []).map(c => c.uri)] : [];
+      const found = stats.read(known);
+      const when = at => at ? (new Date(at).toDateString() === new Date().toDateString() ? time(at) : dayName(at) + ' ' + time(at)) : '';
+      const key = JSON.stringify([found.artists.map(a => a.uri), found.top.map(a => a.uri), found.recent.map(a => [a.uri, when(a.at)])]);
+      if (key === spotKey) return;
+      spotKey = key;
+      const open = item => item.type === 'track' ? Spicetify.Player.playUri(item.uri) : Spicetify.Platform.History.push(libPath(item.uri));
+      const rows = (section, items, detail) => {
+        q(spot, section).hidden = !items.length;
+        // Their own class: these are not rows of your library, and nothing that looks after those should find them.
+        q(spot, section + ' div').replaceChildren(...items.map(item => {
+          const row = el('<button type="button" class="tw-song"><i aria-hidden="true"></i><span class="tt-text"><b></b><small></small></span></button>');
+          const img = item.images?.[0]?.url;
+          q(row, 'i').style.backgroundImage = img ? `url("${imageUrl(img)}")` : '';
+          q(row, 'b').textContent = row.title = item.name;
+          q(row, 'small').textContent = detail(item) || '';
+          row.onclick = () => open(item);
+          return row;
+        }));
+      };
+      q(spot, '.tw-artists').hidden = !found.artists.length;
+      q(spot, '.tw-faces').replaceChildren(...found.artists.map(item => {
+        const face = el('<button type="button"><i aria-hidden="true"></i><span></span></button>');
+        face.title = item.name;
+        q(face, 'i').style.backgroundImage = item.images[0].url ? `url("${imageUrl(item.images[0].url)}")` : '';
+        q(face, 'span').textContent = item.name;
+        face.onclick = () => open(item);
+        return face;
+      }));
+      rows('.tw-top', found.top, item => item.artist);
+      rows('.tw-recent', found.recent, item => [item.artist, when(item.at)].filter(Boolean).join(' \u00b7 '));
+      spot.hidden = !(found.artists.length || found.top.length || found.recent.length);
+      q(spot, 'p').textContent = found.artists.length || found.top.length
+        ? 'From Spotify. Top lists cover about four weeks.' : 'From Spotify.';
     }
     function preview(index, pin = false) {
       if (index === focused && pin === pinned) return;
@@ -537,6 +651,8 @@ window.TessSidebar = (() => {
       // Only a library with no record at all gives up the space beside each cover.
       timeline.classList.toggle('tw-new', !!loaded && !current.totalMs && !current.podcasts.totalMs && !store.weeks().length);
       totals(current);
+      stats.ask();
+      paintSpotify();
     }
     function schedule({ type }) {
       if (disposed || !['load','song','erase','progress'].includes(type)) return;
@@ -545,7 +661,7 @@ window.TessSidebar = (() => {
         lastProgress = performance.now();
       }
       if (type === 'song') spin = !rail && !document.hidden && !selected;
-      if (type === 'erase') { reset(); }
+      if (type === 'erase') { stats.erase(); reset(); }
       if (queued || !loaded) return;
       queued = true;
       queueMicrotask(() => { queued = false; refresh(); });
@@ -559,12 +675,15 @@ window.TessSidebar = (() => {
       view?.dispose();
       view = null;
       canvas.width = canvas.width;
+      spotKey = undefined;
+      paintSpotify();
       rebuild();
     }
     function attach() {
       unsubscribe?.();
       store = window.__tessListening?.store;
       loaded = false;
+      stats.clear();
       reset();
       refresh();
       if (!store) { board.hidden = true; return; }
@@ -808,7 +927,7 @@ window.TessSidebar = (() => {
       if (!shown.length) list.append(empty);
     }
     const showWeek = weekView({
-      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath,
+      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, safe,
       totals(week) {
         times = new Map((week?.contexts || []).map(row => [row.uri, row.ms]));
         for (const episode of week?.podcasts.segments || []) {

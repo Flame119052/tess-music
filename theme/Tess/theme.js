@@ -3209,7 +3209,75 @@ window.TessSidebar = (() => {
     return { create, clear() { queue.length = 0; palettes.clear(); } };
   }
 
-  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, totals }) {
+  // What Spotify itself remembers about your listening: songs and places played lately, and your top songs and
+  // artists of the last four weeks or so. Asked of Spotify from inside Spotify, held in memory only, never mixed into
+  // Tess's own record, and never given minutes (Spotify doesn't say any). Spotify may refuse or lack any of these:
+  // that part is then simply not there. After the record is erased, nothing from before the erasing is shown again.
+  function spotifyStats({ changed, safe }) {
+    const API = 'https://api.spotify.com/v1/me/';
+    const MONTH = 28 * 86400000;
+    let data = {}, asked = {}, ticket = 0;
+    const key = () => 'tess:spot:erased:' + (window.__tessListening?.account || '');
+    const erasedAt = () => Number(safe(() => localStorage.getItem(key()))) || 0;
+    const within = (p) => Promise.race([p, new Promise((resolve) => setTimeout(resolve, 8000, null))]);
+    const picture = (images) => images?.at(-1)?.url || images?.[0]?.url || images?.[0]?.uri || '';
+    const song = (t) => t?.uri && t.name ? { uri: t.uri, name: t.name, type: 'track', artist: t.artists?.[0]?.name || '',
+      images: [{ url: picture(t.album?.images) }] } : null;
+    const get = async (path, shape) => {
+      const answer = await Spicetify.CosmosAsync.get(API + path);
+      return Array.isArray(answer?.items) ? answer.items.map(shape).filter(Boolean) : null;
+    };
+    const sources = {
+      songs: [5 * 60000, () => get('player/recently-played?limit=30', (i) => {
+        const item = song(i.track);
+        return item && { ...item, at: Date.parse(i.played_at) || 0 };
+      })],
+      places: [5 * 60000, async () => (await Spicetify.Platform.RecentlyPlayedAPI.getContexts())?.map((c) => {
+        const at = Number(c.timestampMs) || 0;
+        return c?.uri && c.name ? { uri: c.uri, name: c.name, type: c.type || c.uri.split(':')[1], images: c.images || [], at: at && at < 1e12 ? at * 1000 : at } : null;
+      }).filter(Boolean)],
+      top: [6 * 3600000, () => get('top/tracks?time_range=short_term&limit=5', song)],
+      artists: [6 * 3600000, () => get('top/artists?time_range=short_term&limit=5',
+        (a) => a?.uri && a.name ? { uri: a.uri, name: a.name, type: 'artist', images: [{ url: picture(a.images) }] } : null)],
+    };
+    return {
+      // Cheap to call often: each part is asked again only once it is old, a refusal included.
+      ask() {
+        if (!window.__tessListening || document.hidden) return;
+        for (const [name, [age, read]] of Object.entries(sources)) {
+          if (Date.now() - (asked[name] ?? -Infinity) < age) continue;
+          if (name === 'places' ? !safe(() => Spicetify.Platform.RecentlyPlayedAPI) : !safe(() => Spicetify.CosmosAsync)) continue;
+          asked[name] = Date.now();
+          const mine = ticket;
+          within((async () => read())()).catch(() => null).then((list) => {
+            if (mine !== ticket || !list) return;
+            data[name] = list;
+            changed();
+          });
+        }
+      },
+      // `known` are the things Tess's own record already shows: they are not said twice.
+      read(known) {
+        const erased = erasedAt();
+        const shown = (item) => !safe(() => window.TessTaste.hidden({ uri: item.uri }), false);
+        const top = Date.now() - erased > MONTH;
+        const songs = data.songs?.length ? data.songs : data.places || [];
+        const seen = new Set(known);
+        return {
+          artists: top ? (data.artists || []).filter(shown) : [],
+          top: top ? (data.top || []).filter(shown) : [],
+          recent: songs.filter((item) => (!erased || item.at > erased) && shown(item) && !seen.has(item.uri) && seen.add(item.uri)).slice(0, 8),
+        };
+      },
+      erase() {
+        safe(() => localStorage.setItem(key(), String(Date.now())));
+        this.clear();
+      },
+      clear() { data = {}; asked = {}; ticket++; },
+    };
+  }
+
+  function weekView({ timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, totals, safe }) {
     const board = el(`<section class="tw-week" aria-label="Listening record">
       <div class="tw-caption"><h2></h2><p></p><button hidden>Back to this week</button></div>
       <button class="tw-turn" type="button" aria-pressed="false" aria-describedby="tw-hint">
@@ -3217,6 +3285,12 @@ window.TessSidebar = (() => {
       <span id="tw-hint">Use the arrow keys to explore days. Enter pins a day. Escape returns.</span>
       <div class="tw-line"><b></b><span>Loading your listening record\u2026</span></div>
       <div class="tw-detail" hidden><div class="tw-head"><h3></h3><small></small><button hidden>All days</button></div><div class="tw-tracks"></div></div>
+      <div class="tw-spot" role="group" aria-label="Your listening, from Spotify" hidden>
+        <section class="tw-artists" hidden><h3>Artists on repeat</h3><div class="tw-faces"></div></section>
+        <section class="tw-top" hidden><h3>Top songs</h3><div></div></section>
+        <section class="tw-recent" hidden><h3>Also played lately</h3><div></div></section>
+        <p></p>
+      </div>
       <div class="tw-archive" hidden><h3>Finished records</h3><div class="tw-weeks"></div></div>
       <button class="tw-jump">Browse library \u2193</button>
     </section>`);
@@ -3327,6 +3401,46 @@ window.TessSidebar = (() => {
         if (!detail.hidden) mostPlayed();
         else if (tracks.firstChild) tracks.replaceChildren();
       }
+    }
+    const stats = spotifyStats({ safe, changed: () => { if (!disposed) paintSpotify(); } });
+    const spot = q(board, '.tw-spot');
+    let spotKey;
+    function paintSpotify() {
+      if (rail) return;
+      const known = loaded ? [...(current?.segments || []).map(s => s.uri), ...(current?.contexts || []).map(c => c.uri)] : [];
+      const found = stats.read(known);
+      const when = at => at ? (new Date(at).toDateString() === new Date().toDateString() ? time(at) : dayName(at) + ' ' + time(at)) : '';
+      const key = JSON.stringify([found.artists.map(a => a.uri), found.top.map(a => a.uri), found.recent.map(a => [a.uri, when(a.at)])]);
+      if (key === spotKey) return;
+      spotKey = key;
+      const open = item => item.type === 'track' ? Spicetify.Player.playUri(item.uri) : Spicetify.Platform.History.push(libPath(item.uri));
+      const rows = (section, items, detail) => {
+        q(spot, section).hidden = !items.length;
+        // Their own class: these are not rows of your library, and nothing that looks after those should find them.
+        q(spot, section + ' div').replaceChildren(...items.map(item => {
+          const row = el('<button type="button" class="tw-song"><i aria-hidden="true"></i><span class="tt-text"><b></b><small></small></span></button>');
+          const img = item.images?.[0]?.url;
+          q(row, 'i').style.backgroundImage = img ? `url("${imageUrl(img)}")` : '';
+          q(row, 'b').textContent = row.title = item.name;
+          q(row, 'small').textContent = detail(item) || '';
+          row.onclick = () => open(item);
+          return row;
+        }));
+      };
+      q(spot, '.tw-artists').hidden = !found.artists.length;
+      q(spot, '.tw-faces').replaceChildren(...found.artists.map(item => {
+        const face = el('<button type="button"><i aria-hidden="true"></i><span></span></button>');
+        face.title = item.name;
+        q(face, 'i').style.backgroundImage = item.images[0].url ? `url("${imageUrl(item.images[0].url)}")` : '';
+        q(face, 'span').textContent = item.name;
+        face.onclick = () => open(item);
+        return face;
+      }));
+      rows('.tw-top', found.top, item => item.artist);
+      rows('.tw-recent', found.recent, item => [item.artist, when(item.at)].filter(Boolean).join(' \u00b7 '));
+      spot.hidden = !(found.artists.length || found.top.length || found.recent.length);
+      q(spot, 'p').textContent = found.artists.length || found.top.length
+        ? 'From Spotify. Top lists cover about four weeks.' : 'From Spotify.';
     }
     function preview(index, pin = false) {
       if (index === focused && pin === pinned) return;
@@ -3457,6 +3571,8 @@ window.TessSidebar = (() => {
       // Only a library with no record at all gives up the space beside each cover.
       timeline.classList.toggle('tw-new', !!loaded && !current.totalMs && !current.podcasts.totalMs && !store.weeks().length);
       totals(current);
+      stats.ask();
+      paintSpotify();
     }
     function schedule({ type }) {
       if (disposed || !['load','song','erase','progress'].includes(type)) return;
@@ -3465,7 +3581,7 @@ window.TessSidebar = (() => {
         lastProgress = performance.now();
       }
       if (type === 'song') spin = !rail && !document.hidden && !selected;
-      if (type === 'erase') { reset(); }
+      if (type === 'erase') { stats.erase(); reset(); }
       if (queued || !loaded) return;
       queued = true;
       queueMicrotask(() => { queued = false; refresh(); });
@@ -3479,12 +3595,15 @@ window.TessSidebar = (() => {
       view?.dispose();
       view = null;
       canvas.width = canvas.width;
+      spotKey = undefined;
+      paintSpotify();
       rebuild();
     }
     function attach() {
       unsubscribe?.();
       store = window.__tessListening?.store;
       loaded = false;
+      stats.clear();
       reset();
       refresh();
       if (!store) { board.hidden = true; return; }
@@ -3728,7 +3847,7 @@ window.TessSidebar = (() => {
       if (!shown.length) list.append(empty);
     }
     const showWeek = weekView({
-      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath,
+      timeline, el, q, listen, onDispose, imageUrl, loadArt, duration, sleeve, libPath, safe,
       totals(week) {
         times = new Map((week?.contexts || []).map(row => [row.uri, row.ms]));
         for (const episode of week?.podcasts.segments || []) {
@@ -11240,9 +11359,8 @@ Object.defineProperty(window, 'TessDialPick', {
 })();
 
 // Tess Music \u2014 playlist and album pages.
-// The record slides half out of the cover in the header. On a playlist, a shelf stands under the action bar: every song
-// is a record seen from its spine, in the order of the playlist, by artist or by year. Point along it and the records
-// part around the cover you are over; press to play it. Everything is read from Spotify's playlist data.
+// The record slides half out of the cover in the header. On a playlist, its run stands under the action bar: the whole
+// list at once, in order, to drag through and play from. Everything is read from Spotify's playlist data.
 (async function tessPlaylist() {
   window.__tessPlaylist?.dispose?.();
   const disposers = [];
@@ -11399,168 +11517,172 @@ Object.defineProperty(window, 'TessDialPick', {
     });
   }
 
-  // ---------- the shelf ----------
-  const STAGE = 112, PULLED = 124, GAP = 3;
+  // ---------- the run ----------
+  // The list below says what is in the playlist, one song at a time. This says how it goes, all at once: every song in
+  // playlist order, as wide as it is long, in its cover's colour, standing as tall as its artist is frequent here. So
+  // the artists the playlist leans on rise, and where they cluster shows. Drag through it and let go to play.
+  // Nothing moves under the pointer: only the light on the songs and the line of words under them change.
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   // Spotify serves every cover at 640, 300 and 64 points
   const sized = (url, size) => url.replace(/(scdn\.co\/image\/ab67616d)0000[0-9a-f]{4}/, '$1' + (size === 64 ? '00004851' : '00001e02'));
-  const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const MIN_SPINE = 16;
+  const RUN = 72;
+  const clockText = (ms) => { const min = Math.floor(ms / 60000), h = Math.floor(min / 60); return h ? `${h} h ${min % 60} min` : `${min} min`; };
 
-  // One record per album, the ones with most songs first, and nothing else at rest: no labels, no switch, no numbers.
-  // Pointing pulls a record out and names it.
-  function buildShelf() {
+  function buildRun() {
     const root = el(`
-      <section id="tess-shelf" aria-label="The records in this playlist">
-        <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the records" aria-valuemin="1">
+      <section id="tess-shelf" aria-label="How this playlist runs">
+        <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the playlist" aria-valuemin="1">
           <canvas aria-hidden="true"></canvas>
-          <div class="sh-pull" aria-hidden="true"><img alt="" draggable="false"></div>
         </div>
-        <p class="sh-say" role="status"></p>
+        <div class="sh-now">
+          <img alt="" draggable="false" hidden>
+          <p class="sh-say" role="status"></p>
+        </div>
+        <div class="sh-cast" role="group" aria-label="The artists it leans on"></div>
       </section>`);
-    const stage = root.querySelector('.sh-stage'), canvas = root.querySelector('canvas'), pull = root.querySelector('.sh-pull');
-    const pulled = pull.firstElementChild, say = root.querySelector('.sh-say');
+    const stage = root.querySelector('.sh-stage'), canvas = root.querySelector('canvas'), say = root.querySelector('.sh-say');
+    const face = root.querySelector('.sh-now img'), cast = root.querySelector('.sh-cast');
     const ctx = canvas.getContext('2d');
-    const thumbs = new Map();
-    let uri = '', first = '', count = 0, records = [], shown = [], width = 0, shownList = '';
-    // where the row is open: `x` and `open` chase their targets, so the records swing apart instead of jumping
-    let at = -1, x = 0, open = 0, frame = 0, last = 0;
+    const arts = new Map();
+    let uri = '', songs = [], total = 0, width = 0, most = 1, artists = 0, shownList = '';
+    let at = -1, lit = '', down = false, now = -1, frame = 0;
 
-    const thumb = (url) => {
-      if (!url) return null;
-      let t = thumbs.get(url);
-      if (!t) {
-        t = new Image();
-        t.decoding = 'async';
-        t.onload = () => ask();
-        t.src = sized(url, 300);
-        thumbs.set(url, t);
+    function art(url) {
+      if (!url) return;
+      let a = arts.get(url);
+      if (!a) {
+        a = new Image();
+        a.crossOrigin = 'anonymous'; // the picture is read for its colour
+        a.decoding = 'async';
+        a.onload = () => { if (!colours.has(url)) colours.set(url, safe(() => colourOf(a), '30 8%')); ask(); };
+        a.src = sized(url, 64);
+        arts.set(url, a);
       }
-      return t.complete && t.naturalWidth ? t : null;
-    };
-    // a record is as wide as its share of the playlist, never thinner than a spine; what does not fit is in the list below
+    }
     function lay() {
-      if (!width || !records.length) return;
-      shown = records.slice(0, Math.max(3, Math.floor((width + GAP) / (MIN_SPINE + GAP))));
-      const room = width - GAP * (shown.length - 1), all = shown.reduce((n, r) => n + r.songs.length, 0), spare = room - shown.length * MIN_SPINE;
+      if (!width || !songs.length) return;
       let left = 0;
-      for (const r of shown) {
-        r.x = left;
-        r.w = MIN_SPINE + (spare * r.songs.length) / all;
-        left += r.w + GAP;
-      }
-      stage.setAttribute('aria-valuemax', String(shown.length));
-      if (at >= shown.length) at = -1;
+      for (const s of songs) { s.x = left; s.w = (s.ms / total) * width; left += s.w; }
       ask();
     }
-    const middle = (k) => shown[k].x + shown[k].w / 2;
     function draw() {
-      const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = STAGE * dpr;
+      frame = 0;
+      if (gone || !root.isConnected || !width) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = RUN * dpr;
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, STAGE);
-      const hole = (PULLED + 16) * open, cover = Math.max(PULLED / 2, Math.min(width - PULLED / 2, x));
-      const leftEnd = Math.max(0, cover - hole / 2), rightStart = Math.min(width, cover + hole / 2);
-      for (const r of shown) {
-        const mid = r.x + r.w / 2;
-        let a = r.x, w = r.w;
-        if (open > 0.002) {
-          const k = mid < x ? leftEnd / Math.max(1, x) : (width - rightStart) / Math.max(1, width - x);
-          a = mid < x ? r.x * k : width - (width - r.x) * k;
-          w *= k;
-        }
-        ctx.save();
+      ctx.clearRect(0, 0, width, RUN);
+      const chosen = at >= 0 ? songs[at].artist : lit;
+      songs.forEach((s, k) => {
+        art(s.cover);
+        const tall = RUN * (most < 2 ? 0.62 : 0.34 + 0.66 * Math.sqrt((s.times - 1) / (most - 1)));
+        const gap = s.w > 4 ? 1.5 : 0;
+        ctx.globalAlpha = k === at || k === now ? 1 : !chosen ? 0.82 : s.artist === chosen ? 0.82 : 0.22;
+        ctx.fillStyle = `hsl(${colours.get(s.cover) || '30 8%'} ${k === at ? 74 : 56}%)`;
         ctx.beginPath();
-        ctx.roundRect(a, 0, w, STAGE, Math.min(5, w / 3));
-        ctx.clip();
-        const t = thumb(r.cover);
-        if (t) {
-          // the cover at its true shape, cut to the record's width; a record wider than its cover shows the middle of it
-          const side = Math.min(t.naturalWidth, t.naturalHeight), scale = Math.max(STAGE, w) / side;
-          ctx.drawImage(t, a + w / 2 - (side * scale) / 2, STAGE / 2 - (side * scale) / 2, side * scale, side * scale);
-        } else { ctx.fillStyle = '#2c2c30'; ctx.fillRect(a, 0, w, STAGE); }
-        ctx.restore();
-      }
-      pull.style.transform = `translateX(${(cover - PULLED / 2).toFixed(1)}px) scale(${(0.86 + 0.14 * open).toFixed(3)})`;
-      pull.style.opacity = Math.min(1, open * 1.6).toFixed(2);
+        ctx.roundRect(s.x, RUN - tall, Math.max(0.5, s.w - gap), tall, Math.min(3, s.w / 3));
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      // where you are pointing, and where the music is
+      const mark = (x, wide) => { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(Math.max(0, Math.min(width - wide, x - wide / 2)), 0, wide, RUN, wide / 2); ctx.fill(); };
+      if (now >= 0 && now !== at) mark(songs[now].x + songs[now].w / 2, 2);
+      if (at >= 0) mark(songs[at].x + songs[at].w / 2, 2);
     }
-    function step(now) {
-      const dt = Math.min(0.032, (now - last) / 1000 || 0.016), k = 1 - Math.exp(-dt * 20);
-      last = now;
-      const wantOpen = at >= 0 ? 1 : 0, wantX = at >= 0 ? middle(at) : x;
-      open += (wantOpen - open) * k;
-      x += (wantX - x) * k;
-      const rest = calm.matches || (Math.abs(wantOpen - open) < 0.004 && Math.abs(wantX - x) < 0.3);
-      if (rest) { open = wantOpen; x = wantX; }
-      draw();
-      frame = rest || gone || !root.isConnected ? 0 : requestAnimationFrame(step);
-    }
-    function ask() { if (!frame && width) { last = performance.now(); frame = requestAnimationFrame(step); } }
-    function show(k) {
-      if (k === at) return;
-      if (at < 0 && k >= 0 && open < 0.02) x = middle(k);
-      at = k;
-      const r = shown[k];
-      if (r) pulled.src = r.cover ? sized(r.cover, 300) : '';
-      tell();
-      ask();
-    }
+    function ask() { if (!frame && width && !document.hidden) frame = requestAnimationFrame(draw); }
+    // The line under the run: the song you point at, else the artist, else the song playing, else the whole.
     function tell() {
-      const r = shown[at], n = r?.songs.length;
-      const text = r ? `${r.artist} \u00b7 ${n} song${n === 1 ? '' : 's'}` : '';
+      const s = songs[at] || (!lit && songs[now]);
       say.replaceChildren();
-      if (r) { const b = document.createElement('b'); b.textContent = r.name; say.append(b, ' ' + text); }
-      stage.setAttribute('aria-valuenow', String(Math.max(1, at + 1)));
-      stage.setAttribute('aria-valuetext', r ? `${r.name}, ${text}` : `${records.length} records`);
+      const bold = (text) => { const b = document.createElement('b'); b.textContent = text; return b; };
+      const summary = `${songs.length} songs from ${artists} artist${artists === 1 ? '' : 's'}`;
+      if (s) say.append(bold(s.title), ` ${s.artist} \u00b7 ${s === songs[at] ? clockText(s.from) + ' in' : 'playing now'}`);
+      else if (lit) { const n = songs.find((x) => x.artist === lit)?.times || 0; say.append(bold(lit), ` ${n} song${n === 1 ? '' : 's'} here`); }
+      else say.append(bold(summary), ' Drag through to find your place');
+      const cover = s?.cover || (lit && songs.find((x) => x.artist === lit)?.cover);
+      face.hidden = !cover;
+      if (cover && face.dataset.url !== cover) { face.dataset.url = cover; face.src = sized(cover, 64); }
+      const k = Math.max(0, at);
+      stage.setAttribute('aria-valuenow', String(k + 1));
+      stage.setAttribute('aria-valuetext', songs[at] ? `${songs[at].title} by ${songs[at].artist}, ${clockText(songs[at].from)} in` : summary);
     }
-    function playRecord(k) {
-      const s = shown[k]?.songs[0];
-      if (!s) return;
-      playFrom(uri, s);
-    }
+    function point(k) { if (k !== at) { at = k; tell(); ask(); } }
+    function light(name) { if (name !== lit) { lit = name; tell(); ask(); } }
+    function play(k) { const s = songs[k]; if (s) playFrom(uri, s); }
     const under = (e) => {
-      const px = e.clientX - stage.getBoundingClientRect().left;
-      // over the open cover the pointer is over that record, not over the squeezed neighbours beneath it
-      if (at >= 0 && open > 0.9 && Math.abs(px - x) < Math.max(9, shown[at].w / 2)) return at;
-      const k = shown.findIndex((r) => px < r.x + r.w + GAP / 2);
-      return k < 0 ? shown.length - 1 : k;
+      const x = e.clientX - stage.getBoundingClientRect().left;
+      const k = songs.findIndex((s) => x < s.x + s.w);
+      return k < 0 ? songs.length - 1 : k;
     };
-    stage.onpointermove = (e) => { if (shown.length) show(under(e)); };
-    stage.onpointerleave = () => show(-1);
-    stage.onblur = () => show(-1);
-    stage.onclick = () => playRecord(at);
+    const within = (e) => { const r = stage.getBoundingClientRect(); return e.clientY > r.top - 40 && e.clientY < r.bottom + 40; };
+    stage.onpointerdown = (e) => {
+      if (e.button || !songs.length) return;
+      down = true;
+      safe(() => stage.setPointerCapture(e.pointerId));
+      point(under(e));
+    };
+    stage.onpointermove = (e) => { if (songs.length) point(!down || within(e) ? under(e) : -1); };
+    // let go to play; dragged well away first, nothing plays
+    stage.onpointerup = (e) => { if (!down) return; down = false; if (within(e)) { point(under(e)); play(at); } else point(-1); };
+    stage.onpointercancel = stage.onlostpointercapture = () => { down = false; };
+    stage.onpointerleave = () => { if (!down) point(-1); };
+    stage.onblur = () => point(-1);
     stage.onkeydown = (e) => {
-      const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: shown.length - 1 }[e.key];
-      if (to !== undefined) { e.preventDefault(); show(Math.max(0, Math.min(shown.length - 1, to))); }
-      else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); playRecord(at); }
-      else if (e.key === 'Escape') show(-1);
+      const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: songs.length - 1 }[e.key];
+      if (to !== undefined) { e.preventDefault(); point(Math.max(0, Math.min(songs.length - 1, to))); }
+      else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); play(at); }
+      else if (e.key === 'Escape') { down = false; point(-1); }
     };
-    const size = new ResizeObserver(([entry]) => {
-      const w = Math.round(entry.contentRect.width);
-      if (w && w !== width) { width = w; x = Math.min(x, w); lay(); }
-    });
+    function follow() {
+      if (gone || document.hidden || !songs.length) return;
+      const data = Spicetify.Player.data, item = data?.item;
+      const here = (data?.context?.uri || data?.context_uri) === uri && item;
+      const k = here ? songs.findIndex((s) => (item.uid && s.uid === item.uid) || s.uri === item.uri) : -1;
+      if (k === now) return;
+      now = k;
+      tell(); ask();
+    }
+    const clock = setInterval(follow, 1000);
+    const size = new ResizeObserver(([entry]) => { const w = Math.round(entry.contentRect.width); if (w && w !== width) { width = w; lay(); } });
     size.observe(stage);
     return {
-      root,
+      root, kind: 'run',
       update(listUri, tracks) {
-        // the slow backup read usually brings the same list: leave the shelf as it is under the pointer
+        // the slow backup read usually brings the same list: leave the run as it is under the pointer
         const key = listUri + tracks.map((t) => t.uid || t.uri).join();
         if (key === shownList) return;
         shownList = key;
-        uri = listUri; first = tracks[0]?.uri; count = tracks.length;
-        const albums = new Map();
-        for (const t of tracks) {
-          const id = t.album || t.cover || t.uri;
-          if (!albums.has(id)) albums.set(id, { name: t.albumName || t.name, artist: t.artist, cover: t.cover, songs: [] });
-          albums.get(id).songs.push({ uri: t.uri, uid: t.uid });
-        }
-        records = [...albums.values()].sort((a, b) => b.songs.length - a.songs.length);
-        for (const url of thumbs.keys()) if (!records.some((r) => r.cover === url)) thumbs.delete(url);
-        at = -1; open = 0;
-        lay();
-        tell();
+        uri = listUri;
+        const count = new Map();
+        for (const t of tracks) count.set(t.artist, (count.get(t.artist) || 0) + 1);
+        let from = 0;
+        songs = tracks.map(({ uri, uid, name, artist, cover, ms }) => {
+          const s = { uri, uid, title: name, artist, cover, ms, from, times: count.get(artist) };
+          from += ms;
+          return s;
+        });
+        total = from;
+        most = Math.max(1, ...count.values());
+        artists = count.size;
+        for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
+        stage.setAttribute('aria-valuemax', String(songs.length));
+        const regulars = [...count].filter(([name, n]) => name && n > 1).sort((a, b) => b[1] - a[1]).slice(0, 4);
+        cast.replaceChildren(...regulars.map(([name, n]) => {
+          const b = el('<button type="button"><span></span><small></small></button>');
+          b.firstElementChild.textContent = name;
+          b.lastElementChild.textContent = n;
+          b.title = `Play ${name} from here`;
+          b.onpointerenter = b.onfocus = () => light(name);
+          b.onpointerleave = b.onblur = () => light('');
+          b.onclick = () => play(songs.findIndex((s) => s.artist === name));
+          return b;
+        }));
+        cast.hidden = !regulars.length;
+        at = -1; now = -1; lit = '';
+        lay(); tell(); follow();
       },
-      dispose() { size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
-      debug: () => ({ mode: 'records', first, songs: count, records: records.length, shown: shown.length, at, moving: !!frame }),
+      dispose() { clearInterval(clock); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
+      debug: () => ({ mode: 'run', first: songs[0]?.uri, songs: songs.length, artists, at, now, down }),
     };
   }
 
@@ -11820,7 +11942,7 @@ Object.defineProperty(window, 'TessDialPick', {
     if (tracks.length < 3) return dropShelf();
     // a page Spotify drew again has no shelf in it: the old one's node went with the old page
     if (shelf && (!page.contains(shelf.root) || !!tracks.mixed !== (shelf.kind === 'mix'))) dropShelf();
-    if (!shelf) { shelf = tracks.mixed ? buildMix() : buildShelf(); actionBar.after(shelf.root); }
+    if (!shelf) { shelf = tracks.mixed ? buildMix() : buildRun(); actionBar.after(shelf.root); }
     shelf.update(uri, tracks);
     builtUri = shelfUri = uri;
     markAddSongs();
