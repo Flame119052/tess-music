@@ -4785,8 +4785,8 @@ window.TessSidebar = (() => {
   const I = {
     shuffle: ico(19, 19, '<path d="M3 7h3.2c2 0 3.1.9 4.2 2.7l3.2 4.6c1.1 1.8 2.2 2.7 4.2 2.7H21"/><path d="M3 17h3.2c1.4 0 2.4-.5 3.2-1.4"/><path d="M14.4 8.4c.8-.9 1.8-1.4 3.2-1.4H21"/><path d="M18.5 4.5 21 7l-2.5 2.5M18.5 14.5 21 17l-2.5 2.5"/>'),
     repeat: ico(19, 19, '<path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19"/><path d="M16.5 3.5 19 6l-2.5 2.5"/><path d="M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5"/><path d="M7.5 20.5 5 18l2.5-2.5"/>'),
-    prev: ico(26, 26, '<path d="M11.2 6.2a1 1 0 0 1 1.6.8v10a1 1 0 0 1-1.6.8L4.6 12.8a1 1 0 0 1 0-1.6z"/><path d="M19.2 6.2a1 1 0 0 1 1.6.8v10a1 1 0 0 1-1.6.8l-6.6-5a1 1 0 0 1 0-1.6z"/>', true),
-    next: ico(26, 26, '<path d="M12.8 6.2a1 1 0 0 0-1.6.8v10a1 1 0 0 0 1.6.8l6.6-5a1 1 0 0 0 0-1.6z"/><path d="M4.8 6.2a1 1 0 0 0-1.6.8v10a1 1 0 0 0 1.6.8l6.6-5a1 1 0 0 0 0-1.6z"/>', true),
+    prev: ico(26, 26, '<path d="M10.7 6.2a1 1 0 0 1 1.6.8v10a1 1 0 0 1-1.6.8L4.1 12.8a1 1 0 0 1 0-1.6z"/><path d="M18.7 6.2a1 1 0 0 1 1.6.8v10a1 1 0 0 1-1.6.8l-6.6-5a1 1 0 0 1 0-1.6z"/>', true),
+    next: ico(26, 26, '<path d="M13.3 6.2a1 1 0 0 0-1.6.8v10a1 1 0 0 0 1.6.8l6.6-5a1 1 0 0 0 0-1.6z"/><path d="M5.3 6.2a1 1 0 0 0-1.6.8v10a1 1 0 0 0 1.6.8l6.6-5a1 1 0 0 0 0-1.6z"/>', true),
     pause: ico(22, 22, '<rect x="5.5" y="4" width="4.6" height="16" rx="1.6"/><rect x="13.9" y="4" width="4.6" height="16" rx="1.6"/>', true),
     play: ico(22, 22, '<path d="M7.6 4.3a1.3 1.3 0 0 0-2 1.1v13.2a1.3 1.3 0 0 0 2 1.1l10.4-6.6a1.3 1.3 0 0 0 0-2.2z"/>', true),
     lyrics: ico(19, 19, '<path d="M20 12.2c0 4-3.6 7.3-8 7.3-1.1 0-2.2-.2-3.1-.6L4 20l1.2-3.5C4.4 15.3 4 13.8 4 12.2 4 8.1 7.6 4.9 12 4.9s8 3.2 8 7.3z"/><path d="M9 11.2h.01M9 11.2c0 1.2-.6 2.1-1.4 2.4M14.6 11.2h.01M14.6 11.2c0 1.2-.6 2.1-1.4 2.4"/>'),
@@ -4902,9 +4902,23 @@ window.TessSidebar = (() => {
     </div>`);
 
   const q = (root, s) => root.querySelector(s);
-  const saveButton = () =>
-    [...document.querySelectorAll('[data-testid="now-playing-widget-v2"] button, [data-testid="now-playing-widget"] button')]
-      .find((b) => /playlist|liked songs/i.test(b.getAttribute('aria-label') || ''));
+  // Spotify's save button, in its own bar. "Hide in this playlist" can stand beside it and skips the song, so only the
+  // button Spotify marks as the save button is pressed, whatever it says. The whole-label match is for builds that do
+  // not mark it: never match part of a label.
+  const SAVE_LABEL = /^(add to (playlist|liked songs|your library|your episodes)|save to your library|remove from (liked songs|your library|your episodes))$/i;
+  const saveButton = () => {
+    const all = [...document.querySelectorAll('[data-testid="now-playing-widget-v2"] button, [data-testid="now-playing-widget"] button')];
+    // "Add to queue" is also an "add-button", but it is never checked or unchecked
+    return all.find((b) => b.matches('[data-testid="add-button"][aria-checked]'))
+      || all.find((b) => SAVE_LABEL.test(b.getAttribute('aria-label') || ''));
+  };
+  const isSaved = () => {
+    if (!item()) return false;
+    const b = saveButton();
+    if (!b) return !!safe(() => P.getHeart(), false);
+    const checked = b.getAttribute('aria-checked');
+    return checked ? checked === 'true' : /bright-accent/.test(b.className);
+  };
   const toggleSave = () => { saveButton()?.click(); soon(() => hooks.syncState()); later(400, () => hooks.syncState()); };
   const afterSeek = () => soon(() => hooks.afterSeek?.());
 
@@ -4990,8 +5004,7 @@ window.TessSidebar = (() => {
     const repeat = safe(() => P.getRepeat(), 0);
     q(bar, '.tb-repeat').classList.toggle('active', repeat > 0);
     q(bar, '.tb-repeat').classList.toggle('one', repeat === 2);
-    const sb = item() ? saveButton() : null;
-    const saved = sb ? /bright-accent/.test(sb.className) : !!item() && safe(() => P.getHeart(), false);
+    const saved = isSaved();
     const hb = q(bar, '.tb-heart');
     hb.classList.toggle('active', saved);
     hb.dataset.v = saved ? I.saved : I.unsaved;
@@ -7594,8 +7607,7 @@ window.TessSidebar = (() => {
       b.classList.toggle('active', repeat > 0);
       b.classList.toggle('one', repeat === 2);
     }
-    const sb = item() ? saveButton() : null;
-    const saved = sb ? /bright-accent/.test(sb.className) : !!item() && safe(() => P.getHeart(), false);
+    const saved = isSaved();
     for (const b of [q(bar, '.tb-heart'), q(np, '.tn-heart')]) {
       b.classList.toggle('active', saved);
       setHTML(b, saved ? I.saved : I.unsaved);
@@ -10808,6 +10820,7 @@ Object.defineProperty(window, 'TessDialPick', {
     if (!frame) { last = performance.now(); frame = requestAnimationFrame(turnFrame); }
   }
   onDispose(() => cancelAnimationFrame(frame));
+  let lastCover;
   function syncCoverNode(c, it, i) {
     const img = c.querySelector('img');
     if (img.getAttribute('src') !== it.img) {
@@ -10823,7 +10836,10 @@ Object.defineProperty(window, 'TessDialPick', {
     // the front cover opens; any other comes to the front; a double click plays
     c.onclick = (e) => {
       if (dragged) return;
-      if (e.detail > 1) play(items[i]);
+      // the ring turns under the pointer, so a quick second click can land on another cover: that is not a double click
+      const twice = e.detail > 1 && lastCover === c;
+      lastCover = c;
+      if (twice) play(items[i]);
       else if (i === index) open(items[i]);
       else turnTo(i);
     };

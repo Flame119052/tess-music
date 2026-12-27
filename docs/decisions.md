@@ -1624,3 +1624,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   house with no circle.
 - **D-223 · 27 Dec 2026 · Agent** — A Home list row's description is one line with an ellipsis, so rows are all one
   height. Considered: two lines, which leaves a short name under a shorter row's text and uneven rows.
+- **D-224 · 27 Dec 2026 · Agent** — The plus presses only the button Spotify marks as its save button
+  (`data-testid="add-button"` with `aria-checked`), or one whose whole label is a save label. A label that merely
+  mentions "playlist" matched "Hide in this playlist", which skips the song. If there is no save button the plus does
+  nothing. Considered: saving through `Player.toggleHeart`, which cannot open the choose-a-playlist menu.
