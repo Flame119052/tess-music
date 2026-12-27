@@ -13,6 +13,8 @@
   --tess-glass-fill: rgba(30, 30, 32, 0.9);
   /* one height for controls that sit in a row, one for the bar */
   --tess-ctl: 32px;
+  /* search and Home, the two things the top of the window is for */
+  --tess-nav-ctl: 44px;
   --tess-bar-h: 64px;
   /* a column's content margin: the page's (core.js narrows it), and the side panels' */
   --tess-margin: 24px;
@@ -1500,15 +1502,34 @@ html.tess [data-tess-sheet-columns] {
   gap: 24px;
 }
 html.tess [data-tess-sheet-figures] {
-  flex: 0 0 200px;
+  flex: 0 0 216px;
   margin: 0 !important;
+  font-variant-numeric: tabular-nums;
 }
+/* Spotify draws the rank as an 80px disc with its two lines placed by hand, and each city as a 40px block. Padding
+   inside those fixed sizes pushed the words out of their tiles: here every tile is as tall as what it says. */
 html.tess [data-tess-sheet-figures] > :not(button) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  position: static !important;
+  box-sizing: border-box;
+  width: auto !important;
+  height: auto !important;
   margin: 0 0 8px !important;
-  padding: 12px 14px;
-  border-radius: var(--tess-radius);
-  background: rgba(255, 255, 255, 0.06);
+  padding: 12px 16px !important;
+  border-radius: 14px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
   box-shadow: inset 0 0 0 1px var(--tess-hairline);
+}
+html.tess [data-tess-sheet-figures] > :not(button) > * {
+  position: static !important;
+  width: auto !important;
+  max-width: 100%;
+  margin: 0 !important;
+  text-align: start !important;
+  overflow-wrap: anywhere;
 }
 html.tess [data-tess-sheet-story] {
   flex: 1;
@@ -2261,6 +2282,11 @@ html.tess #Desktop_LeftSidebar_Id > nav > div {
 html.tess :is([data-testid="playlist-page"], [data-testid="album-page"]) [style*="--background-base-70"] {
   background: none !important;
 }
+/* The band of cover colour Spotify lays under the header. Over a page with songs it is already gone; an empty playlist
+   kept it, a dark slab with a hard foot through the search field. */
+html.tess :is([data-testid="playlist-page"], [data-testid="album-page"]) :is(.main-actionBarBackground-background, .playlist-playlist-actionBarBackground-background) {
+  display: none !important;
+}
 html.tess:not(.tess-artist) .before-scroll-node [data-testid="overscroll-background"] {
   -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 35%, transparent 80%);
   mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 35%, transparent 80%);
@@ -2288,30 +2314,6 @@ html.tess.tess-lib-wide #main-view {
 }
 
 /* ================= top bar: Home and search in the same glass as everything else ================= */
-html.tess #global-nav-bar button[aria-label="Home"],
-html.tess #global-nav-bar a[aria-label="Home"] {
-  /* a fixed circle the flex bar cannot narrow: otherwise Home shrinks into a squashed oval beside search */
-  box-sizing: border-box;
-  align-self: center;
-  flex: 0 0 var(--tess-ctl);
-  width: var(--tess-ctl) !important;
-  min-width: var(--tess-ctl);
-  height: var(--tess-ctl) !important;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50% !important;
-  background: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 6px 18px rgba(0, 0, 0, 0.25);
-  -webkit-backdrop-filter: blur(20px) saturate(1.2);
-  backdrop-filter: blur(20px) saturate(1.2);
-  transition: background 0.2s, transform 0.25s var(--tess-spring);
-}
-html.tess #global-nav-bar button[aria-label="Home"]:hover {
-  background: rgba(255, 255, 255, 0.14) !important;
-  transform: scale(1.05);
-}
 /* the glass lives on a pseudo-element: a backdrop-filter on the form itself would trap and clip its dropdown */
 html.tess #global-nav-bar form[role="search"] {
   align-self: center;
@@ -3895,12 +3897,45 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button,
 
 /* ================= top strip: one height, one centre line ================= */
 html.tess #global-nav-bar form[role="search"] input {
-  height: var(--tess-ctl) !important;
-  min-height: var(--tess-ctl);
+  height: var(--tess-nav-ctl) !important;
+  min-height: var(--tess-nav-ctl);
   padding-block: 0 !important;
+  font-size: 15px !important;
 }
 html.tess #global-nav-bar form[role="search"] {
-  height: var(--tess-ctl);
+  height: var(--tess-nav-ctl);
+}
+/* Home stands beside the field at its height, on the same quiet fill. The doubled attribute outranks the plain
+   32px rule for the rest of the strip. */
+html.tess #global-nav-bar :is(button, a)[aria-label="Home"][aria-label] {
+  box-sizing: border-box;
+  align-self: center;
+  /* a fixed circle the flex bar cannot narrow into an oval */
+  flex: 0 0 var(--tess-nav-ctl);
+  width: var(--tess-nav-ctl) !important;
+  min-width: var(--tess-nav-ctl);
+  height: var(--tess-nav-ctl) !important;
+  min-height: var(--tess-nav-ctl);
+  padding: 0 !important;
+  display: grid !important;
+  place-items: center;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  transition: background 0.2s, transform 0.14s var(--tess-ease-out);
+}
+html.tess #global-nav-bar :is(button, a)[aria-label="Home"][aria-label]:is(:hover, :focus-visible) {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+html.tess #global-nav-bar :is(button, a)[aria-label="Home"][aria-label]:active {
+  transform: scale(0.96);
+}
+html.tess #global-nav-bar :is(button, a)[aria-label="Home"][aria-label] svg {
+  width: 22px;
+  height: 22px;
+}
+html.tess #global-nav-bar form[role="search"] > div > svg {
+  width: 20px;
+  height: 20px;
 }
 html.tess #global-nav-bar form[role="search"] > [class*="input-icon__icon"] {
   top: 50% !important;

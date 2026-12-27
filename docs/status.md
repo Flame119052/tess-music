@@ -6,8 +6,14 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 
 After Krish's MacBook pass: the app takes its colour from the playing cover again, the bar begins at the cover, the
 full-screen controls are larger, lyrics are timed to the singing and fill word by word, and the queue goes back to the
-start of the list (D-223 to D-225). Checked on the stand-in page only. Still to judge in real Spotify: whether the two
+start of the list (D-224 to D-226). Checked on the stand-in page only. Still to judge in real Spotify: whether the two
 late songs are now in time, how the queue reaches back on a real playlist or album, and the cost of the drifting light.
+
+## Five layout fixes, 27 Dec 2026
+
+Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
+search field and Home, and faded artist names in side-panel lists are fixed on the stand-in page. None has been
+checked in the real Spotify app yet, and nothing here has been released.
 
 ## Sign-in screen, 27 Dec 2026
 
