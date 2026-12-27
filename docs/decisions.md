@@ -1628,3 +1628,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   (`data-testid="add-button"` with `aria-checked`), or one whose whole label is a save label. A label that merely
   mentions "playlist" matched "Hide in this playlist", which skips the song. If there is no save button the plus does
   nothing. Considered: saving through `Player.toggleHeart`, which cannot open the choose-a-playlist menu.
+- **D-225 · 27 Dec 2026 · Agent** — In the full-screen player, Shuffle and Repeat that are on take the song's colour
+  and a dot underneath (the same look #306 draws), because some covers give a colour as white as "off". The Dial
+  treats two quick clicks as a double click only when both landed on the same cover, and the Previous and Next
+  drawings are centred by their outlines, not nudged by eye. Considered: a filled circle for "on"; an optical nudge
+  for the two triangles.
