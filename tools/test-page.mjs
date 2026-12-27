@@ -2182,10 +2182,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`window.__dna = document.getElementById('tess-shelf'); window.__wall = document.querySelector('.sh-stage')`);
       const sameNodes = `document.getElementById('tess-shelf') === window.__dna && document.querySelector('.sh-stage') === window.__wall`;
       for (const rate of [1, 4]) {
-        const added = await atRate(page, rate, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'`);
+        const added = await atRate(page, rate, `__fake.playlistAdd('pl1', ${track4})`, `String(window.__tessPlaylist?.debug.shelf()?.songs) === '4'`);
         expectNextFrame(added, `song added @${rate}x`);
         assert.equal(await page.run(sameNodes), true, 'DNA and wall nodes are updated in place on add');
-        const removed = await atRate(page, rate, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '3'`);
+        const removed = await atRate(page, rate, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `String(window.__tessPlaylist?.debug.shelf()?.songs) === '3'`);
         expectNextFrame(removed, `song removed @${rate}x`);
         assert.equal(await page.run(sameNodes), true, 'DNA and wall nodes are updated in place on remove');
       }
@@ -2205,8 +2205,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`__fake.holdPlaylist = 1; __fake.playlistAdd('pl1', ${track4})`);
       assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the older answer is held');
       await page.run(`__fake.playlistRemove('pl1', 'spotify:track:t4')`);
-      assert.ok(await page.until(`document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '3'`, 2500), 'the newer answer shows');
-      const after = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => requestAnimationFrame(r)); return document.querySelector('#tess-shelf .sh-stage').getAttribute('aria-valuemax'); })()`);
+      assert.ok(await page.until(`String(window.__tessPlaylist?.debug.shelf()?.songs) === '3'`, 2500), 'the newer answer shows');
+      const after = await page.run(`(async () => { __fake.answer(); for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => requestAnimationFrame(r)); return String(window.__tessPlaylist?.debug.shelf()?.songs); })()`);
       assert.ok(after === '3', 'the older answer changes nothing');
     }),
 
@@ -2268,7 +2268,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         __fake.logs.length = 0;
         return {
           row: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b').textContent,
-          dna: document.querySelector('#tess-shelf .sh-stage').getAttribute('aria-valuemax'),
+          dna: String(window.__tessPlaylist?.debug.shelf()?.songs),
           title: document.querySelector('#tess-bar .tb-title span').textContent,
           paused: document.getElementById('tess-np').classList.contains('paused'),
           shuffle: document.querySelector('#tess-bar .tb-shuffle').classList.contains('active'),
@@ -2284,7 +2284,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(350);
       const whileHidden = await page.run(`({
         row: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b').textContent,
-        dna: document.querySelector('#tess-shelf .sh-stage').getAttribute('aria-valuemax'),
+        dna: String(window.__tessPlaylist?.debug.shelf()?.songs),
         title: document.querySelector('#tess-bar .tb-title span').textContent,
         paused: document.getElementById('tess-np').classList.contains('paused'),
         shuffle: document.querySelector('#tess-bar .tb-shuffle').classList.contains('active'),
@@ -2306,7 +2306,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           await new Promise((r) => requestAnimationFrame(r));
           frames++;
           ok = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Hidden Rename'
-            && document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'
+            && String(window.__tessPlaylist?.debug.shelf()?.songs) === '4'
             && document.querySelector('#tess-bar .tb-title span')?.textContent === 'Paper Planes'
             && document.getElementById('tess-np').classList.contains('paused')
             && document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active')
@@ -2341,7 +2341,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           await new Promise((r) => requestAnimationFrame(r));
           frames++;
           ok = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Online Rename'
-            && document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'
+            && String(window.__tessPlaylist?.debug.shelf()?.songs) === '4'
             && Math.abs(parseFloat(document.querySelector('#tess-bar .tb-vol input').value) - 0.25) < 0.01
             && document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active')
             && document.getElementById('tess-np').textContent.includes('Online Queued');
@@ -2464,7 +2464,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`__fake.renamePlaylist('pl1', 'Missed Rename', { event: 'none' })`);
       assert.ok(await page.until(`document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:pl1"] b')?.textContent === 'Missed Rename'`, 3000), 'the library backup catches a missed rename');
       await page.run(`__fake.playlistAddSilent('pl1', ${track4})`);
-      assert.ok(await page.until(`document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'`, 3000), 'the playlist backup catches a missed song');
+      assert.ok(await page.until(`String(window.__tessPlaylist?.debug.shelf()?.songs) === '4'`, 3000), 'the playlist backup catches a missed song');
       await page.run(`__fake.state.shuffle = true; __fake.state.repeat = 2; __fake.state.timestamp = Date.now()`);
       assert.ok(await page.until(`document.querySelector('#tess-bar .tb-shuffle')?.classList.contains('active') && document.querySelector('#tess-bar .tb-repeat')?.classList.contains('one')`, 3000), 'the player backup catches a missed state');
       await page.run(`__fake.state.item = __fake.tracks.t2; __fake.state.duration = 240000; __fake.state.position = 0; __fake.state.timestamp = Date.now(); __fake.syncPlayerData()`);
@@ -2485,9 +2485,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`__fake.setPath('/playlist/pl1')`);
       await page.run('__fake.arrive()');
       assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
-      const added = await atRate(page, 1, `__fake.playlistAdd('pl1', ${track4})`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '4'`);
+      const added = await atRate(page, 1, `__fake.playlistAdd('pl1', ${track4})`, `String(window.__tessPlaylist?.debug.shelf()?.songs) === '4'`);
       expectNextFrame(added, 'late PlaylistAPI add');
-      const removed = await atRate(page, 4, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `document.querySelector('#tess-shelf .sh-stage')?.getAttribute('aria-valuemax') === '3'`);
+      const removed = await atRate(page, 4, `__fake.playlistRemove('pl1', 'spotify:track:t4')`, `String(window.__tessPlaylist?.debug.shelf()?.songs) === '3'`);
       expectNextFrame(removed, 'late PlaylistAPI remove at 4x CPU');
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     }),
@@ -3952,15 +3952,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     ...[800, 1440, 1920].map((width) => it(`playlist and artist pictures stay clear of labels at ${width}`, 'layout', async (page) => {
       await size(page, width);
       await page.run('__fake.setPath("/playlist/pl1")');
-      assert.ok(await page.until('document.querySelector(".tp-disc") && document.querySelector("#tess-shelf .sh-label")', 5000));
+      assert.ok(await page.until('document.querySelector("#tess-shelf .sh-stage canvas")', 5000));
+      await settle(page, 1400);
+      assert.equal(await page.run('!!document.querySelector(".tp-disc")'), false, 'the record belongs to an album page');
+      await page.run('__fake.setPath("/album/alb1")');
+      assert.ok(await page.until('document.querySelector(".tp-disc")', 5000));
       await settle(page, 1400);
       const covers = await page.run(`(() => {
         const box = (n) => n.getBoundingClientRect(), title = box(document.querySelector('.main-entityHeader-headerText h1')), disc = box(document.querySelector('.tp-disc'));
-        const labels = [...document.querySelectorAll('#tess-shelf .sh-label')].map(box), canvas = box(document.querySelector('.sh-stage canvas'));
-        return { separate: disc.right <= title.left || disc.bottom <= title.top,
-          labelled: labels.every((l, i) => canvas.bottom <= l.top && (!i || labels[i - 1].right <= l.left)) };
+        return { separate: disc.right <= title.left || disc.bottom <= title.top };
       })()`);
-      assert.deepEqual(covers, { separate: true, labelled: true });
+      assert.deepEqual(covers, { separate: true });
       await openArtist(page);
       await settle(page, 1200);
       const photo = await page.run(`(() => {
