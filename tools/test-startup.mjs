@@ -64,7 +64,13 @@ const WATCH = `(() => {
     }
     if (!M.tessBarAt && document.getElementById('tess-bar')) {
       M.tessBarAt = now;
-      if (${trace}) performance.mark('startup:bar');
+      if (${trace}) {
+        performance.mark('startup:bar');
+        // This fixture installs the same CSS as the cached release. Either sheet supplies the look.
+        if (![...document.styleSheets].some(s => !s.disabled && s.ownerNode?.matches('.userCSS, #tess-css'))) {
+          throw Error('Tess mounted without a stylesheet');
+        }
+      }
       M.tessBarFrame = M.frame;
     }
     if (!M.homeAt && document.querySelector('[data-testid="home-page"]')) {
@@ -108,12 +114,14 @@ function analyzeProfile(profile, barAtMs, stopNowMs) {
     t += dt;
     let id = samples[i];
     let hasTess = false;
-    let topFn = '';
+    let topFn = '', leaf = '';
     while (id != null) {
       const n = nodes.get(id);
       if (!n) break;
       if (isTessUrl(n.callFrame.url)) {
         hasTess = true;
+        leaf ||= (n.callFrame.url.startsWith('blob:') ? 'theme' : 'loader') + ':' + (n.callFrame.lineNumber + 1)
+          + ' ' + (n.callFrame.functionName || '(top level)');
         topFn = `${n.callFrame.functionName || '(anon)'}:${n.callFrame.lineNumber + 1}`;
       }
       id = parent.get(id);
@@ -123,11 +131,12 @@ function analyzeProfile(profile, barAtMs, stopNowMs) {
       // Continuous Tess task burst: samples within 2.5 ms gap belong to the same synchronous JS turn.
       if (!cur || (t - cur.end) > 2500) {
         if (cur) bursts.push(cur);
-        cur = { start: t - dt, end: t, cpu: dt, fn: topFn };
+        cur = { start: t - dt, end: t, cpu: dt, fn: topFn, leaves: new Map() };
       } else {
         cur.end = t;
         cur.cpu += dt;
       }
+      cur.leaves.set(leaf, (cur.leaves.get(leaf) || 0) + dt);
     }
   }
   if (cur) bursts.push(cur);
@@ -142,6 +151,8 @@ function analyzeProfile(profile, barAtMs, stopNowMs) {
     blockingBeforePaintMs: round1(blockingBeforePaintMs),
     maxTessTaskMs: round1(maxBurst.cpu / 1000),
     maxTessTaskFn: maxBurst.fn,
+    maxTessTaskFrames: [...(maxBurst.leaves || [])].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([frame, us]) => ({ frame, ms: round1(us / 1000) })),
     totalTessMs: round1(totalTessUs / 1000),
   };
 }
@@ -238,6 +249,7 @@ async function runSeries(browser, slow) {
         blockingBeforePaintMs: prof.blockingBeforePaintMs,
         maxTessTaskMs: prof.maxTessTaskMs,
         maxTessTaskFn: prof.maxTessTaskFn,
+        maxTessTaskFrames: prof.maxTessTaskFrames,
         totalTessMs: prof.totalTessMs,
         dialLagMs: round1(m.dialLagMs),
         dialSameFrame: m.dialSameFrame,

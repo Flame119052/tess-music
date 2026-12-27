@@ -279,7 +279,7 @@ async function connect(url) {
   };
   return {
     send, run, errors, // errors holds uncaught ones and promises nobody handled
-    startTrace: async (categories = 'devtools.timeline,blink.user_timing,v8,v8.compile,disabled-by-default-v8.compile') => {
+    startTrace: async (categories = 'devtools.timeline,blink.user_timing,v8,v8.compile,disabled-by-default-v8.compile,disabled-by-default-devtools.timeline') => {
       events = [];
       await send('Tracing.start', { categories });
     },

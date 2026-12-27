@@ -59,6 +59,15 @@ export function startupTrace(events) {
   const start = main.find((e) => e.name === 'EvaluateScript' && e.args.data?.url?.endsWith('/loader.js')).ts;
   const paint = main.find((e) => e.name === 'Paint' && e.ts >= ts);
   if (!paint) throw Error('No paint after bar mount');
+  // A RunTask is a top-level chunk of main-thread work, including style and layout.
+  // Clip the first and last tasks so neither navigation nor an overrun inflates a three-second window.
+  const tasks = main.filter((e) => e.name === 'RunTask' && e.dur);
+  if (!tasks.length || main.at(-1).ts < paint.ts + 3000000) throw Error('Incomplete startup trace');
+  const busy = (from) => duration(tasks.flatMap(({ts, dur}) => {
+    const end = Math.min(ts + dur, from + 3000000);
+    ts = Math.max(ts, from);
+    return end > ts ? [{ts, dur: end - ts}] : [];
+  }));
   const before = main.filter((e) => e.ts >= start && e.ts < paint.ts);
   const after = main.filter((e) => e.ts >= paint.ts && e.ts < paint.ts + 3000000);
   const ms = (start, end) => Math.round((end - start) / 100) / 10;
@@ -84,6 +93,8 @@ export function startupTrace(events) {
     layouts: layouts(before),
     mountToPaintMs: ms(ts, paint.ts),
     loaderToPaintMs: ms(start, paint.ts),
+    first3sMainMs: busy(start),
+    next3sMainMs: busy(paint.ts),
     next3sStyleMs: time(after, 'UpdateLayoutTree'),
     next3sLayoutMs: time(after, 'Layout'),
     next3sLayouts: layouts(after),
