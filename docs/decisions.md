@@ -1688,3 +1688,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-240 · 27 Dec 2026 · Agent** — Read the sidebar's saved picks in insertion order and stop after the visible
   picks. Sorting all 1,000 again to show three added work on every rename. Keep scoring new arrivals so their
   position is ready when a pick disappears.
+- **D-227 · 27 Dec 2026 · Krish / Agent** — Physical realism (Krish: "hyper realism on everything like the vinyl, moving
+  the bar"): the record has weight, catches the light, shows dust and turns under the hand; progress and volume lines
+  follow the pointer and settle. Considered: a true 33 rpm (busier, and the calm 8 s turn was already chosen); light
+  redrawn every frame in WebGL (a fixed wedge that rocks costs only the compositor); sound effects.
