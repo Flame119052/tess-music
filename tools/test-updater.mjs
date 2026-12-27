@@ -783,7 +783,9 @@ esac
     const s = sandbox();
     mkdirSync(join(s.apps, 'login'));
     const page = join(s.apps, 'login/index.html');
-    writeFileSync(page, '<head></head>');
+    const stockPage = '<head></head><body><script src="/login.js"></script></body>';
+    writeFileSync(page, stockPage);
+    writeFileSync(join(s.apps, 'login/login.js'), '// sign in');
     const prefs = join(s.box, 'prefs'), backup = join(s.box, 'backup'), dist = join(s.box, 'dist'), next = join(s.box, 'next');
     for (const dir of [backup, dist, next]) mkdirSync(dir);
     writeFileSync(join(backup, 'xpui.spa'), 'sandbox backup');
@@ -808,11 +810,8 @@ esac
     run();
     assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /patcher: download failed/);
     assert.equal(themed(), 1, 'the theme itself arrived');
-    assert.equal(readFileSync(page, 'utf8'), '<head></head>', 'the old patcher leaves sign-in alone');
+    assert.equal(readFileSync(page, 'utf8'), stockPage, 'the old patcher leaves sign-in alone');
 
-    // Runs are minutes apart on a Mac; say so to a shell that may compare whole seconds.
-    const earlier = new Date(Date.now() - 60000);
-    utimesSync(join(s.state, 'theme'), earlier, earlier);
     copyFileSync(patcher, join(dist, 'patcher.tgz'));
     run();
     assert.match(readFileSync(page, 'utf8'), /tess-login\.css/, 'the new patcher styled the sign-in screen');

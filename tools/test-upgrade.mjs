@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,7 +93,8 @@ case "\$1" in
     cp "\$theme/theme.js" "\$apps/xpui/extensions/theme.js"
     cp "\$theme/user.css" "\$apps/xpui/user.css"
     echo colors > "\$apps/xpui/colors.css"
-    ${signIn ? 'if [ -d "\$apps/login" ] && [ -f "\$theme/login.css" ]; then cp "\$theme/login.css" "\$apps/login/tess-login.css"; fi' : ':'}
+    # Like the real one, sign-in is only styled in a folder outside Spotify.app: a staged copy.
+    ${signIn ? 'case "\$apps" in *.app/*) : ;; *) if [ -d "\$apps/login" ] && [ -f "\$theme/login.css" ]; then cp "\$theme/login.css" "\$apps/login/tess-login.css"; fi ;; esac' : ':'}
     exit 0 ;;
   backup)
     apps="\$(path_of)/Apps"; theme="\$CONF/Themes/Tess"
@@ -339,10 +340,10 @@ try {
     assertWhole(spotify, tess, NEW_MARKER);
   }
 
-  // 3. The same upgrade, but the new patcher's download fails while the theme arrives (#293). Once the patcher gets
-  // through, the theme is staged once more, so what the old patcher ignored is not left behind.
-  {
-    const home = mkdtempSync(join(box, 'late-patcher-'));
+  // 3. The sign-in screen on an upgrade from 0.2.22 (#293), with both downloads succeeding and with the patcher's failing
+  // at first. The old updater refreshes live Spotify, which leaves sign-in alone, so the new one stages the theme once.
+  for (const late of [false, true]) {
+    const home = mkdtempSync(join(box, late ? 'late-patcher-' : 'sign-in-'));
     const spotify = fakeSpotify(home);
     const tess = join(home, 'tess');
     const config = join(home, 'config');
@@ -353,13 +354,14 @@ try {
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     const apps = join(spotify, 'Contents/Resources/Apps');
     mkdirSync(join(apps, 'login'), { recursive: true });
-    writeFileSync(join(apps, 'login/index.html'), '<head></head>');
+    writeFileSync(join(apps, 'login/index.html'), '<head></head><script src="/login.js"></script>');
+    writeFileSync(join(apps, 'login/login.js'), '// sign in');
 
     const nextPatcher = join(home, 'next-patcher');
     writePatcher(nextPatcher, verifyBin, true);
     const nextArchive = join(home, 'patcher.tgz');
     execFileSync('tar', ['-czf', nextArchive, '-C', nextPatcher, '.']);
-    const lateDist = join(box, 'late');
+    const lateDist = join(home, 'dist');
     const theme = themeArchive(box, 'late-theme.tgz', NEW_MARKER);
     writeFileSync(join(box, 'theme-src/Tess/login.css'), '/* sign in */\n');
     execFileSync('tar', ['-czf', theme, '-C', join(box, 'theme-src'), 'Tess']);
@@ -369,22 +371,24 @@ try {
       rev: 99,
       files: { 'patcher.tgz': nextArchive, 'theme.tgz': theme, 'updater.sh': join(root, 'installer/updater.sh'), 'doctor.sh': join(root, 'installer/doctor.sh') },
     });
-    rmSync(join(lateDist, 'patcher.tgz'));
+    if (late) rmSync(join(lateDist, 'patcher.tgz'));
     pointAt(lateDist);
     const sheet = join(apps, 'login/tess-login.css');
+    const themed = () => readFileSync(join(tess, 'guard.log'), 'utf8').split('theme: updated').length - 1;
     const update = () => {
       const r = run('/bin/zsh', [join(tess, 'updater.sh')], { ...env, TESS_FORCE: '1' });
       assert.equal(r.status, 0, r.stdout + r.stderr + readFileSync(join(tess, 'guard.log'), 'utf8'));
     };
     update();
-    assert.match(readFileSync(join(apps, 'xpui/user.css'), 'utf8'), new RegExp(NEW_MARKER), 'the theme arrived without the patcher');
-    assert.equal(existsSync(sheet), false);
+    assert.match(readFileSync(join(apps, 'xpui/user.css'), 'utf8'), new RegExp(NEW_MARKER), 'the old updater delivered the theme');
+    assert.equal(existsSync(sheet), false, 'the old updater refreshes live Spotify, which leaves sign-in alone');
 
-    const earlier = new Date(Date.now() - 60000);
-    utimesSync(join(tess, 'state/theme'), earlier, earlier);
-    writeFileSync(join(lateDist, 'patcher.tgz'), readFileSync(nextArchive));
+    if (late) writeFileSync(join(lateDist, 'patcher.tgz'), readFileSync(nextArchive));
     update();
-    assert.equal(readFileSync(sheet, 'utf8'), '/* sign in */\n', 'the new patcher reached an already themed Spotify');
+    assert.equal(readFileSync(sheet, 'utf8'), '/* sign in */\n', 'the new updater styled the sign-in screen');
+    const count = themed();
+    update();
+    assert.equal(themed(), count, 'staged once, not on every run');
     assertWhole(spotify, tess, NEW_MARKER);
   }
 
