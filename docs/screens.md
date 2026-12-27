@@ -123,16 +123,25 @@ family is designed once, then checked on each of its members.
 
 ## 7. Pop-ups, panels and small states (family H)
 
+All of these now share **pop-up glass** (dark glass lit from the top by the playing cover). **Glass** means the stand-in
+page proves the rules; none has been seen in the real Spotify on a Mac yet. core.js (`markPops`) finds each box by role
+and structure, so a new Spotify dialog or menu gets the look without being named.
+
 | Screen | Today | What it should become |
-| --- | --- | --- |
-| Right-click menus and their submenus | Own | Reworked in the new look |
-| Edit playlist details, who can edit, share, language, save a sound preset, confirm | General | One dialog design, one main button, Escape always closes |
-| Quick search | General | Same field as the top bar |
+|---|---|---|
+| Right-click and "..." menus, submenus, sort and view dropdowns, account menu | Glass | One glass, rounded rows |
+| Add to playlist | Glass | No header band or grey footer, pill search, ticked circle in the cover's colour |
+| Edit playlist details, who can edit, share, language, save a sound preset, delete and other confirms, song credits, Jam | Glass | One dialog design, one main button, Escape always closes (Spotify's) |
+| Pop-overs and nudges | Glass | As menus |
+| Tooltips | Glass | Small glass label |
+| Small messages ("Added to…") | Glass | One glass pill; where it sits is still Spotify's |
+| Tess's own right-click menu, the bar's More menu, search box, What's New card | Glass | The same material |
+| Scrollbars inside all of these | Own | Thin pill that shows while you scroll (unchanged) |
+| Quick search (Spotify's own) | Glass | Same field as the top bar |
+| Device picker | General where Spotify opens it as a side panel; Glass if it opens as a pop-over | Panel with the current device first |
 | Listening stats, sound capsule | General | Must agree with Tess's own listening pictures |
-| What's new, friends' activity | General | Panel with queue-like rows |
-| Device picker | General | Panel with the current device first |
+| Spotify's What's new, friends' activity | General | Panel with queue-like rows |
 | Comments, leaderboard, social prompts | General | Panel; never covers the player |
-| Small messages ("Added to…") | General | One glass pill above the bar |
 | Loading | General | The page's own shape, still, no flash of a different layout |
 | Offline | General | Says what still plays |
 | Page failed, page not found | General | One line, Try again, Home |

@@ -65,6 +65,9 @@ taken from that day's most played cover and darkened like dyed vinyl.
 
 ## Surfaces and components
 
+- **Pop-ups**: menus, dialogs, pickers, pop-overs, tooltips and small messages are one glass (`core.css` → pop-ups),
+  lit from the top by the playing cover: menus 14px corners, dialogs 22px, rows 8px, search fields pills, messages pills.
+  Nothing inside paints a box, band or footer of its own.
 - **Bar** (`#tess-bar`): the cover stands out of a floating glass bar, then title and artist, transport, lyrics, queue,
   devices, volume. Progress runs along the top edge in the accent colour; drag it anywhere. Sound quality is in the
   full-screen player and More, not here.

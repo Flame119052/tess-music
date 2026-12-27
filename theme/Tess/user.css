@@ -84,45 +84,12 @@ html.tess :is(.encore-bright-accent-set, .encore-positive-set) {
   --background-tinted-highlight: #ececee;
   --background-tinted-press: #d6d6d9;
 }
-/* Spotify's floating surfaces: one glass look for menus, dropdowns, dialogs and tooltips */
-html.tess [data-tippy-root] > div:first-child:has([role="menu"], form, #context-menu) {
-  background: rgba(36, 36, 38, 0.94) !important;
-  -webkit-backdrop-filter: blur(30px) saturate(1.2);
-  backdrop-filter: blur(30px) saturate(1.2);
-  border-radius: 12px !important;
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.09) !important;
-}
-/* everything inside a popup sits on that one glass layer (no box-in-box) */
-html.tess [data-tippy-root] > div:first-child :is(#context-menu, [role="menu"], form, ul) {
-  background: transparent !important;
-  box-shadow: none !important;
-}
-html.tess [role="dialog"] > div:first-child:not(:has([role="dialog"])),
-html.tess .GenericModal__overlay + *,
-html.tess .GenericModal {
-  background-color: var(--tess-sheet);
-}
-html.tess .GenericModal__overlay {
-  background: rgba(0, 0, 0, 0.6) !important;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-}
-html.tess [role="tooltip"],
-html.tess .encore-tooltip,
-html.tess [data-tippy-root] [class*="tooltip"] {
-  background: rgba(36, 36, 38, 0.96) !important;
-  color: #fff !important;
-  border-radius: 8px !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-
 
 /* ================= readable text =================
    What Tess repaints dark gets light text. Spotify draws some things dark on light (its confirmations, the Add, Mix
    and Name & details pills), and repainting only the surface left dark text on dark glass. So inside Tess's surfaces
    its light colour sets get dark values, and every such button follows, not only the ones known by name. */
-html.tess :is(#main-view, [role="dialog"], .GenericModal) :is(.encore-light-theme, .encore-inverted-light-set) {
+html.tess :is(#main-view, [role="dialog"], .GenericModal, [data-tess-pop]) :is(.encore-light-theme, .encore-inverted-light-set) {
   --text-base: #fff;
   --text-subdued: #b3b3b8;
   --background-base: rgba(255, 255, 255, 0.12);
@@ -2577,12 +2544,6 @@ html.tess :is([role="tooltip"], .encore-tooltip) :is(div, span, p) {
   background: transparent !important;
   box-shadow: none !important;
 }
-html.tess :is([role="tooltip"], .encore-tooltip, [data-tippy-root] [class*="tooltip"], [data-tippy-root] [class*="Tooltip"]) {
-  padding: 6px 10px !important;
-  font-family: var(--tess-font) !important;
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
-}
 
 /* the playlist page paints its own page colour under the track list; clear it so the panel glass shows */
 html.tess .playlist-playlist-playlistContent,
@@ -3477,6 +3438,8 @@ html.tess .main-contextMenu-menu.tess-account-menu {
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
+/* inside the shared pop-up glass it is not a second card */
+html.tess [data-tess-pop] .tess-account-menu { border: 0; }
 .tess-account-menu > li.tess-mi-hidden { display: none !important; }
 .tess-account-menu > li.tess-mi-group:not(:first-child) {
   margin-top: 5px;
@@ -3960,6 +3923,136 @@ html.tess #searchPage [role="listitem"] > a > div[style*="background-color"] > s
   font-weight: 700;
   letter-spacing: -0.01em;
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* ================= pop-ups =================
+   One glass for every small surface: menus and submenus, dialogs, pickers, pop-overs, Tess's own menus, tooltips and
+   small messages. It is lit from the top by the playing cover's colour, as the window is. core.js (markPops) finds
+   Spotify's by role and structure. */
+:root {
+  --tess-pop-light: var(--tess-accent, #fff);
+  --tess-pop-base: rgba(30, 30, 33, 0.92);
+  --tess-pop-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 22px 60px rgba(0, 0, 0, 0.55), 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+html.tess [data-tess-pop],
+html.tess #tess-menu,
+html.tess #tess-more,
+html.tess :is(#tess-menu, #tess-more).tess-liquid,
+html.tess #tess-spot .ts-panel,
+html.tess #tess-whatsnew .twn-card {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tess-pop-light) 13%, transparent), color-mix(in srgb, var(--tess-pop-light) 4%, transparent) 180px, transparent 360px), var(--tess-pop-base) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(1.3);
+  backdrop-filter: blur(32px) saturate(1.3);
+  border: 0 !important;
+  border-radius: 14px !important;
+  box-shadow: var(--tess-pop-shadow) !important;
+}
+html.tess :is(#tess-menu, #tess-more).tess-liquid {
+  -webkit-backdrop-filter: blur(32px) saturate(1.3) !important;
+  backdrop-filter: blur(32px) saturate(1.3) !important;
+}
+html.tess [data-tess-pop][data-tess-dialog],
+html.tess #tess-spot .ts-panel,
+html.tess #tess-whatsnew .twn-card {
+  border-radius: 22px !important;
+}
+html.tess [data-tess-pop] {
+  color: #fff;
+  font-family: var(--tess-font);
+  animation: tess-pop-in 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@keyframes tess-pop-in { from { opacity: 0; scale: 0.97; } }
+/* one layer: nothing inside paints a box, a band, a footer or a scroll fade of its own */
+html.tess [data-tess-pop] :is(#context-menu, [role="menu"], [role="listbox"], form, ul),
+html.tess [data-tess-flat],
+html.tess [data-tess-flat]::before,
+html.tess [data-tess-flat]::after {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html.tess [data-tess-flat="sticky"] {
+  background: color-mix(in srgb, var(--tess-pop-light) 5%, #222225) !important;
+}
+html.tess [data-tess-scrim],
+html.tess .GenericModal__overlay {
+  background: rgba(0, 0, 0, 0.5) !important;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+html.tess dialog[data-tess-pop]::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+/* rows */
+html.tess [data-tess-pop] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]) {
+  border-radius: 8px;
+}
+html.tess [data-tess-pop] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]):is(:hover, :focus-visible),
+html.tess [data-tess-pop] [data-encore-id="listRow"]:hover {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+}
+html.tess [data-tess-pop] :is(hr, [role="separator"]) {
+  border-color: var(--tess-hairline) !important;
+}
+
+/* fields: the top bar's search shape */
+html.tess [data-tess-pop] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), textarea, select) {
+  background-color: rgba(255, 255, 255, 0.09) !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+  color: #fff !important;
+  caret-color: var(--tess-pop-light);
+}
+html.tess [data-tess-pop] :is(input[type="search"], input[role="searchbox"], input[role="combobox"]) {
+  border-radius: 999px !important;
+}
+html.tess [data-tess-pop] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tess-pop-light) 70%, transparent) !important;
+}
+
+/* radio and tick circles: a quiet ring, filled with the cover's colour when on */
+html.tess [data-tess-pop] :is(input[type="radio"], input[type="checkbox"]) { accent-color: var(--tess-pop-light); }
+html.tess [data-tess-check] {
+  box-sizing: border-box;
+  border: 1.5px solid rgba(255, 255, 255, 0.32) !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html.tess [data-tess-check] > *,
+html.tess [data-tess-check]::before,
+html.tess [data-tess-check]::after { visibility: hidden; }
+html.tess :is([aria-checked="true"], [aria-selected="true"]) [data-tess-check],
+html.tess input:checked + [data-tess-check] {
+  border-color: var(--tess-pop-light) !important;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.4l2.7 2.6L12 5.4'/%3E%3C/svg%3E") center / 80% no-repeat, var(--tess-pop-light) !important;
+}
+
+/* tooltips */
+html.tess :is([role="tooltip"], .encore-tooltip, [data-tippy-root] [class*="tooltip"], [data-tippy-root] [class*="Tooltip"]) {
+  padding: 6px 10px !important;
+  font-family: var(--tess-font) !important;
+  color: #fff !important;
+  background: color-mix(in srgb, var(--tess-pop-light) 8%, rgba(34, 34, 37, 0.96)) !important;
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border-radius: 9px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* small messages ("Added to ..."): one glass pill. Encore's own class names, matched on the element itself */
+html.tess :is(#notistack-snackbar, [class*="encore-"][class*="snackbar"], [class*="-snackbar--visible"]) {
+  background: color-mix(in srgb, var(--tess-pop-light) 10%, rgba(34, 34, 37, 0.95)) !important;
+  color: #fff !important;
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  border-radius: 999px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 14px 34px rgba(0, 0, 0, 0.45) !important;
+  font-family: var(--tess-font);
 }
 
 .tw-confirm {
