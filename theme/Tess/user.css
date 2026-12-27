@@ -5415,6 +5415,7 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
 .dj-next span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dj-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 16px;
 }
@@ -5425,6 +5426,8 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
+  white-space: nowrap;
   height: 40px;
   padding: 0 20px;
   border-radius: 999px;
@@ -5447,6 +5450,8 @@ html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animat
 }
 @container (max-width: 400px) {
   .dj-art { display: none; }
+  .dj-actions button { height: 32px; padding: 0 14px; font-size: 13px; }
+  .dj-actions .th-next { width: 32px; padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   #tess-dj .dj-record i, .dj-sleeves img { animation: none !important; }
