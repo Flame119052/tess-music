@@ -3420,7 +3420,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('document.querySelector("#pop-add [role=menuitemcheckbox]").setAttribute("aria-checked", "true")');
       assert.notEqual(await page.run(`getComputedStyle(${rings}[0]).backgroundImage`), 'none', 'a newly ticked row follows');
       assert.equal(await page.run('getComputedStyle(document.querySelector("#notistack-snackbar")).borderTopLeftRadius'), '999px');
-      assert.equal(await page.run('getComputedStyle(document.querySelector("#pop-tip [role=tooltip]")).borderTopLeftRadius'), '9px');
+      assert.equal(await page.run('getComputedStyle(document.querySelector("#pop-tip [role=tooltip]")).borderTopLeftRadius'), '10px');
       assert.equal(await page.run('document.querySelector(".ReactModal__Overlay").hasAttribute("data-tess-scrim")'), true);
       for (const text of ['#pop-add p', '#pop-add [role=menuitemcheckbox] > span', '#pop-menu [role=menuitem]', '#notistack-snackbar', '.ReactModal__Overlay h1']) await readable(page, text);
       // the light follows the playing cover
@@ -3433,6 +3433,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await settle(page, 300);
         writeFileSync(join(process.env.SHOTS, 'popups.png'), await page.screenshot());
       }
+    }),
+    it('pop-ups: a hover card is one box, with its whole name and no fade', 'header-dark', async (page) => {
+      await page.run('__fake.openHoverCard()');
+      assert.ok(await page.until('document.querySelectorAll("[data-tess-tip]").length === 2', 3000), 'the card and the bare tooltip are found');
+      await settle(page, 300);
+      const inner = await page.run(`[...document.querySelectorAll('[data-tess-tip] :is(div, span)')].map((n) => getComputedStyle(n)).filter((s) => s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.maskImage !== 'none').length`);
+      assert.equal(inner, 0, 'no second rectangle and no faded letter');
+      assert.ok(await page.run(`[...document.querySelectorAll('#pop-card [role=tooltip] div div')].every((n) => n.scrollWidth <= n.clientWidth + 1)`), 'nothing is cut off');
+      assert.ok(await page.run('document.querySelector("#pop-card .tippy-box").offsetWidth <= 320'), 'a long name wraps');
+      await readable(page, '#pop-card [role=tooltip] span');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'hover-card.png'), await page.screenshot());
     }),
     it('a light artist picture: Follow, shuffle and the Video switch stay readable', 'artist-light-video', async (page) => {
       await page.run('__fake.setPath("/artist/art1")');

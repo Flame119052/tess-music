@@ -387,6 +387,14 @@
           <button data-encore-id="buttonTertiary" class="dialog-cancel">Cancel</button>
           <button data-encore-id="buttonSecondary" class="dialog-delete"><span class="encore-negative-set">Delete</span></button></div></div></div>`));
     },
+    // a collapsed sidebar row's hover card: the row's own title and artist line inside Spotify's tooltip, fade and all
+    openHoverCard() {
+      const line = 'display:flex;white-space:nowrap;overflow:hidden;mask-image:linear-gradient(90deg,#0000 0,#000 6px calc(100% - 6px),#0000);background:#1f1f1f';
+      document.body.appendChild(html(`<div data-tippy-root id="pop-card" style="position:fixed;left:80px;top:420px;z-index:9999">
+        <div class="tippy-box" style="background:#282828;border-radius:4px"><div class="tippy-content" style="padding:12px"><div role="tooltip" style="background:#242424;padding:8px"><div style="background:#1a1a1a">
+          <div style="white-space:nowrap">My Playlist #45 with a name long enough that it used to be cut off at the edge of its card</div><div style="${line}"><span>Playlist • Alex</span></div></div></div></div></div></div>`));
+      document.body.appendChild(html(`<div role="tooltip" id="pop-bare" style="position:fixed;left:460px;top:430px;background:#282828"><span style="${line}">Shuffle</span></div>`));
+    },
     // Spotify's small surfaces as Spotify paints them: flat grey boxes, a header band, a footer of its own
     openPops() {
       const pop = (id, style, inner) => {
