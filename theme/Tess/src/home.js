@@ -80,6 +80,9 @@
   const currentCard = el('<button class="th-pick th-current" hidden><img alt=""><span><b></b><small></small></span></button>');
   shortcuts.append(currentCard);
   let dj, catalogue = [], savedSongs = [], lastPicks = '';
+  let signIns = 0;
+  // Until the first read lands there is no dial to redraw, and that read picks with whatever is known by then.
+  const dialSettled = () => dialReads && !dialRunning;
   function djStatus({ status, reason }) {
     djButton.textContent = status === 'idle' ? 'Start Tess DJ' : 'Stop Tess DJ';
     djNext.hidden = status !== 'playing';
@@ -404,17 +407,17 @@
     dialRunning = true;
     lastRefresh = performance.now();
     dialReads++;
-    const owner = window.__tessListening;
+    const reader = signIns;
     try {
       const result = await apiCandidates();
-      if (gone || owner !== window.__tessListening) return;
+      if (gone || reader !== signIns) return;
       catalogue = result;
       pick(selectPlaying);
     } finally {
       dialRunning = false;
       if (dialAgain) {
         dialAgain = false;
-        if (dialIncomplete || owner !== window.__tessListening) refreshDial(true);
+        if (dialIncomplete || reader !== signIns) refreshDial(true);
       }
     }
   }
@@ -569,17 +572,17 @@
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
     otdReads++;
-    const owner = window.__tessListening;
+    const reader = signIns;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
-        if (gone || owner !== window.__tessListening) return;
+        if (gone || reader !== signIns) return;
         const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
     } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
-    if (gone || owner !== window.__tessListening) return;
+    if (gone || reader !== signIns) return;
     const saves = new Set(all.map(t => t.uri));
     // Initial contents are evidence of a save, not evidence it happened
     // today. Only record a new action after a successful previous read.
@@ -828,11 +831,15 @@
     const target = document.getElementById('main-view') || document.body || document.documentElement;
     if (target) { watchedTarget = target; mo.observe(target, { childList: true, subtree: true }); }
   };
-  let offStore;
+  let offStore, heard = false;
   function accountChanged(event) {
     offStore?.();
     dj?.stop();
     const owner = window.__tessListening;
+    // The first sign-in heard of is the one Spotify started with, so what Home has read is that account's.
+    const first = !heard && !!owner;
+    heard ||= !!event;
+    if (event && !first) signIns++;
     const key = historyKey();
     const stored = key && safe(() => JSON.parse(localStorage.getItem(key)));
     history = Array.isArray(stored) ? stored.filter(x => x && typeof x.uri === 'string').slice(-400) : [];
@@ -843,9 +850,17 @@
         history = [];
         if (key) safe(() => localStorage.removeItem(key));
         queueMicrotask(() => { if (!gone && owner === window.__tessListening) applyHides(); });
-      } else if (type === 'load' && isHome() && !document.hidden) pick();
+      } else if (type === 'load' && dialSettled() && isHome() && !document.hidden) pick();
     });
     if (!event) return;
+    if (first) {
+      if (dialSettled()) applyHides();
+      else {
+        markShelves();
+        for (const card of otd.querySelectorAll('.otd-song')) card.hidden = taste.hidden({ uri:card.dataset.uri });
+      }
+      return;
+    }
     if (isHome()) showCurrent();
     lastNotedContext = P.data?.context?.uri || null;
     lastRefresh = -Infinity;
