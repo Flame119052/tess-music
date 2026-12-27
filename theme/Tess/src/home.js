@@ -694,6 +694,16 @@
   }
 
   // ---------- placement ----------
+  // Spotify's pinned filter row, once per page. Found in the next frame, when the browser works the styles out anyway:
+  // asking while Spotify is still building the page made it work them out twice.
+  function markPinned() {
+    if (gone || !isHome() || document.querySelector('.tess-home-sticky')) return;
+    const chip = document.querySelector('#main-view [data-encore-id="chip"]');
+    let row = chip;
+    while (row && row.style?.position !== 'sticky') row = row.parentElement;
+    if (!row) for (row = chip; row && getComputedStyle(row).position !== 'sticky';) row = row.parentElement;
+    row?.classList.add('tess-home-sticky');
+  }
   function render() {
     if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
@@ -702,15 +712,7 @@
     if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
     if (!page) return;
-    // Spotify's pinned filter row; found once per page (style lookups force layout, so check inline style first)
-    if (!document.querySelector('.tess-home-sticky')) {
-      const chip = document.querySelector('#main-view [data-encore-id="chip"]');
-      let row = chip;
-      while (row && row.style?.position !== 'sticky') row = row.parentElement;
-      if (!row) for (row = chip; row && getComputedStyle(row).position !== 'sticky';) row = row.parentElement;
-      row?.classList.add('tess-home-sticky');
-    }
-
+    requestAnimationFrame(markPinned);
     masthead.querySelector('.thm-title').textContent = firstName ? `${greeting()}, ${firstName}` : greeting();
     if (dial.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
     markShelves();
