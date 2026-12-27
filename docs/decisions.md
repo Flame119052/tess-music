@@ -1631,3 +1631,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   plays never return and the top lists stay away for four weeks. A refused or missing answer hides that part.
   Considered: writing Spotify's history into Tess's record (it has no durations, so minutes would be made up); showing
   the top lists straight after an erase (it would look as if the erase had not worked).
+- **D-222 · 27 Dec 2026 · Krish / Agent** — The top search field and Home are 44 high (Krish: "insanely small now"), with
+  a 22 house on the field's quiet fill; the rest of the strip stays 32. Considered: 40; Spotify's own 48; a plain
+  house with no circle.
+- **D-223 · 27 Dec 2026 · Agent** — A Home list row's description is one line with an ellipsis, so rows are all one
+  height. Considered: two lines, which leaves a short name under a shorter row's text and uneven rows.

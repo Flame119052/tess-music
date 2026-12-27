@@ -1150,6 +1150,11 @@
         .stock-stats { display: flex; flex-direction: column; margin-right: 40px; }
         .stock-stats b { font-size: 32px; }
         .stock-stats > div { margin-bottom: 24px; display: flex; flex-direction: column; }
+        /* Spotify draws the rank as a disc with its two lines placed by hand, and each city as a block 40px tall */
+        .stock-stats > .stock-rank { position: relative; width: 80px; height: 80px; margin-bottom: 40px; border-radius: 50%; background: #0d72ea; display: block; }
+        .stock-rank div:first-child { position: absolute; width: 100%; top: 25%; text-align: center; font-weight: 700; font-size: 24px; line-height: 1; }
+        .stock-rank div:nth-child(2) { position: absolute; width: 100%; top: 55%; text-align: center; font-size: 11px; white-space: nowrap; }
+        .stock-stats > .stock-city { height: 40px; justify-content: space-between; margin-bottom: 16px; }
         .stock-biocol { width: 509px; margin-top: -12px; }
         .stock-bio { color: #a7a7a7; }
         .stock-details { margin-top: 24px; padding: 16px; border-radius: 8px; background: #242424; }
@@ -1158,8 +1163,8 @@
       <div class="stock-scroll"><div style="display:contents">
         ${images ? `<div class="stock-gallery"><ul>${Array.from({ length: images }, (_, i) => `<li aria-hidden="${i > 0}"><img src="${art('photo-sheet' + i)}" alt=""></li>`).join('')}</ul></div>` : ''}
         <div class="stock-content"><div class="stock-cols">
-          <div class="stock-stats"><div><b>189,292</b><span>Followers</span></div><div><b>304,974</b><span>Monthly Listeners</span></div>
-            <div><b style="font-size:15px">Ho Chi Minh City, VN</b><span>19,332 listeners</span></div><div><b style="font-size:15px">Hanoi, VN</b><span>18,454 listeners</span></div></div>
+          <div class="stock-stats"><div class="stock-rank"><div>#17</div><div>in the world</div></div><div><b>189,292</b><span>Followers</span></div><div><b>304,974</b><span>Monthly Listeners</span></div>
+            <div class="stock-city"><b style="font-size:14px">Ho Chi Minh City, VN</b><span>19,332 listeners</span></div><div class="stock-city"><b style="font-size:14px">Hanoi, VN</b><span>18,454 listeners</span></div></div>
           <div class="stock-biocol">${bio ? `<div class="stock-bio" dir="auto">${[BIO, BIO, BIO].map((p) => `<p>${p}</p>`).join('')}</div>` : ''}
             <div class="stock-details"><h2>Artist details</h2><ul><li><span>Verified by Spotify</span></li><li><span>Released music in the last year</span></li></ul></div></div>
         </div></div>
@@ -1254,6 +1259,8 @@
             </div>
           </div>
         </div>
+        <style>.main-actionBarBackground-background { position: absolute; z-index: -1; width: 100%; height: 232px; background-image: linear-gradient(rgba(0,0,0,.6), var(--background-base, #121212)); }</style>
+        <div class="main-actionBarBackground-background" style="background-color: rgb(83, 83, 83)"></div>
         ${actionBarHTML(true)}
         ${suggestedListHTML()}
       </div>`;
