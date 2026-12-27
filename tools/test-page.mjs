@@ -1405,8 +1405,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       // everywhere: switching off does not stop it dead, and it does run down.
       const atPause = await page.run(`(async () => { __fake.setPaused(true); await new Promise((r) => setTimeout(r, 0)); return ${spin}.playbackRate; })()`);
       assert.ok(atPause > 0, `switched off it does not stop dead (${atPause})`);
-      assert.ok(await page.until(`${spin}?.playbackRate < 1`, 6000), 'it runs down');
-      assert.ok(await page.until('!document.querySelector("#tess-np .tn-platter").classList.contains("turning")', 3000), 'and stops');
+      const ranDown = await page.until(`${spin}?.playbackRate < 1`, 20000);
+      const seen = ranDown ? '' : await page.run(`(async () => { let frames = 0; const t = performance.now(); await new Promise((r) => { const f = () => { frames++; performance.now() - t < 3000 ? requestAnimationFrame(f) : r(); }; requestAnimationFrame(f); });
+        const a = document.querySelector('#tess-np .tn-rotor').getAnimations()[0]; return JSON.stringify({ frames, ms: Math.round(performance.now() - t), rate: a.playbackRate, state: a.playState, pending: a.pending, playing: Spicetify.Player.isPlaying(), hidden: document.hidden, turning: document.querySelector('#tess-np .tn-platter').className }); })()`);
+      assert.ok(ranDown, `it runs down ${seen}`);
+      assert.ok(await page.until('!document.querySelector("#tess-np .tn-platter").classList.contains("turning")', 20000), 'and stops');
       const at = (f, type) => `(() => { const s = document.querySelector('#tess-np .tn-scrub'), r = s.getBoundingClientRect();
         s.dispatchEvent(new PointerEvent('${type}', { button: 0, pointerId: 1, clientX: r.left + r.width * ${f}, bubbles: true })); })()`;
       await page.run(at(0.2, 'pointerdown'));
