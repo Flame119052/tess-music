@@ -76,6 +76,7 @@
       <h2>Tess DJ</h2>
       <p class="dj-song" hidden><b></b><span></span></p>
       <p class="th-why" role="status"></p>
+      <p class="dj-next" hidden><b>Next up</b><span></span></p>
       <div class="dj-actions">
         <button class="th-dj">Start Tess DJ</button>
         <button class="th-next" hidden aria-label="Next Tess DJ song" title="Next Tess DJ song">
@@ -92,19 +93,16 @@
   let signIns = 0;
   // Until the first read lands there is no dial to redraw, and that read picks with whatever is known by then.
   const dialSettled = () => dialReads && !dialRunning;
-  // The card draws only what the DJ reports (status, reason, song) and what the player says about that song.
-  // Nothing here runs on a timer: it is redrawn when the DJ, the song or play/pause changes.
+  // The card draws what the DJ reports (status, reason), the songs it lines up (view) and whether the player is
+  // paused. Nothing here runs on a timer: it is redrawn when one of those changes.
   const DJ_ABOUT = 'A set picked from your library and what you play, one song at a time.';
   let djState = { status:'idle', reason:'' };
-  let djSet = []; // songs of this set, the one playing first
-  const songArtOf = (song) => imageOf(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url);
-  function djStatus({ status, reason, uri }) {
-    if (status === 'loading') djSet = [];
-    const song = P.data?.item;
-    if (status === 'playing' && uri && song?.uri === uri) {
-      djSet = [{ uri, img:songArtOf(song), title:song.name || song.metadata?.title || '', artist:song.artists?.[0]?.name || song.metadata?.artist_name || '' },
-        ...djSet.filter(x => x.uri !== uri)].slice(0, 3);
-    }
+  let djCovers = []; // the playing song's cover, then what comes after it
+  const songArtOf = (song) => imageOf(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url || song?.images?.[0]?.url);
+  const artistOf = (song) => song?.artists?.[0]?.name || song?.metadata?.artist_name || '';
+  const titleOf = (song) => song?.name || song?.metadata?.title || '';
+  function djStatus({ status, reason }) {
+    if (status === 'loading') djCovers = [];
     djState = { status, reason:reason || '' };
     showDj();
   }
@@ -123,13 +121,21 @@
     djButton.textContent = on ? 'Stop Tess DJ' : 'Start Tess DJ';
     djNext.hidden = status !== 'playing';
     say(djCard.querySelector('.th-why'), reason || DJ_ABOUT);
-    const now = status === 'playing' ? djSet[0] : null;
+    const song = status === 'playing' ? P.data?.item : null;
+    const view = song ? dj?.view?.() : null; // absent: the card just names the song and says why
+    const now = song && { title:titleOf(song), artist:artistOf(song) };
+    const next = view?.coming?.[0];
     const line = djCard.querySelector('.dj-song');
     line.hidden = !now?.title;
     line.querySelector('b').textContent = now ? (isPlaying() ? 'Playing now' : 'Paused') : '';
     say(line.querySelector('span'), now ? [now.title, now.artist].filter(Boolean).join(' · ') : '');
-    // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, its own songs.
-    const covers = [...new Set((on && djSet.length ? djSet : savedSongs).map(x => x.img).filter(Boolean))].slice(0, 3);
+    const after = djCard.querySelector('.dj-next');
+    after.hidden = !titleOf(next);
+    say(after.querySelector('span'), titleOf(next) ? [titleOf(next), artistOf(next), next.djReason || 'From your queue'].filter(Boolean).join(' · ') : '');
+    // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, this song and
+    // the ones lined up after it. Between songs the last picture holds.
+    if (song) djCovers = [song, ...(view?.coming || []).slice(0, 2)].map(songArtOf);
+    const covers = [...new Set((on && djCovers.length ? djCovers : savedSongs.map(x => x.img)).filter(Boolean))].slice(0, 3);
     const sleeves = djCard.querySelector('.dj-sleeves');
     if (sleeves.dataset.covers !== covers.join(' ')) {
       sleeves.dataset.covers = covers.join(' ');
