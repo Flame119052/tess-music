@@ -2328,8 +2328,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.equal(new Set(covers).size, covers.length, 'distinct artwork even with repeated album covers');
       }
       await size(page,1440);
-      await page.run(`window.__stockDJ = document.querySelector('.dj-stock');
-        const cover = document.querySelector('.th-choice img').src;
+      const choices = await page.run(`[...document.querySelectorAll('.th-choice .th-pick')].map(b => b.dataset.uri)`);
+      assert.ok(!choices.includes('spotify:artist:art1') || !choices.includes('spotify:album:alb1'),
+        'the artist and album have the same artwork under different URLs');
+      await page.run(`const cover = document.querySelector('.th-choice img').src;
         __fake.setTrack({ ...__fake.tracks.t2, metadata:{ image_url:cover + '?size=64' } }, { context:null })`);
       assert.equal(await page.run(`(() => {
         const covers = [...document.querySelectorAll('#tess-home-picks .th-pick img')].map(img => img.src.split('?')[0]);
@@ -2353,6 +2355,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run("document.querySelector('.th-dj').click()");
       assert.equal(await page.run(`document.querySelector('.th-dj').textContent`),'Start Tess DJ');
       assert.equal(await page.run(writes + '.length'),1);
+    }),
+    it('Taste on Home: Spotify DJ keeps its own button and handler', 'normal', async page => {
+      const writes = '__fake.logs.filter(x => x.startsWith("playUri") || x.startsWith("addToQueue"))';
+      await page.run(`window.__stockDJ = document.querySelector('.dj-stock');
+        __fake.setNativeQueue({queued:[]});
+        document.querySelector('.th-dj').click()`);
+      assert.ok(await page.until(writes + '.length === 1', 4000));
+      await page.run("document.querySelector('.th-dj').click()");
       assert.equal(await page.run(`__stockDJ && __stockDJ === document.querySelector('.dj-stock')`),true);
       await page.run('__stockDJ.click()');
       assert.equal(await page.run(`__fake.logs.filter(x => x === 'dj-stock-click').length`),1);

@@ -9217,12 +9217,22 @@
   function showPicks(candidates) {
     const current = P.data?.item?.uri, context = P.data?.context?.uri;
     const covers = new Set([currentCard.hidden ? '' : coverKey(currentCard.querySelector('img').src)]);
+    // A recent artist and their album can carry the same picture at
+    // unrelated URLs. The library may supply credits that recents lack.
+    const credits = new Map();
+    for (const item of candidates) {
+      if (item.kind === 'artist') credits.set(item.uri, item.title);
+      else if (item.kind === 'album' && item.artist) credits.set(item.uri, item.artist);
+    }
+    const artists = new Set();
     const rows = taste.order([...candidates, ...savedSongs].filter(x =>
       x.img && x.title && ![current, context, DJ_URI].includes(x.uri)), { surface:'home' });
     const distinct = [];
     for (const row of rows) {
       const cover = coverKey(row.item.img);
-      if (covers.has(cover)) continue;
+      const artist = credits.get(row.item.uri) || row.item.artist;
+      if (covers.has(cover) || (artist && artists.has(artist))) continue;
+      if (artist) artists.add(artist);
       covers.add(cover);
       distinct.push(row);
       if (distinct.length === 3) break;
@@ -9393,7 +9403,7 @@
       (library.value?.items || []).forEach((i, position) => {
         const img = imageOf(i.images?.[0]?.url);
         if (!i.uri?.startsWith('spotify:') || !img.startsWith('http')) return;
-        out.push({ uri: i.uri, title: i.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
+        out.push({ uri: i.uri, title: i.name, artist: i.artists?.[0]?.name, subtitle: i.owner?.name || i.artists?.[0]?.name || '', img, source: 'library', kind: kindOf(i.uri), shelfIndex: null, position, lastPlayedAt: i.lastPlayedAt ? Date.parse(i.lastPlayedAt) : null, addedAt: i.addedAt?.isoString ? Date.parse(i.addedAt.isoString) : null, ownerIsSpotify: /spotify/i.test(i.owner?.name || ''), pinned: !!i.pinned });
       });
     } catch { dialIncomplete = true; }
     return out;
@@ -9676,7 +9686,7 @@
     }
     savedUris = saves;
     savedSongs = all.slice(0, 100).map(t => ({
-      uri:t.uri, kind:'track', title:t.name, img:imageOf(t.album?.images?.[0]?.url || t.album?.coverArt?.sources?.[0]?.url),
+      uri:t.uri, kind:'track', title:t.name, artist:t.artists?.[0]?.name, img:imageOf(t.album?.images?.[0]?.url || t.album?.coverArt?.sources?.[0]?.url),
       album:t.album?.uri, source:'library', addedAt:Date.parse(t.addedAt),
     }));
     if (isHome()) showPicks([...shelfCandidates(), ...catalogue]);
