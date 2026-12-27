@@ -1,0 +1,263 @@
+/* Spotify's own sign-in screen (login.spa) in Tess's look (#293). The patcher links this beside Spotify's stylesheet,
+   so without it Spotify's screen is untouched. Every rule sits under the sign-in app's own test id: a Spotify whose
+   sign-in is built differently gets none of it. It only restyles. Nothing Spotify shows is removed, moved or covered;
+   the one thing that gives way is the blurred picture of Spotify's player behind the sign-in, where the record lies. */
+.App[data-testid="login-app"] {
+  --tess-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  --tess-ease-out: cubic-bezier(.23, 1, .32, 1);
+  --tess-floor: #0f0f11;
+  --tess-sheet: #202023;
+  --tess-hairline: rgb(255 255 255 / .08);
+  --tess-pill: rgb(255 255 255 / .12);
+  --tess-dim: rgb(255 255 255 / .74);
+  --text-subdued: var(--tess-dim);
+  --encore-body-font-stack: var(--tess-font);
+  --encore-title-font-stack: var(--tess-font);
+  --encore-variable-font-stack: var(--tess-font);
+  /* the record's label. Drawn here, because there is no cover before sign-in and Spotify's artwork is not Tess's */
+  --tess-label: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3CclipPath id='c'%3E%3Ccircle cx='100' cy='100' r='100'/%3E%3C/clipPath%3E%3Cg clip-path='url(%23c)'%3E%3Crect width='200' height='200' fill='%23f4e3c3'/%3E%3Ccircle cx='0' cy='200' r='232' fill='%23f0a646'/%3E%3Ccircle cx='0' cy='200' r='188' fill='%23e2603b'/%3E%3Ccircle cx='0' cy='200' r='138' fill='%23a8302a'/%3E%3Ccircle cx='0' cy='200' r='84' fill='%233b1512'/%3E%3C/g%3E%3C/svg%3E");
+  /* lit from the label's colours, falling to the dark floor the way the app's window is lit by a cover */
+  background:
+    linear-gradient(180deg, rgb(15 15 17 / .06) 0, rgb(15 15 17 / .3) 32%, rgb(15 15 17 / .84) 62%, var(--tess-floor) 82%),
+    radial-gradient(64% 56% at 50% 14%, rgb(226 96 59 / .66), transparent),
+    radial-gradient(52% 52% at 10% 0, rgb(240 166 70 / .42), transparent),
+    radial-gradient(52% 56% at 92% 4%, rgb(168 48 42 / .58), transparent),
+    var(--tess-floor);
+}
+.App[data-testid="login-app"] ::selection { background: rgb(255 255 255 / .3); color: #fff; }
+.App[data-testid="login-app"] input { caret-color: #fff; }
+
+/* ---------- the record ---------- */
+/* The empty boxes Spotify drew its blurred player with become the room the record lies in: whatever height the sign-in
+   leaves. So a long translation, an error or a short window shrinks the record and never covers a control. */
+.App[data-testid="login-app"] > .fakeWebPlayer {
+  position: relative;
+  inset: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  background: none;
+  filter: none;
+  pointer-events: none;
+  container-type: size;
+  /* the tilted square's corners reach past the window's sides; the round record never does */
+  overflow-x: clip;
+}
+/* Only the three decorative blocks by name: anything a newer Spotify puts here stays on screen. */
+.App[data-testid="login-app"] > .fakeWebPlayer > :is(.fakeWebPlayer__sidebar, .fakeWebPlayer__footer, .fakeWebPlayer__content-wrapper) { display: none; }
+.App[data-testid="login-app"] > .fakeWebPlayer::before,
+.App[data-testid="login-app"] > .fakeWebPlayer::after {
+  content: "";
+  position: absolute;
+  inset: auto;
+  z-index: auto;
+  /* tilted this far it stands about .41 of its width, so it always fits the room's height */
+  --d: min(92cqw, 860px, (100cqh - 68px) * 2.4);
+  width: var(--d);
+  height: var(--d);
+  left: calc(50% - var(--d) / 2);
+  top: calc(50% - var(--d) * .535);
+  border-radius: 50%;
+  transform: perspective(1400px) rotateX(68deg);
+}
+/* what turns: the label, the dead wax round it, the gaps between tracks and the grooves */
+.App[data-testid="login-app"] > .fakeWebPlayer::before {
+  background:
+    var(--tess-label) center / 34% 34% no-repeat,
+    radial-gradient(circle closest-side, transparent 34%, #09090a 34.4% 40%, #28282b 40.4%, transparent 41%),
+    radial-gradient(circle closest-side, transparent 52%, #070708 52.4% 53%, transparent 53.4% 64%, #070708 64.4% 65%,
+      transparent 65.4% 76%, #070708 76.4% 77%, transparent 77.4% 88%, #070708 88.4% 89%, transparent 89.4% 96.4%,
+      #0a0a0b 97% 98.6%, #2b2b2e 99%),
+    repeating-radial-gradient(circle, #151517 0 2px, #1f1f22 3.5px, #151517 5px);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .2), 0 34px 70px -6px rgb(0 0 0 / .7);
+  animation: tess-arrive 1.1s var(--tess-ease-out) both;
+}
+/* what stays put while it turns: the two streaks of light and the spindle */
+.App[data-testid="login-app"] > .fakeWebPlayer::after {
+  background:
+    radial-gradient(circle closest-side, #f4f4f6 0 1.1%, #8d8d93 1.9%, #343438 2.7%, transparent 3%),
+    conic-gradient(from 0deg, transparent 0 79%, rgb(255 255 255 / .07) 83%, rgb(255 255 255 / .3) 86.5%,
+      rgb(255 255 255 / .07) 90%, transparent 93%),
+    conic-gradient(from 0deg, transparent 0 29%, rgb(255 255 255 / .05) 33%, rgb(255 255 255 / .22) 36.5%,
+      rgb(255 255 255 / .05) 40%, transparent 43%);
+  -webkit-mask: radial-gradient(circle closest-side, #000 3.2%, transparent 3.6% 40%, #000 41% 98%, transparent);
+  mask: radial-gradient(circle closest-side, #000 3.2%, transparent 3.6% 40%, #000 41% 98%, transparent);
+}
+@keyframes tess-arrive {
+  from { transform: perspective(1400px) rotateX(68deg) rotate(-90deg); }
+}
+/* no room left worth a record */
+@container (max-height: 110px) {
+  .App[data-testid="login-app"] > .fakeWebPlayer::before,
+  .App[data-testid="login-app"] > .fakeWebPlayer::after { display: none; }
+}
+
+/* ---------- the sign-in ---------- */
+.App[data-testid="login-app"] .App__content {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  margin-top: 0;
+  padding: 0 24px 40px;
+  gap: 16px;
+  font-family: var(--tess-font);
+}
+/* no box: it sits on the lit surface, and space keeps its two halves apart */
+.App[data-testid="login-app"] .App__content > main {
+  box-sizing: border-box;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  gap: 40px;
+  justify-content: center;
+  background: none;
+}
+.App[data-testid="login-app"] main > [data-testid="login"],
+.App[data-testid="login-app"] main > [data-testid="login"] + div + div {
+  flex: 0 1 300px;
+  min-width: 0;
+  justify-content: center;
+  gap: 16px;
+}
+.App[data-testid="login-app"] main > [data-testid="login"] + div { background: var(--tess-hairline); }
+
+.App[data-testid="login-app"] h1 {
+  font: 700 28px/1.14 var(--tess-font);
+  letter-spacing: -.022em;
+  text-wrap: balance;
+}
+.App[data-testid="login-app"] [data-testid="login"] > h1 { margin-top: 4px; }
+.App[data-testid="login-app"] [data-testid="login"] [data-encore-id="text"] { text-wrap: balance; }
+.App[data-testid="login-app"] [data-testid="login"] > h1 + button { margin-top: 8px; }
+.App[data-testid="login-app"] [data-testid="login"] > span + div { margin-top: -8px; }
+.App[data-testid="login-app"] [data-testid="login"] > span + div > button {
+  min-height: 32px;
+  border-radius: 999px;
+  font: 600 13px var(--tess-font);
+  transition: background-color 160ms var(--tess-ease-out), transform 160ms var(--tess-ease-out);
+}
+.App[data-testid="login-app"] [data-testid="login"] > span + div > button:hover { background: var(--tess-pill); color: #fff; }
+
+/* one white main button */
+.App[data-testid="login-app"] [data-testid="login-button"] { transition: transform 160ms var(--tess-ease-out); }
+.App[data-testid="login-app"] [data-testid="login-button"] > span:first-child {
+  box-sizing: border-box;
+  justify-content: center;
+  min-inline-size: 208px;
+  min-block-size: 40px;
+  padding-block: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 32px;
+  background: #fff;
+  color: #111;
+  transform: none;
+}
+/* Spotify pins the leaves-the-app arrow to the far edge; beside the words it reads as one button */
+.App[data-testid="login-app"] [data-testid="login-button"] > span:first-child > span {
+  position: static;
+  display: flex;
+  inline-size: 16px;
+  block-size: 16px;
+  translate: none;
+  transform: none;
+}
+.App[data-testid="login-app"] [data-testid="login-button"] > span:first-child > span svg { inline-size: 16px; block-size: 16px; }
+.App[data-testid="login-app"] [data-testid="login-button"]:hover > span:first-child { background: #e6e6e9; }
+.App[data-testid="login-app"] :is([data-testid="login-button"], [data-testid="login"] > span + div > button):active { transform: scale(.96); }
+
+/* the code to scan: rounded as a tile, its quiet white margin kept */
+.App[data-testid="login-app"] main > [data-testid="login"] + div + div > div:first-child,
+.App[data-testid="login-app"] main > [data-testid="login"] + div + div > div:first-child > div:first-child { border-radius: 14px; }
+.App[data-testid="login-app"] main > [data-testid="login"] + div + div > span { text-wrap: balance; }
+.App[data-testid="login-app"] main > [data-testid="login"] + div + div > span:first-of-type {
+  font: 700 19px/1.25 var(--tess-font);
+  letter-spacing: -.015em;
+  margin-top: 4px;
+}
+.App[data-testid="login-app"] main > [data-testid="login"] + div + div > span + span {
+  max-width: 272px;
+  margin-top: -8px;
+  color: var(--tess-dim);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* ---------- approving from a phone ---------- */
+.App[data-testid="login-app"] .App__content > div:not([data-encore-id]) { gap: 24px; }
+.App[data-testid="login-app"] .App__content > div:not([data-encore-id]) > div {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0;
+  gap: 20px;
+  background: none;
+}
+.App[data-testid="login-app"] .App__content > div:not([data-encore-id]) > div > div:first-child,
+.App[data-testid="login-app"] .App__content > div:not([data-encore-id]) > div > div:first-child > div:first-child { border-radius: 14px; }
+.App[data-testid="login-app"] .App__content > div > button.encore-over-media-set {
+  min-height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tess-pill);
+}
+.App[data-testid="login-app"] .App__content > div > button.encore-over-media-set:hover { background: rgb(255 255 255 / .18); }
+
+/* ---------- errors ---------- */
+/* Spotify's red stays: it is what says something is wrong */
+.App[data-testid="login-app"] .App__content > [data-encore-id="banner"] {
+  box-sizing: border-box;
+  max-width: 100%;
+  border-radius: 14px;
+}
+
+/* ---------- settings and proxy ---------- */
+.App[data-testid="login-app"] dialog {
+  max-height: calc(100vh - 24px);
+  overflow: hidden auto;
+  border-radius: 20px;
+  background: var(--tess-sheet);
+  box-shadow: 0 30px 80px rgb(0 0 0 / .6);
+}
+.App[data-testid="login-app"] dialog::backdrop { background: rgb(8 8 10 / .6); }
+/* the sheet scrolls in a short window, so its contents must not be squeezed to fit */
+.App[data-testid="login-app"] dialog > div {
+  box-sizing: border-box;
+  flex: none;
+  max-width: 100%;
+  padding: 32px 40px;
+  gap: 24px;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+}
+.App[data-testid="login-app"] dialog :is(select, input) {
+  border-radius: 10px;
+  background-color: rgb(255 255 255 / .09);
+  color: #fff;
+}
+.App[data-testid="login-app"] dialog option { background: var(--tess-sheet); color: #fff; }
+.App[data-testid="login-app"] dialog > div > button {
+  min-height: 40px;
+  border-radius: 999px;
+  background: var(--tess-pill);
+}
+.App[data-testid="login-app"] dialog > div > button:hover { background: rgb(255 255 255 / .18); }
+
+/* ---------- keyboard ---------- */
+.App[data-testid="login-app"] :is(a, button, input, select, textarea, [tabindex]):is(:focus-visible, [data-focus-visible="true"]) {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+@media (max-height: 660px) {
+  .App[data-testid="login-app"] .App__content { padding-bottom: 20px; }
+  .App[data-testid="login-app"] h1 { font-size: 23px; }
+  .App[data-testid="login-app"] main > [data-testid="login"],
+  .App[data-testid="login-app"] main > [data-testid="login"] + div + div { gap: 12px; }
+  .App[data-testid="login-app"] dialog > div { padding: 20px 32px; gap: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .App[data-testid="login-app"] > .fakeWebPlayer::before { animation: none; }
+  .App[data-testid="login-app"] :is(button, button > span) { transition: none; }
+}

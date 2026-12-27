@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	spotifystatus "github.com/spicetify/cli/src/status/spotify"
 
@@ -152,11 +153,23 @@ func clearBackup() {
 	spinner.Success("Cleared current backup")
 }
 
+func restoreFrom(backup string) error {
+	return swapApps(func(dir string) error {
+		if err := copyInterface(backup, dir, true); err != nil {
+			return err
+		}
+		if err := utils.CheckArchiveFile(filepath.Join(dir, "xpui.spa")); err != nil {
+			return fmt.Errorf("the backup of Spotify is incomplete: %w", err)
+		}
+		return nil
+	})
+}
+
 // Restore uses backup to revert every changes made by Spicetify.
 func Restore() {
 	CheckStates()
 	spinner, _ := utils.Spinner.Start("Restoring Spotify")
-	if err := swapApps(func(dir string) error { return copyInterface(backupFolder, dir, true) }); err != nil {
+	if err := restoreFrom(backupFolder); err != nil {
 		spinner.Fail("Failed to restore Spotify")
 		utils.Fatal(err)
 	}

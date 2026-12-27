@@ -1,15 +1,16 @@
 # DESIGN.md — how Tess looks, moves and performs
 
-The brief: **the real Spotify app, with Apple Music's feel.** Quiet, dark, neutral and precise; when unsure, remove.
+The brief: **the real Spotify app, with Apple Music's premium feel, and Tess's own idea where Spotify's screen is plain.**
+Quiet, dark, lit by the music and precise; when unsure, remove.
 The artwork is the colour; the interface stays out of its way. When a rule below conflicts with Krish's explicit direction, his
 direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflicts with this brief, the brief wins.
 
 ## Principles
 
 1. **The music is the hero.** Artwork, Canvas video and lyrics get the space; chrome recedes.
-2. **One material.** The window and panels are flat dark surfaces, told apart by lightness and a hairline. Liquid
-   Glass is only for the player bar, the search field, open menus and the floating queue; every other icon is plain,
-   with a quiet round background on hover and focus. No invented colour, coloured rim, glow or decorative gradient.
+2. **One lit surface.** The library, the page and the side panel share one dark surface, lit softly by a cover. They
+   are kept apart by space, never by boxes, outlines or a second background. Glass is only for what floats: the player
+   bar, open menus, the search field and the floating queue. No metal, wood or other pretend materials.
 3. **Familiar, then delightful.** Spotify's features stay where users expect them (Tess restyles, it doesn't hide):
    the DJ button, queue, devices, shuffle/repeat, Settings.
 4. **Quiet at rest.** Nothing moves for ever (see Motion). Motion answers the user or marks a moment.
@@ -21,14 +22,16 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 | --- | --- | --- |
 | `--tess-font` | SF Pro stack (`-apple-system`) | everything |
 | `--tess-text` | `#fff` | primary text |
-| `--tess-dim` | white 62% | secondary text (meets 4.5:1 on Tess glass) |
+| `--tess-dim` | white 74% | secondary text (meets 4.5:1 on Tess glass) |
 | `--tess-faint` | white 38% | only for non-text marks (dividers, inactive dots); never body text |
-| `--tess-accent` | `#1ed760` (adapts to artwork where set) | playing state, toggles on, focus |
-| `--tess-glass-fill` | `rgba(30,30,32,.9)` | glass fill; dense, with no saturation boost, so what scrolls under it shows only faintly |
-| `--tess-window` / `--tess-panel` | `#121214` / `#1c1c1e` | window and panels; neutral whatever is playing (see Colour) |
-| `--tess-hairline` | white 7% | separators inside cards and lists |
+| `--tess-accent` | the playing cover's main colour, lifted to read on dark; white if it has none | progress and volume lines, what is playing, switched on or selected, lyric tint, focus |
+| `--tess-glass-fill` | `rgba(30,30,32,.9)` | fill of what floats |
+| `--tess-floor` | `#0f0f11` | the dark the light falls off into; where the page ends |
+| `--tess-panel` | white 5.5% | a quiet group on the surface (settings, a floating panel) |
+| `--tess-sheet` | `#202023` | menus and dialogs |
+| `--tess-hairline` | white 8% | separators inside lists; never an outline round a panel |
 | `--tess-pill` | white 12% | pill buttons and chips |
-| `--tess-radius` | `14px` | cards and panels (artwork 10px, pills full) |
+| `--tess-radius` | `20px` | cards and floating panels (covers 6 to 14 by size, pills full) |
 | `--tess-spring` | `cubic-bezier(.2,.9,.25,1.04)` | position/size changes that should feel physical |
 | `--tess-ease-out` | `cubic-bezier(.23,1,.32,1)` | anything that responds to the user |
 
@@ -37,38 +40,66 @@ generous between groups, more space above a heading than below it.
 
 ## Colour
 
-The interface is neutral for every cover: window, side panels, page, cards, the Dial's card, search, bar and floating
-queue. Cover colour lives in the artwork itself (covers, playlist and artist heroes) and in the full-screen player, whose
-background is the cover blurred and darkened. **A still cover is shown as the original picture** (the owner's word):
-no gloss, sheen, tint, gradient, filter, inner border or recolouring over it; rounded corners and a shadow outside it
-are fine. A shadow outside one cover must not fall across another: on the Dial, whose twelve covers sit a
-few points apart, shadows reach downwards only and lie under every cover. Video and Vinyl keep their own looks. Green marks what is playing, as text or an icon, never as
-a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
+One palette per cover (`paletteOf` in `core.js`, worked out once per song): the accent and up to three deep colours.
+
+The window takes its light from one cover: the page you are on (playlist, album, artist), the Dial once it has turned,
+otherwise the playing song; the full-screen player's room takes it from the song. The three colours are painted once
+into a tiny picture and stretched, so only the compositor moves it. Each colour is held to the lightest value at which
+white at 60% still reads at 4.5:1 on it, so a yellow and a blue both stay legible. A cover without colour gives
+graphite and a white accent; no colour is invented for it. Glass, menus and panels stay neutral and let the light
+through. Spotify's green is gone.
+
+**A still cover is shown as the original picture** (the owner's word): no gloss, tint, gradient, filter or recolouring
+over it; rounded corners and a shadow outside it are fine. Spines on the shelf and labels on records are pieces of the
+cover, not covers. An artist's photo may melt into the page at its foot. Record colours are calm: one colour a day,
+taken from that day's most played cover and darkened like dyed vinyl.
 
 ## Sizes and spacing (points, at every window size)
 
-- Controls are 32 high (icon buttons 32×32 with 16–18 glyphs, search field 32); tabs, chips and Show are 28 with 13px
-  text; the bar is 52 with a 36 play button; a page's play button is 40. No other heights.
+- Controls are 32 high (icon buttons 32×32 with 16–18 glyphs); tabs, chips and Show are 28 with 13px
+  text; the bar is 64 with a 72 cover standing out of it, its buttons 34 and 4 apart, Play 46 on the bar's centre; a page's
+  play button is 40. The top search field and Home are 44 (a 22 house, 15px text): they are what the
+  top of the window is for, and at 32 they read as an afterthought. The full-screen player's transport is larger too,
+  because it is the stage: play 68, previous and next 56, shuffle and repeat 36. No other heights.
   A panel header's close button is 28, like the tabs in its row.
 - 8 inside a group, 16 or more between groups, measured between button edges.
 - One content margin per column: 16 in the side panels, 24 on the page (16 when narrow). Icons align by their glyph.
-- One panel shape: the same corner radius and a hairline edge that page content cannot paint over. The page fades out
-  behind and below the bar, so no half line shows under it; its last row scrolls clear of the bar.
+- Headings are in normal letters. Capitals only for a badge of one or two words. A heading over one or two rows is
+  louder than what it names: join it with its neighbour.
+- The page fades out behind and below the bar; its last row scrolls clear of the bar.
 - `tools/size-check.mjs` measures all of this; `tools/test-page.mjs` runs it on a copy of Spotify's frame.
 
 ## Surfaces and components
 
-- **Bar** (`#tess-bar`): floating Liquid Glass pill at the bottom: transport, artwork + title/subtitle, progress line,
-  quality, DJ (when the DJ plays), lyrics, queue, devices, miniplayer, volume.
+- **Bar** (`#tess-bar`): the cover is the left end of a floating glass bar, and the progress line begins at it; then title and artist, transport, lyrics, queue,
+  devices, volume. Progress runs along the top edge in the accent colour; drag it anywhere. Sound quality is in the
+  full-screen player and More, not here.
 - **Full-screen player** (`#tess-np`): three looks: Artwork, Video (Canvas), Vinyl (with a tonearm that reaches the
   centre exactly at the song's end). Modes: lyrics (time-synced, "Back to now" after scrolling), queue (cover flow),
   none. No lyrics → the visual takes the stage, a small note sits in the corner. It sleeps (out of rendering) when
   closed.
-- **Panels**: left library (timeline / full-size Glass Shelves), main view, right panel (side cover, live lyrics card,
-  queue). Each is one glass surface; inner layers are transparent (`data-tess-clear*` marks).
-- **Top strip** on pages: appears together with the page's name once the page title scrolls under it.
-- **Home**: greeting (no eyebrow), Spotify's filters, the **Dial** (a ring of 12 picks around a record), On this day.
-- **Settings**: a section list on the left, every section a glass card, Tess's card first.
+- **Library**: your week as one line (a small record and your hours), one search field with the filter in it, then your
+  music. Pointing at the record names a day; a click opens it. A record looks out of its sleeve only while it plays or
+  under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves.
+- **Playlist**: cover, title and actions, then the shelf: one record per album standing in a row, with nothing written
+  on it. Point to part the row, click to go to its first song, double click to play. No disc, labels or switches: the
+  page had passed the point where there is too much to take in. A disc slides out of the cover only on an album page.
+- **Mixed playlist**: the shelf becomes one wave, each song in its cover's colour and as long as it lasts. The height is
+  Spotify's own loudness data; without it a plain even band, never an invented wave. A join opens Spotify's editor.
+- **Panels**: the right panel (side cover, live lyrics, queue) sits on the same surface. Its actions are quiet grey.
+- **Top strip** on pages: appears together with the page's name once the page title scrolls under it. It is the only
+  thing pinned: a song list's column names scroll away with the header.
+- **Artist**: the photo fills the header and melts into the page; the name stands on its foot, where it is darkened
+  enough to read on any picture. Photo / Video sits small at the top right.
+- **Search**: a Browse tile keeps Spotify's colour, calmed, with its cover upright and melting into it from the right.
+- **Colour of controls**: no Spotify green. What is on, selected or playing takes the playing cover's colour (chips,
+  tabs, look switch, the Dial's Play, with black in them), white with nothing playing.
+- **Home**: greeting, the **Dial** (12 covers orbiting a lying record; click the front one to open it, double click to
+  play), Spotify's shortcuts, On this day as small tiles, then all of Spotify's rows. The greeting and
+  the filters scroll away together: pills floating over covers only get in the way. Rows take three shapes in turn, never two alike
+  together: tall cards standing on their cover's own colour (`--card-color`, which Spotify already works out), a
+  three-line list, and plain covers. "Hide" shows beside "Show all" only when the row is pointed at.
+- **Settings**: a section list on the left, every section a quiet group, Tess's first.
 - **Account menu**: glass card with you on top, grouped items with icons.
 - **Labels**: no eyebrow/kicker label above a heading. State or reason goes in the line under the title
   ("Playing now · Song · Artist").
@@ -84,14 +115,19 @@ a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
 - Every pressable Tess control: `:active { transform: scale(.96) }`.
 - Never animate from `scale(0)`; start around `.5` with opacity 0.
 - **Nothing moves for ever.** On a Retina window any endless motion redraws the whole window every frame (measured:
-  about a third of a CPU core). So: records spin for 12 s after a song starts or play is pressed and on hover, then
-  rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
-  pixel at a time. The full-screen player is the one place continuous motion is allowed (it's what you're watching).
+  about a third of a CPU core). So: records spin for 12 s after a song starts or play is pressed and on hover (the
+  library's record, which is drawn afresh for every frame, for 3 s on a new song), then rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
+  pixel at a time. The window's light drifts for 20 s after a new song or a press of play, then holds. The full-screen
+  player is the one place continuous motion is allowed (it's what you're watching): its light drifts while music plays,
+  and each lyric word fills as it is sung.
 - One entrance per page, not the same entrance on every section.
 - `prefers-reduced-motion` turns motion off (global rule at the end of `core.css`).
 
 ## Performance rules (each one measured on this app)
 
+- **Never match part of a class name and then go deeper** (`[class*="x"] *`, `[class*="x"] div`). One such rule makes every
+  class change anywhere restyle everything inside that element: 170 ms against 0.6 ms on a page of 6,000 elements. The
+  build refuses it. `node tools/class-cost.mjs` measures it on a running Spotify.
 - No broad `:has()`. A rule like `div:has(> img)` is checked against every div on every change; with an attribute test
   inside (`[style*=…]`) any inline style change anywhere re-checks up to `<body>`. Mark the element in `markLayout`
   (`core.js`) with a `data-tess-*` attribute and target that.
@@ -103,6 +139,8 @@ a glow or a ring. Charts are neutral. Text stays at 4.5:1 or better.
   only while visible, work pauses while the window is hidden.
 - Don't run timers faster than the thing changes (the progress line updates when it would move a pixel). Prefer one
   shared timer and draw-triggered placement (`onDraw`) to many intervals.
+- Measure first, change after, and never while Spotify is still building a page: a measurement between two changes makes
+  the browser lay the whole page out again. Anything that only matters on hover waits for a quiet moment.
 - Spotify's DOM is not Tess's: never move Spotify's elements (React owns them); add classes/attributes or order them
   with CSS. Classes Tess adds to Spotify's elements can be wiped when Spotify re-renders; prefer `data-tess-*`
   attributes or structural CSS.

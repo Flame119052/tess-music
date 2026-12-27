@@ -1,183 +1,173 @@
-/* ================= playlist pages ================= */
-/* Keep the moving collage in its own column. The title and primary cover always have a solid surface. */
-html.tess [data-testid="playlist-page"] .main-entityHeader-container.tp-header {
+/* ================= playlist and album pages ================= */
+/* The page is lit by its own cover (core.js light): Spotify's colour bands and the header's paint give way to that. */
+html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-container,
+html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page"]) :is(.main-entityHeader-background, .main-entityHeader-backgroundColor, .main-entityHeader-overlay, .main-entityHeader-gradient, [class*="mixingBackground"]),
+html.tess:not(.tess-artist) .before-scroll-node :is([data-testid="overscroll-background"], [data-testid="background-image"], [data-testid="background-image"] + *) {
+  background: transparent !important;
+}
+html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-container {
+  --cover: 232px;
   position: relative;
   isolation: isolate;
-  overflow: hidden;
-  --wall-width: 34%;
-  background: var(--tess-panel, #1c1c1e) !important;
+  height: auto;
+  padding-bottom: 8px;
 }
-html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-contentWrapper {
-  box-sizing: border-box;
-  width: calc(100% - var(--wall-width));
-  max-width: calc(100% - var(--wall-width));
-  gap: 16px;
+html.tess[data-tess-narrow] #main-view :is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-container {
+  --cover: 176px;
+}
+html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-imageContainer {
+  flex: none;
+  width: var(--cover) !important;
+  height: var(--cover) !important;
+  min-width: 0;
+  border-radius: 14px;
+  box-shadow: 0 30px 54px -18px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page"]) .main-entityHeader-imageContainer :is(img, .main-entityHeader-image, .main-entityHeader-imageContainerNew) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit;
+  box-shadow: none;
 }
 .tp-header .main-entityHeader-headerText {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.tp-wall {
+html.tess #main-view .tp-record .main-entityHeader-contentWrapper {
+  gap: calc(var(--cover) * 0.36 + 32px) !important;
+}
+/* the cover's shadow falls behind the buttons under it, never on them. Spotify's own colour band under the header is an
+   empty block it floats behind the page: given a place in the page it pushes everything down by its whole height. */
+html.tess #main-view .tp-header ~ :not(:empty) {
+  position: relative;
+  z-index: 1;
+}
+html.tess #main-view .tp-header > div:empty,
+html.tess #main-view .tp-header ~ div:empty,
+html.tess #main-view .tp-header + * > div:empty:first-child {
+  display: none;
+}
+/* the record: slides out once as the page opens, then stays */
+.tp-disc {
   position: absolute;
-  inset: 16px var(--tess-margin, 24px) 16px auto;
-  width: calc(var(--wall-width) - var(--tess-margin, 24px));
-  border-radius: 12px;
-  overflow: hidden;
-  perspective: 1100px;
-  pointer-events: none;
+  z-index: -1;
+  left: var(--tess-margin);
+  /* its centre is level with the cover's, which stands on the header's foot */
+  bottom: calc(8px + var(--cover) * 0.03);
+  width: calc(var(--cover) * 0.94);
+  height: calc(var(--cover) * 0.94);
+  border-radius: 50%;
+  background: conic-gradient(from 35deg, transparent 0, rgba(255, 255, 255, 0.2) 7%, transparent 15%, transparent 48%, rgba(255, 255, 255, 0.14) 57%, transparent 66%),
+    repeating-radial-gradient(circle, #19191b 0 1px, #0d0d0f 1px 2.4px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 34px -12px rgba(0, 0, 0, 0.6);
+  transform: translateX(calc(var(--cover) * 0.42));
+  animation: tp-disc-out 0.8s 0.25s var(--tess-ease-out) backwards;
 }
-.tp-wall-plane {
+.tp-disc i {
   position: absolute;
-  left: -38%;
-  top: -12%;
-  width: 150%;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  transform-origin: 50% 0;
-  animation: tp-drift 90s linear infinite;
+  inset: 33%;
+  border-radius: 50%;
+  background: #333 center / cover;
 }
-.tp-wall-plane i {
-  aspect-ratio: 1;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05) center / cover;
-}
-@keyframes tp-drift {
-  from { transform: rotateX(18deg) rotateZ(-11deg) translateY(0); }
-  to { transform: rotateX(18deg) rotateZ(-11deg) translateY(-45%); }
+@keyframes tp-disc-out {
+  from { transform: translateX(calc(var(--cover) * 0.04)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tp-wall-plane { animation: none; }
-}
-/* the header's own colour band gives way to the wall */
-html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-backgroundColor,
-html.tess [data-testid="playlist-page"] .tp-header .main-entityHeader-overlay,
-html.tess [data-testid="playlist-page"] .tp-header > [class*="mixingBackground"] {
-  background: transparent !important;
-}
-/* DNA */
-#tess-dna {
-  margin: 4px var(--tess-margin, 24px) 28px;
-  padding: 20px 22px 18px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.045);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
-  font-family: var(--tess-font);
-  animation: tess-home-enter 0.5s var(--tess-spring) both;
-}
-.dna-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
-}
-.dna-head h2 {
-  margin: 0;
-  font: 700 19px/1.2 var(--tess-font);
-  letter-spacing: -0.01em;
-}
-.dna-stats {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.dna-stats span {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.75);
-}
-.dna-ribbon {
-  display: flex;
-  gap: 16px;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-}
-.dna-seg {
-  flex: var(--w) 0 116px;
-  min-width: 0;
-  max-width: 168px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  scroll-snap-align: start;
-  color: #fff !important;
-  text-decoration: none !important;
-  cursor: pointer;
-}
-.dna-picture {
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 12px;
-  margin-bottom: 4px;
-  background: rgba(255, 255, 255, 0.08) center / cover;
-}
-.dna-seg:hover .dna-name { text-decoration: underline; }
-.dna-name,
-.dna-pct {
-  position: relative;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.dna-name {
-  font-size: 13.5px;
-  font-weight: 700;
-}
-.dna-pct {
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.75);
-}
-.dna-years {
-  margin-top: 18px;
-}
-.dna-years-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.dna-years h3 {
-  margin: 0;
-  font: 650 14px/1.2 var(--tess-font);
-}
-.dna-years small {
-  font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.55);
-}
-.dna-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 46px;
-}
-.dna-bars i {
-  flex: 1;
-  min-width: 2px;
-  height: calc(var(--h) * 100%);
-  min-height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: rgba(255, 255, 255, 0.5);
-  opacity: calc(0.35 + var(--h) * 0.65);
-  transition: opacity 0.2s;
-}
-.dna-bars i:hover {
-  opacity: 1;
-}
-.dna-axis {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 4px;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.6);
+  .tp-disc { animation: none; }
 }
 
-.dna-cap {
-  display: block;
-  margin-top: 3px;
-  font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.55);
+/* ================= the shelf ================= */
+#tess-shelf {
+  margin: 22px var(--tess-margin) 14px;
+  font-family: var(--tess-font);
 }
+.sh-stage {
+  position: relative;
+  height: 124px;
+  padding-top: 12px;
+  box-sizing: border-box;
+  cursor: pointer;
+  outline: none;
+  touch-action: pan-y;
+}
+.sh-stage canvas {
+  display: block;
+  width: 100%;
+  height: 112px;
+}
+.sh-stage:focus-visible canvas {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.sh-pull {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 124px;
+  height: 124px;
+  border-radius: 8px;
+  background: #2c2c30;
+  opacity: 0;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+  box-shadow: 0 18px 28px -12px rgba(0, 0, 0, 0.75);
+}
+.sh-pull img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.sh-pull img:not([src]), .sh-pull img[src=""] {
+  visibility: hidden;
+}
+.sh-say {
+  height: 20px;
+  margin: 10px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 14px/20px var(--tess-font);
+  color: var(--tess-dim);
+}
+.sh-say b {
+  font-weight: 600;
+  color: var(--tess-text);
+}
+
+/* ================= a mixed playlist: one long wave ================= */
+#tess-mix {
+  margin: 18px var(--tess-margin) 26px;
+  font-family: var(--tess-font);
+}
+.mx-stage {
+  position: relative;
+  height: 206px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  cursor: pointer;
+  outline: none;
+}
+.mx-stage::-webkit-scrollbar { display: none; }
+.mx-stage.on-join { cursor: pointer; }
+.mx-stage canvas {
+  position: sticky;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 206px;
+}
+.mx-long { height: 1px; margin-top: -1px; }
+.mx-scrolls .mx-stage canvas { mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.mx-scrolls .mx-past canvas { mask-image: linear-gradient(90deg, transparent, #000 36px calc(100% - 36px), transparent); }
+.mx-stage:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 6px; }
+#tess-mix .sh-say { margin-top: 4px; }
+/* Spotify's row between two songs says how they join: quiet words in line with the titles, not a chip */
+html.tess [data-testid="tracklist-transition-gap"] button {
+  border-radius: 999px !important;
+  font-size: 12.5px !important;
+  color: var(--tess-dim) !important;
+}
+html.tess [data-testid="tracklist-transition-gap"] button:is(:hover, :focus-visible) { color: #fff !important; }

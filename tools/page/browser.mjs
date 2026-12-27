@@ -168,9 +168,13 @@ export async function openBrowser(chromePath) {
     '/next-user.css': ['text/css', nextCss],
     '/spotify.js': ['text/javascript', read('tools/page/spotify.js').replace('__RELEASE__', release)],
   };
+  // TESS_ART=<folder of .jpg covers>: real pictures in place of the drawn ones, to judge a design by eye
+  const real = process.env.TESS_ART ? readdirSync(process.env.TESS_ART).filter((f) => f.endsWith('.jpg')).map((f) => readFileSync(join(process.env.TESS_ART, f))) : [];
+  const realArt = (name) => real[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % real.length];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    if (real.length && path.startsWith('/art/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(realArt(path)); }
     const [type, body] = files[path] || (path.startsWith('/art/')
       ? ['image/svg+xml', /^\/art\/(light|dark|band|half)/.test(path) ? `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">${artBody(path.slice(5))}</svg>` : path.startsWith('/art/photo') ? PHOTO : cover(path.slice(5))]
       : path.startsWith('/seg/')
@@ -188,8 +192,10 @@ export async function openBrowser(chromePath) {
   const profile = mkdtempSync(join(tmpdir(), 'tess-page-'));
   // Several pages run at once; Chrome would slow the clocks of all but the front one, and Tess rests while hidden.
   const awake = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+  // A machine with no graphics card has no WebGL unless Chrome is told to draw it in software.
+  const software = process.env.SWIFTSHADER ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
   // --use-mock-keychain: Chrome otherwise asks for the person's keychain and stops everything while it is locked.
-  const chrome = spawn(chromePath, ['--headless=new', ...awake, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  const chrome = spawn(chromePath, ['--headless=new', ...awake, ...software, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((resolve, reject) => {
@@ -204,6 +210,7 @@ export async function openBrowser(chromePath) {
 
   let pages = 0;
   return {
+    port: address.split(':').pop(), // for a tool that connects by itself, such as tools/trace-page.mjs
     // first: a script that runs before the page's own; slow: CPU slowdown; reduced: the Mac asks for less motion
     async open(scenario, { first = '', slow = 1, reduced = false, loader = false, query = '', profile = false, trace = false } = {}) {
       const target = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();

@@ -10,6 +10,7 @@ on:
       - 'installer/**'
       - 'patcher/**'
       - 'tools/test-app-management.mjs'
+      - 'tools/test-real-archives.mjs'
       - '.github/workflows/blocked-mac.yml'
 permissions: { contents: read }
 concurrency:
@@ -52,6 +53,8 @@ jobs:
           /usr/bin/ditto patcher/prebuilt/spicetify-2.46.4/jsHelper "$RUNNER_TEMP/patcher/jsHelper"
           cp patcher/prebuilt/spicetify-2.46.4/css-map.json "$RUNNER_TEMP/patcher/"
           echo "TESS_TEST_PATCHER=$RUNNER_TEMP/patcher/tess-patcher" >> "$GITHUB_ENV"
+      - name: Spotify's own archives pass Tess's completeness check (#293)
+        run: node tools/test-real-archives.mjs
       - name: 'Simulated App Management: ask once, never loop, apply when allowed, survive an update (#28)'
         env:
           TESS_TEST_SCRATCH: ${{ runner.temp }}

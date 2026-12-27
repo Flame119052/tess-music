@@ -6,17 +6,12 @@ html.tess [data-testid="home-ads-container"] {
 }
 
 #tess-home-masthead {
-  padding-top: var(--tess-margin);
-  padding-bottom: 6px;
+  flex: 0 0 100%;
+  width: 100%;
+  padding: 12px 0 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.thm-eyebrow {
-  font: 700 11px/1.2 var(--tess-font);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.6);
 }
 .thm-title {
   margin: 0;
@@ -73,13 +68,14 @@ html.tess [data-testid="home-ads-container"] {
 html.tess [data-testid="home-page"] [data-tess-home-hidden] {
   display: none !important;
 }
+#tess-home-picks.spare { display: none; }
 #tess-home-picks {
   flex: 0 0 100%;
   width: 100%;
   container-type: inline-size;
   display: flex;
   gap: 12px;
-  padding-block: 16px 4px;
+  margin-bottom: 36px;
 }
 .th-choice, .th-current {
   flex: 1 1 0;
@@ -127,7 +123,7 @@ html.tess [data-testid="home-page"] [data-tess-home-hidden] {
   right: 8px;
   top: 50%;
   margin-top: -16px;
-  background: var(--tess-panel);
+  background: rgba(40, 40, 43, 0.9);
   color: var(--tess-dim);
   opacity: 0;
   pointer-events: none;
@@ -147,11 +143,14 @@ html.tess [data-testid="home-page"] [data-tess-home-hidden] {
   #tess-home-picks .th-current:not([hidden]) ~ .th-choice,
   #tess-home-picks .th-choice:nth-child(n + 3) { display: none; }
 }
+/* only the row under the pointer offers to go away */
 .th-hide {
-  margin-inline-start: 8px;
-  vertical-align: middle;
+  margin-inline-end: 8px;
+  opacity: 0;
 }
-[data-testid="home-page"] [data-testid="component-shelf"] > h2 { display: inline-block; }
+:is([data-testid="component-shelf"], .view-homeShortcutsGrid-shortcuts):is(:hover, :focus-within) > .th-hide,
+[data-encore-id="listRow"]:is(:hover, :focus-within) .th-hide { opacity: 1; }
+.th-hide.alone { position: absolute; right: 0; top: -30px; margin: 0; }
 :is(.th-pick, .th-buttons button, .th-hide, .th-less):hover {
   color: var(--tess-text);
   background-color: rgb(255 255 255 / .16);
@@ -163,155 +162,53 @@ html.tess [data-testid="home-page"] [data-tess-home-hidden] {
 }
 
 /* ================= The Dial ================= */
+/* It stands straight on the page: no card. home.js places the covers. */
 #tess-dial {
   position: relative;
   flex: 0 0 100%;
   width: 100%;
-  min-height: 340px;
   box-sizing: border-box;
   /* laid out by the Dial's own width: an open side panel narrows Home while the window stays wide (#266) */
   container-type: inline-size;
-  padding: 0 clamp(20px, 2.6vw, 40px);
-  margin: 12px 0 30px;
-  border-radius: 22px;
-  overflow: hidden;
+  margin: 0 0 36px;
+  border-radius: var(--tess-radius);
   isolation: isolate;
   outline: none;
-  /* side by side while the words have room, otherwise the wheel goes under them */
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  align-content: center;
-  column-gap: 28px;
-  background: var(--tess-panel, #1c1c1e);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
 #tess-dial:focus-visible {
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.5);
 }
-.td-label {
-  flex: 1 1 260px;
-  padding: 24px 0 4px;
-  min-width: 0;
-}
-.td-reason {
-  display: block;
-  margin-bottom: 10px;
-  font: 700 11px/1 var(--tess-font);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.72);
-}
-.td-title {
-  display: block;
-  font: 800 clamp(28px, 4.4cqw, 44px)/1.04 var(--tess-font);
-  letter-spacing: -0.025em;
-  color: #fff;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.td-sub {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  max-width: 420px;
-  margin-top: 8px;
-  font: 14px/1.4 var(--tess-font);
-  color: rgba(255, 255, 255, 0.72);
-}
-.td-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 20px;
-}
-.td-play,
-.td-open {
-  all: unset;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 16px;
-  border-radius: 999px;
-  font: 650 13px/1 var(--tess-font);
-  transition: transform 0.25s var(--tess-spring), background 0.2s;
-}
-.td-play {
-  background: #fff;
-  color: #111;
-}
-.td-open {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-.td-play:hover,
-.td-open:hover {
-  transform: scale(1.04);
-}
-.td-play:active,
-.td-open:active {
-  transform: scale(0.95);
-}
-.td-hint {
-  margin-top: 16px;
-  font: 500 11.5px/1 var(--tess-font);
-  color: rgba(255, 255, 255, 0.6);
-}
 .td-wheel {
+  /* one unit for everything on the table: the front cover's side */
+  --cover: clamp(112px, 18cqw, 196px);
   position: relative;
-  flex: none;
-  width: clamp(280px, 46cqw, 400px);
-  aspect-ratio: 1;
-  /* room for the chosen cover, which is drawn a little past the wheel */
-  margin: 28px auto 16px;
+  height: calc(var(--cover) * 1.94);
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
-}
-/* under this the wheel has wrapped below the words, so it can use the whole width */
-@container (max-width: 567px) {
-  .td-wheel { width: min(360px, 100cqw - 8px); }
 }
 .td-wheel:active {
   cursor: grabbing;
 }
 .td-ring {
-  --turn: 0deg;
   position: absolute;
-  inset: 0;
-  /* above the record, whose shadow would otherwise lie on the covers and turn with it */
-  z-index: 1;
-  transform: rotate(var(--turn));
-  transition: transform 0.6s var(--tess-spring);
-}
-.td-ring.instant,
-.td-ring.instant .td-cover {
-  transition: none;
+  left: 50%;
+  top: calc(var(--cover) * 0.32);
+  width: 0;
+  height: 0;
 }
 .td-cover {
   all: unset;
   cursor: pointer;
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 19%;
-  aspect-ratio: 1;
-  margin: -9.5%;
-  border-radius: 12px;
+  left: calc(var(--cover) / -2);
+  top: 0;
+  width: var(--cover);
+  height: var(--cover);
+  border-radius: 14px;
   overflow: hidden;
-  /* each cover stays upright while the ring turns */
-  transform: translate(var(--x), var(--y)) rotate(calc(-1 * var(--turn))) scale(0.86);
-  /* twelve covers sit a few points apart: a shadow reaches down only, never sideways onto the next one's picture */
-  box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.7);
-  transition: transform 0.6s var(--tess-spring), box-shadow 0.35s;
-}
-.td-ring .td-cover {
-  --turn: inherit;
+  background: #232326;
+  box-shadow: 0 24px 36px -16px rgba(0, 0, 0, 0.7);
 }
 .td-cover img {
   display: block;
@@ -329,22 +226,86 @@ html.tess [data-testid="home-page"] [data-tess-home-hidden] {
 .td-cover.round {
   border-radius: 50%;
 }
-.td-cover.on {
-  transform: translate(var(--x), var(--y)) rotate(calc(-1 * var(--turn))) scale(1.22);
-  box-shadow: 0 10px 10px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.85);
-  z-index: 2;
+.td-label {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 16px;
+  text-align: center;
+}
+.td-title {
+  font: 700 clamp(24px, 3.4cqw, 32px)/1.12 var(--tess-font);
+  letter-spacing: -0.022em;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.td-sub {
+  display: block;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 15px/1.4 var(--tess-font);
+  color: var(--tess-dim);
+}
+.td-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.td-play,
+.td-open {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font: 600 14.5px/1 var(--tess-font);
+  transition: transform 0.25s var(--tess-spring), background 0.2s;
+}
+.td-play {
+  background: #fff;
+  color: #111;
+}
+.td-open {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+.td-play:hover {
+  background: #ececee;
+}
+.td-open:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+.td-play:active,
+.td-open:active {
+  transform: scale(0.96);
+}
+/* the record lies on the table in the middle of the ring */
+.td-table {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--cover) * 0.84);
+  z-index: 12;
+  width: calc(var(--cover) * 2.1);
+  height: calc(var(--cover) * 2.1);
+  margin: calc(var(--cover) * -1.05);
+  transform: perspective(1100px) rotateX(70deg);
+  pointer-events: none;
 }
 /* the record in the middle: grooves, the chosen cover as its label, a moving sheen; spins only while music plays */
 .td-record {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 46%;
-  aspect-ratio: 1;
-  margin: -23%;
+  inset: 0;
   border-radius: 50%;
-  background: repeating-radial-gradient(circle, #121214 0 1.5px, #1c1c20 1.5px 3.5px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background: repeating-radial-gradient(circle, #0e0e10 0 1.2px, #1b1b1e 1.2px 3px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2), 0 40px 70px rgba(0, 0, 0, 0.55);
   /* 30 steps a second: looks the same on a turning record, half the redraws of 60 */
   animation: td-spin 6s steps(180) 2 both;
   animation-play-state: paused;
@@ -356,7 +317,7 @@ html.tess-playing .td-record {
 .td-record i {
   z-index: 1;
   position: absolute;
-  inset: 29%;
+  inset: 33%;
   border-radius: 50%;
   background: #333 center / cover;
   box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.6);
@@ -377,25 +338,12 @@ html.tess-playing .td-record {
 @keyframes td-spin {
   to { transform: rotate(360deg); }
 }
-.td-marker {
-  position: absolute;
-  left: 50%;
-  /* just above the selected cover and its ring (they reach 2.6% past the wheel), never on its picture */
-  top: calc(-2.6% - 12px);
-  width: 0;
-  height: 0;
-  margin-left: -8px;
-  border: 8px solid transparent;
-  border-top-color: #fff;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
-}
-#tess-dial.pulse .td-record {
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.22), 0 24px 60px rgba(0, 0, 0, 0.65);
-}
 @media (prefers-reduced-motion: reduce) {
-  .td-ring, .td-cover { transition: none; }
   #tess-dial .td-record, #tess-dial.new-song .td-record { animation: none; }
 }
+
+/* Spotify moves its shortcuts ahead of everything with a negative order: the greeting and the Dial go before them */
+#tess-home-masthead, #tess-dial, #tess-home-picks { order: -9; }
 
 /* shortcut tiles: one rounded tile, the artwork rounded inside it */
 html.tess .view-homeShortcutsGrid-shortcuts {
@@ -425,12 +373,93 @@ html.tess .view-homeShortcutsGrid-nameWrapper * {
 }
 
 /* shelves */
+html.tess [data-testid="home-page"] {
+  /* Spotify fades the ends of a row to its own grey, which shows as a dark stripe on a lit page */
+  --carousel-start-chevron-gradient: transparent;
+  --carousel-end-chevron-gradient: transparent;
+}
+html.tess [data-testid="home-page"] [style*="--scrollAnimationRangeStart"] {
+  --carousel-start-chevron-gradient: transparent !important;
+  --carousel-end-chevron-gradient: transparent !important;
+}
 html.tess [data-testid="home-page"] [data-testid="component-shelf"] {
-  margin-bottom: 30px !important;
+  position: relative;
+  margin-bottom: 28px !important;
 }
 html.tess [data-testid="home-page"] [data-testid="component-shelf"] h2 {
-  font: 700 21px/1.2 var(--tess-font) !important;
-  letter-spacing: -0.015em !important;
+  font: 700 22px/1.2 var(--tess-font) !important;
+  letter-spacing: -0.018em !important;
+}
+/* tall: the cover whole, standing on a foot of its own colour (Spotify hands every card that colour) */
+html.tess [data-tess-row="tall"] { --carousel-shelf-element-width: clamp(208px, calc(var(--content-max-width) / 4.4), 288px) !important; }
+html.tess [data-testid="home-page"] [data-tess-row="tall"] [data-encore-id="card"] {
+  --box-padding: 0;
+  margin-inline: 12px 4px; /* Spotify starts a row 12 to the left, for the padding its cards have and these do not */
+  padding: 0 !important;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgb(255 255 255 / .06) !important;
+}
+html.tess [data-tess-row="tall"] .main-card-imageContainer { margin: 0 !important; }
+html.tess [data-testid="home-page"] [data-tess-row="tall"] .main-cardImage-imageWrapper {
+  border-radius: 0 !important;
+  box-shadow: none;
+  overflow: visible !important;
+}
+html.tess [data-tess-row="tall"] .main-cardImage-imageWrapper::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 160px;
+  background: color-mix(in oklab, var(--card-color, #2a2a2e) 78%, #0f0f11);
+  pointer-events: none;
+}
+html.tess [data-testid="home-page"] [data-tess-row="tall"] .main-cardImage-imageWrapper img { border-radius: 0 !important; }
+html.tess [data-tess-row="tall"] [data-encore-id="card"] > :last-child {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  height: 96px; /* name and two lines: every card in the row ends on one line */
+  align-content: start;
+  padding: 12px 14px 0;
+}
+html.tess [data-testid="home-page"] [data-tess-row="tall"] [data-encore-id="cardSubtitle"],
+html.tess [data-testid="home-page"] [data-tess-row="tall"] [data-encore-id="cardSubtitle"] * { color: rgb(255 255 255 / .82) !important; }
+/* list: three lines deep, small covers, names beside them */
+html.tess [data-tess-row="list"] {
+  --carousel-shelf-row-count: 3 !important;
+  --carousel-shelf-element-width: clamp(260px, calc(var(--content-max-width) / 3), 420px) !important;
+}
+html.tess [data-testid="home-page"] [data-tess-row="list"] [data-encore-id="card"] {
+  --box-padding: 0;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-inline: 12px 12px;
+  padding: 8px 0 !important;
+  border-radius: 0;
+  border-bottom: 1px solid var(--tess-hairline);
+}
+html.tess [data-testid="home-page"] [data-tess-row="list"] [data-encore-id="card"]:hover { transform: none; }
+html.tess [data-tess-row="list"] .main-card-imageContainer { margin: 0 !important; width: 56px; }
+html.tess [data-tess-row="list"] .main-card-PlayButtonContainer { display: none; }
+html.tess [data-testid="home-page"] [data-tess-row="list"] .main-cardImage-imageWrapper { border-radius: 8px !important; }
+/* Spotify folds away a name that is already printed on the cover; at this size, and on a tall card, it has to be read */
+html.tess :is([data-tess-row="list"], [data-tess-row="tall"]) [data-encore-id="cardTitle"] { height: auto !important; }
+html.tess :is([data-tess-row="list"], [data-tess-row="tall"]) [data-encore-id="cardTitle"] span { opacity: 1 !important; }
+html.tess :is([data-tess-row="list"], [data-tess-row="tall"]) [data-encore-id="cardTitle"] > span { --encore-line-clamp: 1 !important; }
+/* One line, so every row is the same height. A description is words, links and bare commas: whatever Spotify wraps
+   them in has to run on as one line of text, or each link and each comma takes a line of its own. */
+html.tess [data-tess-row="list"] [data-encore-id="cardSubtitle"] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.tess [data-tess-row="list"] [data-encore-id="cardSubtitle"] * {
+  display: inline !important;
+  white-space: nowrap !important;
 }
 /* cards: the card itself stays unpainted; the artwork carries the shadow and the lift */
 html.tess [data-testid="home-page"] [data-encore-id="card"] {
@@ -448,6 +477,11 @@ html.tess [data-testid="home-page"] [data-encore-id="card"]:active {
 html.tess [data-testid="home-page"] [data-tess-art] {
   border-radius: 10px !important;
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+}
+/* the colour Spotify keeps ready behind a cover showed as slivers in its corners */
+html.tess [data-testid="home-page"] .main-cardImage-imageWrapper {
+  background: none !important;
+  border-radius: 10px;
 }
 html.tess [data-testid="home-page"] [data-tess-art="round"] {
   border-radius: 50% !important;
@@ -506,121 +540,60 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   margin: 0;
   font: 700 21px/1.2 var(--tess-font);
   letter-spacing: -0.015em;
+  color: #fff;
 }
 .otd-head small {
   font: 13px/1.2 var(--tess-font);
   color: var(--tess-dim);
 }
 .otd-row {
-  display: flex;
-  gap: 14px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
 }
 .otd-song {
   all: unset;
+  box-sizing: border-box;
   cursor: pointer;
-  flex: none;
-  width: 148px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-family: var(--tess-font);
-}
-.otd-art {
-  position: relative;
-  aspect-ratio: 1;
-  margin-bottom: 7px;
-  border-radius: 10px;
+  min-width: 0;
+  display: grid;
+  grid-template: "art ." 1fr "art name" 20px "art by" 18px "art when" 17px "art ." 1fr / 80px minmax(0, 1fr);
+  height: 80px;
+  column-gap: 14px;
+  padding-inline-end: 14px;
+  border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
-  transition: transform 0.35s var(--tess-spring);
+  background: rgb(255 255 255 / .06);
+  font-family: var(--tess-font);
+  transition: background-color .16s;
 }
-.otd-song:hover .otd-art {
-  transform: translateY(-4px);
-}
+/* a day with many songs stays two lines deep on any window */
+.otd-song:nth-child(n + 7) { display: none; }
+.otd-song[hidden] { display: none; }
+.otd-song:hover { background: rgb(255 255 255 / .11); }
+.otd-song:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.otd-art { grid-area: art; width: 80px; height: 80px; }
 .otd-art img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
-.otd-song b,
-.otd-song small {
-  white-space: nowrap;
+.otd-song :is(b, small, em) {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.otd-song b {
-  font-size: 14px;
-  font-weight: 650;
-}
-.otd-song small {
-  font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.6);
-}
-.otd-song em {
-  font-style: normal;
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.6);
-}
+.otd-song b { grid-area: name; color: #fff; font-size: 14px; font-weight: 650; line-height: 20px; }
+.otd-song small { grid-area: by; font-size: 12.5px; line-height: 18px; color: var(--tess-dim); }
+.otd-song em { grid-area: when; font-style: normal; font-size: 11.5px; line-height: 17px; color: rgb(255 255 255 / .6); }
 
-/* greeting + filters pinned together; the big title collapses to a compact one once you scroll (Apple large title) */
+/* Spotify pins its filters. Here they scroll away with the greeting: pills floating over covers only get in the way. */
 .tess-home-sticky {
-  isolation: isolate;
-  /* above the Dial, cards and shelves that scroll underneath it */
-  z-index: 20 !important;
+  position: relative !important;
+  top: auto !important;
 }
-.tess-home-sticky > :is(.tess-sticky-glass, div:empty) {
-  position: absolute !important;
-  inset: 0 !important;
-  height: auto !important;
-  z-index: -1;
-  opacity: 0;
-  transition: opacity 0.25s;
-}
-.tess-home-sticky.tess-compact > :is(.tess-sticky-glass, div:empty) {
-  opacity: 1 !important;
-}
-#tess-home-masthead .thm-eyebrow,
-#tess-home-masthead .thm-title {
-  transition: font-size 0.3s var(--tess-spring), opacity 0.25s, max-height 0.3s, margin 0.3s;
-}
-#tess-home-masthead .thm-eyebrow {
-  max-height: 20px;
-}
-.tess-compact #tess-home-masthead {
-  padding-top: 12px;
-}
-.tess-compact #tess-home-masthead .thm-eyebrow {
-  opacity: 0;
-  max-height: 0;
-  margin: 0;
-}
-.tess-compact #tess-home-masthead .thm-title {
-  font-size: 20px !important;
-}
-/* while the record plays the current song, its label shows that song's cover */
-#tess-dial.live .td-cover.on {
-  box-shadow: 0 10px 10px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.85);
-}
-
-/* the pinned header is the panel's own colour, not glass: it fades in as you scroll, the text is there from the start */
-.tess-home-sticky > :is(.tess-sticky-glass, div:empty) {
-  /* solid behind the whole of the filter pills, with the fade below them: nothing scrolls through a pill */
-  inset: 0 0 -16px !important;
-  pointer-events: none;
-  background: linear-gradient(180deg, var(--tess-panel, #1c1c1e) calc(100% - 16px), transparent) !important;
-  box-shadow: none !important;
-  border: 0 !important;
-  transition: opacity 0.2s ease-out !important;
-}
-#tess-home-masthead .thm-eyebrow,
-#tess-home-masthead .thm-title {
-  transition: font-size 0.18s ease-out, opacity 0.15s, max-height 0.18s, margin 0.18s !important;
-  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25);
-}
+.tess-home-sticky > :is(.tess-sticky-glass, div:empty) { display: none !important; }
 
 /* the record rests while the Dial is scrolled out of view (home.js) */
 #tess-dial.offscreen .td-record { animation-play-state: paused; }

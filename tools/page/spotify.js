@@ -591,7 +591,7 @@
       maybeFail('PlaylistAPI');
       if (scenario === 'suggested-long' || (uri === 'spotify:playlist:new1' && scenario === 'empty-playlist')) return { items: [], totalLength: 0 };
       log('PlaylistAPI.getContents', uri, offset);
-      const all = scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
+      const all = scenario === 'window-queue' && uri === state.context?.uri ? running.list : scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
       const snapshot = { items: all.slice(offset, offset + limit), totalLength: all.length };
       if (offset === 0 && window.__fake.holdPlaylist) { window.__fake.holdPlaylist--; return hold(snapshot); }
       return snapshot;
@@ -603,7 +603,7 @@
   const swatch = (i) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="hsl(${(i * 47) % 360} 55% 45%)"/><circle cx="150" cy="120" r="62" fill="hsl(${(i * 47 + 40) % 360} 70% 72%)"/></svg>`)}`;
   const queued = (i, extra = {}) => ({ type: 'track', uri: `spotify:track:q${i}`, uid: `u${i}`, name: `Running order song ${i}`, artists: [{ name: `Artist ${i}` }], album: { images: [{ url: swatch(i) }] }, images: [{ url: swatch(i) }], provider: 'context', metadata: {}, ...extra });
   const running = (() => {
-    if (!['long-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
+    if (!['long-queue', 'window-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
     const list = Array.from({ length: scenario === 'dj-empty' ? 12 : 90 }, (_, i) => queued(i));
     let now = scenario === 'dj-empty' ? 11 : 30;
     list[now] = { ...list[now], uri: t1.uri, name: t1.name, artists: t1.artists };
@@ -668,7 +668,8 @@
     },
     getState() {
       // the running scenarios leave nextItems empty, so only getQueue can fill the row
-      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(0, running.now), nextItems: [] };
+      // the real Spotify hands over only the last few songs played
+      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(scenario === 'window-queue' ? Math.max(0, running.now - 3) : 0, running.now), nextItems: [] };
       return {
         context: state.context,
         previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
@@ -719,6 +720,10 @@
       { startTimeMs: '0', words: 'One two, three', syllables: [{ startTimeMs: '0', words: 'One' }, { startTimeMs: '1200', words: 'two,' }, { startTimeMs: '4000', words: 'three' }] },
       { startTimeMs: '6000', words: 'Four five six', syllables: [{ startTimeMs: '7000', words: 'Four' }, { startTimeMs: '6000', words: 'Incomplete' }] },
       { startTimeMs: '12000', words: '♪' },
+    ] } };
+    if (scenario === 'lyrics-gap') return { lyrics: { syncType: 'LINE_SYNCED', lines: [
+      { startTimeMs: '0', words: 'Slow down and breathe' },
+      { startTimeMs: '20000', words: 'Then sing again' },
     ] } };
     if (scenario === 'lyrics-none') return { lyrics: { syncType: 'NONE', lines: [] } };
     if (scenario === 'lyrics-unsynced') return { lyrics: { syncType: 'UNSYNCED', lines: [{ startTimeMs: '0', words: 'Line one' }, { startTimeMs: '0', words: 'Line two' }] } };
@@ -1137,6 +1142,11 @@
         .stock-stats { display: flex; flex-direction: column; margin-right: 40px; }
         .stock-stats b { font-size: 32px; }
         .stock-stats > div { margin-bottom: 24px; display: flex; flex-direction: column; }
+        /* Spotify draws the rank as a disc with its two lines placed by hand, and each city as a block 40px tall */
+        .stock-stats > .stock-rank { position: relative; width: 80px; height: 80px; margin-bottom: 40px; border-radius: 50%; background: #0d72ea; display: block; }
+        .stock-rank div:first-child { position: absolute; width: 100%; top: 25%; text-align: center; font-weight: 700; font-size: 24px; line-height: 1; }
+        .stock-rank div:nth-child(2) { position: absolute; width: 100%; top: 55%; text-align: center; font-size: 11px; white-space: nowrap; }
+        .stock-stats > .stock-city { height: 40px; justify-content: space-between; margin-bottom: 16px; }
         .stock-biocol { width: 509px; margin-top: -12px; }
         .stock-bio { color: #a7a7a7; }
         .stock-details { margin-top: 24px; padding: 16px; border-radius: 8px; background: #242424; }
@@ -1145,8 +1155,8 @@
       <div class="stock-scroll"><div style="display:contents">
         ${images ? `<div class="stock-gallery"><ul>${Array.from({ length: images }, (_, i) => `<li aria-hidden="${i > 0}"><img src="${art('photo-sheet' + i)}" alt=""></li>`).join('')}</ul></div>` : ''}
         <div class="stock-content"><div class="stock-cols">
-          <div class="stock-stats"><div><b>189,292</b><span>Followers</span></div><div><b>304,974</b><span>Monthly Listeners</span></div>
-            <div><b style="font-size:15px">Ho Chi Minh City, VN</b><span>19,332 listeners</span></div><div><b style="font-size:15px">Hanoi, VN</b><span>18,454 listeners</span></div></div>
+          <div class="stock-stats"><div class="stock-rank"><div>#17</div><div>in the world</div></div><div><b>189,292</b><span>Followers</span></div><div><b>304,974</b><span>Monthly Listeners</span></div>
+            <div class="stock-city"><b style="font-size:14px">Ho Chi Minh City, VN</b><span>19,332 listeners</span></div><div class="stock-city"><b style="font-size:14px">Hanoi, VN</b><span>18,454 listeners</span></div></div>
           <div class="stock-biocol">${bio ? `<div class="stock-bio" dir="auto">${[BIO, BIO, BIO].map((p) => `<p>${p}</p>`).join('')}</div>` : ''}
             <div class="stock-details"><h2>Artist details</h2><ul><li><span>Verified by Spotify</span></li><li><span>Released music in the last year</span></li></ul></div></div>
         </div></div>
@@ -1241,6 +1251,8 @@
             </div>
           </div>
         </div>
+        <style>.main-actionBarBackground-background { position: absolute; z-index: -1; width: 100%; height: 232px; background-image: linear-gradient(rgba(0,0,0,.6), var(--background-base, #121212)); }</style>
+        <div class="main-actionBarBackground-background" style="background-color: rgb(83, 83, 83)"></div>
         ${actionBarHTML(true)}
         ${suggestedListHTML()}
       </div>`;

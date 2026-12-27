@@ -1296,6 +1296,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
   are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
   *Replaces* D-134's tint.
+- **D-201 · 27 Dec 2026 · Agent** — Changes after seeing the new look in the real app: Home's filters and a song list's
+  column names are no longer pinned (pills ran into the covers, and two glass strips stood on each other); the artist photo
+  fills the header instead of standing above a dark block; Spotify's green gives way to white and the cover's colour at
+  the variables Spotify keeps it in; Browse tiles hold their cover upright; Spotify's moving-cover button beside Play is
+  hidden, being a second picture of the cover. Krish has not judged these yet.
+- **D-200 · 27 Dec 2026 · Agent** — No Tess rule may match part of a class name and then go deeper (`[class*="tooltip"] *`)
+  (#200). With one such rule in the sheet, Chrome restyles everything inside any element whose class changes, anywhere in
+  Spotify. On a stand-in page with 6,000 elements one class change on the window's root cost 127–154 ms and now costs
+  about 1 ms. `tools/build.mjs` refuses such a rule. Matching part of a class name on the element itself stays allowed.
 - **D-149 · 26 Dec 2026 · Agent** — Tess removes the Support entry points from Spotify and Mini (#256). Mini keeps its player controls and lyric bridge. App Management still uses the existing permission helper.
 - **D-148 · 26 Dec 2026 · Agent** — The inbox stops accepting Tess Support requests before the desktop removal ships (#256). Old updaters receive an empty invite response so they clear stale invitations. Existing support data remains subject to the original retention schedule.
 - **D-153 · 25 Dec 2026 · Agent** — Wait for Spotify to create its preferences before attempting to put Tess back (#243). A fresh Spotify is stock and usable; consuming the retry before its first launch prevents recovery on the same version. Older failed attempts get one new attempt; known permission blocks keep their original cooldown. The doctor explains when Spotify or its preferences storage is missing.
@@ -1475,42 +1484,42 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Apply direct and row hides across all four recommendations. Store these decisions by account.
   Clearing listening history does not reset them. The sidebar owns the one shared tracker.
 - **D-160 · 25 Dec 2026 · Agent** — Mini freezes progress when Spotify stops, accepts artwork only from the current request, and opens the registered Spotify bundle (#231). Polls are serialized and the current track and artwork belong to the main thread. Patcher restarts use the configured bundle instead of a hard-coded path.
-- **D-161 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
-- **D-169 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
+- **D-202 · 26 Dec 2026 · Agent** — A failed artwork download tries again after 2, 4 and 8 seconds and then stops for that track, and Mini never sends play, next, previous or seek while Spotify is closed (#231). Opening Spotify prefers the `SPOTIFY` path in `updater.env` when that app exists and its bundle id is `com.spotify.client`, otherwise the registered app. *Why:* one failed cover used to leave the artwork blank for the whole song, and a control click could make macOS start a different Spotify copy.
+- **D-203 · 26 Dec 2026 · Agent** — The health inbox accepts one optional blank-player boolean (#220). An absent sample stays unknown, and yes and no are stored separately. The schema changes before the inbox deploy so old reports can keep arriving during the rollout.
 - **D-147 · 25 Dec 2026 · Agent** — Health report intake and display share their text filter outside Support (#56). Table fields are flattened to one line while the report body retains its structure.
 - **D-146 · 25 Dec 2026 · Agent** — Stopping rescue checks the recorded order window and matches the Tess path literally (#116). If the process record cannot be verified, the command leaves the process group alone.
-- **D-135 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
+- **D-204 · 25 Dec 2026 · Agent** — The workflow guide records the pause on hosted reviews (#71).
   CI and the existing review gates still apply. A review by a different provider arranged by the
   coordinating agent counts during the pause. The repository owner decides merges. The shared hub owns hosted jobs and machine watcher routing (D-120).
-- **D-170 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts`
+- **D-205 · 25 Dec 2026 · Agent** — Copy the current dev, beta, and stable update files to one `tess-parts`
   Static Assets project on `updates.janus.ing` (#248). Release jobs upload one complete snapshot after publishing to
   GitHub, with uploads off until enabled. The upload contains only allowlisted files named by content hash.
   Channel lists stay on GitHub because their signatures cover release contents while GitHub controls promotion.
   *Why.* Direct file requests leave the inbox's Free Worker quota available for reports and rescue. Cloudflare
   can cache each immutable file for a year. A hostname-specific security rule makes the public address GET-only.
-- **D-171 · 26 Dec 2026 · Agent** — Build the entire player beside Spotify and flush its files before switching (#229).
+- **D-206 · 26 Dec 2026 · Agent** — Build the entire player beside Spotify and flush its files before switching (#229).
   Apply, restore and the signed swap command share the directory lock and exchange. Missing destinations use a
   no-replace rename. Only explicit lack of support permits the older two-step swap, whose recovery still runs first.
   This keeps the original available during an interrupted copy or a rejected overlay.
-- **D-172 · 26 Dec 2026 · Agent** — Compare lock start times in UTC with a fixed locale, check for playback again
+- **D-207 · 26 Dec 2026 · Agent** — Compare lock start times in UTC with a fixed locale, check for playback again
   after waiting, and keep the previous helpers until replacements are ready (#229). The updater can recover the
   previous verifier even if a process died while moving the patcher. A failed safety copy leaves the retry available.
-- **D-173 · 26 Dec 2026 · Agent** — Leave temporary and quarantined Spotify bundles alone (#51). A working player
+- **D-208 · 26 Dec 2026 · Agent** — Leave temporary and quarantined Spotify bundles alone (#51). A working player
   keeps its existing health result and continues receiving helper updates. The installer checks both Resources
   and an existing Apps folder before deciding whether ownership is relevant (#244). The runner tests real write
   denials without changing ownership or using elevated privileges (#28).
-- **D-174 · 26 Dec 2026 · Agent** — Filter encoded home paths and email addresses before storing health fields (#112).
+- **D-209 · 26 Dec 2026 · Agent** — Filter encoded home paths and email addresses before storing health fields (#112).
   Search a bounded decoded copy and retain the original safe text so versions, counters and hashes survive.
   Support intake remains closed. The change only applies to incoming reports.
-- **D-175 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
+- **D-210 · 26 Dec 2026 · Agent** — Run the complete Go suite on macOS and exercise upgrades from pinned 0.2.22
   scripts in a scratch home (#227). Theme selection and release policy stay with the release work.
-- **D-176 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
+- **D-211 · 26 Dec 2026 · Agent** — Doctor repairs respect the updater's channel revision and install lock (#228).
   Check both patcher executables before replacement, keep the current verifier on failure and leave the updater
   in place until its replacement has passed syntax checks. Validation alone never downloads a replacement.
-- **D-177 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
+- **D-212 · 26 Dec 2026 · Agent** — Require nonempty regular executables for the patcher and verifier (#228).
   Check the staged loader and stylesheet against the downloaded copies. A refresh can return success while leaving
   the old files behind, so a baseline marker alone cannot prove this update was installed.
-- **D-178 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
+- **D-213 · 26 Dec 2026 · Agent** — Sort generated colour variables so retrying the same apply produces
   byte-identical stylesheets (#229). This makes it possible to spot a partial player by comparing every file
   with the original and the complete replacement during interruption tests.
 - **D-179 · 26 Dec 2026 · Agent** — Check Spotify again after a long copy and before rollback (#229).
@@ -1529,15 +1538,104 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-183 · 26 Dec 2026 · Agent** — Read order start times in the C locale in the command, as launchd does
   for rescue (#116). Keep the installed rescue line unchanged. Preserve standalone numeric percentages in
   incoming health reports without relaxing the handling of malformed encoded paths (#112).
-- **D-179 · 27 Dec 2026 · Agent** — Keep one signed script and stylesheet for older loaders (#200, #58).
+- **D-214 · 27 Dec 2026 · Agent** — Keep one signed script and stylesheet for older loaders (#200, #58).
   Escape non-ASCII text in the build so the cached JSON can use one byte per character. Leave the sources
   readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
   and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
   when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
-- **D-180 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
+- **D-215 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
   placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
   title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
   for missed events and leave visible animations running. The CI page and loader suites count work directly.
-- **D-181 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
+- **D-216 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
   page change or Home row replacement, including a pending animation frame. Holding a cleanup for every
   visit until theme unload retained 30 old rows and about 2,000 DOM nodes across 120 page changes.
+- **D-190 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
+  After first paint it publishes `window.__tessListening = { store, account }` and emits `tess:listening-ready`
+  on window. Read the pair again on this event, including after sign-out when it is absent. Await `store.ready`
+  before reading totals. Only this owner starts the tracker and disposes it on account changes or theme unload.
+  Settings asks for confirmation before erasing the current account’s weeks on this Mac.
+- **D-191 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
+  record stays inside its own item. Keep just the visible rows and a short buffer mounted, with a spacer for
+  the rest of the scroll range. Search and sorting always operate on the full library.
+- **D-192 · 26 Dec 2026 · Agent** — The weekly record takes its colour from the covers (#181).
+  One colour a day since D-194; a colour per song read as noise. Missing colours fall back to grey. The current cover
+  is the label. Each turn represents an hour of music heard on this Mac. Podcasts keep their own time.
+  The list and the selected week use the same period so a sleeve always explains a part of that record.
+  A day reads as sittings (one row for songs played in a row from the same saved item, split after half an
+  hour of silence), as in the approved mock-up: a list of three-minute songs buried what the evening was.
+  The native collapsed rail remains available. The optional For you now group uses the account’s shared
+  TessTaste ranking. Background changes wait for the pointer to leave before changing the order.
+- **D-193 · 27 Dec 2026 · Krish** — "The Apple Music premium sort of vibe, with Spotify's algorithm and where applicable
+  our version in this." This replaces the neutral grey panels, the pill bar and the earlier hi-fi idea. The window is one
+  dark surface lit by a cover, with no boxes; `DESIGN.md` holds the rules.
+- **D-194 · 27 Dec 2026 · Agent** — A calm library (#181), after Krish called the outlined, capital-letter sidebar bad.
+  The week is a line above the library instead of a poster, each day is one colour, thin days share a heading, and
+  pointing at the record no longer swaps the library for a list of songs.
+- **D-195 · 27 Dec 2026 · Agent** — Spotify's own Mix keeps its editor. Tess draws the mix as one wave and opens that
+  editor at a join instead of building a second one. Loudness comes from Spotify's waveform extension; when it is
+  missing the wave is a plain band.
+- **D-196 · 27 Dec 2026 · Krish / Agent** — Home is a long, varied feed (Krish: it "looks very plain, Spotify's homepage
+  scrolls on for quite a bit"). All of Spotify's rows stay, in three shapes by turns. Considered: one shape for every
+  row; one giant feature card. Tess's own picks step aside when Spotify's shortcuts grid is there, since both named the
+  same things.
+- **D-197 · 27 Dec 2026 · Krish / Agent** — The playlist page is simpler (Krish: "there's too much to take in"): one record
+  per album, no labels, no arrange switch, no disc. Considered: keeping a spine per song with labels and a switch.
+- **D-198 · 27 Dec 2026 · Agent** — Spotify hands covers out as `spotify:image:` and `spotify:mosaic:` links that can be
+  read only when loaded without `crossOrigin`, while `i.scdn.co` is the opposite. Tess tries the right way first. A
+  picture that can be shown but not read is shown and never used for a colour.
+- **D-199 · 27 Dec 2026 · Agent** — Shelf arrows are marked 450 ms after a page stops changing, all measured before any is
+  marked (#200). Marking them while Spotify was still drawing made the page lay itself out again for every row.
+- **D-184 · 27 Dec 2026 · Agent** — The full-screen player is one deck with one record (#183, #173, #58). The arm is
+  part of the deck and never travels with the record on opening, so its bearing is always where it is drawn and it can
+  be grabbed at any moment. The record stays solid between the bar and its place; the words and buttons leave before
+  the page shows through. Artwork turns into Vinyl by the cover shrinking onto the label, not by a cross-fade.
+  Every move starts from what is on screen, so a second press half way never jumps (`tools/test-page.mjs`,
+  "interrupting the player"). Only the label and the run-out turn, on the compositor; the light stays where it is, as
+  it does in a room, and the page runs no frame callbacks for it. Under the queue the real lyrics leave the page at
+  once and a still copy fades, because a test holds that nothing under the queue follows the song.
+  `tools/shoot-stage.mjs` takes the pictures and frozen frame sheets used to judge this.
+  The Dial on Home lies flat, so it keeps a plain record: an arm on a tilted record cannot be picked up, and it draws more.
+- **D-217 · 27 Dec 2026 · Agent** — After the full page checks on the joined look: Play is on the bar's true centre at every
+  width, except under 600 where the song's name gets the room instead. The window's light is capped by what the quietest
+  grey words need, measured on the strengthened colour, because a pure red cover lit the top of the window at 2.9 to 1
+  (now over 4.5). Considered: darkening every cover equally, which would have dulled the ones that already read.
+- **D-218 · 27 Dec 2026 · Agent** — The library's 3D record turns for 3 s on a new song, not 12 (#200, changes D-52 for this
+  record only), and stays still under the full-screen player. Every frame of its turn is a new drawing, about 700 of them
+  per song, where the big record only has its label turned by the compositor. Considered: no turn at all; the full 12 s.
+- **D-219 · 27 Dec 2026 · Krish / Agent** — Spotify's sign-in screen gets the Tess look: a record lying flat, the sign-in
+  under it (#293; Krish picked it over a sleeve beside the form). It is one stylesheet, no script and no added element,
+  and it says nothing about Tess, so it cannot pass for Tess asking for a password. Every control, message and option is
+  Spotify's. Considered: a sleeve composition; a drawn element added to the page; keeping Spotify's blurred picture.
+- **D-220 · 27 Dec 2026 · Agent** — The sign-in stylesheet goes in only inside a checked folder switch (#293). `refresh`
+  writes it only when its folder is outside every app bundle, which is the updater's staged copy; a new flag was
+  rejected because the updater already on a Mac runs that first refresh and would not pass it. A page Tess does not
+  know is left alone; a failed write abandons the whole staged folder; a replacement without the sign-in app is refused.
+  The updater notes which theme and patcher were staged together and stages once when that pair changes, since an
+  older updater refreshes the live folder and `reapply` only handles a stock Spotify. That note is written before the
+  switch and renamed after it, so one that cannot be written stops the switch instead of repeating it.
+- **D-221 · 27 Dec 2026 · Agent** — An archive counts as Spotify's only if it opens, its page ends with `</html>` and
+  names at least one script of its own, and every such script is there (#293). A backup is replaced only from a whole `xpui.spa`
+  and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
+  tries the other one. Considered: size alone; a list of known checksums per version, which
+  would refuse every Spotify not yet listed.
+- **D-222 · 27 Dec 2026 · Krish / Agent** — The top search field and Home are 44 high (Krish: "insanely small now"), with
+  a 22 house on the field's quiet fill; the rest of the strip stays 32. Considered: 40; Spotify's own 48; a plain
+  house with no circle.
+- **D-223 · 27 Dec 2026 · Agent** — A Home list row's description is one line with an ellipsis, so rows are all one
+  height. Considered: two lines, which leaves a short name under a shorter row's text and uneven rows.
+- **D-224 · 27 Dec 2026 · Krish / Agent** — The whole app takes its colour from the song (Krish: "what happened to the
+  live album-colour based backgrounds" and "a more aligned-with-song-artwork sort of theme"). One palette per cover: an
+  accent in one CSS variable, and three deep colours each held to 4.5:1 for the quietest words. The light is painted
+  once and only moved, in about ten steps a second: always while music plays full screen, 20 s after a new song or play elsewhere. Considered: the
+  blurred cover itself (a pale or dim cover came out flat grey); drifting for ever on Home (about a third of a
+  processor core, D-52); tinting panels and glass too (muddy).
+- **D-225 · 27 Dec 2026 · Agent** — Lyrics ran late in some songs because a line-timed lyric had its words spread all the
+  way to the next line, breaks included, and the backup source's blank "singing stops here" lines were thrown away.
+  Words are now spread over the time the line takes to sing (by syllables, about 0.45 s each, never past 95% of the
+  gap), a line starts to brighten and scroll 0.22 s early so it is lit when sung, and full screen each word fills.
+  A word with its own time can be clicked; otherwise the line's start is used. Considered: a fixed earlier offset,
+  which would have made well-timed songs early; filling words in the small panel too (a repaint every frame).
+- **D-226 · 27 Dec 2026 · Agent** — The queue's way back: Spotify hands over only the last few songs played, so the rest
+  is read from the playlist, album or liked songs being played (not while shuffled), and remembered as songs pass. At
+  most 1000 songs back. Considered: only remembering, which starts empty every launch.

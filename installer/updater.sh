@@ -924,7 +924,14 @@ while read -r name sha url _src; do
   esac
   [ "$name" = theme ] && [ -n "$skip_theme" ] && continue
   [ "$name" = mini ] && [ -n "$skip_mini" ] && continue
-  [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ] && continue
+  if [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sha" ]; then
+    # `theme-staged` names the theme and patcher that went into Spotify together through a staged refresh. Without it the
+    # sign-in screen may be unstyled: an older updater refreshes the live folder, which leaves sign-in alone, a patcher
+    # can arrive after its theme, and reapply handles only a stock Spotify (#293). Stage once more for each new pair; a
+    # swap that waits or fails is tried again next time.
+    [ "$name" = theme ] && [ -d "$APPS/xpui" ] && [ ! -f "$APPS/xpui.spa" ] &&
+      [ "$(cat "$STATE/theme-staged" 2>/dev/null)" != "$sha $(cat "$STATE/patcher" 2>/dev/null)" ] || continue
+  fi
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
@@ -1001,6 +1008,10 @@ while read -r name sha url _src; do
       require_update_lock
       [ ! -f "$APPS/xpui.spa" ] && [ "$theme_build" = "$(spotify_build)" ] && [ "$theme_player" = "$(player_id)" ] || continue
       if spotify_running && spotify_playing; then continue; fi
+      # Written before the switch and renamed after it: a record that cannot be written must stop the switch, not leave
+      # it to be made again every 20 minutes (#293).
+      [ ! -d "$STATE/theme-staged" ] && echo "$sha $(cat "$STATE/patcher" 2>/dev/null)" > "$STATE/theme-staged.new" ||
+        { problem "theme: could not record the install"; continue; }
       mkdir -p "$CONF/Themes" && copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || { problem "theme: could not save settings"; continue; }
       require_update_lock
       if [ "$theme_build" != "$(spotify_build)" ] || [ "$theme_player" != "$(player_id)" ] ||
@@ -1025,6 +1036,9 @@ while read -r name sha url _src; do
   fi
   require_update_lock
   echo "$sha" > "$STATE/$name.new" && mv -f "$STATE/$name.new" "$STATE/$name" || continue
+  # A rename that fails would have this switch made again on every run; leave this theme alone instead.
+  [ "$name" != theme ] || mv -f "$STATE/theme-staged.new" "$STATE/theme-staged" ||
+    { touch "$STATE/bad-theme-$sha"; problem "theme: could not record the install; not repeating it"; }
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"

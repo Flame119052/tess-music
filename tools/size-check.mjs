@@ -25,13 +25,13 @@ const PAGE_PLAY = `${ROW} button:is([aria-label="Play"], [aria-label="Pause"], [
 const VIEWS = {
   home: {
     need: { ...TOP, ...BAR, chip1: '#main-view :is([data-encore-id="chip"], [data-testid="chip"])', greet: '#tess-home-masthead .thm-title' },
-    groups: [['back', 'forward'], ['home', 'search'], ['news', 'friends', 'me'], ['create', 'expand'], ['libSearch', 'show'], ['tabQueue', 'tabRecent'],
-      ['shuffle', 'prev', 'play', 'next', 'repeat'], ['lyrics', 'queue', 'devices', 'mini', 'vol', 'more']],
+    groups: [['back', 'forward'], ['home', 'search'], ['news', 'friends', 'me'], ['create', 'expand'], ['tabQueue', 'tabRecent'],
+      ['shuffle', 'prev', 'play', 'next', 'repeat', 4], ['lyrics', 'queue', 'devices', 'mini', 'vol', 'more', 4]],
     margins: [['greet', 'left', 'page'], ['chip1', 'left', 'page']],
   },
   playlist: {
     need: { ...BAR, pagePlay: PAGE_PLAY, cover: '#main-view .main-entityHeader-imageContainer', card: '?#tess-dna', rowMore: `${ROW} button[aria-label^="More options"]` },
-    groups: [['shuffle', 'prev', 'play', 'next', 'repeat']],
+    groups: [['shuffle', 'prev', 'play', 'next', 'repeat', 4]],
     row: true,
     margins: [['cover', 'left', 'page'], ['pagePlay', 'left', 'page']],
   },
@@ -83,8 +83,10 @@ function measure(view, spec, region) {
     if (r.b < 0 || r.y > innerHeight) continue;
     const text = (e.innerText || '').trim();
     const small = '[data-testid="PanelHeader_CloseButton"] button, [data-encore-id="chip"], [data-testid="chip"], [role="tab"], .tt-filter, .tn-look button, .tess-side-look button, .tn-sync button, .tess-hero-switch button, .Root__right-sidebar-peek [data-encore-id="buttonPrimary"]';
-    const want = e.matches(small) ? 28
-      : e.matches('.tb-play, .tb-art') ? 36
+    // the full-screen player's transport is larger than the rest: it is the stage
+    const want = e.matches('#global-nav-bar :is([aria-label="Home"], form[role="search"])') ? 44 : e.matches(small) ? 28
+      : e.matches('#tess-np .tn-play') ? 68 : e.matches('#tess-np :is(.tn-prev, .tn-next)') ? 56 : e.matches('#tess-np :is(.tn-shuffle, .tn-repeat)') ? 36
+      : e.matches('#tess-bar .tb-art') ? 72 : e.matches('#tess-bar .tb-play') ? 46 : e.matches('#tess-bar button') ? 34
         : e.matches('.tn-play') || (e.closest('[data-testid="action-bar-row"]') && /^(Play|Pause)\b/.test(e.getAttribute('aria-label') || '')) ? 40
           : 32;
     const worded = e.querySelector(':scope > span') && getComputedStyle(e.querySelector(':scope > span'), '::after').content !== 'none';
@@ -111,10 +113,15 @@ export function judge(m) {
     const size = `${c.name}: x ${n(c.x)}–${n(c.r)}, ${n(c.w)}×${n(c.h)}`;
     check(near(c.h, c.want) && (!c.icon || near(c.w, c.want)), `${size} (want ${c.icon ? c.want + '×' : 'height '}${c.want})`);
   }
-  for (const [name, e] of Object.entries(m.named)) if (!e) check(false, `${name}: missing`);
+  for (const [name, e] of Object.entries(m.named)) {
+    // a bar too narrow for shuffle and repeat keeps them in its More menu (core.js MORE)
+    if (!e && !(m.named.more && /^(shuffle|repeat)$/.test(name))) check(false, `${name}: missing`);
+  }
   for (const group of spec.groups) {
-    const there = group.map((k) => [k, m.named[k]]).filter(([, e]) => e);
-    for (let i = 1; i < there.length; i++) check(near(there[i][1].x - there[i - 1][1].r, 8), `gap ${there[i - 1][0]} → ${there[i][0]}: ${n(there[i][1].x - there[i - 1][1].r)} (want 8)`);
+    // a group ends with its own gap when that is not 8
+    const gap = typeof group.at(-1) === 'number' ? group.at(-1) : 8;
+    const there = group.filter((k) => k !== gap).map((k) => [k, m.named[k]]).filter(([, e]) => e);
+    for (let i = 1; i < there.length; i++) check(near(there[i][1].x - there[i - 1][1].r, gap), `gap ${there[i - 1][0]} → ${there[i][0]}: ${n(there[i][1].x - there[i - 1][1].r)} (want ${gap})`);
   }
   if (spec.row && m.row.length > 1) {
     m.row.slice(1).forEach((e, i) => { const g = e.x - m.row[i].r, want = i ? 8 : 16; check(near(g, want), `action row gap ${i + 1}: ${n(g)} (want ${want})`); });
@@ -132,18 +139,18 @@ export function judge(m) {
     check(near(m.content.r - N.card.r, page), `playlist card right margin: ${n(m.content.r - N.card.r)} (want ${page})`);
   }
   if (N.bar) {
-    check(near(N.bar.h, 52), `bar height: ${n(N.bar.h)} (want 52)`);
-    const first = N.shuffle || N.prev, last = N.more || N.vol || N.mini || N.devices || N.queue;
-    const rightFirst = N.quality || N.lyrics || N.queue || N.more;
-    check(near(first.x - N.bar.x, 8) && near(N.bar.r - last.r, 8), `bar end padding: ${n(first.x - N.bar.x)} and ${n(N.bar.r - last.r)} (want 8 and 8)`);
-    const left = N.song.x - (N.repeat || N.next).r, right = rightFirst.x - N.song.r;
-    check(near(left, right) && left >= 15, `song centred between the groups: ${n(left)} left, ${n(right)} right (want equal, at least 16)`);
+    // the cover is the glass's left end; Play is on the bar's centre whatever the song is called
+    check(near(N.bar.h, 64), `bar height: ${n(N.bar.h)} (want 64)`);
+    const first = N.shuffle || N.prev, last = N.vol || N.more || N.mini || N.devices || N.queue;
+    check(near(N.art.x - N.bar.x, 0) && near(N.bar.r - last.r, 18), `bar end padding: ${n(N.art.x - N.bar.x)} and ${n(N.bar.r - last.r)} (want 0 and 18)`);
+    check(near((N.play.x + N.play.r) / 2, (N.bar.x + N.bar.r) / 2), `Play on the bar's centre: ${n((N.play.x + N.play.r) / 2 - (N.bar.x + N.bar.r) / 2)} away`);
+    check(N.heart.r <= first.x - 7, `space between the song and the buttons: ${n(first.x - N.heart.r)} (want at least 8)`);
   }
   if (m.view === 'home') {
     check(N.home.x - N.forward.r >= 15, `space between the history pair and Home: ${n(N.home.x - N.forward.r)} (want at least 16)`);
     check(N.news.x - N.search.r >= 15, `space between search and the right group: ${n(N.news.x - N.search.r)} (want at least 16)`);
     if (N.libSearch) check(near(N.libSearch.x - m.lib.x, 16), `library search left margin: ${n(N.libSearch.x - m.lib.x)} (want 16)`);
-    if (N.show) check(near(m.lib.r - N.show.r, 16), `library Show right margin: ${n(m.lib.r - N.show.r)} (want 16)`);
+    if (N.show && N.libSearch) check(N.show.x > N.libSearch.x && N.show.r <= N.libSearch.r, 'the filter button sits inside the search box');
     if (N.tabQueue && !m.floating) check(near(N.tabQueue.x - m.side.x, 16), `queue tabs left margin: ${n(N.tabQueue.x - m.side.x)} (want 16)`);
     if (N.close?.glyph && !m.floating) check(near(m.side.r - N.close.glyph.r, 16), `panel close glyph right margin: ${n(m.side.r - N.close.glyph.r)} (want 16)`);
     if (N.jamClose?.glyph && !m.floating) check(near(m.side.r - N.jamClose.glyph.r, 16), `Jam close glyph right margin: ${n(m.side.r - N.jamClose.glyph.r)} (want 16)`);

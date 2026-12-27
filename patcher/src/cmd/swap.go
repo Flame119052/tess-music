@@ -59,7 +59,10 @@ func SwapApps(args []string) int {
 		if err := copyTreeAt(dirfd, src, stepped); err != nil {
 			return err
 		}
-		return verifyCopyAt(dirfd, src)
+		if err := verifyCopyAt(dirfd, src); err != nil {
+			return err
+		}
+		return checkPlayerArchiveAt(dirfd)
 	})
 	if err != nil {
 		utils.PrintError("Spotify's interface folder was left as it was: " + err.Error())
@@ -183,6 +186,44 @@ func copyInterface(src, dst string, archives bool) error {
 			return err
 		}
 		copied, err := os.Lstat(to)
+		if err != nil {
+			return err
+		}
+		if !copied.Mode().IsRegular() || copied.Size() != info.Size() {
+			return fmt.Errorf("short interface copy: %s", e.Name())
+		}
+	}
+	return nil
+}
+
+// copyOtherArchives keeps the parts of Spotify that are never unpacked. The stage is built from the unpacked folders,
+// so any other archive Spotify ships would be missing from the folder that replaces Apps.
+func copyOtherArchives(backup, stage string) error {
+	entries, err := os.ReadDir(backup)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name, packed := strings.CutSuffix(e.Name(), ".spa")
+		if !packed {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(stage, name)); err == nil && st.IsDir() {
+			continue
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("invalid interface file %s", e.Name())
+		}
+		if err := utils.CopyFile(filepath.Join(backup, e.Name()), stage); err != nil {
+			return err
+		}
+		copied, err := os.Lstat(filepath.Join(stage, e.Name()))
 		if err != nil {
 			return err
 		}
