@@ -624,7 +624,7 @@
       maybeFail('PlaylistAPI');
       if (scenario === 'suggested-long' || (uri === 'spotify:playlist:new1' && scenario === 'empty-playlist')) return { items: [], totalLength: 0 };
       log('PlaylistAPI.getContents', uri, offset);
-      const all = scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
+      const all = scenario === 'window-queue' && uri === state.context?.uri ? running.list : scenario.startsWith('header-') ? playlistTracks.slice(0, 1) : playlistData.get(uri) || (scenario === 'short-playlist' ? playlistTracks.slice(0, 2) : playlistTracks);
       const snapshot = { items: all.slice(offset, offset + limit), totalLength: all.length };
       if (offset === 0 && window.__fake.holdPlaylist) { window.__fake.holdPlaylist--; return hold(snapshot); }
       return snapshot;
@@ -636,7 +636,7 @@
   const swatch = (i) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="hsl(${(i * 47) % 360} 55% 45%)"/><circle cx="150" cy="120" r="62" fill="hsl(${(i * 47 + 40) % 360} 70% 72%)"/></svg>`)}`;
   const queued = (i, extra = {}) => ({ type: 'track', uri: `spotify:track:q${i}`, uid: `u${i}`, name: `Running order song ${i}`, artists: [{ name: `Artist ${i}` }], album: { images: [{ url: swatch(i) }] }, images: [{ url: swatch(i) }], provider: 'context', metadata: {}, ...extra });
   const running = (() => {
-    if (!['long-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
+    if (!['long-queue', 'window-queue', 'dj-queue', 'dj-empty'].includes(scenario)) return null;
     const list = Array.from({ length: scenario === 'dj-empty' ? 12 : 90 }, (_, i) => queued(i));
     let now = scenario === 'dj-empty' ? 11 : 30;
     list[now] = { ...list[now], uri: t1.uri, name: t1.name, artists: t1.artists };
@@ -701,7 +701,8 @@
     },
     getState() {
       // the running scenarios leave nextItems empty, so only getQueue can fill the row
-      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(0, running.now), nextItems: [] };
+      // the real Spotify hands over only the last few songs played
+      if (running) return { context: state.context, item: running.list[running.now], previousItems: running.list.slice(scenario === 'window-queue' ? Math.max(0, running.now - 3) : 0, running.now), nextItems: [] };
       return {
         context: state.context,
         previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
@@ -752,6 +753,10 @@
       { startTimeMs: '0', words: 'One two, three', syllables: [{ startTimeMs: '0', words: 'One' }, { startTimeMs: '1200', words: 'two,' }, { startTimeMs: '4000', words: 'three' }] },
       { startTimeMs: '6000', words: 'Four five six', syllables: [{ startTimeMs: '7000', words: 'Four' }, { startTimeMs: '6000', words: 'Incomplete' }] },
       { startTimeMs: '12000', words: '♪' },
+    ] } };
+    if (scenario === 'lyrics-gap') return { lyrics: { syncType: 'LINE_SYNCED', lines: [
+      { startTimeMs: '0', words: 'Slow down and breathe' },
+      { startTimeMs: '20000', words: 'Then sing again' },
     ] } };
     if (scenario === 'lyrics-none') return { lyrics: { syncType: 'NONE', lines: [] } };
     if (scenario === 'lyrics-unsynced') return { lyrics: { syncType: 'UNSYNCED', lines: [{ startTimeMs: '0', words: 'Line one' }, { startTimeMs: '0', words: 'Line two' }] } };
