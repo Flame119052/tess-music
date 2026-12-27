@@ -783,7 +783,7 @@ esac
     const s = sandbox();
     mkdirSync(join(s.apps, 'login'));
     const page = join(s.apps, 'login/index.html');
-    const stockPage = '<head></head><body><script src="/login.js"></script></body>';
+    const stockPage = '<html><head></head><body><script src="/login.js"></script></body></html>';
     writeFileSync(page, stockPage);
     writeFileSync(join(s.apps, 'login/login.js'), '// sign in');
     const prefs = join(s.box, 'prefs'), backup = join(s.box, 'backup'), dist = join(s.box, 'dist'), next = join(s.box, 'next');
@@ -839,6 +839,25 @@ esac
     assert.equal(readFileSync(join(s.apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE\n', 'Spotify was not switched');
     assert.ok(!existsSync(join(s.state, 'theme')), 'and the theme is not recorded');
     assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /theme: could not record the install/);
+  }
+
+  {
+    // #293: nor is it switched in again and again when only the final rename of the record fails.
+    const s = sandbox();
+    const theme = join(s.fixtures, 'Tess');
+    mkdirSync(theme);
+    writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE unrenamed theme');
+    writeFileSync(join(theme, 'user.css'), 'body { color: red; }');
+    const archive = join(s.fixtures, 'theme.tgz');
+    execFileSync('tar', ['-czf', archive, '-C', s.fixtures, 'Tess']);
+    writeFileSync(join(s.fixtures, 'components.txt'), `theme ${sha(readFileSync(archive))} test://installer source\n`);
+    writeFileSync(join(s.bin, 'mv'), '#!/bin/sh\nfor last; do :; done\ncase $last in */theme-staged) exit 1 ;; esac\nexec /bin/mv "$@"\n');
+    chmodSync(join(s.bin, 'mv'), 0o755);
+    s.run({ TESS_ASSET: archive });
+    s.run({ TESS_ASSET: archive });
+    const log = readFileSync(join(s.tess, 'guard.log'), 'utf8');
+    assert.equal(log.split('theme: updated').length - 1, 1, 'switched in once');
+    assert.match(log, /theme: could not record the install; not repeating it/);
   }
 
   {

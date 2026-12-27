@@ -1036,7 +1036,9 @@ while read -r name sha url _src; do
   fi
   require_update_lock
   echo "$sha" > "$STATE/$name.new" && mv -f "$STATE/$name.new" "$STATE/$name" || continue
-  [ "$name" != theme ] || mv -f "$STATE/theme-staged.new" "$STATE/theme-staged"
+  # A rename that fails would have this switch made again on every run; leave this theme alone instead.
+  [ "$name" != theme ] || mv -f "$STATE/theme-staged.new" "$STATE/theme-staged" ||
+    { touch "$STATE/bad-theme-$sha"; problem "theme: could not record the install; not repeating it"; }
   touch "$LOCK"
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"
