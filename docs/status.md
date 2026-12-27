@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Tess DJ card and Home's light, 27 Dec 2026
+
+The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
+Home (D-229, D-230). Checked on the stand-in page only. Still to judge in real Spotify: the look and the cost.
+
 ## Pop-ups, 27 Dec 2026
 
 Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share one glass lit by the playing cover
