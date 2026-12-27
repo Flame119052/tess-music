@@ -536,7 +536,7 @@
     dial.querySelector('.td-sub').textContent = [it.reason || reasonFor(it), it.subtitle].filter(Boolean).join(' · ');
     const live = isCurrent(it);
     const song = P.data?.item;
-    const songArt = imageOf(song?.metadata?.image_large_url || song?.metadata?.image_url || '');
+    const songArt = imageOf(song?.metadata?.image_xlarge_url || song?.metadata?.image_large_url || song?.metadata?.image_url || '');
     dial.querySelector('.td-record i').style.backgroundImage = `url("${live && songArt ? songArt : it.img}")`;
     dial.classList.toggle('live', live);
     if (live && song) {
