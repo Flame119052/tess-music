@@ -302,16 +302,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('__clickedBeforeRest'), true, 'the test clicked before the rest of the player was built');
       assert.ok(await page.until('document.querySelector("#tess-np.open") !== null'), 'the first click opened the player');
       assert.equal(await page.run('__fake.logs.filter(s => s === "next").length'), 1, 'transport runs once');
-      assert.deepEqual(await page.run(`['TessListening', 'TessRecord3D'].map(name => {
-        const lazy = typeof Object.getOwnPropertyDescriptor(window, name)?.get === 'function';
-        const api = window[name];
-        return lazy && typeof api.create === 'function' && api === window[name];
-      })`), [true, true]);
+      assert.deepEqual(await page.run('__lazyAtBar'), [true, true, true], 'nothing post-paint is compiled when the bar appears');
+      assert.ok(await page.run(`['TessListening', 'TessRecord3D'].every(name => typeof window[name].create === 'function' && window[name] === window[name])`));
     }, { first: `window.__tessLoader = 1; window.__tessVersion = '0.1.0';
       const firstBar = new MutationObserver(() => {
         const bar = document.getElementById('tess-bar');
         if (!bar) return;
         firstBar.disconnect();
+        window.__lazyAtBar = ['TessListening', 'TessRecord3D', 'TessSidebar'].map(name => typeof Object.getOwnPropertyDescriptor(window, name)?.get === 'function');
         window.__clickedBeforeRest = !document.getElementById('tess-np');
         bar.querySelector('.tb-next').click();
         bar.querySelector('.tb-art').click();
@@ -1028,13 +1026,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${pick}.dataset.uri !== "${before}"`));
       await page.run('document.querySelector(".tt-hide").click()');
       assert.ok(await page.run(`!!hiddenPick && [...document.querySelectorAll('.tt-list .tt-item')].some(n=>n.dataset.uri===hiddenPick && !n.closest('.tt-pick'))`));
-    }, {first:`window.TessTaste = {
-      order(items,{surface,limit}) {
-        if (surface!=='sidebar' || !limit) throw Error();
+    }, {first:`const standIn = {
+      order(items,options) {
+        const {surface,limit} = options;
+        if (surface!=='sidebar') return real.order(items,options);
+        if (!limit) throw Error();
         return items.filter(i => i.uri === (window.reverse?'spotify:album:alb1':'spotify:playlist:pl2') && i.uri!==window.hiddenPick).map(item=>({item,reason:'Fixture'}));
       },
       hide(uri) { window.hiddenPick=uri; }
-    }`}),
+    };
+    let real;
+    Object.defineProperty(window, 'TessTaste', { get: () => ({ ...real, ...standIn }), set(value) { real = value; } });`}),
 
     it('shelf names are readable before hover and Local Files stays in its own space', 'normal', async page => {
       await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
