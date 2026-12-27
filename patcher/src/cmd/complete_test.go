@@ -22,6 +22,10 @@ func makeSpa(mark string, leaveOut ...string) string {
 	for _, name := range leaveOut {
 		delete(files, name)
 	}
+	return zipOf(files)
+}
+
+func zipOf(files map[string]string) string {
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
 	for _, name := range []string{"index.html", "app.js"} {
@@ -39,19 +43,30 @@ func makeSpa(mark string, leaveOut ...string) string {
 	return b.String()
 }
 
+// Pages that name no whole script of their own: nothing shows they arrived whole.
+var cutPages = map[string]string{
+	"cut off at the script tag": `<html><head></head><body><script`,
+	"cut off in the reference":  `<html><body><script src="/app.js`,
+	"cut off before the close":  `<html><body><script src="/app.js"`,
+	"only an inline script":     `<html><body><script></script></body></html>`,
+}
+
 // Only a real xpui.spa may replace a backup: a sign-in archive left beside the unpacked player must not.
 func TestOnlyAWholePlayerArchiveIsBackupable(t *testing.T) {
 	for name, c := range map[string]struct {
 		files map[string]string
 		want  bool
 	}{
-		"stock":                       {map[string]string{"xpui.spa": spa(t, "x"), "login.spa": spa(t, "l")}, true},
-		"updated on top of Tess":      {map[string]string{"xpui.spa": spa(t, "x"), "xpui/index.html": "p"}, true},
-		"sign-in beside the unpacked": {map[string]string{"login.spa": spa(t, "l"), "xpui/index.html": "p"}, false},
-		"sign-in alone":               {map[string]string{"login.spa": spa(t, "l")}, false},
-		"one byte player":             {map[string]string{"xpui.spa": "x"}, false},
-		"half a player":               {map[string]string{"xpui.spa": spa(t, "x")[:60]}, false},
-		"player without its script":   {map[string]string{"xpui.spa": spa(t, "x", "app.js")}, false},
+		"stock":                               {map[string]string{"xpui.spa": spa(t, "x"), "login.spa": spa(t, "l")}, true},
+		"updated on top of Tess":              {map[string]string{"xpui.spa": spa(t, "x"), "xpui/index.html": "p"}, true},
+		"sign-in beside the unpacked":         {map[string]string{"login.spa": spa(t, "l"), "xpui/index.html": "p"}, false},
+		"sign-in alone":                       {map[string]string{"login.spa": spa(t, "l")}, false},
+		"one byte player":                     {map[string]string{"xpui.spa": "x"}, false},
+		"half a player":                       {map[string]string{"xpui.spa": spa(t, "x")[:60]}, false},
+		"player without its script":           {map[string]string{"xpui.spa": spa(t, "x", "app.js")}, false},
+		"unpacked sign-in, no archive":        {map[string]string{"xpui.spa": spa(t, "x"), "login/index.html": "p"}, false},
+		"unpacked sign-in beside its archive": {map[string]string{"xpui.spa": spa(t, "x"), "login.spa": spa(t, "l"), "login/index.html": "p"}, true},
+		"broken sign-in archive":              {map[string]string{"xpui.spa": spa(t, "x"), "login.spa": "x"}, false},
 	} {
 		dir := t.TempDir()
 		for file, text := range c.files {
@@ -59,6 +74,13 @@ func TestOnlyAWholePlayerArchiveIsBackupable(t *testing.T) {
 		}
 		if got := spotifystatus.Get(dir).IsBackupable(); got != c.want {
 			t.Errorf("%s: backupable = %v", name, got)
+		}
+	}
+	for name, page := range cutPages {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "xpui.spa"), zipOf(map[string]string{"index.html": page, "app.js": "x"}))
+		if spotifystatus.Get(dir).IsBackupable() {
+			t.Errorf("%s: backupable", name)
 		}
 	}
 }
@@ -73,6 +95,8 @@ func TestSwapRefusesABrokenSignIn(t *testing.T) {
 		"page without its script": {"login/index.html": page},
 		"page with empty script":  {"login/index.html": page, "login/app.js": ""},
 		"one byte page":           {"login/index.html": "<"},
+		"page cut off":            {"login/index.html": `<html><body><script`, "login/app.js": "x"},
+		"archived page cut off":   {"login.spa": zipOf(map[string]string{"index.html": `<html><body><script`, "app.js": "x"})},
 	} {
 		setupApps(t)
 		write(t, filepath.Join(appDestPath, "login.spa"), spa(t, "live"))

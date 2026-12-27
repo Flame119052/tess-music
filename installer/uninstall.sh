@@ -125,12 +125,17 @@ stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
 # leave Spotify a blank window. unzip is on every Mac.
 sound() {  # <.spa>
   [ -f "$1" ] && unzip -tqq "$1" >/dev/null 2>&1 || return 1
-  _page=$(unzip -p "$1" index.html 2>/dev/null) || return 1
-  case $_page in *"<script"*) ;; *) return 1 ;; esac
-  for _js in $(printf '%s\n' "$_page" | grep -o "<script[^>]*[[:space:]]src=[\"'][^\"']*" | sed "s/.*src=.//; s/[?#].*//"); do
+  # Read as one line, so a tag split across lines is still found.
+  _page=$(unzip -p "$1" index.html 2>/dev/null | LC_ALL=C tr '\n\r\t' '   ')
+  _own=""
+  for _js in $(printf '%s\n' "$_page" | grep -o "<script[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"'][^\"']*[\"'][^>]*>" |
+    sed "s/.*[[:space:]]src[[:space:]]*=[[:space:]]*[\"']//; s/[\"'].*//; s/[?#].*//"); do
     case $_js in *://*|//*|*xpui-modules.js) continue ;; esac
     [ "$(unzip -p "$1" "${_js#/}" 2>/dev/null | wc -c)" -gt 0 ] || return 1
+    _own=1
   done
+  # A page cut off before or inside its script tag names nothing.
+  [ -n "$_own" ]
 }
 # A copy that can restore this Spotify: a whole player, and a whole sign-in app when there is one to put back.
 whole() {

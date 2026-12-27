@@ -2,7 +2,6 @@ package utils
 
 import (
 	"archive/zip"
-	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,18 +11,17 @@ import (
 	"strings"
 )
 
-var scriptSrc = regexp.MustCompile(`(?i)<script\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']`)
+var scriptSrc = regexp.MustCompile(`(?i)<script\b[^>]*?\ssrc\s*=\s*["']([^"']+)["'][^>]*>`)
 
-// CheckApp reports whether fsys holds a Spotify app that can start: its page, and every script that page loads from it.
+// CheckApp reports whether fsys holds a Spotify app that can start: its page, which names at least one script of its
+// own, and every such script.
 // A file that merely exists proves nothing: a cut-off archive or a page without its script leaves a blank window.
 func CheckApp(fsys fs.FS) error {
 	page, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {
 		return fmt.Errorf("no page: %w", err)
 	}
-	if !bytes.Contains(bytes.ToLower(page), []byte("<script")) {
-		return fmt.Errorf("the page loads no script")
-	}
+	own := 0
 	for _, found := range scriptSrc.FindAllSubmatch(page, -1) {
 		src, _, _ := strings.Cut(string(found[1]), "?")
 		src, _, _ = strings.Cut(src, "#")
@@ -40,6 +38,11 @@ func CheckApp(fsys fs.FS) error {
 		if err != nil || len(script) == 0 {
 			return fmt.Errorf("the page's script %s is missing or empty", name)
 		}
+		own++
+	}
+	// A page cut off before or inside its script tag names nothing.
+	if own == 0 {
+		return fmt.Errorf("the page loads no script of its own")
 	}
 	return nil
 }
