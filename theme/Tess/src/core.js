@@ -2024,8 +2024,7 @@
   onDispose(() => npWatch.disconnect());
   listen(window, 'resize', () => { closeMore(); fitLayout(); });
   onDraw(fitLayout, { selectors: ['.Root__nav-bar', '.Root__main-view', '.Root__right-sidebar', '.Root__top-container'], roots: ['.Root__right-sidebar'] });
-  // the columns are not always drawn when Tess starts
-  every(2000, fitLayout);
+  // The shared placement timer also covers columns that appear late.
   fitLayout();
 
   // ---------------- liquid glass ----------------
@@ -4708,6 +4707,8 @@
     const path = route();
     if (path === from) return;
     lastLibRoute = path;
+    // A route change need not touch the sidebar DOM. Keep its selection in the same frame.
+    if (!document.hidden) markTimeline();
     const m = path.match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (m) {
       const uri = 'spotify:playlist:' + m[1];
@@ -4733,7 +4734,7 @@
   };
   listen(document, 'visibilitychange', () => {
     if (document.hidden) { libWasHidden = true; return; }
-    if (libWasHidden) { libWasHidden = false; resyncLibrary(); }
+    if (libWasHidden) { libWasHidden = false; markTimeline(); resyncLibrary(); }
     else if (libDirty || libNeedsRefresh) resyncLibrary();
   });
   listen(window, 'online', () => { libWasHidden = false; resyncLibrary(); });
