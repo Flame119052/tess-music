@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Startup and live updates, 27 Dec 2026
+
+[Draft #290](https://github.com/Flame119052/tess-music/pull/290) brings the playing bar up with working controls
+and shares the work of handling simultaneous song and player updates. The [Linux measurements](startup-profile.md)
+still miss the 10 ms startup goal. A heavily slowed launch can show Spotify's own bar first. The real Mac
+launch, visible playback, idle CPU and memory still need checking. This work has not shipped.
+
 ## Theme integration, 26 Dec 2026
 
 [Draft #287](https://github.com/Flame119052/tess-music/pull/287) combines the verified cached start, live Spotify

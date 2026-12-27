@@ -1443,3 +1443,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   during later measurements. The grid fixtures can run with `node tools/test-content-grid.mjs --stand-in`.
   The glass maps keep their full resolution and reuse the identical pixels along each straight edge (#200).
   Their SVG filters live in a Tess-owned element so a late encode cannot queue a second page layout on show.
+- **D-179 · 27 Dec 2026 · Agent** — Keep one signed script and stylesheet for older loaders (#200, #58).
+  Escape non-ASCII text in the build so the cached JSON can use one byte per character. Leave the sources
+  readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
+  and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
+  when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
+- **D-180 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
+  placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
+  title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
+  for missed events and leave visible animations running. The CI page and loader suites count work directly.
+- **D-181 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
+  page change or Home row replacement, including a pending animation frame. Holding a cleanup for every
+  visit until theme unload retained 30 old rows and about 2,000 DOM nodes across 120 page changes.
