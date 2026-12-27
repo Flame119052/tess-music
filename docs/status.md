@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Listening record in the library, 26 Dec 2026
+
+The sidebar draft on `next/sidebar` (#181, #187, #189) shows this account’s week on this Mac, with a record you
+can explore by day, past weeks, and a separate sort on each library shelf. Settings can erase the record.
+Checks use generated art and listening on a stand-in page. Real Spotify, VoiceOver and Mac performance remain
+open. This draft has not shipped.
+
 ## Listening on Home, 27 Dec 2026
 
 The `next/taste` draft on top of `next/all` adds a current-song shortcut, distinct covers, lasting Home
