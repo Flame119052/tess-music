@@ -7,219 +7,494 @@
 // done and failed on its status file) and never hands it a token, and a Mac without it keeps the plain dialogs.
 // Usage: node tools/test-updater.mjs
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const boxes = [];
+import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const INSTALL_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const SUPPORT_TOKEN = `tess_${'e'.repeat(64)}`;
 
-function sandbox({ stock = false, fresh = false, realDoctor = false, tessName = 'Tess', denyDitto = false } = {}) {
-  const box = mkdtempSync(join(tmpdir(), 'tess-updater-test-'));
-  boxes.push(box);
-  const tess = join(box, tessName);
-  const state = join(tess, 'state');
-  const bin = join(box, 'fake-bin');
-  const spotify = join(box, 'Spotify.app');
-  const apps = join(spotify, 'Contents', 'Resources', 'Apps');
-  const config = join(box, 'config');
-  const fixtures = join(box, 'fixtures');
-  for (const dir of [state, bin, apps, config, fixtures, join(tess, 'bin', 'patcher')]) mkdirSync(dir, { recursive: true });
+const waitFor = (file, what) => {
+  const deadline = Date.now() + 15000;
+  while (!existsSync(file) && Date.now() < deadline) execFileSync('/bin/sleep', ['0.05']);
+  assert.ok(existsSync(file), what);
+};
 
-  writeFileSync(join(spotify, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.spotify.client</string><key>CFBundleShortVersionString</key><string>1.3.9.2055</string></dict></plist>
-`);
-  if (stock) {
-    writeFileSync(join(apps, 'xpui.spa'), 'stock Spotify interface\n');
-  } else {
-    mkdirSync(join(apps, 'xpui', 'extensions'), { recursive: true });
-    writeFileSync(join(apps, 'xpui', 'index.html'), 'spicetifyWrapper\n');
-    writeFileSync(join(apps, 'xpui', 'extensions', 'theme.js'), 'TESS_BASELINE\n');
-    writeFileSync(join(apps, 'xpui', 'user.css'), 'old css\n');
-  }
-
-  writeFileSync(join(tess, 'updater.sh'), readFileSync(join(root, 'installer', 'updater.sh')));
-  writeFileSync(join(tess, 'wake.sh'), readFileSync(join(root, 'installer', 'wake.sh')));
-  chmodSync(join(tess, 'updater.sh'), 0o755);
-  chmodSync(join(tess, 'wake.sh'), 0o755);
-  // A known id, so an invite for this Mac can be made in a test (#137).
-  writeFileSync(join(tess, 'install-id'), INSTALL_ID);
-  writeFileSync(join(tess, 'updater.env'), `SPOTIFY='${spotify}'\nTESS_CONFIG='${config}'\nTESS_PARTS_CHANNEL='beta'\n`);
-  writeFileSync(join(tess, 'doctor.sh'), realDoctor ? readFileSync(join(root, 'installer', 'doctor.sh')) : `#!/bin/zsh
-echo "$1" >> "$TESS_DOCTOR_LOG"
-if [ "$1" = --validate ] && [ -f "$TESS_REJECT" ] && grep -q "new installer" "$TESS_HOME/installer.sh"; then exit 1; fi
-if [ "$1" = --report ]; then touch "$TESS_REPORTED"; fi
-exit 0
-`);
-  chmodSync(join(tess, 'doctor.sh'), 0o755);
-  writeFileSync(join(tess, 'installer.sh'), 'old installed installer\n');
-  chmodSync(join(tess, 'installer.sh'), 0o755);
-  if (!fresh) writeFileSync(join(state, 'installer'), `${sha('old installed installer\n')}\n`);
-  writeFileSync(join(state, '.heartbeat'), '');
-
-  writeFileSync(join(tess, 'bin', 'patcher', 'tess-verify'), `#!/bin/sh
-[ "$TESS_VERIFY_FAIL" = 1 ] && exit 1
-case "$1" in
-  *support-install.sh) [ "$TESS_VERIFY_INSTALL_FAIL" = 1 ] && exit 1 ;;
-esac
-exit 0
-`);
-  writeFileSync(join(tess, 'bin', 'patcher', 'tess-patcher'), `#!/bin/zsh
-APPS="$TESS_TEST_SPOTIFY/Contents/Resources/Apps"
-case "$*" in
-  *can-write*) exit "\${TESS_CAN_WRITE:-0}" ;;
-  # The same checked swap the Go patcher does: copy beside Apps, check it, switch with two renames.
-  *"swap-apps"*)
-    [ -n "$TESS_SWAP_EXIT" ] && { echo "tess-patcher: macOS denied the copy" >&2; exit "$TESS_SWAP_EXIT"; }
-    [ "$TESS_SWAP_FAIL" = 1 ] && exit 1
-    dest=$2; src=$3
-    [ -d "$src" ] || exit 1
-    old="$dest.tess-old"; new="$dest.tess-new"
-    if [ ! -d "$dest" ] && [ -d "$old" ]; then mv "$old" "$dest" || exit 1; fi
-    rm -rf "$new"; mkdir -p "$new" || exit 3
-    cp -R "$src"/. "$new"/ || { rm -rf "$new"; exit 1; }
-    { [ -s "$new/xpui.spa" ] || [ -s "$new/xpui/index.html" ]; } || { rm -rf "$new"; exit 1; }
-    rm -rf "$old"
-    if [ -d "$dest" ]; then mv "$dest" "$old" || { rm -rf "$new"; exit 1; }; fi
-    mv "$new" "$dest" || { [ -d "$old" ] && mv "$old" "$dest"; rm -rf "$new"; exit 1; }
-    rm -rf "$old"; exit 0 ;;
-  *"backup apply"*)
-    echo apply >> "$TESS_PATCHER_LOG"
-    stage="$APPS.tess-fake"; rm -rf "$stage"; mkdir -p "$stage/xpui/extensions"
-    echo spicetifyWrapper > "$stage/xpui/index.html"
-    echo TESS_BASELINE > "$stage/xpui/extensions/theme.js"
-    if [ "$TESS_APPLY_FAIL" = 1 ]; then
-      echo partial > "$stage/xpui/index.html"
-      rm -rf "$APPS"; mv "$stage" "$APPS"; exit 1
-    fi
-    rm -rf "$APPS"; mv "$stage" "$APPS"; exit 0 ;;
-  *" -v"*|-v) exit 0 ;;
-  *config*) exit 0 ;;
-esac
-exit 0
-`);
-  chmodSync(join(tess, 'bin', 'patcher', 'tess-verify'), 0o755);
-  chmodSync(join(tess, 'bin', 'patcher', 'tess-patcher'), 0o755);
-
-  writeFileSync(join(bin, 'pmset'), '#!/bin/sh\n[ "$TESS_PLAYING" = 1 ] && echo \'pid 42(Spotify): PreventUserIdleSystemSleep named: "Spotify playing audio"\'\n');
-  writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\necho "$@" >> "$TESS_LAUNCH_LOG"\nexit 0\n');
-  writeFileSync(join(bin, 'open'), '#!/bin/sh\necho "$@" >> "$TESS_OPEN_LOG"\nexit 0\n');
-  writeFileSync(join(bin, 'curl'), `#!/bin/sh
-echo "$@" >> "$TESS_CURL_LOG"
-[ "$TESS_LIST_FAIL" = 1 ] && exit 22
-out=""; url=""; fmt=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out=$2; shift 2 ;;
-    -w) fmt=$2; shift 2 ;;
-    *://*) url=$1; shift ;;
-    *) shift ;;
-  esac
-done
-# <body> <status>: the body goes where -o points, and -w '%{http_code}' prints the status, as curl does.
-send() {
-  if [ -n "$out" ]; then printf '%s' "$1" > "$out"; else printf '%s' "$1"; fi
-  [ "$fmt" = '%{http_code}' ] && printf '%s' "$2"
-  return 0
-}
-case "$url" in
-  *components.txt*) cp "$TESS_COMPONENTS" "$out" ;;
-  *components.sig*) cp "$TESS_SIGNATURE" "$out" ;;
-  */v1/support/invite/check)
-    [ "$TESS_INVITE_CHECK_FAIL" = 1 ] && exit 22
-    send "\${TESS_INVITE_CHECK_JSON-{\\"invited\\":false}}" 200 ;;
-  */v1/support/invite/claim)
-    # A network miss is an exit code, not a status: it must never look like an answer.
-    [ "$TESS_INVITE_CLAIM_FAIL" = 1 ] && exit 22
-    send "\${TESS_INVITE_CLAIM_JSON-{\\"error\\":\\"not found\\"}}" "\${TESS_INVITE_CLAIM_STATUS:-200}" ;;
-  *support-install.sig)
-    [ "$TESS_SUPPORT_ASSET_FAIL" = 1 ] && exit 22
-    cp "$TESS_SUPPORT_SIG" "$out" ;;
-  *support-install.sh)
-    [ "$TESS_SUPPORT_ASSET_FAIL" = 1 ] && exit 22
-    cp "$TESS_SUPPORT_INSTALL" "$out" ;;
-  *dist/manifest.json) send '{"version":"10.0.0"}' 200 ;;
-  test://doctor) cp "$TESS_DOCTOR_ASSET" "$out" ;;
-  test://installer) cp "$TESS_ASSET" "$out" ;;
-  test://invite) cp "$TESS_INVITE_ASSET" "$out" ;;
-  *) exit 22 ;;
-esac
-`);
-  for (const name of ['pmset', 'launchctl', 'curl', 'open']) chmodSync(join(bin, name), 0o755);
-  if (denyDitto) {
-    // macOS App Management, as the kernel enforces it for a script launchd started under /bin/zsh: /usr/bin/ditto
-    // may not create anything inside Spotify.app. Copying *out* of Spotify is allowed, which is what the staging does.
-    writeFileSync(join(bin, 'ditto'), `#!/bin/sh
-last=""
-for a in "$@"; do case "$a" in -*) ;; *) last=$a ;; esac; done
-case "$last" in
-  "$TESS_TEST_SPOTIFY"/Contents/Resources/*)
-    echo "ditto: $last: Operation not permitted" >&2
-    echo "$last" >> "$TESS_DITTO_LOG"
-    exit 71 ;;
-esac
-exec /usr/bin/ditto "$@"
-`);
-    chmodSync(join(bin, 'ditto'), 0o755);
-  }
-
-  const asset = '#!/bin/sh\necho new installer\n';
-  const assetSha = sha(asset);
-  const supportInstall = `#!/bin/sh
-printf '%s' "\${TESS_SUPPORT_TOKEN-}" > "$TESS_INSTALL_TOKEN_OUT"
-printf '%s' "$*" > "$TESS_INSTALL_ARGV_OUT"
-[ -n "\${TESS_INSTALL_SLEEP-}" ] && sleep "$TESS_INSTALL_SLEEP"
-exit "\${TESS_INSTALL_EXIT:-0}"
-`;
-  const supportInstallSha = sha(supportInstall);
-  writeFileSync(join(fixtures, 'installer.sh'), asset);
-  writeFileSync(join(fixtures, 'components.txt'), `installer ${assetSha} test://installer test-source\nversion 9.9.9\nsupport-install ${supportInstallSha}\n`);
-  writeFileSync(join(fixtures, 'components.sig'), 'test-signature\n');
-  // The signed Tess Support installer (real one: support/mac/install.sh). The sandbox stands in for it with a stub that
-  // records the token it was handed, so the test can prove how it arrived.
-  writeFileSync(join(fixtures, 'support-install.sh'), supportInstall);
-  writeFileSync(join(fixtures, 'support-install.sig'), 'support-signature\n');
-
-  const env = {
-    ...process.env,
-    PATH: `${bin}:${process.env.PATH}`,
-    TESS_TEST: '1',
-    TESS_HOME: tess,
-    TESS_CONFIG: config,
-    TESS_TEST_SPOTIFY: spotify,
-    TESS_FORCE: '1',
-    TESS_COMPONENTS: join(fixtures, 'components.txt'),
-    TESS_SIGNATURE: join(fixtures, 'components.sig'),
-    TESS_ASSET: join(fixtures, 'installer.sh'),
-    TESS_CURL_LOG: join(box, 'curl.log'),
-    TESS_DOCTOR_LOG: join(box, 'doctor.log'),
-    TESS_PATCHER_LOG: join(box, 'patcher.log'),
-    TESS_LAUNCH_LOG: join(box, 'launchctl.log'),
-    TESS_DITTO_LOG: join(box, 'ditto.log'),
-    TESS_REJECT: join(box, 'reject'),
-    TESS_REPORTED: join(box, 'reported'),
-    // The invite check and the support installer (#137). The inbox here is the fake curl's own address, so a sandbox
-    // can never reach the real Worker.
-    TESS_INBOX: 'test://inbox',
-    TESS_SUPPORT_CONFIG: join(box, 'hermes', 'profiles', 'tess-support', 'config.yaml'),
-    TESS_SUPPORT_INSTALL: join(fixtures, 'support-install.sh'),
-    TESS_SUPPORT_SIG: join(fixtures, 'support-install.sig'),
-    TESS_INSTALL_TOKEN_OUT: join(box, 'support-token.out'),
-    TESS_INSTALL_ARGV_OUT: join(box, 'support-argv.out'),
-    TESS_OPEN_LOG: join(box, 'open.log'),
-  };
-  const run = (extra = {}) => execFileSync('/bin/zsh', [join(tess, 'updater.sh')], { env: { ...env, ...extra }, encoding: 'utf8' });
-  return { box, tess, state, spotify, apps, config, fixtures, env, asset, assetSha, run };
-}
+const launchLog = (s) => (existsSync(join(s.box, 'launchctl.log')) ? readFileSync(join(s.box, 'launchctl.log'), 'utf8') : '');
 
 try {
+  for (const loseOwnership of [false, true]) {
+    const s = sandbox({ realDoctor: true });
+    const pause = join(s.box, 'curl-pause');
+    const lock = join(s.tess, '.installing');
+    const child = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], {
+      env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    try {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(pause + '.entered') && Date.now() < deadline) {
+        execFileSync('/bin/sleep', ['0.05']);
+      }
+      assert.ok(existsSync(pause + '.entered'), 'first updater holds the lock during download');
+      if (loseOwnership) {
+        writeFileSync(lock, 'installer');
+      } else {
+        const owner = readFileSync(lock, 'utf8');
+        const old = new Date(Date.now() - 60 * 60 * 1000);
+        utimesSync(lock, old, old);
+        execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), '--validate'], { env: s.env });
+        assert.ok(existsSync(lock), 'doctor does not remove a live but aged lock');
+        const before = readFileSync(join(s.box, 'curl.log'), 'utf8');
+        s.run();
+        s.run();
+        assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), before, 'neither the second nor third updater starts downloading');
+        assert.equal(readFileSync(lock, 'utf8'), owner, 'the first updater keeps ownership after sleep');
+        assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), 'old installed installer\n');
+      }
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+    if (loseOwnership) {
+      assert.equal(readFileSync(lock, 'utf8'), 'installer', 'a run that lost ownership cannot delete the next owner’s marker');
+      assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), 'old installed installer\n', 'lost ownership stops before installation');
+    } else {
+      assert.ok(!existsSync(lock), 'the owner releases the marker when it finishes');
+      assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset);
+    }
+  }
+  // --- one lock rule for installing, updating and removing (#229) ---
+  {
+    // An install beside a running update: it must refuse, download nothing and leave the update's lock alone.
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const pause = join(s.box, 'update-pause');
+    const lock = join(s.tess, '.installing');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    try {
+      waitFor(pause + '.entered', 'the update is in its download');
+      const owner = readFileSync(lock, 'utf8');
+      const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
+      const launchBefore = launchLog(s);
+      const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+        env: installerEnv(s, dist, { TESS_WAIT: '0' }), encoding: 'utf8', timeout: 30000,
+      });
+      assert.notEqual(refused.status, 0, 'the install line refuses while an update holds the lock: ' + refused.stdout + refused.stderr);
+      assert.match(refused.stdout, /already (installing|updating)/i, 'it says what is running');
+      assert.equal(readFileSync(lock, 'utf8'), owner, 'the install never takes over the update\'s lock');
+      assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'the refused install downloads nothing');
+      assert.equal(launchLog(s), launchBefore, 'the refused install changes no launch job');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'the update the install waited for still finishes');
+    assert.ok(!existsSync(lock), 'and leaves no lock behind');
+  }
+  {
+    // An update beside a running install: it must find the lock held and leave.
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const pause = join(s.box, 'install-pause');
+    const lock = join(s.tess, '.installing');
+    const installer = spawn('/bin/sh', [join(s.box, 'install.sh')], {
+      env: installerEnv(s, dist, { TESS_LIST_PAUSE: pause, TZ: 'HST10', LC_ALL: 'en_US.UTF-8' }), stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => installer.once('exit', resolve));
+    try {
+      waitFor(pause + '.entered', 'the install is in its download');
+      assert.match(readFileSync(lock, 'utf8'), /^installer:/, 'the install holds the lock before it downloads');
+      const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
+      s.run({ TZ: 'UTC0', LC_ALL: 'C' });
+      assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'no update starts while the install runs');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+    s.run();
+    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'the update runs once the install has finished');
+  }
+  {
+    // An update killed half way leaves its marker behind; the next update must still work.
+    const s = sandbox();
+    const pause = join(s.box, 'killed-pause');
+    const lock = join(s.tess, '.installing');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    try {
+      waitFor(pause + '.entered', 'the update is in its download');
+      updater.kill('SIGKILL');
+      await exited;
+      assert.ok(existsSync(lock), 'a killed update leaves its marker behind');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+    // The download it started can still hold the lock's descriptor for a moment.
+    let free = false;
+    for (let i = 0; i < 200 && !free; i++) {
+      free = spawnSync('/usr/bin/lockf', ['-k', '-t', '0', lock + '.guard', '/usr/bin/true']).status === 0;
+      if (!free) execFileSync('/bin/sleep', ['0.05']);
+    }
+    assert.ok(free, 'the kernel releases the update lock when the last process holding it exits');
+    s.run();
+    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'the next update works after a killed one');
+    assert.ok(!existsSync(lock), 'and its owner clears the marker');
+  }
+  {
+    // An install killed half way must not keep the next update waiting.
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const pause = join(s.box, 'install-pause');
+    const lock = join(s.tess, '.installing');
+    const installer = spawn('/bin/sh', [join(s.box, 'install.sh')], {
+      env: installerEnv(s, dist, { TESS_LIST_PAUSE: pause }), stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => installer.once('exit', resolve));
+    try {
+      waitFor(pause + '.entered', 'the install is in its download');
+      assert.match(readFileSync(lock, 'utf8'), /^installer:/, 'the install holds the lock');
+      installer.kill('SIGKILL');
+      await exited;
+      assert.ok(existsSync(lock), 'a killed install leaves its marker behind');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+    s.run();
+    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'a killed install does not block the next update');
+  }
+  {
+    // A running update gets a fair time to finish: the install waits for it instead of turning the person away, and
+    // stops the helpers so nothing new starts while it works.
+    const s = sandbox({ stock: true, realDoctor: true });
+    const dist = installDist(s);
+    const pause = join(s.box, 'fair-pause');
+    // the update has already tried this Spotify version, so it leaves Spotify alone and the install that follows has
+    // a stock Spotify to work on
+    writeFileSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055'), '');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    waitFor(pause + '.entered', 'the update is in its download');
+    const installLog = join(s.box, 'install.log');
+    const out = openSync(installLog, 'w');
+    const installer = spawn('/bin/sh', [join(s.box, 'install.sh')], {
+      env: installerEnv(s, dist, { TESS_WAIT: '30' }), stdio: ['ignore', out, out],
+    });
+    const installed = new Promise((resolve) => installer.once('exit', resolve));
+    execFileSync('/bin/sleep', ['1']);
+    writeFileSync(pause + '.release', '');
+    await exited;
+    closeSync(out);
+    assert.equal(await installed, 0, 'the install goes ahead once the update has finished: ' + readFileSync(installLog, 'utf8'));
+    assert.match(launchLog(s), /bootout \S*music\.tess\.guard/, 'the install stops the update helper');
+    assert.match(launchLog(s), /bootout \S*music\.tess\.wake/, 'and the wake check');
+    assert.ok(!existsSync(join(s.tess, '.installing')), 'no lock is left behind');
+  }
+  {
+    // An install that fails after it stopped the helpers leaves the Mac as it found it: they run again, and no lock
+    // of its own is left behind.
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const r = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+      env: installerEnv(s, dist, { TESS_WAIT: '1' }), encoding: 'utf8', timeout: 120000,
+    });
+    assert.notEqual(r.status, 0, 'this install fails: ' + r.stdout + r.stderr);
+    assert.ok(existsSync(join(s.loaded, 'music.tess.guard')), 'the update helper runs again');
+    assert.ok(existsSync(join(s.loaded, 'music.tess.wake')), 'and the wake check');
+    assert.ok(!existsSync(join(s.tess, '.installing')), 'and no lock is left behind');
+  }
+  {
+    // …and when the update never finishes, the install stops with a clear message and changes nothing.
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const pause = join(s.box, 'stuck-pause');
+    const lock = join(s.tess, '.installing');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    try {
+      waitFor(pause + '.entered', 'the update is in its download');
+      const owner = readFileSync(lock, 'utf8');
+      const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
+      const launchBefore = launchLog(s);
+      const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+        env: installerEnv(s, dist, { TESS_WAIT: '1' }), encoding: 'utf8', timeout: 60000,
+      });
+      assert.notEqual(refused.status, 0, 'the install refuses while an update is still running: ' + refused.stdout + refused.stderr);
+      assert.match(refused.stdout, /already updating/i, 'it says what is running');
+      assert.equal(readFileSync(lock, 'utf8'), owner, 'the update keeps its lock');
+      assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'the refused install downloads nothing');
+      assert.equal(launchLog(s), launchBefore, 'and changes no launch job');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+  }
+  {
+    // An updater started by hand through a relative path is noticed: it keeps the marker and the kernel lock.
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const pause = join(s.box, 'relative-pause');
+    const lock = join(s.tess, '.installing');
+    const updater = spawn('/bin/zsh', ['updater.sh'], { cwd: s.tess, env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    try {
+      waitFor(pause + '.entered', 'the hand-started update is in its download');
+      const owner = readFileSync(lock, 'utf8');
+      const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+        env: installerEnv(s, dist, { TESS_WAIT: '0' }), encoding: 'utf8', timeout: 60000,
+      });
+      assert.notEqual(refused.status, 0, 'the install refuses beside a hand-started update: ' + refused.stdout + refused.stderr);
+      assert.equal(readFileSync(lock, 'utf8'), owner, 'the update keeps its lock');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      await exited;
+    }
+  }
+  // Markers that older versions leave. An empty one names nobody, so it must not block; a three-field one is judged
+  // by the process it names, so a live one is not taken over and a dead one does not wedge the install.
+  for (const [what, line] of [
+    ['an empty marker from an older Tess', ''],
+    ['a dead three-field owner', 'updater:999999:abc123\n'],
+  ]) {
+    const s = sandbox({ stock: true, realDoctor: true });
+    const dist = installDist(s);
+    writeFileSync(join(s.tess, '.installing'), line);
+    const r = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+      env: installerEnv(s, dist, { TESS_WAIT: '1' }), encoding: 'utf8', timeout: 120000,
+    });
+    assert.equal(r.status, 0, what + ' does not block the install: ' + r.stdout + r.stderr);
+    assert.ok(!existsSync(join(s.tess, '.installing')), what + ' leaves no lock behind');
+  }
+  {
+    const s = sandbox({ realDoctor: true });
+    const dist = installDist(s);
+    const lock = join(s.tess, '.installing');
+    const owner = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+    try {
+      const line = 'updater:' + owner.pid + ':abc123\n';
+      writeFileSync(lock, line);
+      const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+        env: installerEnv(s, dist, { TESS_WAIT: '0' }), encoding: 'utf8', timeout: 60000,
+      });
+      assert.notEqual(refused.status, 0, 'a live three-field owner is not taken over: ' + refused.stdout + refused.stderr);
+      assert.equal(readFileSync(lock, 'utf8'), line, 'its marker is left alone');
+    } finally { owner.kill('SIGKILL'); }
+  }
+  {
+    // The same rule for an update: an older update that is still alive is not taken over, a dead one does not wedge it.
+    const s = sandbox();
+    const lock = join(s.tess, '.installing');
+    const owner = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+    try {
+      const line = 'updater:' + owner.pid + ':abc123\n';
+      writeFileSync(lock, line);
+      s.run();
+      assert.equal(existsSync(lock) ? readFileSync(lock, 'utf8') : '', line, 'an older update that is still alive is not taken over');
+    } finally { owner.kill('SIGKILL'); }
+    writeFileSync(lock, 'updater:999999:abc123\n');
+    s.run();
+    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'a dead older update does not wedge this one');
+    assert.ok(!existsSync(lock), 'and its own marker is cleared');
+  }
+  {
+    // Two installs at the same moment: the marker is taken in one step, so only one of them can own it.
+    const s = sandbox({ stock: true, realDoctor: true });
+    const dist = installDist(s);
+    const a = join(s.box, 'pause-a'), b = join(s.box, 'pause-b');
+    const first = spawn('/bin/sh', [join(s.box, 'install.sh')], { env: installerEnv(s, dist, { TESS_LIST_PAUSE: a, TESS_WAIT: '3' }), stdio: 'ignore' });
+    const second = spawn('/bin/sh', [join(s.box, 'install.sh')], { env: installerEnv(s, dist, { TESS_LIST_PAUSE: b, TESS_WAIT: '3' }), stdio: 'ignore' });
+    const codes = Promise.all([new Promise((r) => first.once('exit', r)), new Promise((r) => second.once('exit', r))]);
+    const deadline = Date.now() + 15000;
+    while (!existsSync(a + '.entered') && !existsSync(b + '.entered') && Date.now() < deadline) execFileSync('/bin/sleep', ['0.05']);
+    assert.ok(existsSync(a + '.entered') || existsSync(b + '.entered'), 'one install reaches its download');
+    execFileSync('/bin/sleep', ['4']);
+    const entered = [a, b].filter((p) => existsSync(p + '.entered'));
+    assert.equal(entered.length, 1, 'only one install owns the marker');
+    writeFileSync(entered[0] + '.release', '');
+    const [ca, cb] = await codes;
+    assert.equal([ca, cb].filter((c) => c === 0).length, 1, 'exactly one install finishes');
+    assert.ok(!existsSync(join(s.tess, '.installing')), 'and the owner takes its marker with it');
+  }
+  {
+    // tess repair, the rescue line's repair order and its update order all finish: none of them may wait on the shell
+    // that started it, whose own command line names the script it started.
+    const verifyOf = (s) => join(s.tess, 'bin', 'patcher', 'tess-verify');
+    const installerIn = (s) => {
+      const installer = join(s.tess, 'installer.sh');
+      writeFileSync(installer, readFileSync(join(root, 'installer', 'tess-install.sh')));
+      return installer;
+    };
+    // the rescue line runs an order as a background job of a shell whose own arguments name the script
+    const order = (s, dist, cmd) => spawnSync('/bin/sh', ['-c', 'set -m; "$@" >> "$0" 2>&1 < /dev/null & pid=$!; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; wait "$pid"; exit $?', join(s.box, 'order.log'), ...cmd], {
+      env: installerEnv(s, dist, { TESS_WAIT: '1' }), encoding: 'utf8', timeout: 180000,
+    });
+    {
+      const s = sandbox({ stock: true, realDoctor: true });
+      const dist = installDist(s);
+      const repair = order(s, dist, ['/usr/bin/env', 'TESS_CHANNEL=stable', 'TESS_VERIFY=' + verifyOf(s), '/bin/sh', installerIn(s)]);
+      assert.equal(repair.status, 0, "the rescue line's repair order finishes: " + repair.stdout + repair.stderr + readFileSync(join(s.box, 'order.log'), 'utf8'));
+    }
+    {
+      const s = sandbox({ stock: true, realDoctor: true });
+      const dist = installDist(s);
+      const tess = spawnSync('/bin/sh', ['-c', 'exec /usr/bin/env TESS_CHANNEL=stable TESS_VERIFY="$1" /bin/sh "$2"', '_', verifyOf(s), installerIn(s)], {
+        env: installerEnv(s, dist, { TESS_WAIT: '1' }), encoding: 'utf8', timeout: 180000,
+      });
+      assert.equal(tess.status, 0, 'tess repair finishes: ' + tess.stdout + tess.stderr);
+    }
+    {
+      const s = sandbox({ realDoctor: true });
+      const dist = installDist(s);
+      const update = order(s, dist, ['/usr/bin/env', 'TESS_FORCE=1', '/bin/zsh', join(s.tess, 'updater.sh')]);
+      assert.equal(update.status, 0, "the rescue line's update order finishes: " + update.stdout + update.stderr + readFileSync(join(s.box, 'order.log'), 'utf8'));
+    }
+  }
+  {
+    // A stop order must not leave the marker behind, and must never remove another run's.
+    const s = sandbox({ realDoctor: true });
+    const pause = join(s.box, 'term-pause');
+    const lock = join(s.tess, '.installing');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore', detached: true });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    waitFor(pause + '.entered', 'the update is in its download');
+    assert.match(readFileSync(lock, 'utf8'), /^updater:/, 'the update holds the marker');
+    process.kill(-updater.pid, 'SIGTERM');
+    await exited;
+    assert.ok(!existsSync(lock), 'a stopped update takes its own marker with it');
+  }
+  {
+    const s = sandbox({ realDoctor: true });
+    const pause = join(s.box, 'term-pause');
+    const lock = join(s.tess, '.installing');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore', detached: true });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    waitFor(pause + '.entered', 'the update is in its download');
+    const foreign = 'installer:4242:ThuJan101:00:002026:abc123\n';
+    writeFileSync(lock, foreign);
+    process.kill(-updater.pid, 'SIGTERM');
+    await exited;
+    assert.equal(readFileSync(lock, 'utf8'), foreign, "a stopped update never removes another run's marker");
+  }
+  {
+    // …and a folder swap is never cut off, even when the whole process group is told to stop.
+    const s = sandbox({ stock: true });
+    const pause = join(s.box, 'swap-pause');
+    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], {
+      env: { ...s.env, TESS_APPLY_FAIL: '1', TESS_SWAP_PAUSE: pause }, stdio: 'ignore', detached: true,
+    });
+    const exited = new Promise((resolve) => updater.once('exit', resolve));
+    waitFor(pause + '.entered', 'the rollback swap has started');
+    process.kill(-updater.pid, 'SIGTERM');
+    execFileSync('/bin/sleep', ['0.5']);
+    assert.ok(!existsSync(pause + '.done'), 'the swap is still held when the stop order arrives');
+    writeFileSync(pause + '.release', '');
+    await exited;
+    assert.ok(existsSync(pause + '.done'), 'the swap finished although the update was told to stop');
+    assert.ok(!existsSync(join(s.tess, '.installing')), 'and the stopped update left no marker behind');
+  }
+  {
+    const s = sandbox({ realDoctor: true });
+    s.run();
+    const doctor = (mode) => execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), mode], { env: s.env, encoding: 'utf8' });
+    const report = () => { doctor('--heartbeat'); return JSON.parse(readFileSync(join(s.tess, 'last-report.json'), 'utf8')); };
+    doctor('--validate');
+    assert.match(report().status, /spotify=tess/, 'healthy Spotify is reported as running Tess');
+    for (const css of ['user.css', 'colors.css']) {
+      const file = join(s.apps, 'xpui', css);
+      rmSync(file);
+      assert.doesNotMatch(report().status, /spotify=tess/, 'missing ' + css + ' is reported');
+      assert.throws(() => doctor('--validate'), 'missing ' + css + ' is a problem');
+      writeFileSync(file, 'css');
+    }
+    writeFileSync(join(s.apps, 'xpui.spa'), 'new stock Spotify');
+    assert.match(report().status, /spotify=mixed/, 'mixed files are reported');
+    assert.throws(() => doctor('--validate'), 'mixed files are a problem');
+    s.run();
+    assert.ok(!existsSync(join(s.apps, 'xpui.spa')), 'updater repairs the mixed state');
+    doctor('--validate');
+
+    rmSync(s.spotify, { recursive: true });
+    writeFileSync(join(s.tess, 'updater.env'), "SPOTIFY=''\n");
+    rmSync(join(s.box, 'patcher.log'), { force: true });
+    assert.match(report().status, /spotify=missing/);
+    assert.ok(!existsSync(join(s.box, 'patcher.log')), 'doctor does not change the patcher config without Spotify');
+  }
+  {
+    const s = sandbox({ stock: true, firstOpen: true });
+    s.run();
+    assert.ok(existsSync(join(s.apps, 'xpui.spa')), 'Spotify stays stock until first open');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'first open does not consume the retry');
+    assert.ok(!existsSync(join(s.box, 'patcher.log')), 'patcher is not called before prefs exists');
+    assert.doesNotMatch(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /couldn't apply yet/);
+    writeFileSync(s.prefs, '');
+    s.run();
+    assert.ok(existsSync(join(s.apps, 'xpui', 'index.html')), 'Tess applies once Spotify creates prefs');
+  }
+  {
+    const s = sandbox({ stock: true });
+    const support = dirname(s.prefs);
+    const drive = join(s.box, 'disconnected-drive');
+    rmSync(support, { recursive: true });
+    symlinkSync(drive, support);
+    s.run();
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'unplugged storage does not consume the retry');
+    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /reconnect its storage/);
+    mkdirSync(drive);
+    writeFileSync(join(drive, 'prefs'), '');
+    s.run();
+    assert.ok(existsSync(join(s.apps, 'xpui', 'index.html')), 'Tess applies after the drive returns');
+  }
+  {
+    const s = sandbox({ stock: true, realDoctor: true, firstOpen: true });
+    const doctor = () => execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), 'check'], {
+      env: s.env, encoding: 'utf8',
+    });
+    assert.match(doctor(), /open Spotify once/i, 'doctor says what a new Spotify needs');
+    const support = dirname(s.prefs);
+    rmSync(support, { recursive: true });
+    symlinkSync(join(s.box, 'unplugged'), support);
+    const report = doctor();
+    assert.match(report, /reconnect.*storage/i, 'doctor identifies unavailable linked storage');
+    assert.doesNotMatch(report, /within 5 minutes/);
+  }
+  {
+    // #254: a mixed Spotify is put right by the updater, but only when it may try again and macOS lets the patcher
+    // write. `tess doctor` clears the marker for this version and names App Management when it is in the way, exactly
+    // as it does for a stock Spotify; the doctor's own runs from the updater leave the marker alone.
+    const s = sandbox({ realDoctor: true });
+    writeFileSync(join(s.apps, 'xpui.spa'), 'new stock Spotify');
+    const doctor = (mode, extra = {}) => execFileSync('/bin/zsh', [join(s.tess, 'doctor.sh'), mode], {
+      env: { ...s.env, ...extra }, encoding: 'utf8',
+    });
+    const marker = join(s.state, '.reapply-tried-1.3.9.2055');
+    const currentMarker = join(s.state, '.reapply-tried-prefs-1.3.9.2055');
+    writeFileSync(currentMarker, '');
+    writeFileSync(marker, '');
+    doctor('--heartbeat');
+    assert.ok(existsSync(currentMarker), 'automatic checks keep the current marker');
+    assert.ok(existsSync(marker), 'the doctor run the updater makes does not give a mixed Spotify a new attempt');
+    doctor('check');
+    assert.ok(!existsSync(marker), 'tess doctor lets a mixed Spotify try again');
+    assert.ok(!existsSync(currentMarker), 'doctor also clears the marker the updater reads now');
+    assert.match(doctor('check', { TESS_CAN_WRITE: '3' }), /macOS is blocking tess-patcher/, 'App Management is named for a mixed Spotify');
+  }
+  {
+    const s = sandbox({ stock: true });
+    writeFileSync(join(s.state, '.reapply-tried-1.3.9.2055'), '');
+    s.run({ TESS_APPLY_FAIL: '1' });
+    const patcherLog = join(s.box, 'patcher.log');
+    assert.equal(readFileSync(patcherLog, 'utf8'), 'apply\n', 'old failed attempt gets one new attempt');
+    s.run({ TESS_APPLY_FAIL: '1' });
+    assert.equal(readFileSync(patcherLog, 'utf8'), 'apply\n', 'a genuine failure does not retry again');
+  }
   const doctorCalls = (s) => {
     const file = join(s.box, 'doctor.log');
     return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
@@ -450,7 +725,8 @@ esac
     const s = sandbox({ stock: true });
     s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '1' });
     assert.ok(!existsSync(join(s.box, 'patcher.log')), 'playing defers Spotify apply');
-    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'playing does not consume the retry');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')), 'playing does not consume the legacy retry');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')), 'playing does not consume the retry');
     assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'downloads continue while playing');
     s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '0' });
     assert.match(readFileSync(join(s.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'idle run applies Tess');
@@ -1075,14 +1351,14 @@ exit 2
 
     // After 3+ days (> 4320 min), gently re-offers; when the user turns it on and clicks Apply, Spotify gets patched and stamps clear.
     const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
-    utimesSync(join(s.state, '.reapply-tried-1.3.9.2055'), fourDaysAgo, fourDaysAgo);
+    utimesSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055'), fourDaysAgo, fourDaysAgo);
     writeFileSync(join(s.box, 'invite-argv.log'), '');
     s.run({ ...extra, TESS_TEST_PERMISSION_UI: '1', TESS_CW_FILE: cwFile, TESS_GRANT_CW: '1', TESS_FAKE_PERM_RC: '0', TESS_SUPPORT_TOKEN: LEAKED });
     assert.equal(inviteLog(s, 'invite-argv.log').trim(), 'permission --timeout 900', 're-offers permission card after 3 days');
     const permEnv = inviteLog(s, 'invite-permission.env').split('\n').filter((l) => !l.startsWith('TESS_INVITE_CLAIM_JSON=')).join('\n');
     assert.ok(!permEnv.includes(LEAKED) && !/TESS_SUPPORT_TOKEN/.test(permEnv), 'permission card never receives TESS_SUPPORT_TOKEN');
     assert.match(readFileSync(join(s.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'clicking I turned it on applies Tess immediately');
-    assert.ok(!existsSync(join(s.state, '.reapply-tried-1.3.9.2055')) && !existsSync(join(s.state, '.asked-1.3.9.2055')) && !existsSync(join(s.state, '.perm-card-v2-1.3.9.2055')), 'successful reapply clears all permission stamps');
+    assert.ok(!existsSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055')) && !existsSync(join(s.state, '.reapply-tried-1.3.9.2055')) && !existsSync(join(s.state, '.asked-1.3.9.2055')) && !existsSync(join(s.state, '.perm-card-v2-1.3.9.2055')), 'successful reapply clears all permission stamps');
   }
 
   {
@@ -1145,7 +1421,7 @@ exit 2
     assert.match(readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8'), /'support\/mac\/install\.sh'/, 'a pin commit to support/mac/install.sh builds dev');
   }
 
-  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, support invite consent, invite lock released while a dialog waits, claim 404 vs 503, Liquid Glass card part install/rollback, exit codes, progress, no token to the card, plain-dialog fallback, App Management v2 nudge & 3-day cooldown)');
+  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, support invite consent, invite lock released while a dialog waits, claim 404 vs 503, Liquid Glass card part install/rollback, exit codes, progress, no token to the card, plain-dialog fallback, App Management v2 nudge & 3-day cooldown, one owner for installing, updating and removing: fair wait, helpers stopped, a hand-started update noticed, older markers, repair and rescue orders, stop orders)');
 } finally {
   for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }
