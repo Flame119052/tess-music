@@ -1000,6 +1000,33 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`__draws > 0 && document.querySelector('.tw-line b').textContent.includes('2')`), 'the record catches up once shown');
     }),
 
+    it('listening record: a new play keeps focus in Most played and the open day', 'layout', async page => {
+      assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
+      await page.run(`(() => {
+        const { store } = __tessListening;
+        const start = store.week().start;
+        window.__note = i => store.note({uri:'spotify:track:s'+i, name:'Song '+i, context:'spotify:playlist:pl'+(1+i%2),
+          at:start + i*120000, ms:60000});
+        for (let i=0; i<31; i++) __note(i);
+        const nav = document.querySelector('.Root__nav-bar');
+        nav.querySelector('[aria-label="Expand Your Library"]').setAttribute('aria-label', 'Minimize Your Library');
+        nav.style.setProperty('--left-sidebar-width','900');
+        window.__tracks = document.querySelector('.tw-tracks');
+      })()`);
+      assert.ok(await page.until('__tracks.querySelectorAll(".tt-item").length === 2'));
+      await page.run(`window.__top = __tracks.firstChild; __top.focus(); __note(32)`);
+      assert.ok(await page.until('__tracks.querySelector("small").textContent.includes("17")'));
+      const top = await page.run('document.activeElement === __top && __tracks.firstChild === __top');
+      await page.run('document.querySelector(".tw-turn").click()');
+      assert.ok(await page.until('__tracks.scrollHeight > 1200 && __tracks.clientHeight > 0'));
+      await page.run('__tracks.scrollTop = 560');
+      assert.ok(await page.until('parseFloat(__tracks.firstChild.style.height) > 0'));
+      await page.run(`window.__row = __tracks.querySelectorAll('.tt-item')[5]; __row.focus({preventScroll:true}); __note(33)`);
+      assert.ok(await page.until('document.querySelector(".tw-caption p").textContent.includes("33")'));
+      assert.deepEqual(await page.run(`({ top: ${top}, day: document.activeElement === __row, scroll: __tracks.scrollTop })`),
+        {top:true, day:true, scroll:560});
+    }),
+
     it('listening record: independent shelf sorts, past weeks, rail and short windows', 'layout', async page => {
       assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
       await page.run(`(() => {
@@ -2584,6 +2611,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(after.mutations, 0, 'no DOM churn while idle');
     }),
 
+    it('1000 playlists: scrolling one row inserts just one row and keeps focus', 'big-library', async page => {
+      assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000));
+      await page.run(`(() => {
+        const side = document.getElementById('Desktop_LeftSidebar_Id');
+        side.style.display = 'flex'; side.style.flexDirection = 'column'; side.style.overflow = 'hidden';
+        document.getElementById('tess-timeline').style.minHeight = '0';
+        window.__list = document.querySelector('.tt-list');
+        __list.scrollTop = 5600;
+      })()`);
+      assert.ok(await page.until('parseFloat(__list.firstChild.style.height) > 5000'));
+      const result = await page.run(`(() => {
+        const row = __list.querySelectorAll('.tt-item')[6];
+        row.focus({preventScroll:true});
+        const changes = new MutationObserver(() => {});
+        changes.observe(__list, {childList:true});
+        __list.scrollTop += 56;
+        __list.onscroll();
+        const inserted = changes.takeRecords().reduce((n,r) => n + r.addedNodes.length, 0);
+        changes.disconnect();
+        return {inserted, focused:document.activeElement === row, scroll:__list.scrollTop};
+      })()`);
+      assert.deepEqual(result, {inserted:1, focused:true, scroll:5656});
+    }),
     it('1000 playlists: one change updates only its row, under 10 ms, and keeps scroll and the rest of the list', 'big-library', async (page) => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000), 'all playlists are loaded');
       assert.ok(await page.run(`${rows} < 50`), 'offscreen items have no DOM cost');
