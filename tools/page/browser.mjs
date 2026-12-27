@@ -168,9 +168,13 @@ export async function openBrowser(chromePath) {
     '/next-user.css': ['text/css', nextCss],
     '/spotify.js': ['text/javascript', read('tools/page/spotify.js').replace('__RELEASE__', release)],
   };
+  // TESS_ART=<folder of .jpg covers>: real pictures in place of the drawn ones, to judge a design by eye
+  const real = process.env.TESS_ART ? readdirSync(process.env.TESS_ART).filter((f) => f.endsWith('.jpg')).map((f) => readFileSync(join(process.env.TESS_ART, f))) : [];
+  const realArt = (name) => real[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % real.length];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    if (real.length && path.startsWith('/art/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(realArt(path)); }
     const [type, body] = files[path] || (path.startsWith('/art/')
       ? ['image/svg+xml', /^\/art\/(light|dark|band|half)/.test(path) ? `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">${artBody(path.slice(5))}</svg>` : path.startsWith('/art/photo') ? PHOTO : cover(path.slice(5))]
       : path.startsWith('/seg/')
