@@ -495,7 +495,12 @@ window.TessSidebar = (() => {
       const meta = item?.metadata;
       const art = !selected && (meta?.image_url || meta?.image_large_url || meta?.image_xlarge_url || item?.album?.images?.[0]?.url);
       view?.paint(current, current?.totalMs ? art || current.segments.at(-1)?.cover : null, !selected);
-      if (view && spin && !selected && current?.totalMs) { view.record.spin(true); spin = false; }
+      // Unlike the big record, this one is drawn afresh for every frame of a turn: a new song gets a short one, and
+      // none at all under the full-screen player.
+      if (view && spin && !selected && current?.totalMs) {
+        if (!document.getElementById('tess-np')?.classList.contains('open')) view.record.spin(true, 3);
+        spin = false;
+      }
       describe();
     }
     function refresh() {

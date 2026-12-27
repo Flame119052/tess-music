@@ -2860,11 +2860,11 @@ Object.defineProperty(window, 'TessRecord3D', {
         move(s.x,clamp(x,-1,1));
         move(s.y,clamp(y,-1,1));
       },
-      spin(on) {
+      spin(on, seconds = 12) {
         if (reducedMotion || (!on && !s.spin)) return;
         if (!on && s.spin.duration === .8) return;
         if (!on && !s.spin.current) { s.spin = null; return; }
-        s.spin = { angle: s.angle, duration: on ? 12 : .8, speed: on ? .8 : s.spin.current };
+        s.spin = { angle: s.angle, duration: on ? seconds : .8, speed: on ? .8 : s.spin.current };
         queue(s);
       },
       highlight(range) {
@@ -3415,7 +3415,12 @@ window.TessSidebar = (() => {
       const meta = item?.metadata;
       const art = !selected && (meta?.image_url || meta?.image_large_url || meta?.image_xlarge_url || item?.album?.images?.[0]?.url);
       view?.paint(current, current?.totalMs ? art || current.segments.at(-1)?.cover : null, !selected);
-      if (view && spin && !selected && current?.totalMs) { view.record.spin(true); spin = false; }
+      // Unlike the big record, this one is drawn afresh for every frame of a turn: a new song gets a short one, and
+      // none at all under the full-screen player.
+      if (view && spin && !selected && current?.totalMs) {
+        if (!document.getElementById('tess-np')?.classList.contains('open')) view.record.spin(true, 3);
+        spin = false;
+      }
       describe();
     }
     function refresh() {
