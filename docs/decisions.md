@@ -1619,18 +1619,20 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
   tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
-- **D-222 · 27 Dec 2026 · Agent (Krish asked for the job; the choice is open to him)** — The playlist's shelf of records
+- **D-224 · 27 Dec 2026 · Agent (Krish asked for the job; the choice is open to him)** — The playlist's shelf of records
   becomes its run: songs in playlist order, width by length, cover colour, height by how often the artist appears; drag
   and let go to play. The list cannot show a whole playlist at once or where its regulars cluster. Considered: release
   eras (the playlist data Tess reads has no release dates); mood or energy (Spotify gives no such data for an unmixed
   playlist, and inventing it is out); when songs were added (often one day for a whole playlist); one lane per artist
   (busy). The hover no longer opens a gap: nothing moves under the pointer, and no cover floats over the strip.
-- **D-223 · 27 Dec 2026 · Agent** — The library also shows what Spotify remembers: recent songs (or, failing that,
-  recently played playlists and albums), top songs and top artists. Asked from inside Spotify, held in memory only,
+- **D-225 · 27 Dec 2026 · Agent** — The library also shows what Spotify remembers: recently played, top songs and
+  artists. The public Web API answers the app with "too many requests" on a real Mac, so it is not used. Sources are the
+  app's own: `RecentlyPlayedAPI`, the `userTopContent` query, and failing that the profile's recent artists and the On
+  Repeat playlist, each under its own name. A source that refuses is not asked again that session. Held in memory only,
   labelled as Spotify's, never counted into Tess's minutes. Hidden picks stay hidden; after the record is erased, older
-  plays never return and the top lists stay away for four weeks. A refused or missing answer hides that part.
-  Considered: writing Spotify's history into Tess's record (it has no durations, so minutes would be made up); showing
-  the top lists straight after an erase (it would look as if the erase had not worked).
+  plays never return and the top lists stay away for four weeks.
+  Considered: retrying after a pause (keeps knocking on a refusing door); writing Spotify's history into Tess's record
+  (no durations, so minutes would be made up); showing the top lists straight after an erase (looks as if it failed).
 - **D-222 · 27 Dec 2026 · Krish / Agent** — The top search field and Home are 44 high (Krish: "insanely small now"), with
   a 22 house on the field's quiet fill; the rest of the strip stays 32. Considered: 40; Spotify's own 48; a plain
   house with no circle.

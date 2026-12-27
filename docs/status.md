@@ -33,8 +33,8 @@ open. This draft has not shipped.
 ## Playlist run and library panel, 27 Dec 2026
 
 On a branch awaiting review: the playlist shelf is now a still strip of the whole playlist to drag through, and the
-library shows Spotify's own recent and top listening under Tess's record. Checked on the stand-in page only. Whether
-the real Spotify answers the recent-songs and top-list requests from inside the app is unconfirmed (D-222, D-223).
+library shows Spotify's own recent and top listening under Tess's record. Checked on the stand-in page only. The public
+Web API refused on a real Mac (429) and was dropped; the in-app sources that replaced it are unconfirmed (D-224, D-225).
 
 ## Listening on Home, 27 Dec 2026
 

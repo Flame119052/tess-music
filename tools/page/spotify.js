@@ -684,6 +684,7 @@
     raiseVolume() { this._volume = Math.min(1, this._volume + 0.1); },
     lowerVolume() { this._volume = Math.max(0, this._volume - 0.1); },
   };
+  if (scenario === 'spotify-fallback') rootItems.push({ uri: 'spotify:playlist:onrepeat', name: 'On Repeat', type: 'playlist', owner: { username: 'spotify' }, images: [] });
   const RecentlyPlayedAPI = {
     async getContexts() {
       if (isRealStart) await new Promise((r) => setTimeout(r, 400));
@@ -741,21 +742,15 @@
           setTimeout(() => { resolve(lyricsFor('old')); }, 400);
         });
       }
-      // Spotify's own record of your listening: only some stand-ins have it, like real accounts and versions
-      if (url.startsWith('https://api.spotify.com/v1/me/')) {
-        if (scenario !== 'spotify-stats') return Promise.reject(new Error('not available'));
-        const pic = (id) => [{ url: `${location.origin}/art/${id}.svg` }];
-        const track = (id, name, artist) => ({ uri: 'spotify:track:' + id, name, artists: [{ name: artist }], album: { images: pic(id) } });
-        if (url.includes('recently-played')) return Promise.resolve({ items: [
-          { track: track('phone1', 'Heard On The Phone', 'Phone Artist'), played_at: new Date(Date.now() - 3600000).toISOString() },
-          { track: track('phone1', 'Heard On The Phone', 'Phone Artist'), played_at: new Date(Date.now() - 7200000).toISOString() },
-          { track: track('phone2', 'Another One', 'Second Artist'), played_at: new Date(Date.now() - 86400000).toISOString() },
-        ] });
-        if (url.includes('top/tracks')) return Promise.resolve({ items: [1, 2, 3].map((i) => track('top' + i, 'Top Song ' + i, 'The Testers')) });
-        return Promise.resolve({ items: [1, 2, 3, 4, 5].map((i) => ({ uri: 'spotify:artist:fav' + i, name: 'Favourite ' + i, images: pic('fav' + i) })) });
-      }
+      // the public Web API, as a real Mac answers it
+      if (url.startsWith('https://api.spotify.com/v1/me/')) return Promise.resolve({ code: 429, error: 'Too Many Requests' });
       if (url.includes('/color-lyrics/')) return Promise.resolve(lyricsFor(url.split('/track/')[1].split('?')[0]));
-      if (url.includes('user-profile-view')) return Promise.resolve({ name: 'Alex Test' });
+      if (url.includes('user-profile-view')) {
+        if (url.includes('artist_limit=0')) return Promise.resolve({ name: 'Alex Test' });
+        if (scenario === 'spotify-limited') return Promise.reject(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+        return Promise.resolve({ name: 'Alex Test', recently_played_artists: scenario !== 'spotify-fallback' ? [] :
+          [1, 2, 3].map((i) => ({ uri: 'spotify:artist:lately' + i, name: 'Lately ' + i, image_url: `${location.origin}/art/lately${i}.svg` })) });
+      }
       if (url.includes('/manifests/')) {
         if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'loader-canvas' || scenario === 'artist-light-video') {
           const bytes = window.__fake.segBytes ? `&bytes=${window.__fake.segBytes}` : '';
@@ -775,6 +770,7 @@
   // ---------- GraphQL ----------
   const Definitions = {
     canvas: { name: 'canvas' },
+    userTopContent: { name: 'userTopContent' },
     queryArtistOverview: { name: 'queryArtistOverview' },
     watchFeedEntity: { name: 'watchFeedEntity' },
     searchModalResults: { name: 'searchModalResults' },
@@ -791,6 +787,14 @@
     maybeFail('GraphQL');
     if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
     switch (def?.name) {
+      case 'userTopContent': {
+        if (scenario !== 'spotify-stats') return Promise.reject(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+        const pic = (id) => ({ sources: [{ url: `${location.origin}/art/${id}.svg` }] });
+        return Promise.resolve({ data: { me: { profile: {
+          topArtists: { items: [1, 2, 3, 4, 5].map((i) => ({ data: { uri: 'spotify:artist:fav' + i, profile: { name: 'Favourite ' + i }, visuals: { avatarImage: pic('fav' + i) } } })) },
+          topTracks: { items: [1, 2, 3].map((i) => ({ data: { uri: 'spotify:track:top' + i, name: 'Top Song ' + i, artists: { items: [{ profile: { name: 'The Testers' } }] }, albumOfTrack: { coverArt: pic('top' + i) } } })) },
+        } } } });
+      }
       case 'canvas':
         if (window.__fake.holdCanvasFor && vars?.trackUri === window.__fake.holdCanvasFor) {
           return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
