@@ -4581,7 +4581,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         // the filters scroll away with the greeting instead of floating over the covers
         if (path === '/') check(await page.run(`(() => { const row = document.querySelector('.tess-home-sticky'); return !row || getComputedStyle(row).position === 'relative'; })()`), 'the filters are not pinned');
         // nothing under the bar: bright rows scrolled behind it end before the panel does
-        await page.run(`(() => { const c = document.querySelector('.main-view-container__scroll-node-child'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.appendChild(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);
+        await page.run(`(() => { const c = document.querySelector('.main-view-container__scroll-node-child'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.appendChild(p); const n = document.querySelector('.main-view-container__scroll-node'); n.scrollTop += p.getBoundingClientRect().top - n.getBoundingClientRect().top; })()`);
         await settle(page, 600);
         const under = await sample(page, `(() => { const p = document.querySelector('#main-view').getBoundingClientRect(), b = document.getElementById('tess-bar').getBoundingClientRect();
           return { below1: [p.left + 40, p.bottom - 4], below2: [p.left + p.width / 2, p.bottom - 4], above: [p.left + 40, b.top - 48] }; })()`);
