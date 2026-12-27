@@ -1467,10 +1467,10 @@ html.tess .Root,
 html.tess .Root__top-container {
   background: transparent !important;
 }
-html.tess #Desktop_LeftSidebar_Id,
-html.tess .Root__right-sidebar-peek,
-html.tess .Root__right-sidebar-peek > aside {
-  background: var(--tess-panel) !important;
+/* no boxes: the library, the page and the side panel share one surface, and space keeps them apart */
+html.tess:not(.tess-lib-wide) #Desktop_LeftSidebar_Id,
+html.tess:not([data-tess-layout="float"]) .Root__right-sidebar-peek {
+  background: transparent !important;
 }
 html.tess .Root__right-sidebar-peek > aside {
   background: transparent !important;
@@ -1483,10 +1483,6 @@ html.tess #main-view,
 html.tess .Root__right-sidebar-peek {
   border-radius: var(--tess-radius) !important;
   overflow: hidden;
-}
-html.tess #Desktop_LeftSidebar_Id,
-html.tess .Root__right-sidebar-peek {
-  box-shadow: inset 0 0 0 1px var(--tess-hairline);
 }
 html.tess #main-view .main-view-container {
   border-radius: var(--tess-radius);
@@ -1519,9 +1515,9 @@ html.tess [class*="encore-text"] {
 
 /* ================= library sidebar ================= */
 html.tess #Desktop_LeftSidebar_Id h1 {
-  font-size: 15px !important;
-  font-weight: 650 !important;
-  letter-spacing: -0.01em;
+  font-size: 20px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em;
 }
 html.tess #Desktop_LeftSidebar_Id button[aria-label="Create"] {
   border-radius: 999px !important;
@@ -2044,11 +2040,11 @@ html.tess .Root__right-sidebar-peek [data-encore-id="tabItem"][aria-selected="tr
 html.tess #queue-panel h2,
 html.tess #history-panel h2 {
   font-size: 13px !important;
-  font-weight: 650 !important;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5) !important;
-  margin-top: 6px;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  text-transform: none;
+  color: rgba(255, 255, 255, 0.62) !important;
+  margin-top: 18px;
 }
 /* rows */
 html.tess :is(#queue-panel, #history-panel) li[role="row"] [data-encore-id="listRow"] {
@@ -3604,11 +3600,6 @@ html.tess .main-yourLibraryX-headerContent button:not(:hover, :focus-visible) > 
   background: transparent !important;
 }
 #tess-timeline .tt-bar { padding-inline: var(--tess-side-margin); }
-#tess-timeline .tt-filter {
-  height: 28px;
-  align-self: center;
-  font-size: 13px;
-}
 
 /* the chips on Home */
 html.tess #main-view :is([data-encore-id="chip"], [data-testid="chip"]),
@@ -3657,6 +3648,12 @@ html.tess .Root__right-sidebar-peek [data-encore-id="buttonPrimary"] > span:firs
   height: 28px;
   padding-block: 0;
   font-size: 13px;
+}
+
+/* Jam is an offer, not the panel's main action */
+html.tess :is(#main-view, .Root__right-sidebar-peek):not(#main-view) [data-encore-id="buttonPrimary"]:not(:hover) > span:first-child {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: var(--tess-text) !important;
 }
 
 /* a page's action row: play 40, the rest 32 */

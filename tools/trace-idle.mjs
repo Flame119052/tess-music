@@ -1,7 +1,7 @@
 // What does the page do while idle? Traces N seconds and lists timers, animation-frame callbacks, style/layout work
 // and their sources. Usage: node tools/trace-idle.mjs [seconds]
 const secs = Number(process.argv[2] || 5);
-const targets = await (await fetch('http://[::1]:9222/json')).json();
+const targets = await (await fetch('http://localhost:9222/json')).json();
 const page = targets.find((t) => t.type === 'page' && t.url.includes('xpui'));
 const ws = new WebSocket(page.webSocketDebuggerUrl); let id = 0; const pending = new Map(); const events = []; let done;
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.method === 'Tracing.dataCollected') events.push(...m.params.value); if (m.method === 'Tracing.tracingComplete') done(); pending.get(m.id)?.(m); pending.delete(m.id); };

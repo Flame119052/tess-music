@@ -170,7 +170,7 @@ window.TessSidebar = (() => {
       }
       list = items;
       offsets = [0];
-      for (const item of list) offsets.push(offsets.at(-1) + (horizontal ? 192 : item.group ? 36 : 56));
+      for (const item of list) offsets.push(offsets.at(-1) + (horizontal ? 192 : item.group ? 40 : 56));
       if (reset && pos) host[axis] = pos = 0;
       pos = Math.min(pos, Math.max(0, offsets.at(-1) - extent));
       draw(true);
@@ -206,6 +206,43 @@ window.TessSidebar = (() => {
         });
       }
     }
+    // One colour a day, from the cover heard most that day. A colour for every song turned a week of
+    // three-minute songs into noise that said nothing.
+    function bands(week) {
+      const out = [];
+      let from = 0;
+      const list = week?.segments || [];
+      let i = 0, into = 0;
+      // Finished weeks keep only their covers, so seven even parts stand in for the days.
+      const days = week?.days || Array.from({ length: 7 }, () => ({ ms: (week?.totalMs || 0) / 7 }));
+      for (const day of days.filter(d => d.ms)) {
+        const heard = new Map();
+        let left = day.ms;
+        while (left > 0 && i < list.length) {
+          const take = Math.min(left, list[i].ms - into);
+          heard.set(list[i].cover, (heard.get(list[i].cover) || 0) + take);
+          left -= take;
+          into += take;
+          if (into >= list[i].ms) { i++; into = 0; }
+        }
+        let cover, most = -1;
+        for (const [key, ms] of heard) if (ms > most) { cover = key; most = ms; }
+        out.push({ cover, ms: day.ms });
+        from += day.ms;
+      }
+      return from ? out : list;
+    }
+    // Pressed vinyl is dyed, not printed: the cover's strongest colour, sunk into black.
+    function pigment(colors) {
+      let best = colors[0], top = -1;
+      for (const rgb of colors) {
+        const hi = Math.max(...rgb), lo = Math.min(...rgb);
+        const score = (hi - lo) * (1 - Math.abs((hi + lo) / 510 - .5));
+        if (score > top) { top = score; best = rgb; }
+      }
+      const dye = k => best.map(v => Math.round(14 + v * k));
+      return [dye(.72), dye(.5), dye(.62)];
+    }
     function create(canvas, size, small = false) {
       const record = window.TessRecord3D.create(canvas, { kind: 'week', size, dpr: small ? 2 : devicePixelRatio, reducedMotion: small || matchMedia('(prefers-reduced-motion: reduce)').matches });
       let generation = 0;
@@ -215,7 +252,7 @@ window.TessSidebar = (() => {
         const segments = [];
         let start = 0;
         const pending = new Map();
-        for (const { cover, ms } of week?.segments || []) {
+        for (const { cover, ms } of bands(week)) {
           const segment = { start, ms, id: cover, colors: palettes.get(cover) };
           start += ms;
           segments.push(segment);
@@ -230,7 +267,7 @@ window.TessSidebar = (() => {
         for (const [cover] of pending) {
           const finish = img => {
             if (cancelled()) return;
-            const colors = window.TessRecord3D.palette(img);
+            const colors = pigment(window.TessRecord3D.palette(img));
             palettes.set(cover, colors);
             if (palettes.size > 1024) palettes.delete(palettes.keys().next().value);
             pending.set(cover, colors);
@@ -313,6 +350,7 @@ window.TessSidebar = (() => {
     }
     function describe() {
       const day = days[focused];
+      const open = day && (wide || pinned);
       const music = current?.totalMs || 0, spoken = current?.podcasts.totalMs || 0;
       const ms = day ? day.ms : music || spoken;
       const label = day ? dayName(day.start) : selected ? range(current) : 'this week';
@@ -327,7 +365,7 @@ window.TessSidebar = (() => {
       const songs = songCount(day ? day.songs : current?.songs);
       q(caption, 'p').textContent = !ms ? hint : !music ? 'Podcasts this week' : [
         past && text,
-        songs && (day || past ? songs : songs + '. One turn of the groove for every hour.'),
+        songs && (day || past ? songs : songs + '. Each colour is a day.'),
         !day && spoken && duration(spoken) + ' of podcasts separately',
       ].filter(Boolean).join(' · ');
       back.hidden = !selected;
@@ -335,15 +373,15 @@ window.TessSidebar = (() => {
       turn.setAttribute('aria-pressed', String(!!pinned));
       turn.disabled = !music;
       view?.record.highlight(day ? [day.from, day.from + day.ms] : null);
-      board.classList.toggle('tw-day', !!day);
+      board.classList.toggle('tw-day', !!open);
       board.classList.toggle('tw-empty', !ms);
       allDays.hidden = !(day && pinned);
-      detail.hidden = !day && !(wide && ms);
+      detail.hidden = !open && !(wide && ms);
       detailList?.dispose();
       detailList = null;
       const count = q(detail, 'small');
       count.textContent = day && !pinned ? songCount(day.songs) : '';
-      if (day) {
+      if (open) {
         q(detail, 'h3').textContent = label;
         const rows = sittings(store.day(day.start).segments);
         peak = 0;
@@ -705,6 +743,29 @@ window.TessSidebar = (() => {
       const picks = safe(() => window.TessTaste.order(items, { surface: 'sidebar', limit: 3 })) || [];
       return picks.filter(pick => pick.item).map(pick => ({ pick, key: 'pick:' + pick.item.uri }));
     }
+    // A heading over a single row is louder than what it names. Days with a row or two read as one week,
+    // and thin months or years join the one before.
+    function settle(buckets) {
+      const recent = ['Today', 'Yesterday', 'This week'].filter(name => buckets.get(name)?.length);
+      const thin = recent.length > 1 && recent.some(name => buckets.get(name).length < 3);
+      const fixed = new Set(['Pinned', 'For you now', 'Today', 'Yesterday', 'This week', 'This month', 'In your library', 'More from your library']);
+      const out = [];
+      let week;
+      for (const [name, rows] of buckets) {
+        if (!rows.length) continue;
+        if (thin && recent.includes(name)) {
+          if (week) week[1].push(...rows);
+          else out.push(week = ['This week', rows.slice()]);
+          continue;
+        }
+        const last = out.at(-1), year = /^\d+$/.test(name);
+        if (last && !fixed.has(name) && !fixed.has(last[0]) && last[1].length < 3 && year === last.year) {
+          last[1].push(...rows);
+          last[0] = name + ' – ' + last[0].split(' – ').at(-1);
+        } else out.push(Object.assign([name, rows.slice()], { year }));
+      }
+      return out;
+    }
     function renderRows(reset = false) {
       if (rail || !compact && !wide) return;
       empty.remove();
@@ -722,7 +783,7 @@ window.TessSidebar = (() => {
           buckets.get(name).push(item);
         }
         const entries = [];
-        for (const [group, rows] of buckets) if (rows.length) entries.push({ group, key: group }, ...rows);
+        for (const [group, rows] of settle(buckets)) if (rows.length) entries.push({ group, key: group }, ...rows);
         compact.set(entries, reset);
       }
       if (!shown.length) list.append(empty);
