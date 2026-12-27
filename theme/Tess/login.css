@@ -43,7 +43,8 @@
   /* the tilted square's corners reach past the window's sides; the round record never does */
   overflow-x: clip;
 }
-.App[data-testid="login-app"] > .fakeWebPlayer > * { display: none; }
+/* Only the three decorative blocks by name: anything a newer Spotify puts here stays on screen. */
+.App[data-testid="login-app"] > .fakeWebPlayer > :is(.fakeWebPlayer__sidebar, .fakeWebPlayer__footer, .fakeWebPlayer__content-wrapper) { display: none; }
 .App[data-testid="login-app"] > .fakeWebPlayer::before,
 .App[data-testid="login-app"] > .fakeWebPlayer::after {
   content: "";

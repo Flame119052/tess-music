@@ -2,6 +2,12 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Sign-in screen, 27 Dec 2026
+
+Spotify's sign-in gets the Tess look (#293, D-219, D-220). Checked on a stand-in that runs Spotify's own sign-in code with
+no network: 800 to 1440 wide, 600 high, German and Arabic, keyboard, reduced motion. Never seen on a Mac or in a real
+Spotify: the Mac build of the sign-in app, the real fonts and a real sign-in are still to check. In a draft PR; not merged.
+
 ## The new look, 27 Dec 2026
 
 `next/look` joins the earlier drafts and restyles every page: one dark window lit by a cover, a long Home, a simpler
