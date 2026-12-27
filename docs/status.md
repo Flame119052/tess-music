@@ -2,6 +2,12 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Five layout fixes, 27 Dec 2026
+
+Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
+search field and Home, and faded artist names in side-panel lists are fixed on the stand-in page. None has been
+checked in the real Spotify app yet, and nothing here has been released.
+
 ## Sign-in screen, 27 Dec 2026
 
 Spotify's sign-in gets the Tess look (#293, D-219, D-220). Checked on a stand-in that runs Spotify's own sign-in code with
