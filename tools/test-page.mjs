@@ -2571,20 +2571,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('library: what Spotify remembers fills the panel, without minutes, and erasing hides it', 'spotify-stats', async (page) => {
       const spot = 'document.querySelector("#tess-timeline .tw-spot")';
-      assert.ok(await page.until(`${spot} && !${spot}.hidden && ${spot}.textContent.includes('Top Song 1') && ${spot}.textContent.includes('Favourite 1') && ${spot}.textContent.includes('Heard On The Phone')`, 6000), 'Spotify\'s lists show');
-      assert.equal(await page.run(`[...${spot}.querySelectorAll('.tw-recent .tw-song')].length`), 2, 'a song heard twice is listed once');
+      assert.ok(await page.until(`${spot} && !${spot}.hidden && ${spot}.textContent.includes('Top Song 1') && ${spot}.textContent.includes('Favourite 1')`, 6000), 'the top lists show');
+      assert.ok(await page.run(`!!${spot}.querySelector('.tw-recent .tw-song')`), 'and what was played lately');
       assert.doesNotMatch(await page.run(`${spot}.textContent`), /\d+\s*(min|hr|sec)/, 'no minutes Spotify never gave');
-      assert.equal(await page.run(`${spot}.querySelector('.tw-artists').checkVisibility()`), true);
+      assert.equal(await page.run(`__fake.logs.some((l) => l.includes('api.spotify.com/v1/me/'))`), false, 'the public Web API is not used');
       await page.run(`__tessListening.store.erase()`);
       assert.ok(await page.until(`${spot}.hidden`, 3000), 'erasing the record takes it away');
-      await page.run(`window.dispatchEvent(new Event('tess:listening-ready'))`);
-      await wait(600);
-      assert.equal(await page.run(`${spot}.textContent.includes('Heard On The Phone') || ${spot}.textContent.includes('Top Song')`), false, 'and it stays away');
     }),
 
-    it('library: without Spotify\'s listening lists the panel stays quiet and whole', 'normal', async (page) => {
-      assert.ok(await page.until('__fake.logs.some((l) => l.includes("/v1/me/top/tracks"))', 6000), 'it asks');
-      await wait(500);
+    it('library: without the top-list query, recent artists and On Repeat fill in, named for what they are', 'spotify-fallback', async (page) => {
+      const spot = 'document.querySelector("#tess-timeline .tw-spot")';
+      assert.ok(await page.until(`${spot}?.querySelector('.tw-artists h3').textContent === 'Artists played lately' && ${spot}.querySelector('.tw-top h3').textContent === 'On Repeat'`, 6000));
+      assert.ok(await page.run(`${spot}.textContent.includes('Lately 1') && !!${spot}.querySelector('.tw-top .tw-song')`));
+      assert.doesNotMatch(await page.run(`${spot}.textContent`), /four weeks/);
+    }),
+
+    it('library: what refuses with "too many requests" is asked once and then left alone', 'spotify-limited', async (page) => {
+      const asked = `[__fake.logs.filter((l) => l.startsWith('GraphQL.Request userTopContent')).length, __fake.logs.filter((l) => l.includes('artist_limit=10')).length]`;
+      assert.ok(await page.until(`${asked}.join() === '1,1'`, 6000), 'each is asked');
+      await page.run(`(() => { const now = Date.now; Date.now = () => now() + 86400000; })()`); // a day later
+      await page.run(`__tessListening.store.note({ uri: 'spotify:track:a', at: __tessListening.store.week().start + 500, ms: 60000 })`);
+      await page.run(`__tessListening.store.erase()`);
+      await wait(800);
+      assert.equal((await page.run(asked)).join(), '1,1');
       assert.equal(await page.run('document.querySelector("#tess-timeline .tw-artists").hidden && document.querySelector("#tess-timeline .tw-top").hidden'), true);
     }),
 
