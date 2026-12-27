@@ -1398,7 +1398,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
       const spin = 'document.querySelector("#tess-np .tn-rotor").getAnimations()[0]';
-      assert.ok(await page.until(`${spin}?.playbackRate === 1`, 6000), 'up to speed');
+      assert.ok(await page.until(`document.querySelector("#tess-np .tn-platter").classList.contains("turning") && ${spin}?.playState === "running" && ${spin}.playbackRate === 1`, 6000), 'up to speed');
       assert.equal(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-sheen")).animationPlayState'), 'running', 'the light moves on it');
       assert.ok(await page.run('!!document.querySelector("#tess-np .tn-rotor .tn-dust")'), 'and there is dust to see it turn by');
       // A slow machine can leave over a second between frames, so no reading part-way down is certain. What holds
