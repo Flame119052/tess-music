@@ -1541,3 +1541,19 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-181 · 27 Dec 2026 · Agent** — Keep one Home scroll listener at a time (#279). Remove it on the next
   page change or Home row replacement, including a pending animation frame. Holding a cleanup for every
   visit until theme unload retained 30 old rows and about 2,000 DOM nodes across 120 page changes.
+- **D-190 · 26 Dec 2026 · Agent** — The library owns one private listening record per signed-in account (#181).
+  After first paint it publishes `window.__tessListening = { store, account }` and emits `tess:listening-ready`
+  on window. Read the pair again on this event, including after sign-out when it is absent. Await `store.ready`
+  before reading totals. Only this owner starts the tracker and disposes it on account changes or theme unload.
+  Settings asks for confirmation before erasing the current account’s weeks on this Mac.
+- **D-191 · 26 Dec 2026 · Agent** — Use horizontal titles with independent shelf sorting (#187, #188). A
+  record stays inside its own item. Keep just the visible rows and a short buffer mounted, with a spacer for
+  the rest of the scroll range. Search and sorting always operate on the full library.
+- **D-192 · 26 Dec 2026 · Agent** — The weekly record is the exception to the neutral chart rule (#181).
+  Only the grooves take colour from the songs’ covers. Missing colours fall back to grey. The current cover
+  is the label. Each turn represents an hour of music heard on this Mac. Podcasts keep their own time.
+  The list and the selected week use the same period so a sleeve always explains a part of that record.
+  A day reads as sittings (one row for songs played in a row from the same saved item, split after half an
+  hour of silence), as in the approved mock-up: a list of three-minute songs buried what the evening was.
+  The native collapsed rail remains available. The optional For you now group uses the account’s shared
+  TessTaste ranking. Background changes wait for the pointer to leave before changing the order.
