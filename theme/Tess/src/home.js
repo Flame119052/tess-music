@@ -2,7 +2,7 @@
 // A dated greeting, then The Dial: a ring of twelve things to play (your DJ, Made For mixes, the time-of-day
 // shelf, Jump back in, top mixes, recents), ranked by TessTaste and spaced by TessDialPick. Turn the ring by
 // scrolling, dragging or the arrow keys; whatever sits under the marker drops onto the record in the middle.
-// Spotify's own shelves follow below, restyled in home.css. Everything plays and opens through Spotify.
+// Under it, Tess DJ has its own card. Spotify's own shelves follow below, restyled in home.css. Everything plays and opens through Spotify.
 (async function tessHome() {
   window.__tessHome?.dispose?.();
   const disposers = [];
@@ -59,23 +59,32 @@
     const h = new Date().getHours();
     return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   };
-  // ---------- now playing, two shortcuts and the optional DJ ----------
+  // ---------- now playing and two shortcuts ----------
   const taste = window.TessTaste;
   const masthead = el(`<header id="tess-home-masthead">
     <div class="th-heading">
       <h1 class="thm-title"></h1>
       <div class="th-buttons">
         <button class="th-restore" hidden>Show hidden</button>
+      </div>
+    </div>
+  </header>`);
+  const shortcuts = el('<div id="tess-home-picks" aria-label="Music to play"></div>');
+  const djCard = el(`<section id="tess-dj" aria-label="Tess DJ">
+    <div class="dj-art" aria-hidden="true"><div class="dj-record"><i></i></div><div class="dj-sleeves"></div></div>
+    <div class="dj-body">
+      <h2>Tess DJ</h2>
+      <p class="dj-song" hidden><b></b><span></span></p>
+      <p class="th-why" role="status"></p>
+      <div class="dj-actions">
+        <button class="th-dj">Start Tess DJ</button>
         <button class="th-next" hidden aria-label="Next Tess DJ song" title="Next Tess DJ song">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5q0-2 2-1l11 7q1 1 0 2L6 20q-2 1-2-1zM18 4h2v16h-2z"/></svg>
         </button>
-        <button class="th-dj">Start Tess DJ</button>
       </div>
     </div>
-    <div class="th-why" role="status"></div>
-  </header>`);
-  const shortcuts = el('<div id="tess-home-picks" aria-label="Music to play"></div>');
-  const djButton = masthead.querySelector('.th-dj'), djNext = masthead.querySelector('.th-next');
+  </section>`);
+  const djButton = djCard.querySelector('.th-dj'), djNext = djCard.querySelector('.th-next');
   const restore = masthead.querySelector('.th-restore');
   const currentCard = el('<button class="th-pick th-current" hidden><img alt=""><span><b></b><small></small></span></button>');
   shortcuts.append(currentCard);
@@ -83,10 +92,70 @@
   let signIns = 0;
   // Until the first read lands there is no dial to redraw, and that read picks with whatever is known by then.
   const dialSettled = () => dialReads && !dialRunning;
-  function djStatus({ status, reason }) {
-    djButton.textContent = status === 'idle' ? 'Start Tess DJ' : 'Stop Tess DJ';
+  // The card draws only what the DJ reports (status, reason, song) and what the player says about that song.
+  // Nothing here runs on a timer: it is redrawn when the DJ, the song or play/pause changes.
+  const DJ_ABOUT = 'A set picked from your library and what you play, one song at a time.';
+  let djState = { status:'idle', reason:'' };
+  let djSet = []; // songs of this set, the one playing first
+  const songArtOf = (song) => imageOf(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url);
+  function djStatus({ status, reason, uri }) {
+    if (status === 'loading') djSet = [];
+    const song = P.data?.item;
+    if (status === 'playing' && uri && song?.uri === uri) {
+      djSet = [{ uri, img:songArtOf(song), title:song.name || song.metadata?.title || '', artist:song.artists?.[0]?.name || song.metadata?.artist_name || '' },
+        ...djSet.filter(x => x.uri !== uri)].slice(0, 3);
+    }
+    djState = { status, reason:reason || '' };
+    showDj();
+  }
+  // Picture to DJ and back is one move: old sleeves dissolve over the new, the record slides, the words ease in.
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function say(node, text) {
+    if (node.textContent === text) return;
+    node.textContent = text;
+    if (text && node.isConnected && !still())
+      node.animate([{ opacity:0, transform:'translateY(5px)' }, { opacity:1, transform:'none' }], { duration:420, easing:'cubic-bezier(.23,1,.32,1)' });
+  }
+  function showDj() {
+    const { status, reason } = djState;
+    const on = status !== 'idle';
+    djCard.dataset.status = status;
+    djButton.textContent = on ? 'Stop Tess DJ' : 'Start Tess DJ';
     djNext.hidden = status !== 'playing';
-    masthead.querySelector('.th-why').textContent = status === 'playing' ? 'Tess DJ · ' + reason : reason;
+    say(djCard.querySelector('.th-why'), reason || DJ_ABOUT);
+    const now = status === 'playing' ? djSet[0] : null;
+    const line = djCard.querySelector('.dj-song');
+    line.hidden = !now?.title;
+    line.querySelector('b').textContent = now ? (isPlaying() ? 'Playing now' : 'Paused') : '';
+    say(line.querySelector('span'), now ? [now.title, now.artist].filter(Boolean).join(' · ') : '');
+    // At rest the sleeves are songs you saved, which is what a set is drawn from; during a set, its own songs.
+    const covers = [...new Set((on && djSet.length ? djSet : savedSongs).map(x => x.img).filter(Boolean))].slice(0, 3);
+    const sleeves = djCard.querySelector('.dj-sleeves');
+    if (sleeves.dataset.covers !== covers.join(' ')) {
+      sleeves.dataset.covers = covers.join(' ');
+      // keep the pictures already there, so each slides to its new place instead of blinking
+      sleeves.querySelectorAll('.out').forEach(n => n.remove());
+      const had = new Map([...sleeves.children].map(n => [n.getAttribute('src'), n]));
+      const next = covers.map((src, i) => {
+        const img = had.get(src) || el('<img alt="">');
+        if (!had.has(src)) { img.onerror = () => { img.hidden = true; }; img.src = src; }
+        img.style.setProperty('--n', i);
+        return img;
+      });
+      for (const n of [...sleeves.children]) {
+        if (next.includes(n)) continue;
+        if (still() || !n.isConnected || !n.checkVisibility()) { n.remove(); continue; }
+        n.classList.add('out');
+        n.onanimationend = () => n.remove();
+      }
+      for (const n of next) if (n.parentNode !== sleeves) sleeves.append(n);
+      djCard.querySelector('.dj-record i').style.backgroundImage = covers[0] ? `url("${covers[0]}")` : '';
+    }
+    const lit = on ? covers[0] || '' : '';
+    if (djCard.dataset.lit !== lit) {
+      djCard.dataset.lit = lit;
+      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (c && djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c); });
+    }
   }
   djButton.onclick = () => {
     if (dj?.active()) { dj.stop(); return; }
@@ -94,7 +163,15 @@
     dj.start();
   };
   djNext.onclick = () => dj?.next();
-  onDispose(() => { dj?.dispose(); shortcuts.remove(); });
+  onDispose(() => { dj?.dispose(); shortcuts.remove(); djCard.remove(); });
+  // the record turns twice for each new song, then rests
+  let djTurned;
+  function turnDjRecord() {
+    const song = isPlaying() && djState.status !== 'idle' && P.data?.item?.uri;
+    if (song && song !== djTurned) djCard.classList.toggle('again');
+    djTurned = song || djTurned;
+  }
+  showDj();
   function fillCard(button, title, caption, img) {
     const art = button.querySelector('img');
     art.onerror = () => { art.hidden = true; };
@@ -173,6 +250,7 @@
   // ---------- the dial ----------
   const dial = el(`
     <section id="tess-dial" hidden class="tess-home-enter" aria-label="Pick something to play" tabindex="0">
+      <i class="td-glow" aria-hidden="true"></i>
       <div class="td-wheel">
         <div class="td-table"><div class="td-record"><i></i></div></div>
         <div class="td-ring"></div>
@@ -550,10 +628,31 @@
   const reasonFor = (it) => ({ dj: 'Your DJ', timeOfDay: 'For right now', madeFor: 'Made for you', jumpBackIn: 'Jump back in', topMixes: 'One of your top mixes', recent: 'Played recently', library: 'From your library' }[it.source] || 'For you');
   const isCurrent = (it) => !!it && P.data?.context?.uri === it.uri;
   const isPlayingNow = (it) => isPlaying() && isCurrent(it);
-  // turning the ring turns the light in the window too, once it rests on something
-  let lightTimer = 0;
-  const lightDial = () => { clearTimeout(lightTimer); lightTimer = setTimeout(() => { if (!gone && isHome() && items[index]) window.__tess?.light?.(isCurrent(items[index]) ? '' : items[index].img); }, 320); };
-  onDispose(() => clearTimeout(lightTimer));
+  // The window belongs to the song. Turning the ring only tints the Dial's own patch, once it rests on something,
+  // and the tint goes when the browsing stops. With no song at all, the chosen cover lights the window instead.
+  const glow = dial.querySelector('.td-glow');
+  let lightTimer = 0, glowTimer = 0, browsed = '';
+  const unglow = () => { browsed = ''; clearTimeout(glowTimer); glow.classList.remove('on'); };
+  const lightDial = () => {
+    clearTimeout(lightTimer);
+    clearTimeout(glowTimer);
+    lightTimer = setTimeout(() => {
+      const it = items[index];
+      if (gone || !isHome() || !it) return;
+      const art = it.kind === 'dj' ? '' : it.img; // the DJ's picture can be shown but not read
+      if (!P.data?.item) { unglow(); if (art) window.__tess?.restLight?.(art); return; }
+      if (!art || isCurrent(it)) { unglow(); return; }
+      browsed = art;
+      window.__tess?.tintOf?.(art).then(c => {
+        if (!c || gone || browsed !== art) return;
+        glow.style.backgroundColor = c;
+        glow.classList.add('on');
+        clearTimeout(glowTimer);
+        glowTimer = setTimeout(unglow, 4000);
+      });
+    }, 320);
+  };
+  onDispose(() => { clearTimeout(lightTimer); clearTimeout(glowTimer); });
   function step(d) { turns += d; select(index + d); lightDial(); }
   function turnTo(i) {
     const n = items.length;
@@ -664,6 +763,7 @@
       uri:t.uri, kind:'track', title:t.name, artist:t.artists?.[0]?.name, img:imageOf(t.album?.images?.[0]?.url || t.album?.coverArt?.sources?.[0]?.url),
       album:t.album?.uri, source:'library', addedAt:Date.parse(t.addedAt),
     }));
+    showDj();
     if (isHome()) showPicks([...shelfCandidates(), ...catalogue]);
     const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const gap = (t) => { const a = new Date(t.addedAt); return Math.abs(dayStart(new Date(today.getFullYear(), a.getMonth(), a.getDate())) - dayStart(today)) / 864e5; };
@@ -710,7 +810,7 @@
   function render() {
     if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
-    document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd, #tess-home-picks').forEach((n) => { if (n !== masthead && n !== dial && n !== otd && n !== shortcuts) n.remove(); });
+    document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-dj, #tess-otd, #tess-home-picks').forEach((n) => { if (![masthead, dial, djCard, otd, shortcuts].includes(n)) n.remove(); });
     html.classList.toggle('tess-home', isHome());
     if (!isHome()) return;
     const page = document.querySelector('[data-testid="home-page"]');
@@ -718,11 +818,12 @@
     masthead.querySelector('.thm-title').textContent = firstName ? `${greeting()}, ${firstName}` : greeting();
     const content = page.querySelector('.main-home-content') || page.querySelector('.view-homeShortcutsGrid-shortcuts')?.parentElement;
     if (content) markPinned(content);
-    if (dial.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
+    if (dial.isConnected && djCard.isConnected && masthead.isConnected && otd.isConnected && shortcuts.isConnected) return;
     markShelves();
     showCurrent();
-    if (content && (content.firstElementChild !== masthead || masthead.nextElementSibling !== dial || dial.nextElementSibling !== shortcuts)) {
-      content.prepend(masthead, dial, shortcuts); // the greeting scrolls away with the page; only the filters stay
+    showDj();
+    if (content && (content.firstElementChild !== masthead || masthead.nextElementSibling !== dial || dial.nextElementSibling !== djCard || djCard.nextElementSibling !== shortcuts)) {
+      content.prepend(masthead, dial, djCard, shortcuts); // the greeting scrolls away with the page; only the filters stay
       if (items.length && !ring.children.length) { buildRing(); const at = items.findIndex((i) => i.uri === P.data?.context?.uri); select(at >= 0 ? at : 0, true); }
       else if (items.length) layoutRing();
     }
@@ -791,6 +892,8 @@
     if (!isHome()) return;
     if (document.hidden) { homeDirty = true; return; }
     showCurrent();
+    showDj();
+    turnDjRecord();
     const playing = isPlaying() && P.data?.item?.uri;
     if (playing && playing !== turningFor) dial.classList.toggle('new-song');
     turningFor = playing;
@@ -832,8 +935,9 @@
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
-  const seen = new IntersectionObserver((list) => dial.classList.toggle('offscreen', !list.at(-1).isIntersecting));
+  const seen = new IntersectionObserver((list) => list.forEach(e => e.target.classList.toggle('offscreen', !e.isIntersecting)));
   seen.observe(dial);
+  seen.observe(djCard);
   onDispose(() => seen.disconnect());
   // Place the Dial in the exact same frame Spotify mounts Home (synchronously in the MutationObserver microtask
   // before paint, instead of deferring a frame or missing a late-mounted #main-view) (#200).
@@ -846,7 +950,7 @@
       watchedTarget = mv;
       mo.observe(mv, { childList: true, subtree: true });
     }
-    if (dial.isConnected && masthead.isConnected && shortcuts.isConnected) {
+    if (dial.isConnected && djCard.isConnected && masthead.isConnected && shortcuts.isConnected) {
       // Spotify streams rows after first paint and can replace just one
       // heading. Ignore changes in the player and in our own controls.
       if (records.some(r => [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 &&

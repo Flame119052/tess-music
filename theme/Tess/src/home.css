@@ -20,7 +20,7 @@ html.tess [data-testid="home-ads-container"] {
   color: #fff;
 }
 
-/* One line for the greeting and controls, with the DJ's reason just below. */
+/* One line for the greeting and controls. */
 .th-heading, .th-buttons {
   display: flex;
   align-items: center;
@@ -59,12 +59,7 @@ html.tess [data-testid="home-ads-container"] {
   color: var(--tess-dim);
   background: transparent;
 }
-.th-why {
-  text-align: right;
-  font: 500 13px/1.35 var(--tess-font);
-  color: var(--tess-dim);
-}
-.th-why:empty, .th-buttons [hidden], #tess-home-picks [hidden], #tess-dial[hidden], #tess-otd [hidden],
+.th-buttons [hidden], #tess-home-picks [hidden], #tess-dial[hidden], #tess-otd [hidden],
 html.tess [data-testid="home-page"] [data-tess-home-hidden] {
   display: none !important;
 }
@@ -343,7 +338,7 @@ html.tess-playing .td-record {
 }
 
 /* Spotify moves its shortcuts ahead of everything with a negative order: the greeting and the Dial go before them */
-#tess-home-masthead, #tess-dial, #tess-home-picks { order: -9; }
+#tess-home-masthead, #tess-dial, #tess-dj, #tess-home-picks { order: -9; }
 
 /* shortcut tiles: one rounded tile, the artwork rounded inside it */
 html.tess .view-homeShortcutsGrid-shortcuts {
@@ -520,6 +515,185 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 }
 /* the greeting lines up with the chips and cards below it */
 
+
+/* The Dial's own tint while it is being browsed: one flat colour behind a soft mask, so it costs a short fade. */
+.td-glow {
+  position: absolute;
+  inset: -24px 0 0;
+  z-index: -1;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000, rgb(0 0 0 / .55) 45%, transparent);
+  mask-image: radial-gradient(closest-side, #000, rgb(0 0 0 / .55) 45%, transparent);
+  opacity: 0;
+  transition: opacity 1.4s var(--tess-ease-out), background-color .6s;
+}
+.td-glow.on {
+  opacity: .85;
+  transition: opacity .5s var(--tess-ease-out), background-color .6s;
+}
+
+/* ================= Tess DJ ================= */
+/* A sleeve with its record half out, the set's earlier sleeves fanned behind, and the words beside them. */
+#tess-dj {
+  container-type: inline-size; /* sized by its own width: an open side panel narrows Home (#266) */
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: 0 0 100%;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  margin: 0 0 36px;
+  padding: 24px;
+  border-radius: var(--tess-radius);
+  background: rgb(255 255 255 / .05);
+  box-shadow: inset 0 0 0 1px var(--tess-hairline);
+  font-family: var(--tess-font);
+}
+#tess-dj::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: var(--dj-light, transparent);
+  -webkit-mask-image: radial-gradient(120% 160% at 0 50%, #000, transparent 70%);
+  mask-image: radial-gradient(120% 160% at 0 50%, #000, transparent 70%);
+  opacity: 0;
+  transition: opacity 1s var(--tess-ease-out), background-color 1s;
+}
+#tess-dj:not([data-status="idle"])::before { opacity: 1; }
+.dj-art {
+  --sleeve: 148px;
+  position: relative;
+  flex: none;
+  width: calc(var(--sleeve) * 1.5);
+  height: var(--sleeve);
+}
+.dj-record {
+  position: absolute;
+  left: calc(var(--sleeve) * .5);
+  top: 4%;
+  width: calc(var(--sleeve) * .92);
+  height: calc(var(--sleeve) * .92);
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, #0e0e10 0 1.2px, #1b1b1e 1.2px 3px);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .18), 0 16px 28px rgb(0 0 0 / .45);
+  transform: translateX(-42%) rotate(-90deg);
+  transition: transform .9s var(--tess-ease-out);
+}
+.dj-record i {
+  position: absolute;
+  inset: 31%;
+  border-radius: 50%;
+  background: #333 center / cover;
+}
+#tess-dj:not([data-status="idle"]) .dj-record { transform: none; transition-delay: .15s; }
+html.tess-playing #tess-dj:not([data-status="idle"]) .dj-record i { animation: td-spin 6s steps(180) 2; }
+html.tess-playing #tess-dj.again:not([data-status="idle"]) .dj-record i { animation-name: td-spin-again; }
+#tess-dj.offscreen .dj-record i { animation-play-state: paused; }
+.dj-sleeves {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--sleeve);
+}
+.dj-sleeves::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 10px;
+  background: #2c2c2e;
+}
+.dj-sleeves img {
+  position: absolute;
+  inset: 0;
+  z-index: calc(3 - var(--n));
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow: 0 14px 22px -8px rgb(0 0 0 / .6);
+  transform-origin: 0 100%;
+  transform: rotate(calc(var(--n) * -5deg)) scale(calc(1 - var(--n) * .05));
+  transition: transform .5s var(--tess-spring);
+  animation: dj-sleeve .7s var(--tess-ease-out);
+}
+@keyframes dj-sleeve {
+  from { opacity: 0; transform: scale(1.04); }
+}
+/* the leaving cover stays on top while it goes, so one picture turns into the next */
+.dj-sleeves img.out {
+  z-index: 4;
+  animation: dj-sleeve-out .7s var(--tess-ease-out) forwards;
+}
+@keyframes dj-sleeve-out {
+  to { opacity: 0; }
+}
+.dj-body { min-width: 0; flex: 1; }
+.dj-body h2 {
+  margin: 0 0 8px;
+  font: 700 28px/1.12 var(--tess-font);
+  letter-spacing: -0.022em;
+  color: #fff;
+}
+.dj-song {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 4px;
+  font: 600 15px/1.4 var(--tess-font);
+  color: #fff;
+  white-space: nowrap;
+}
+.dj-song[hidden] { display: none; }
+.dj-song b { font-weight: 600; color: var(--tess-accent); }
+.dj-song b::after { content: " ·"; }
+.dj-song span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.th-why {
+  margin: 0;
+  font: 500 13.5px/1.4 var(--tess-font);
+  color: var(--tess-dim);
+}
+.dj-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.dj-actions button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 999px;
+  background: #fff;
+  color: #111;
+  font: 600 14.5px/1 var(--tess-font);
+  transition: background-color .16s, transform .14s var(--tess-spring);
+}
+.dj-actions .th-next { width: 40px; padding: 0; }
+.dj-actions [hidden] { display: none; }
+#tess-dj:not([data-status="idle"]) .dj-actions button { background: rgb(255 255 255 / .14); color: #fff; }
+.dj-actions button:hover { background: #ececee; }
+#tess-dj:not([data-status="idle"]) .dj-actions button:hover { background: rgb(255 255 255 / .2); }
+.dj-actions button:active { transform: scale(.96); }
+.dj-actions button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* a narrow Home keeps the words readable */
+@container (max-width: 600px) {
+  .dj-art { --sleeve: 96px; margin-inline-end: -8px; }
+  .dj-body h2 { font-size: 22px; }
+}
+@container (max-width: 400px) {
+  .dj-art { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tess-dj .dj-record i, .dj-sleeves img { animation: none !important; }
+  .dj-record, #tess-dj::before { transition: none !important; }
+}
 
 /* ================= On this day ================= */
 #tess-otd {
