@@ -374,7 +374,7 @@ window.TessSidebar = (() => {
     function playRow(old, row) {
       const { song } = row;
       const item = row.item || { uri: song.uri, name: song.name || song.artist || 'Track', image: imageUrl(song.cover) };
-      const node = sleeve(old, item, row.ms, peak, time(row.at) + ' · ' + duration(row.ms));
+      const node = sleeve(old, item, row.ms, peak, time(row.at) + ' · ' + duration(row.ms), 44);
       node.onclick = () => row.item ? Spicetify.Platform.History.push(libPath(item.uri)) : Spicetify.Player.playUri(item.uri);
       node.ondblclick = () => Spicetify.Player.playUri(item.uri);
       return node;
@@ -386,7 +386,7 @@ window.TessSidebar = (() => {
       const old = new Map([...tracks.children].map(row => [row.dataset.uri, row]));
       const nodes = entries.map(({uri, ms, plays, name, cover, artist}) => {
         const item = library.get(uri) || { uri, name: name || artist || 'Track', image: imageUrl(cover) };
-        const row = sleeve(old.get(uri), item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '));
+        const row = sleeve(old.get(uri), item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '), 64);
         old.delete(uri);
         row.onclick = () => library.has(uri) ? Spicetify.Platform.History.push(libPath(uri)) : Spicetify.Player.playUri(uri);
         return row;
@@ -697,16 +697,16 @@ window.TessSidebar = (() => {
     };
     const coverOf = (item) => {
       if (!item || item.group) return '';
-      return libImage(item.pick ? item.pick.item : item);
+      return libImage(item.pick ? item.pick.item : item, wide ? 0 : 44);
     };
-    function sleeve(old, item, ms, peak, detail) {
+    function sleeve(old, item, ms, peak, detail, maxPx = 0) {
       const row = old || template.cloneNode(true);
       let parts = row._parts;
       if (!parts) {
         const s = row.firstElementChild, t = row.lastElementChild;
         parts = row._parts = { disc: s.firstElementChild, art: s.lastElementChild, title: t.firstElementChild, sub: t.lastElementChild };
       }
-      const img = libImage(item);
+      const img = libImage(item, maxPx);
       const sub = detail || (ms ? subOf(item).split(' · ')[0] + ' · ' + duration(ms) : subOf(item));
       const slide = ms ? Math.round(100 * ms / peak) : 0;
       const sig = [item.name, img, sub, slide, item.type].join('|');
@@ -736,7 +736,7 @@ window.TessSidebar = (() => {
       const picked = item.pick;
       if (picked) item = picked.item;
       const base = picked && old ? q(old, '.tt-item') : (old || (!picked && rowPool.pop()) || null);
-      const row = sleeve(base, item, times.get(item.uri), highest);
+      const row = sleeve(base, item, times.get(item.uri), highest, '', wide ? 0 : 44);
       row._uri = item.uri;
       if (!row._wired) {
         row._wired = true;
