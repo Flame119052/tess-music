@@ -3,11 +3,15 @@ package spotifystatus
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/spicetify/cli/src/utils"
 )
 
 type status struct {
 	state int
+	apps  string
 }
 
 // Status .
@@ -70,11 +74,14 @@ func Get(appsFolder string) Status {
 	}
 
 	return status{
-		state: cur}
+		state: cur,
+		apps:  appsFolder}
 }
 
+// IsBackupable decides whether an existing backup may be replaced, so it asks for a whole xpui.spa: any other archive
+// lying beside an unpacked player would leave a backup Spotify cannot be restored from.
 func (s status) IsBackupable() bool {
-	return s.state == STOCK || s.state == MIXED
+	return (s.state == STOCK || s.state == MIXED) && utils.CheckArchiveFile(filepath.Join(s.apps, "xpui.spa")) == nil
 }
 
 func (s status) IsModdable() bool {

@@ -87,7 +87,7 @@ func TestSwapExchangeErrors(t *testing.T) {
 			if tc.code != 0 {
 				assertKept(t, apps)
 			} else {
-				appsHas(t, "new")
+				appsHas(t, newPlayer)
 			}
 			setupApps(t)
 			err := swapApps(good)
@@ -95,7 +95,7 @@ func TestSwapExchangeErrors(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				appsHas(t, "new")
+				appsHas(t, newPlayer)
 			} else {
 				if !errors.Is(err, tc.err) {
 					t.Fatalf("got %v, want %v", err, tc.err)
@@ -124,7 +124,7 @@ func TestSwapMissingAppsNeverOverwritesNewArrival(t *testing.T) {
 	if err := swapApps(good); err != nil {
 		t.Fatal(err)
 	}
-	appsHas(t, "new")
+	appsHas(t, newPlayer)
 }
 
 func TestSwapRejectsConcurrentPatcher(t *testing.T) {
@@ -142,7 +142,7 @@ func TestSwapRejectsConcurrentPatcher(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	appsHas(t, "new")
+	appsHas(t, newPlayer)
 }
 
 func TestSwapKilledAtExchange(t *testing.T) {
@@ -176,13 +176,13 @@ func TestSwapKilledAtExchange(t *testing.T) {
 				if mode == "before" {
 					assertKept(t, apps)
 				} else {
-					appsHas(t, "new")
+					appsHas(t, newPlayer)
 					assertKept(t, apps+".tess-new")
 				}
 				if SwapApps([]string{apps, stage}) != 0 {
 					t.Fatal("next run failed")
 				}
-				appsHas(t, "new")
+				appsHas(t, newPlayer)
 				if _, err := os.Lstat(apps + ".tess-new"); !os.IsNotExist(err) {
 					t.Fatal("stale stage after recovery")
 				}
@@ -253,7 +253,7 @@ func TestSwapFallbackRecovery(t *testing.T) {
 			if SwapApps([]string{apps, stage}) != 0 {
 				t.Fatal("retry failed")
 			}
-			appsHas(t, "new")
+			appsHas(t, newPlayer)
 		})
 		t.Run("missing-"+code.Error(), func(t *testing.T) {
 			moveNoReplace = func(int, string, string) error { return code }
@@ -261,7 +261,7 @@ func TestSwapFallbackRecovery(t *testing.T) {
 			if err := swapApps(good); err != nil {
 				t.Fatal(err)
 			}
-			appsHas(t, "new")
+			appsHas(t, newPlayer)
 		})
 	}
 }
