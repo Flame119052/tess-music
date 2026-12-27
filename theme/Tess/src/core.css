@@ -2979,7 +2979,8 @@ html.tess-lib-wide #Desktop_LeftSidebar_Id header h1 {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: inherit;
+  /* spelled out: `inherit` would make every child restyle on each frame of a scroll */
+  border-radius: 14px;
   display: block;
 }
 /* Keep the title of the song being browsed separate from the playing controls. */

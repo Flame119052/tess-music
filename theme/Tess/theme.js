@@ -4210,7 +4210,7 @@
       unplace();
       const stops = [];
       for (let at = -end; at <= end; at += Math.abs(at) < 1 || at === -1 ? 1 / 16 : 1 / 4) stops.push(at);
-      path = { size, pitch, end, effect: new KeyframeEffect(null, stops.map(at => ({ offset: (at + end) / (2 * end), transform: poseAt(at, size, pitch) })), { duration: 2000 * end, fill: 'both' }) };
+      path = { size, pitch, end, effect: new KeyframeEffect(null, stops.map(at => ({ offset: (at + end) / (2 * end), transform: poseAt(at, size, pitch), zIndex: String(1000 - Math.round(Math.abs(at) * 16)) })), { duration: 2000 * end, fill: 'both' }) };
     }
     let a = placed.get(c);
     if (!a) {
@@ -4235,14 +4235,12 @@
       const c = cards[i], d = i - position;
       visible.add(c);
       if (!visibleCards.has(c)) {
-        c.style.visibility = 'visible';
+        c.style.visibility = c.style.contentVisibility = 'visible';
         const img = c.firstElementChild;
         if (img.dataset.src && !img.hasAttribute('src')) img.src = img.dataset.src;
       }
       placeCard(c, d, size, pitch, reach);
       c.toggleAttribute('data-centre', i === focusIndex);
-      const z = String(1000 - Math.abs(i - focusIndex));
-      if (c.style.zIndex !== z) c.style.zIndex = z;
       const tab = i === focusIndex ? 0 : -1;
       if (c.tabIndex !== tab) c.tabIndex = tab;
       if (opening && !reduced.matches && i !== focusIndex) {
@@ -4251,7 +4249,7 @@
       }
     }
     for (const c of visibleCards) if (!visible.has(c)) {
-      c.style.visibility = 'hidden';
+      c.style.visibility = c.style.contentVisibility = 'hidden';
       placed.get(c)?.cancel();
       placed.delete(c);
       c.removeAttribute('data-centre');
@@ -4266,7 +4264,8 @@
     flowFrame = requestAnimationFrame(function drawQueue() { flowFrame = 0; layoutFlow(); });
   };
 
-  const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
+  // Out of sight, a cover keeps its place in the row but its picture and words cost nothing to style or lay out.
+  const blankCard = el('<button class="tn-card" tabindex="-1" style="visibility:hidden;content-visibility:hidden"><img alt="" draggable="false"><span><b></b><small></small></span></button>');
   function renderFlow(fresh = false) {
     if (!flowShown()) return;
     const { context, current, played, coming } = queueNow();
