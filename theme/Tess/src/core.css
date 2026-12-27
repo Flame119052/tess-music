@@ -140,7 +140,7 @@ html.tess .main-view-container__scroll-node-child {
   align-items: center;
   column-gap: 16px;
   padding: 0 18px;
-  border-radius: 999px;
+  border-radius: 14px calc(var(--tess-bar-h) / 2) calc(var(--tess-bar-h) / 2) 14px;
   color: var(--tess-text);
   font-family: var(--tess-font);
 }
@@ -188,7 +188,7 @@ html.tess .main-view-container__scroll-node-child {
 .tb-now {
   min-width: 0;
   /* clear of the cover, inside its own column, so the two sides stay equal */
-  padding-left: 80px;
+  padding-left: 68px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -206,13 +206,14 @@ html.tess .main-view-container__scroll-node-child {
 #tess-np.empty .tn-cover {
   background: rgba(255, 255, 255, 0.07);
 }
+/* The cover is the bar's left end: the glass and the song's progress both begin at it. */
 #tess-bar .tb-art {
   position: absolute;
-  left: 14px;
-  bottom: 10px;
+  left: 0;
+  bottom: 0;
   width: 72px;
   height: 72px;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   background: #2a2a2e;
   box-shadow: 0 14px 26px -8px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.3);
@@ -288,6 +289,14 @@ html.tess .main-view-container__scroll-node-child {
 .tess-marquee.scrolling span {
   animation: tess-marquee 11s ease-in-out infinite;
 }
+/* the bar's: room on the left to fade out in, so a letter is never cut flat as it leaves */
+#tess-bar .tb-sub {
+  margin-left: -12px;
+  padding-left: 12px;
+}
+#tess-bar .tb-sub.tess-marquee.scrolling {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 88%, transparent) !important;
+}
 /* full screen: both edges fade, and a longer round so it rests at its start for three seconds */
 #tess-np .tn-text .tess-marquee.scrolling {
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(var(--tess-word-edge, 100%) - 4px), transparent var(--tess-word-edge, 100%)) !important;
@@ -322,7 +331,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 /* the line lies on the glass's top edge, from the cover to where the edge starts to curve */
 .tb-prog {
   position: absolute;
-  left: 98px;
+  left: 72px;
   right: calc(var(--tess-bar-h) / 2);
   top: 0;
   height: 2px;
@@ -340,13 +349,13 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   display: block;
   height: 100%;
   width: 100%;
-  border-radius: 2px;
+  border-radius: 0 2px 2px 0;
   background: var(--tess-accent);
   transform-origin: 0 50%;
   transform: scaleX(0);
   /* the position is written twice a second; the transition between writes reads as a continuous glide
      on the GPU, so the line moves smoothly without animating at 60 fps */
-  transition: transform 0.5s linear;
+  transition: transform 0.5s linear, background-color 0.9s ease;
 }
 /* the playhead and the time under the pointer: there when you reach for the line, gone otherwise */
 .tb-prog b {
@@ -553,7 +562,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   appearance: none;
   height: 5px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.25);
+  background: linear-gradient(90deg, var(--tess-accent) var(--tess-level, 0%), rgba(255, 255, 255, 0.22) 0);
   cursor: pointer;
   margin: 0;
 }
@@ -678,10 +687,10 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-player {
   justify-self: center;
   /* never so tall that it reaches under the top pills */
-  width: min(840px, 100%, 56vh, 100vh - 330px);
+  width: min(840px, 100%, 56vh, 100vh - 356px);
 }
 #tess-np.mode-none .tn-stage { grid-template-columns: 1fr; }
-#tess-np.mode-none .tn-player { width: min(920px, 64vh, 70vw, 100vh - 298px); }
+#tess-np.mode-none .tn-player { width: min(920px, 64vh, 70vw, 100vh - 324px); }
 #tess-np:is(.mode-none, .mode-queue, .no-lyrics) .tn-lyrics {
   display: none;
   opacity: 0;
@@ -753,25 +762,35 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-scrub {
   position: relative;
   margin-top: 22px;
-  height: 7px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.22);
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
   cursor: pointer;
-  transition: height 0.2s;
+  touch-action: none;
+  transition: transform 0.22s var(--tess-spring);
 }
-.tn-scrub:hover { height: 10px; }
+/* a generous target around a slim line */
+.tn-scrub::after {
+  content: "";
+  position: absolute;
+  inset: -12px 0;
+}
+.tn-scrub:is(:hover, .held) { transform: scaleY(1.7); }
 .tn-scrub i {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.88);
+  border-radius: 999px;
+  background: var(--tess-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: background-color 0.9s ease;
 }
 .tn-times {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 8px;
+  margin-top: 10px;
   font-size: 13px;
+  font-weight: 500;
   color: var(--tess-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -780,21 +799,32 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   justify-content: space-between;
   align-items: center;
   /* the outer glyphs, not their round boxes, sit on the player's two edges */
-  margin: 16px -8px 0;
+  margin: 14px -9px 0;
 }
 #tess-np .tn-btns button {
-  width: 32px;
-  height: 32px;
+  position: relative;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
 }
-#tess-np .tn-btns .tn-play {
-  width: 40px;
-  height: 40px;
-}
-.tn-btns svg { width: 18px; height: 18px; }
+#tess-np .tn-btns :is(.tn-prev, .tn-next) { width: 56px; height: 56px; }
+#tess-np .tn-btns .tn-play { width: 68px; height: 68px; }
+.tn-btns svg { width: 30px; height: 30px; filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.28)); }
 #tess-np .tn-btns .tn-sm { color: var(--tess-dim); }
-.tn-btns .tn-sm svg { width: 16px; height: 16px; }
-.tn-btns .tn-play svg { width: 22px; height: 22px; }
+.tn-btns .tn-sm svg { width: 18px; height: 18px; }
+.tn-btns .tn-play svg { width: 42px; height: 42px; }
+/* switched on: the song's colour, and a dot under it */
+#tess-np .tn-btns .tn-sm.active { color: var(--tess-accent); }
+.tn-btns .tn-sm.active::before {
+  content: "";
+  position: absolute;
+  left: calc(50% - 2px);
+  bottom: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
 
 /* lyrics */
 /* Its own column lets the words fade out while the cover travels to the centre. */
@@ -835,9 +865,12 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-line:hover { color: rgba(255, 255, 255, 0.6); }
 .tn-line.past { color: rgba(255, 255, 255, 0.3); }
 .tn-line.on {
-  /* line-synced lyrics light the whole line, as Apple Music does; the words fill in a moment later */
-  color: #fff;
+  /* white with a breath of the song's colour */
+  --tess-lit: color-mix(in srgb, var(--tess-accent) 24%, #fff);
+  color: var(--tess-lit);
   transform: scale(1.02);
+  /* it must be lit by the time it is sung, so it brightens faster than the lines around it dim */
+  transition: filter 0.25s, color 0.2s, transform 0.7s var(--tess-spring);
 }
 /* word-by-word: each syllable/word lights as it is sung, with a quick fade so it lands on time */
 .tn-line .tn-word {
@@ -848,7 +881,24 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   color: rgba(255, 255, 255, 0.45);
 }
 .tn-line.on .tn-word.sung {
-  color: #fff;
+  color: var(--tess-lit);
+}
+/* full screen: each word fills from left to right while it is sung (core.js runs the fill) */
+@media (prefers-reduced-motion: no-preference) {
+  #tess-np .tn-line.on .tn-word {
+    color: transparent;
+    background: linear-gradient(90deg, var(--tess-lit) 40%, rgba(255, 255, 255, 0.4) 60%) 100% 0 / 250% 100% no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    transition: none;
+  }
+}
+/* a word that has its own time can be clicked: it lifts very slightly out of its line */
+.tn-line .tn-word.timed:hover {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--tess-accent) 55%, transparent);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 6px;
 }
 .tn-line.gap { letter-spacing: 0.25em; font-size: 28px; }
 /* the inline fixer for fallback lyrics: words field, timing nudge, save — one compact row on the line */
@@ -900,10 +950,10 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-nolyr svg { width: 14px; height: 14px; opacity: 0.7; }
 #tess-np.mode-lyrics.no-lyrics .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-lyrics.no-lyrics .tn-lyrics { display: none; }
-#tess-np.mode-lyrics.no-lyrics .tn-player { width: min(920px, 74vh, 70vw, 100vh - 298px); }
+#tess-np.mode-lyrics.no-lyrics .tn-player { width: min(920px, 74vh, 70vw, 100vh - 324px); }
 /* a Canvas video plays full height, the way it's made (tall) */
 #tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-player { width: min(46vh, 60vw); }
-#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { width: min(100%, (100vh - 298px) * .5625); margin: auto; aspect-ratio: 9 / 16; border-radius: 18px; }
+#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { width: min(100%, (100vh - 324px) * .5625); margin: auto; aspect-ratio: 9 / 16; border-radius: 18px; }
 @media (prefers-reduced-motion: reduce) {
   #tess-np.mode-lyrics.no-lyrics .tn-cover { animation: none !important; }
 }
@@ -1503,15 +1553,39 @@ html.tess {
   width: 100%;
   height: 100%;
   opacity: 0;
+  transform: scale(1.3);
   transition: opacity 0.9s ease;
+}
+#tess-ambient canvas[hidden] {
+  display: none;
 }
 #tess-ambient canvas.on {
   opacity: 1;
 }
+/* the light drifts: drawn once, then only moved by the compositor. Attach the animation only while actively
+   drifting on the visible canvas so resting and hidden canvases hold no animated GPU compositor layers. */
+.tn-glow,
+.tn-previous {
+  transform: scale(1.3);
+}
+#tess-ambient.moving canvas.on {
+  /* one seamless 16 s drift back to scale(1.3), ~3 steps/s on a blurry 96x60 field so Liquid Glass re-blurs 3.5x less */
+  animation: tess-drift 16s steps(12) 1;
+}
+#tess-np.open:not(.paused) .tn-glow,
+#tess-np.open:not(.paused) .tn-previous:not([hidden]) {
+  animation: tess-drift 38s steps(45) infinite;
+}
+@keyframes tess-drift {
+  0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1.3); }
+  25% { transform: translate(7%, 4%) rotate(5deg) scale(1.45); }
+  50% { transform: translate(-3%, 7%) rotate(-2deg) scale(1.34); }
+  75% { transform: translate(-7%, -3%) rotate(-6deg) scale(1.48); }
+}
 #tess-ambient i {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(15, 15, 17, 0.1) 0, rgba(15, 15, 17, 0.34) 34%, rgba(15, 15, 17, 0.86) 74%, var(--tess-floor) 92%);
+  background: linear-gradient(180deg, rgba(15, 15, 17, 0) 0, rgba(15, 15, 17, 0.14) 40%, rgba(15, 15, 17, 0.72) 76%, var(--tess-floor) 96%);
 }
 html.tess-night #tess-ambient i {
   background-color: rgba(8, 8, 10, 0.3);
@@ -4127,4 +4201,30 @@ html.tess :is(#notistack-snackbar, [class*="encore-"][class*="snackbar"], [class
   border-radius: 999px !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 14px 34px rgba(0, 0, 0, 0.45) !important;
   font-family: var(--tess-font);
+}
+
+/* ================= the song's colour =================
+   One accent per song (--tess-accent, set by core.js) marks what is selected, switched on or playing. It is light
+   enough for dark text on it, and each surface fades to the next song's colour. */
+html.tess [data-encore-id="chip"][aria-checked="true"] > span,
+html.tess [role="option"][aria-selected="true"] [data-encore-id="chip"] > span,
+html.tess .Root__right-sidebar-peek [data-encore-id="tabItem"][aria-selected="true"],
+html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="true"],
+.tn-look button[aria-checked="true"],
+#tess-np .tn-look button[aria-checked="true"],
+#tess-np.lyr-manual .tn-sync .tn-sync-now,
+#tess-dial .td-play {
+  background: var(--tess-accent) !important;
+  color: #111 !important;
+  transition: background-color 0.9s ease;
+}
+#tess-np .tn-pill.br button.on {
+  color: var(--tess-accent);
+  background: color-mix(in srgb, var(--tess-accent) 22%, transparent);
+}
+#tess-bar .tb-tools > button[aria-pressed="true"] { color: var(--tess-accent); }
+#tess-np .tn-card[data-when="now"] small { color: var(--tess-accent); }
+#tess-bar :is(.tb-heart, .tb-shuffle, .tb-repeat, .tb-quality),
+#tess-np :is(.tn-heart, .tn-shuffle, .tn-repeat) {
+  transition: color 0.9s ease, transform 0.16s var(--tess-ease-out), background-color 0.16s;
 }
