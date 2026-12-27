@@ -1220,8 +1220,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
     it('late LibraryAPI: Home retries its unfinished reads and does not repeat finished ones', 'late-libraryapi', async (page) => {
       assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && __tessHome.debug.reads().otd === "incomplete"', 10000), 'Home tried while LibraryAPI was missing');
-      const before = await page.run('__tessHome.debug.reads()');
-      await page.run('__fake.arrive()');
+      // Count and arrive in one step: a retry already queued can run (and fail) between two separate calls, which adds a read.
+      const before = await page.run('(() => { const reads = __tessHome.debug.reads(); __fake.arrive(); return reads; })()');
       assert.ok(await page.until('__tessHome.debug.reads().dial === "done" && __tessHome.debug.reads().otd === "done"', 8000), 'Home reads finish once LibraryAPI arrives');
       assert.ok(await page.run('!document.getElementById("tess-otd").hidden && document.querySelectorAll("#tess-otd .otd-song").length > 0'), 'On this day shows its songs');
       const done = await page.run('__tessHome.debug.reads()');
@@ -1936,8 +1936,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(out.whileHidden.records, 0, 'queued records were dropped');
       assert.equal(out.whileHidden.queued, false, 'the queued frame was cancelled');
       assert.equal(out.iconWhileHidden, false, 'the change waits until visible');
-      // the regular 3 second pass may get there first; then nothing is left for this one to do
-      assert.ok(out.after.flushes <= out.before + 1, 'at most one more pass runs on show');
+      // One pass runs on show. The regular 3 second pass can also fall inside this wait on a slow machine, never more.
+      assert.ok(out.after.flushes <= out.before + 2, 'showing the window does not start a burst of passes');
       assert.equal(out.after.full, false);
       assert.equal(out.iconAfter, true);
     }),
