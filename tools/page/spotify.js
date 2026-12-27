@@ -387,6 +387,31 @@
           <button data-encore-id="buttonTertiary" class="dialog-cancel">Cancel</button>
           <button data-encore-id="buttonSecondary" class="dialog-delete"><span class="encore-negative-set">Delete</span></button></div></div></div>`));
     },
+    // Spotify's small surfaces as Spotify paints them: flat grey boxes, a header band, a footer of its own
+    openPops() {
+      const pop = (id, style, inner) => {
+        const root = html(`<div data-tippy-root style="position:fixed;z-index:9999;${style}">${inner}</div>`);
+        root.id = id;
+        document.body.appendChild(root);
+      };
+      const row = (name, on) => `<li><button role="menuitemcheckbox" aria-checked="${on}" style="display:flex;width:100%;gap:12px;align-items:center;padding:8px 16px;border:0;background:transparent;color:#fff;text-align:left">
+        <img src="${art(name)}" width="40" height="40" alt=""><span style="flex:1">${name}<br><small>22 songs</small></span><span class="x1ring" style="width:16px;height:16px;border-radius:50%;border:1px solid #777"></span></button></li>`;
+      document.head.appendChild(html(`<style>.x1box{width:300px;background:#282828;border-radius:4px}.x1head{background:linear-gradient(#1d1d1f,#242424);box-shadow:0 8px 12px #000;padding:12px}
+        .x1head input{width:100%;box-sizing:border-box;padding:10px;border:0;background:#3e3e3e;color:#fff}.x1foot{background:#26262a;padding:14px;text-align:right}
+        .x1box button{font:14px sans-serif;color:#fff;background:transparent;border:0;cursor:pointer}.x1box button[data-encore-id="buttonPrimary"]{background:#fff;color:#000;border-radius:99px;padding:8px 20px;font-weight:700}
+        #context-menu button{display:block;width:100%;text-align:left;padding:10px 12px;font:14px sans-serif;color:#fff;background:transparent;border:0}
+        .x1scroll{position:relative}.x1scroll::after{content:'';position:absolute;inset:auto 0 0;height:20px;background:linear-gradient(transparent,#1a1a1a)}</style>`));
+      pop('pop-add', 'left:40px;top:40px', `<div class="x1box"><div class="x1head"><p>Add to playlist</p><input role="searchbox" aria-label="Find a playlist" placeholder="Find a playlist"><button role="menuitem" style="display:block;padding:12px 4px 0">+&nbsp; New playlist</button></div>
+        <div class="x1scroll"><ul role="menu" style="list-style:none;margin:0;padding:0;background:#282828">${row('Loop', false)}${row('Platform', true)}</ul></div>
+        <div class="x1foot"><button data-encore-id="buttonTertiary">Cancel</button></div></div>`);
+      pop('pop-menu', 'left:380px;top:40px', `<div id="context-menu" style="background:#282828;width:220px;padding:4px"><ul role="menu" style="list-style:none;margin:0;padding:0;background:#282828;box-shadow:0 0 8px #000">
+        <li><button role="menuitem">Add to queue</button></li><li role="separator"></li><li><button role="menuitem" aria-haspopup="menu">Share</button></li></ul></div>`);
+      pop('pop-tip', 'left:640px;top:40px', `<div role="tooltip" style="background:#282828">Shuffle</div>`);
+      document.body.appendChild(html(`<div id="notistack-snackbar" style="position:fixed;left:40px;bottom:120px;background:#fff;color:#000;padding:10px 16px">Added to Loop</div>`));
+      document.body.appendChild(html(`<div class="ReactModal__Overlay" style="position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.7)">
+        <div role="dialog" aria-label="Edit details" style="position:absolute;left:400px;top:220px"><div class="x1box" style="width:380px"><div class="x1head"><h1>Edit details</h1></div>
+        <div style="padding:16px"><label><input type="checkbox" checked> <span></span> Public</label><textarea aria-label="Description"></textarea></div><div class="x1foot"><button data-encore-id="buttonPrimary">Save</button></div></div></div></div>`));
+    },
     syncPlayerData() { Player.data = { item: state.item, context: state.context }; },
   };
 

@@ -1619,3 +1619,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and, when Spotify has a sign-in app, a whole `login.spa`; restore and uninstall refuse a broken copy and uninstall
   tries the other one. Considered: size alone; a list of known checksums per version, which
   would refuse every Spotify not yet listed.
+- **D-222 · 27 Dec 2026 · Agent** — Every small surface (menus, dialogs, pickers, pop-overs, tooltips, small messages, Tess's
+  own menus) is one dark glass, lit from the top by the playing cover's colour like the window. Spotify's boxes are found by
+  role and structure and marked (`markPops`), and whatever inside paints a full-width band, footer or scroll fade is cleared.
+  Considered: neutral glass with no cover light (Krish asked for it to fit the theme); solid sheets for dialogs; rules naming
+  each dialog, which hashed class names and new dialogs would slip past.
