@@ -10,6 +10,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spa } from './spa.mjs';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -373,7 +374,7 @@ exit 0
   tool(join(fake, 'osascript'), 'exit 0');
   tool(join(T, 'bin/patcher/tess-patcher'), 'echo "patcher $1" >> "$CALLS"; [ -n "$BLOCKED" ] && exit 3; rm -rf "$2" && cp -R "$3" "$2"');
   writeFileSync(join(app, 'Contents/Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.3.14</string></dict></plist>');
-  writeFileSync(join(T, 'original-1.3.14/xpui.spa'), 'stock');
+  writeFileSync(join(T, 'original-1.3.14/xpui.spa'), spa('stock'));
   cpSync(join(root, 'installer/uninstall.sh'), join(T, 'uninstall.sh'));
   const byOrder = (extra = {}) => {
     publish(order(++s, 'uninstall'));

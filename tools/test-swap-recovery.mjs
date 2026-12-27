@@ -7,13 +7,16 @@ import { cpSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spa } from './spa.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const box = mkdtempSync(join(tmpdir(), 'tess-swap-test-'));
 const bin = join(box, 'tess-patcher');
 const apps = join(box, 'Spotify.app', 'Contents', 'Resources', 'Apps');
 const staged = join(box, 'staged');
-const original = 'original Spotify interface\n';
+// Restore and swap-apps take only whole archives, so these are real ones.
+const original = spa('original Spotify interface');
+const replacement = spa('replacement interface');
 
 const config = join(box, 'config');
 const state = join(box, 'state');
@@ -39,7 +42,7 @@ try {
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.spotify.client</string></dict></plist>
 `);
   writeFileSync(join(apps, 'xpui.spa'), original);
-  writeFileSync(join(staged, 'xpui.spa'), 'replacement interface\n');
+  writeFileSync(join(staged, 'xpui.spa'), replacement);
   // A FIFO blocks inside the copy (opening it waits for a writer), so the kill lands in the middle of the copy with
   // Apps still untouched — the same window a real crash or a full disk falls into.
   execFileSync('mkfifo', [join(staged, 'zz-fifo')]);
@@ -52,18 +55,18 @@ try {
   assert.ok(existsSync(`${apps}.tess-new`), 'the swap started and copied beside Spotify, not into it');
   child.kill('SIGKILL');
   await new Promise((resolve) => child.on('close', resolve));
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), original, 'a kill during the copy left Spotify exactly as it was');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), original, 'a kill during the copy left Spotify exactly as it was');
   assert.ok(existsSync(`${apps}.tess-new`), 'the killed run left its half-made folder beside Spotify');
 
   // The next run, whose own staged copy is gone, must still put Spotify's folder back and then fail cleanly.
   assert.notEqual(runSwap(join(box, 'missing')), 0, 'a missing staged folder is still a failure');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), original, 'the next run left Spotify exactly as it was');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), original, 'the next run left Spotify exactly as it was');
   assert.ok(!existsSync(`${apps}.tess-new`), 'the next run cleared the half-made folder');
 
   // And a good staged folder finishes the job.
   rmSync(join(staged, 'zz-fifo'));
   assert.equal(runSwap(staged), 0, 'a good staged folder swaps in');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n', 'the replacement is in place');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement, 'the replacement is in place');
   for (const leftover of [`${apps}.tess-old`, `${apps}.tess-new`]) {
     assert.ok(!existsSync(leftover), `no leftover at ${leftover}`);
   }
@@ -73,9 +76,9 @@ try {
   mkdirSync(`${apps}.tess-new`, { recursive: true });
   writeFileSync(join(`${apps}.tess-new`, 'xpui.spa'), 'partial interface\n');
   assert.notEqual(runSwap(join(box, 'missing')), 0, 'a failed replacement remains a failure');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n', 'the next run restored Apps from .tess-old');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement, 'the next run restored Apps from .tess-old');
   assert.equal(runSwap(staged), 0, 'the run after that swaps the good copy in');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement);
 
   // The old Apply switched in the raw files first. A failed overlay then left
   // an incomplete player live even though the command reported a failure.
@@ -107,17 +110,17 @@ version=1.3.9.2055
   const broken = join(themed, 'broken.js');
   symlinkSync(join(box, 'no-such-file'), broken);
   assert.throws(() => patch('apply'), 'the unreadable overlay must stop apply');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n', 'failed apply kept the original');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement, 'failed apply kept the original');
   rmSync(broken);
   // A nonempty HTML page or loader alone is insufficient. Neither case may
   // displace stock Spotify when the page cannot actually start the loader.
   writeFileSync(join(raw, 'index.html'), '<html><body>spicetifyWrapper');
   assert.throws(() => patch('apply'), 'an unlinked loader must stop apply');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement);
   writeFileSync(join(raw, 'index.html'), '<html><body>spicetifyWrapper</body></html>');
   writeFileSync(join(theme, 'theme.js'), 'truncated loader');
   assert.throws(() => patch('apply'), 'a missing baseline must stop apply');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), 'replacement interface\n');
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement);
   writeFileSync(join(theme, 'theme.js'), 'TESS_BASELINE sandbox');
   patch('apply');
   assert.equal(readFileSync(join(apps, 'xpui/extensions/theme.js'), 'utf8'), 'TESS_BASELINE sandbox');
@@ -132,7 +135,7 @@ version=1.3.9.2055
   mkdirSync(metadata);
   assert.throws(() => patch('refresh'), 'a failed configuration write must stop a staged refresh');
   patch('restore');
-  assert.equal(readFileSync(join(apps, 'xpui.spa'), 'utf8'), original);
+  assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), original);
   assert.ok(!existsSync(join(apps, 'xpui')));
   console.log('swap recovery passed (kill during copy, legacy recovery, failed overlay, real apply and restore)');
 } finally {

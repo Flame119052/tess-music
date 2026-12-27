@@ -121,8 +121,23 @@ wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; slee
 
 # Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
 stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
-# A copy that can restore this Spotify: without the sign-in app Spotify has, nobody could sign in to it again.
-whole() { stock "$1" && { [ ! -e "$APPS/login" ] && [ ! -e "$APPS/login.spa" ] || [ -s "$1/login.spa" ]; }; }
+# An archive that opens, passes its checksums, and holds its page and the scripts that page loads. A cut-off one would
+# leave Spotify a blank window. unzip is on every Mac.
+sound() {  # <.spa>
+  [ -f "$1" ] && unzip -tqq "$1" >/dev/null 2>&1 || return 1
+  _page=$(unzip -p "$1" index.html 2>/dev/null) || return 1
+  case $_page in *"<script"*) ;; *) return 1 ;; esac
+  for _js in $(printf '%s\n' "$_page" | grep -o "<script[^>]*[[:space:]]src=[\"'][^\"']*" | sed "s/.*src=.//; s/[?#].*//"); do
+    case $_js in *://*|//*|*xpui-modules.js) continue ;; esac
+    [ "$(unzip -p "$1" "${_js#/}" 2>/dev/null | wc -c)" -gt 0 ] || return 1
+  done
+}
+# A copy that can restore this Spotify: a whole player, and a whole sign-in app when there is one to put back.
+whole() {
+  stock "$1" && sound "$1/xpui.spa" || return 1
+  [ -e "$1/login.spa" ] || [ -e "$APPS/login" ] || [ -e "$APPS/login.spa" ] || return 0
+  sound "$1/login.spa"
+}
 
 LOADED=""; lock_owner=""; STAGED=""
 LOCK="$HOME_TESS/.installing"

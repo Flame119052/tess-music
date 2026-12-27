@@ -8,36 +8,15 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { zip } from './spa.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const VERSION = '1.3.9.2055';
 
-// A zip with stored entries: enough for an .spa, without needing a zip tool.
-const TABLE = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-const crc = (b) => { let c = 0xffffffff; for (const x of b) c = TABLE[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-function zip(files) {
-  const body = [], dir = [];
-  let at = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const n = Buffer.from(name), data = Buffer.from(text);
-    const head = Buffer.alloc(30), entry = Buffer.alloc(46);
-    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc(data), 14);
-    head.writeUInt32LE(data.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(n.length, 26);
-    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6); entry.writeUInt32LE(crc(data), 16);
-    entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(n.length, 28); entry.writeUInt32LE(at, 42);
-    body.push(head, n, data); dir.push(entry, n);
-    at += 30 + n.length + data.length;
-  }
-  const end = Buffer.alloc(22), count = dir.length / 2;
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10);
-  end.writeUInt32LE(Buffer.concat(dir).length, 12); end.writeUInt32LE(at, 16);
-  return Buffer.concat([...body, ...dir, end]);
-}
-
 const PAGE = '<!DOCTYPE html><html><head><title>Sign in</title></head><body><script src="/login.js"></script></body></html>';
 const STOCK = {
-  'xpui.spa': zip({ 'index.html': '<!DOCTYPE html><html><head><link href="xpui.css" rel="stylesheet"></head><body class="encore-dark-theme"><script defer src="xpui.js"></script></body></html>', 'xpui.js': '', 'xpui.css': '' }),
-  'login.spa': zip({ 'index.html': PAGE, 'login.js': '', 'login.css': '' }),
+  'xpui.spa': zip({ 'index.html': '<!DOCTYPE html><html><head><link href="xpui.css" rel="stylesheet"></head><body class="encore-dark-theme"><script defer src="xpui.js"></script></body></html>', 'xpui.js': '// player', 'xpui.css': '' }),
+  'login.spa': zip({ 'index.html': PAGE, 'login.js': '// sign in', 'login.css': '' }),
   'extra.spa': zip({ 'index.html': 'another part of Spotify' }),
 };
 const SHEET = '.App[data-testid="login-app"]{color:#fff}\n';
