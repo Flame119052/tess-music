@@ -3642,39 +3642,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 300);
       assert.equal(await page.run('document.querySelector("dialog").matches("[data-tess-sheet]") || !!document.querySelector("[data-tess-sheet-story]")'), false);
     }),
-    it('the column header over a song list is quiet at rest, and floating glass rather than a bar once stuck', 'tracklist', async (page) => {
+    it('down a song list only the strip with the page name is pinned: the column names scroll away', 'tracklist', async (page) => {
       await page.run('__fake.setPath("/playlist/pl1")');
       assert.ok(await page.until('document.querySelector(".main-trackList-trackListHeader")', 6000));
       await settle(page, 400);
-      const read = `(() => {
-        const h = document.querySelector('.main-trackList-trackListHeader'), s = getComputedStyle(h), b = getComputedStyle(h, '::before'), r = h.getBoundingClientRect();
-        return { ink: getComputedStyle(h.querySelector('[role="columnheader"]')).color, fill: s.backgroundColor, glass: b.content === 'none' ? '' : b.backdropFilter, radius: parseFloat(b.borderBottomLeftRadius), inset: parseFloat(b.left),
-          columns: [...h.querySelectorAll('[role="columnheader"]')].map((c) => Math.round(c.getBoundingClientRect().left)), x: r.left, y: r.top, w: r.width, h: r.height };
-      })()`;
+      const read = `(() => { const h = document.querySelector('.main-trackList-trackListHeader'), s = getComputedStyle(h), b = getComputedStyle(h, '::before');
+        return { ink: getComputedStyle(h.querySelector('[role="columnheader"]')).color, fill: s.backgroundColor, before: b.content === 'none' || b.backdropFilter === 'none', y: h.getBoundingClientRect().top }; })()`;
       const rest = await page.run(read);
-      assert.deepEqual([rest.fill, rest.glass], ['rgba(0, 0, 0, 0)', ''], 'nothing is painted behind it at rest');
+      assert.deepEqual([rest.fill, rest.before, rest.ink], ['rgba(0, 0, 0, 0)', true, 'rgba(255, 255, 255, 0.82)'], 'nothing is painted behind it, and it reads');
       await page.run('document.querySelector(".main-view-container__scroll-node").scrollTop = 700');
-      assert.ok(await page.until('document.querySelector(".main-trackList-trackListHeader.tess-stuck")', 2000), 'it sticks');
       await settle(page, 400);
-      const stuck = await page.run(read);
-      assert.ok(stuck.y >= 20 && stuck.y < 40, `it is on screen under the top strip (${stuck.y})`);
-      assert.equal(stuck.fill, 'rgba(0, 0, 0, 0)', 'no bar from edge to edge');
-      assert.match(stuck.glass, /blur/, 'glass, so the songs under it are only colour');
-      assert.ok(stuck.inset >= 8 && stuck.radius >= 10, `it floats, with rounded corners (${stuck.inset}px in, ${stuck.radius}px round)`);
-      assert.equal(rest.ink, 'rgba(255, 255, 255, 0.82)');
-      assert.equal(stuck.ink, rest.ink);
-      assert.deepEqual(stuck.columns, rest.columns, 'the columns stay where they were');
-      const at = (x, y) => colourAt(page, { x, y, w: 3, h: 3 });
-      const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
-      const beside = await at(stuck.x + 2, stuck.y + 16), below = await at(stuck.x + 2, stuck.y + stuck.h + 6);
-      assert.ok(apart(beside, below) < 20, `beside the glass is the page, give or take its shadow (${beside} / ${below})`);
-      // over the white blocks of the song titles: hiding the songs must not change much
-      const spot = [stuck.x + stuck.w * 0.2, stuck.y + 6];
-      const withSongs = await at(...spot);
-      await page.run(`document.querySelectorAll('.main-trackList-trackListRow').forEach((r) => { r.style.visibility = 'hidden'; })`);
-      await settle(page, 300);
-      const without = await at(...spot);
-      assert.ok(apart(withSongs, without) < 60, `the songs do not show through (${withSongs} / ${without})`);
+      const down = await page.run(read);
+      assert.ok(down.y < rest.y - 500, `it left with the page (${rest.y} to ${down.y})`);
     }),
     // An open side panel narrows Home while the window stays wide: the Dial has to go by its own width (#266).
     ...[420, 488, 600, 900].map((width) => it(`the Dial at ${width} points wide covers none of its words or buttons`, 'normal', async (page) => {
@@ -3903,14 +3882,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         // the page has no box: beside its content the window's own light shows, with no edge between them
         const box = await page.run(`(() => { const s = getComputedStyle(document.querySelector('#main-view')); return [s.backgroundColor, s.borderTopWidth, s.boxShadow]; })()`);
         check(/, 0\)$|transparent/.test(box[0]) && box[2] === 'none', `${path} the page has no box of its own: ${box}`);
-        // the filters float: solid pills, nothing painted or blurred behind them
-        if (path === '/') {
-          const pinned = await page.run(`(() => { const row = document.querySelector('.tess-home-sticky'), off = row?.querySelector('[data-encore-id="chip"]:not([aria-checked="true"]) > span');
-            const paints = [...row.querySelectorAll('div')].filter((e) => { const s = getComputedStyle(e); return s.display !== 'none' && (s.backdropFilter !== 'none' || !/, 0\\)$|transparent/.test(s.backgroundColor) || s.backgroundImage !== 'none'); });
-            return { slabs: paints.length, pill: off && getComputedStyle(off).backgroundColor }; })()`);
-          check(!pinned.slabs, `nothing is painted behind the pinned filters (${pinned.slabs})`);
-          check(!pinned.pill || /^rgb\(/.test(pinned.pill), `the filter pills are solid: ${pinned.pill}`);
-        }
+        // the filters scroll away with the greeting instead of floating over the covers
+        if (path === '/') check(await page.run(`(() => { const row = document.querySelector('.tess-home-sticky'); return !row || getComputedStyle(row).position === 'relative'; })()`), 'the filters are not pinned');
         // nothing under the bar: bright rows scrolled behind it end before the panel does
         await page.run(`(() => { const c = document.querySelector('.main-view-container__scroll-node-child'); const p = document.createElement('div'); p.id = 'rows'; p.style.cssText = 'height:2000px;background:#fff'; c.appendChild(p); document.querySelector('.main-view-container__scroll-node').scrollTop = 900; })()`);
         await settle(page, 600);
