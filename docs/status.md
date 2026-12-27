@@ -6,6 +6,11 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
 Home (D-229, D-230). Checked on the stand-in page only. Still to judge in real Spotify: the look and the cost.
+## Buttons that did the wrong thing (27 Dec 2026, in review)
+
+The plus could press Spotify's "Hide in this playlist" and skip the song; full-screen Shuffle and Repeat never looked
+switched on; a quick second click on the Dial could play a different cover; Previous and Next sat off-centre.
+Fixed and tested on the stand-in page; not yet checked in real Spotify.
 
 ## Pop-ups, 27 Dec 2026
 
