@@ -177,11 +177,13 @@ async function tabStops(name) {
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     await wait(260);
     const stop = await run(`(() => { const el = document.activeElement; if (!el || el === document.body) return null;
+      const again = el.hasAttribute('data-shot'); el.setAttribute('data-shot', '');
       const s = getComputedStyle(el);
-      return { name: (el.textContent.trim() || el.getAttribute('aria-label') || el.tagName).slice(0, 30),
+      return { again, name: (el.textContent.trim() || el.getAttribute('aria-label') || el.type || el.tagName).slice(0, 30),
         ring: s.outlineStyle + ' ' + s.outlineWidth + ' ' + s.outlineColor, seen: el.getClientRects().length > 0 }; })()`);
     if (!stop) continue;
-    if (stops.some((s) => s.name === stop.name)) break;
+    if (stop.again) break;
+    delete stop.again;
     stops.push(stop);
     writeFileSync(join(out, `${name}-tab${stops.length}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   }

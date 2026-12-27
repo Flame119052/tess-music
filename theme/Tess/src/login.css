@@ -39,6 +39,8 @@
   filter: none;
   pointer-events: none;
   container-type: size;
+  /* the tilted square's corners reach past the window's sides; the round record never does */
+  overflow-x: clip;
 }
 .App[data-testid="login-app"] > .fakeWebPlayer > * { display: none; }
 .App[data-testid="login-app"] > .fakeWebPlayer::before,
@@ -48,7 +50,7 @@
   inset: auto;
   z-index: auto;
   /* tilted this far it stands about .41 of its width, so it always fits the room's height */
-  --d: min(92cqw, 860px, (100cqh - 40px) * 2.4);
+  --d: min(92cqw, 860px, (100cqh - 68px) * 2.4);
   width: var(--d);
   height: var(--d);
   left: calc(50% - var(--d) / 2);
@@ -142,10 +144,24 @@
   min-inline-size: 208px;
   min-block-size: 40px;
   padding-block: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 32px;
   background: #fff;
   color: #111;
   transform: none;
 }
+/* Spotify pins the leaves-the-app arrow to the far edge; beside the words it reads as one button */
+.App[data-testid="login-app"] [data-testid="login-button"] > span:first-child > span {
+  position: static;
+  display: flex;
+  inline-size: 16px;
+  block-size: 16px;
+  translate: none;
+  transform: none;
+}
+.App[data-testid="login-app"] [data-testid="login-button"] > span:first-child > span svg { inline-size: 16px; block-size: 16px; }
 .App[data-testid="login-app"] [data-testid="login-button"]:hover > span:first-child { background: #e6e6e9; }
 .App[data-testid="login-app"] :is([data-testid="login-button"], [data-testid="login"] > span + div > button):active { transform: scale(.96); }
 
