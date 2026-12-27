@@ -273,15 +273,15 @@
       model = null;
       save();
     }
+    // Hides are choices, not history: clearing what was heard must not bring back what the listener sent away.
     function erase() {
       if (closed) return;
       events = [];
       model = null;
       sidebar.clear();
-      hides.clear();
       why.clear();
-      members.clear();
-      try { storage?.removeItem(key); } catch {}
+      if (hides.size) save();
+      else try { storage?.removeItem(key); } catch {}
     }
     load();
     const off = listening?.subscribe?.(({ type }) => {

@@ -2403,6 +2403,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run("document.querySelector('.th-less').click()");
       assert.ok(await page.run("TessTaste.hides().some(key => key.startsWith('pick:'))"));
       await page.run('__tessListening.store.erase()');
+      assert.ok(await page.run("TessTaste.hides().some(key => key.startsWith('pick:'))"), 'clearing history keeps what was hidden');
+      assert.equal(await page.run("document.querySelector('.th-restore').hidden"),false);
+      await page.run("document.querySelector('.th-restore').click()");
       assert.deepEqual(await page.run('TessTaste.hides()'),[]);
       assert.equal(await page.run("document.querySelector('.th-restore').hidden"),true);
     }),

@@ -272,7 +272,8 @@ The selected cover and its two neighbours count as shown at most once
 per day while Home is visible. Starting a context elsewhere also counts
 as a play. Tess keeps the last 400 entries per signed-in account on this
 Mac. With no identity the list only lasts in memory. Clearing the listening
-record also clears these entries, feedback and hides.
+record also clears these entries and feedback. Hides stay: they are choices,
+not history, and **Show hidden** brings them back.
 
 Plays earn up to 16 points, ignored appearances cost up to 12. Both lose
 half their weight every 14 days. The source and kind often chosen at this
