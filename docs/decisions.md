@@ -1685,3 +1685,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-239 · 27 Dec 2026 · Agent** — Include the DJ's reason in the queue's change check so a new explanation
   shows up even when the song stays the same. Use the library's smaller artwork for DJ sleeves and Spotify
   listening highlights. Both fit within 150 pixels, so a 300-pixel picture covers a Retina display.
+- **D-240 · 27 Dec 2026 · Agent** — Read the sidebar's saved picks in insertion order and stop after the visible
+  picks. Sorting all 1,000 again to show three added work on every rename. Keep scoring new arrivals so their
+  position is ready when a pick disappears.

@@ -146,6 +146,15 @@ test('sidebar holds the existing order through song, pin, input and clock change
   assert.deepEqual(ids([b,a]), [a.uri]);
 });
 
+test('a short sidebar skips absent picks and uses the first current copy of each song', () => {
+  const { brain } = rig();
+  const picks = list => brain.order(list, { surface:'sidebar', limit:2 }).map(x => x.item);
+  assert.deepEqual(picks([a,b]), [a,b]);
+  const renamed = { ...b, name:'Renamed' };
+  assert.deepEqual(picks([c,renamed,b]), [renamed,c]);
+  assert.deepEqual(picks([c,b,a]), [a,b]);
+});
+
 test('shared desktop scoring reaches the Dial before its selection pass', () => {
   const { brain, hear, advance } = rig();
   const pool = songs.slice(0, 40);
