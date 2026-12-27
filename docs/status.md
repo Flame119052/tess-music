@@ -6,6 +6,11 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 
 Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share one glass lit by the playing cover
 (D-222; coverage in [screens.md](screens.md) section 7). Checked on the stand-in page only, not yet seen in real Spotify.
+## Five layout fixes, 27 Dec 2026
+
+Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
+search field and Home, and faded artist names in side-panel lists are fixed on the stand-in page. None has been
+checked in the real Spotify app yet, and nothing here has been released.
 
 ## Sign-in screen, 27 Dec 2026
 

@@ -1770,6 +1770,65 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(oneFrame);
       assert.equal(await page.run('document.querySelector("#test-peek-wrap2").hasAttribute("data-tess-mask")'), true);
     }),
+    it('layout bugs: Home list rows keep a description of links and commas to one even line', 'normal', async (page) => {
+      await page.run(`(() => {
+        const names = ['indie', 'soul', 'bollywood', 'slowcore', 'alternative'];
+        const text = 'Alone music for you. Also try ' + names.map((n) => '<a href="/playlist/' + n + '">' + n + '</a>').join(', ');
+        const card = (i) => '<div data-encore-id="card"><a href="/playlist/r' + i + '"><img src="/art/x.svg"></a><p data-encore-id="cardTitle">Alone Mix ' + i + '</p>'
+          + '<div data-encore-id="cardSubtitle"><span style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden"><div><div data-encore-id="text">' + (i === 2 ? 'Gracie Abrams' : text) + '</div></div></span></div></div>';
+        const home = document.querySelector('[data-testid="home-page"] .main-home-content');
+        for (const name of ['Jump back in', 'Made For You', 'Something else'])
+          home.insertAdjacentHTML('afterbegin', '<section data-testid="component-shelf" class="t-rows" style="width:700px"><h2>' + name + '</h2>' + [1, 2, 3, 4, 5].map(card).join('') + '</section>');
+      })()`);
+      assert.ok(await page.until('document.querySelector(\'.t-rows[data-tess-row="list"]\')', 4000), 'the row is a list');
+      const rows = await page.run(`[...document.querySelectorAll('.t-rows[data-tess-row="list"] [data-encore-id="card"]')].map((c) => {
+        const s = c.querySelector('[data-encore-id="cardSubtitle"]'), line = parseFloat(getComputedStyle(s).lineHeight) || 18;
+        return { lines: Math.round(s.getBoundingClientRect().height / line), height: Math.round(c.getBoundingClientRect().height) };
+      })`);
+      assert.equal(rows.length, 5);
+      assert.deepEqual([...new Set(rows.map((r) => r.lines))], [1], `description lines: ${rows.map((r) => r.lines)}`);
+      assert.equal(new Set(rows.map((r) => r.height)).size, 1, `row heights: ${rows.map((r) => r.height)}`);
+    }),
+    it('layout bugs: an empty playlist has no band of colour across its search field', 'empty-playlist', async (page) => {
+      assert.ok(await page.until('document.querySelector(".main-actionBarBackground-background")', 4000));
+      assert.equal(await page.run('getComputedStyle(document.querySelector(".main-actionBarBackground-background")).display'), 'none');
+    }),
+    it('layout bugs: the artist sheet keeps every figure inside its tile, all of one width', 'normal', async (page) => {
+      await page.run('__fake.openArtistDetails()');
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-sheet] [data-tess-sheet-figures]")', 4000));
+      await settle(page, 300);
+      const tiles = await page.run(`[...document.querySelector('[data-tess-sheet-figures]').children].map((t) => {
+        const r = t.getBoundingClientRect(), range = document.createRange(), out = [];
+        for (const n of t.querySelectorAll('*')) {
+          range.selectNodeContents(n);
+          for (const b of range.getClientRects()) out.push(Math.max(r.left - b.left, b.right - r.right, r.top - b.top, b.bottom - r.bottom));
+        }
+        return { width: Math.round(r.width), spill: Math.round(Math.max(...out)) };
+      })`);
+      assert.deepEqual(tiles.filter((t) => t.spill > 0), [], `words outside their tile: ${JSON.stringify(tiles)}`);
+      assert.equal(new Set(tiles.map((t) => t.width)).size, 1, `tile widths: ${tiles.map((t) => t.width)}`);
+    }),
+    it('layout bugs: search and Home are comfortably large', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await settle(page, 600);
+      const size = await page.run(`['button[aria-label="Home"]', 'form[role="search"]', 'form[role="search"] input', 'button[aria-label="Home"] > span > svg:not([style*="none"])'].map((s) => {
+        const all = [...document.querySelectorAll('#global-nav-bar ' + s)], n = all.find((x) => x.getBoundingClientRect().width > 0);
+        return n ? [Math.round(n.getBoundingClientRect().width), Math.round(n.getBoundingClientRect().height)] : null;
+      })`);
+      assert.deepEqual(size[0], [44, 44], 'Home');
+      assert.equal(size[1][1], 44, 'search field');
+      assert.equal(size[2][1], 44, 'the whole field takes a click');
+      assert.deepEqual(size[3], [22, 22], 'the house');
+    }),
+    it('layout bugs: a suggested song in the side panel keeps the whole artist name', 'normal', async (page) => {
+      await page.run(`(() => {
+        const peek = document.querySelector('.Root__right-sidebar-peek');
+        peek.insertAdjacentHTML('beforeend', '<div role="grid"><div role="row" id="t-sug"><div><a href="/track/x">And Then Some</a><span style="display:inline-block"><span><a href="/artist/sampson">Alex Sampson</a></span></span></div></div></div>'
+          + '<ul><li id="t-sug2"><div><span><a href="/artist/lewis">Lewis Capaldi</a></span></div></li></ul><div id="t-npv"><div><a href="/artist/np">Now Playing Artist</a></div></div>');
+      })()`);
+      assert.ok(await page.until('document.querySelector("#t-npv[data-tess-mask], #t-npv [data-tess-mask]")', 3000), 'the Now Playing line still has its fade');
+      assert.equal(await page.run('document.querySelectorAll("#t-sug [data-tess-mask], #t-sug2 [data-tess-mask], #t-sug2[data-tess-mask], #t-sug[data-tess-mask]").length'), 0);
+    }),
     it('marks: home artwork turns round when its card’s artist link arrives, and square when it goes', 'normal', async (page) => {
       await page.run(`(() => {
         const card = document.createElement('div');
