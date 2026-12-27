@@ -82,7 +82,7 @@ window.TessSidebar = (() => {
 
   // Only keep the visible items and a little on either side. The spacers
   // preserve the full scroll range. A rename keeps the same focused node.
-  function viewport(host, horizontal, update) {
+  function viewport(host, horizontal, update, { release, coverOf } = {}) {
     const axis = horizontal ? 'scrollLeft' : 'scrollTop';
     const dimension = horizontal ? 'width' : 'height';
     const pad = () => {
@@ -93,25 +93,62 @@ window.TessSidebar = (() => {
     };
     const before = pad(), after = pad();
     host.replaceChildren(before, after);
-    let list = [], offsets = [0], nodes = new Map(), pos = 0, extent = horizontal ? 1440 : 960;
-    let last = -1, deferred;
+    let list = [], offsets = [0], nodes = new Map(), pos = 0, prevPos = 0, dir = 1, extent = horizontal ? 1440 : 960;
+    let last = -1, deferred, warmGen = 0;
+    const warmed = new Set(), warming = new Set();
+    const WARM_MAX = 4, WARM_LIMIT = 128, WARM_AHEAD = horizontal ? 10 : 16;
+    function warmAhead(first, end) {
+      if (!coverOf || document.hidden || !list.length) return;
+      const gen = warmGen;
+      const indices = [];
+      for (let k = 0; k < WARM_AHEAD; k++) {
+        const idx = dir > 0 ? end + k : first - 1 - k;
+        if (idx >= 0 && idx < list.length) indices.push(idx);
+      }
+      for (const idx of indices) {
+        if (warming.size >= WARM_MAX) break;
+        const url = coverOf(list[idx]);
+        if (!url || warmed.has(url) || warming.has(url)) continue;
+        warming.add(url);
+        const img = new Image();
+        img.decoding = 'async';
+        if ('fetchPriority' in img) img.fetchPriority = 'low';
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          warming.delete(url);
+          warmed.add(url);
+          if (warmed.size > WARM_LIMIT) warmed.delete(warmed.values().next().value);
+          if (gen === warmGen) warmAhead(first, end);
+        };
+        img.onload = img.onerror = finish;
+        img.src = url;
+        if (typeof img.decode === 'function') img.decode().then(finish, finish);
+      }
+    }
     // Keep the item under the pointer still when a play, pin or recommendation
     // would move it. Explicit searches and sort changes apply immediately.
     host.onpointerleave = () => {
       if (deferred) set(deferred, false, true);
     };
     function draw(force = false) {
+      if (pos !== prevPos) { dir = pos > prevPos ? 1 : -1; prevPos = pos; }
       let lo = 0, hi = list.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
         if (offsets[mid + 1] <= pos) lo = mid + 1;
         else hi = mid;
       }
-      const first = Math.max(0, lo - 4);
+      const first = Math.max(0, lo - (horizontal ? 4 : 6));
       if (!force && last === first) return;
       last = first;
       let end = first;
-      while (end < list.length && offsets[end] < pos + extent + (horizontal ? 960 : 280)) end++;
+      while (end < list.length && offsets[end] < pos + extent + (horizontal ? 1200 : 448)) end++;
+      const want = new Set();
+      for (let i = first; i < end; i++) want.add(list[i].key || list[i].uri);
+      // Release departing rows first so recycled nodes are immediately available for entering rows.
+      for (const [key, node] of nodes) if (!want.has(key)) { node.remove(); release?.(node); }
       const keep = new Map();
       for (let i = first; i < end; i++) {
         const item = list[i], key = item.key || item.uri;
@@ -119,8 +156,6 @@ window.TessSidebar = (() => {
         const row = old && !force ? old : update(old, item, i);
         keep.set(key, row);
       }
-      // A departing first row would make every following row look out of place.
-      for (const [key, node] of nodes) if (!keep.has(key)) node.remove();
       let anchor = before;
       for (const row of keep.values()) {
         if (row !== anchor.nextSibling) host.insertBefore(row, anchor.nextSibling);
@@ -129,6 +164,7 @@ window.TessSidebar = (() => {
       nodes = keep;
       before.style[dimension] = offsets[first] + 'px';
       after.style[dimension] = (offsets.at(-1) - offsets[end]) + 'px';
+      warmAhead(first, end);
     }
     const observer = new ResizeObserver(([entry]) => {
       if (!entry.contentRect[dimension]) return;
@@ -183,6 +219,8 @@ window.TessSidebar = (() => {
     return {
       set,
       dispose() {
+        warmGen++;
+        warming.clear();
         observer.disconnect();
         host.onscroll = host.onkeydown = host.onpointerleave = null;
         host.replaceChildren();
@@ -336,7 +374,7 @@ window.TessSidebar = (() => {
     function playRow(old, row) {
       const { song } = row;
       const item = row.item || { uri: song.uri, name: song.name || song.artist || 'Track', image: imageUrl(song.cover) };
-      const node = sleeve(old, item, row.ms, peak, time(row.at) + ' · ' + duration(row.ms));
+      const node = sleeve(old, item, row.ms, peak, time(row.at) + ' · ' + duration(row.ms), 44);
       node.onclick = () => row.item ? Spicetify.Platform.History.push(libPath(item.uri)) : Spicetify.Player.playUri(item.uri);
       node.ondblclick = () => Spicetify.Player.playUri(item.uri);
       return node;
@@ -348,7 +386,7 @@ window.TessSidebar = (() => {
       const old = new Map([...tracks.children].map(row => [row.dataset.uri, row]));
       const nodes = entries.map(({uri, ms, plays, name, cover, artist}) => {
         const item = library.get(uri) || { uri, name: name || artist || 'Track', image: imageUrl(cover) };
-        const row = sleeve(old.get(uri), item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '));
+        const row = sleeve(old.get(uri), item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '), 64);
         old.delete(uri);
         row.onclick = () => library.has(uri) ? Spicetify.Platform.History.push(libPath(uri)) : Spicetify.Player.playUri(uri);
         return row;
@@ -474,7 +512,7 @@ window.TessSidebar = (() => {
           mini.paint(week, week.segments.at(-1)?.cover);
         }
       }
-    });
+    }, { rootMargin: '240px' });
     function clearHistory() {
       seen.disconnect();
       for (const mini of miniatures.values()) mini.dispose();
@@ -653,9 +691,22 @@ window.TessSidebar = (() => {
       row.classList.toggle('playing', uri === (ctx.includes('local-files') ? 'spotify:local-files' : ctx));
       row.classList.toggle('here', libPath(uri) === route());
     }
-    function sleeve(old, item, ms, peak, detail) {
+    const rowPool = [];
+    const releaseRow = (node) => {
+      if (node.classList.contains('tt-item') && !node.classList.contains('tt-pick') && rowPool.length < 24) rowPool.push(node);
+    };
+    const coverOf = (item) => {
+      if (!item || item.group) return '';
+      return libImage(item.pick ? item.pick.item : item, wide ? 0 : 44);
+    };
+    function sleeve(old, item, ms, peak, detail, maxPx = 0) {
       const row = old || template.cloneNode(true);
-      const img = libImage(item);
+      let parts = row._parts;
+      if (!parts) {
+        const s = row.firstElementChild, t = row.lastElementChild;
+        parts = row._parts = { disc: s.firstElementChild, art: s.lastElementChild, title: t.firstElementChild, sub: t.lastElementChild };
+      }
+      const img = libImage(item, maxPx);
       const sub = detail || (ms ? subOf(item).split(' · ')[0] + ' · ' + duration(ms) : subOf(item));
       const slide = ms ? Math.round(100 * ms / peak) : 0;
       const sig = [item.name, img, sub, slide, item.type].join('|');
@@ -663,16 +714,16 @@ window.TessSidebar = (() => {
         row._sig = sig;
         row.dataset.uri = item.uri;
         row.dataset.name = row.title = item.name;
-        const art = q(row, '.tt-art');
-        art.style.backgroundImage = img ? `url("${img}")` : '';
+        const { art, disc, title, sub: subEl } = parts;
+        const bg = img ? `url("${img}")` : '';
+        art.style.backgroundImage = bg;
         art.classList.toggle('tt-local', !img);
-        const disc = q(row, '.tt-disc');
         disc.hidden = !ms;
-        disc.style.backgroundImage = art.style.backgroundImage;
-        disc.style.transform = `translateX(${ms ? 10 + slide * .44 : 0}%)`;
+        disc.style.backgroundImage = ms ? bg : '';
+        disc.style.transform = ms ? `translateX(${10 + slide * .44}%)` : '';
         row.classList.toggle('round', item.type === 'artist');
-        q(row, 'b').textContent = item.name;
-        q(row, 'small').textContent = sub;
+        title.textContent = item.name;
+        subEl.textContent = sub;
       }
       return row;
     }
@@ -684,12 +735,15 @@ window.TessSidebar = (() => {
       }
       const picked = item.pick;
       if (picked) item = picked.item;
-      const row = sleeve(picked && old ? q(old, '.tt-item') : old, item, times.get(item.uri), highest);
-      if (!old) {
-        row.classList.toggle('ts-sleeve', wide);
-        row.onclick = () => Spicetify.Platform.History.push(libPath(item.uri));
-        row.ondblclick = () => Spicetify.Player.playUri(item.uri);
+      const base = picked && old ? q(old, '.tt-item') : (old || (!picked && rowPool.pop()) || null);
+      const row = sleeve(base, item, times.get(item.uri), highest, '', wide ? 0 : 44);
+      row._uri = item.uri;
+      if (!row._wired) {
+        row._wired = true;
+        row.onclick = () => Spicetify.Platform.History.push(libPath(row._uri));
+        row.ondblclick = () => Spicetify.Player.playUri(row._uri);
       }
+      if (row.classList.contains('ts-sleeve') !== !!wide) row.classList.toggle('ts-sleeve', !!wide);
       mark(row, item.uri);
       if (!picked) return row;
       const wrap = old || el('<div class="tt-pick"><button class="tt-hide" type="button">×</button></div>');
@@ -712,7 +766,7 @@ window.TessSidebar = (() => {
       const select = q(section, 'select');
       select.setAttribute('aria-label', 'Sort ' + label);
       select.value = sorts[label] || 'recent';
-      const rows = viewport(q(section, '.ts-shelfrow'), true, update);
+      const rows = viewport(q(section, '.ts-shelfrow'), true, update, { release: releaseRow, coverOf });
       const state = { section, rows };
       select.onchange = () => {
         sorts[label] = select.value;
@@ -833,9 +887,10 @@ window.TessSidebar = (() => {
         compact?.dispose();
         for (const state of shelves.values()) state.rows.dispose();
         shelves.clear();
+        rowPool.length = 0;
         list.replaceChildren();
         timeline.classList.toggle('shelves', wide);
-        compact = !wide && !rail ? viewport(list, false, update) : null;
+        compact = !wide && !rail ? viewport(list, false, update, { release: releaseRow, coverOf }) : null;
       }
       rendering = true;
       try { showWeek(items, wide, rail); } finally { rendering = false; }

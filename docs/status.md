@@ -8,6 +8,10 @@ The plus could press Spotify's "Hide in this playlist" and skip the song; full-s
 switched on; a quick second click on the Dial could play a different cover; Previous and Next sat off-centre.
 Fixed and tested on the stand-in page; not yet checked in real Spotify.
 
+## Pop-ups, 27 Dec 2026
+
+Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share one glass lit by the playing cover
+(D-222; coverage in [screens.md](screens.md) section 7). Checked on the stand-in page only, not yet seen in real Spotify.
 ## Five layout fixes, 27 Dec 2026
 
 Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
