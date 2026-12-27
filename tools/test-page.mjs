@@ -169,7 +169,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
-  const it = (name, scenario, run, { errors = true, first = '', reduced = false } = {}) => t.test(name, { skip: !!only && !only.test(name) }, async () => {
+  const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true } = {}) => t.test(name, { skip: (!!only && !only.test(name)) || (!needs && 'needs WebGL: SWIFTSHADER=1') }, async () => {
     const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
@@ -1268,7 +1268,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await openQueue(page);
       const see = `[...document.querySelectorAll('#tess-np .tn-card')].filter((c) => c.style.visibility !== 'hidden').map((c) => +getComputedStyle(c).opacity)`;
       assert.ok(await page.until(`${see}.every((o) => o === 1)`, 3000), 'no cover is see-through: ' + await page.run(see));
-      const z = await page.run(`(() => { const all = [...document.querySelectorAll('#tess-np .tn-card')]; const i = all.findIndex((c) => c.dataset.when === 'now'); return [0, 1, 2].map((d) => +all[i + d].style.zIndex); })()`);
+      const z = await page.run(`(() => { const all = [...document.querySelectorAll('#tess-np .tn-card')]; const i = all.findIndex((c) => c.dataset.when === 'now'); return [0, 1, 2].map((d) => +getComputedStyle(all[i + d]).zIndex); })()`);
       assert.ok(z[0] > z[1] && z[1] > z[2], 'nearer covers sit on top: ' + z);
     }),
     it('the queue row leaves room for the whole shadow of a cover, at every window size', 'long-queue', async (page) => {
@@ -1320,6 +1320,216 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelectorAll("#tess-np .tn-card").length === 91', 2000), 'the three new songs are in the row');
       assert.equal(await middle(), was, 'the row did not jump');
     }),
+    // Everything a person can do to the player, one on top of the other before the last one has finished. What is on
+    // screen just before each press must be exactly where it is just after it, and the player must end up at rest.
+    it('interrupting the player never makes the record jump, and it always settles', 'long-queue', async (page) => {
+      await page.run(`(() => {
+        const np = document.getElementById('tess-np'), $ = (s) => np.querySelector(s);
+        const tap = (s) => () => $(s).click();
+        const song = (n) => () => __fake.setTrack({ ...Spicetify.Player.data.item, uri: 'spotify:track:skip' + n, name: 'Skip ' + n,
+          metadata: { ...Spicetify.Player.data.item.metadata, image_xlarge_url: location.origin + '/art/' + (n % 4 + 1) + '.svg' } });
+        const opens = () => document.querySelector('#tess-bar .tb-art').click();
+        window.__acts = { open: opens, close: tap('.tn-close'), lyrics: tap('.tn-lyr'), queue: tap('.tn-q'), vinyl: tap('[data-look=vinyl]'), cover: tap('[data-look=cover]'),
+          canvas: tap('[data-look=canvas]'), skip1: song(1), skip2: song(2), skip3: song(3), pause: () => __fake.setPaused(true), play: () => __fake.setPaused(false),
+          resize: () => window.dispatchEvent(new Event('resize')) };
+        // the parts a person is looking at, where they are drawn right now
+        window.__where = () => {
+          const out = {}, seen = (n) => n && n.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          for (const [k, n] of Object.entries({ record: $('.tn-platter'), cover: $('.tn-cover'), controls: $('.tn-controls'), now: $('.tn-card[data-when=now]') })) {
+            if (!seen(n)) continue;
+            const r = n.getBoundingClientRect();
+            out[k] = [r.left, r.top, r.width, r.height, Number(getComputedStyle(n).opacity)];
+          }
+          return out;
+        };
+        window.__press = async (name) => {
+          const jumps = [], before = __where();
+          __acts[name]();
+          // the opening move starts in the frame callback, before anything is painted
+          await new Promise(requestAnimationFrame);
+          const after = __where();
+          for (const k of Object.keys(before)) {
+            if (!after[k]) continue;
+            const off = Math.max(...before[k].slice(0, 4).map((v, i) => Math.abs(v - after[k][i])));
+            jumps.push([name, k, +off.toFixed(1), before[k].map(Math.round).join(), after[k].map(Math.round).join()]);
+          }
+          return jumps;
+        };
+      })()`);
+      await page.send('Animation.enable');
+      await page.run('__acts.open()');
+      await settle(page, 900);
+      const runs = [
+        ['vinyl', ['close', 'open', 'close', 'open']],
+        ['vinyl', ['lyrics', 'lyrics', 'lyrics', 'lyrics']],
+        ['cover', ['queue', 'queue', 'queue', 'lyrics']],
+        ['vinyl', ['skip1', 'skip2', 'skip3', 'pause', 'play']],
+        ['vinyl', ['skip1', 'lyrics', 'resize', 'skip2', 'close', 'open']],
+        ['cover', ['vinyl', 'canvas', 'vinyl', 'cover', 'resize', 'vinyl']],
+        ['cover', ['queue', 'skip3', 'close', 'open', 'queue', 'close', 'open']],
+      ];
+      for (const [look, steps] of runs) {
+        await page.run(`__acts.${look}()`);
+        await settle(page, 800);
+        const bad = [];
+        for (const step of steps) {
+          // Time stands still while each press is measured, so a slow machine cannot pass movement off as a jump.
+          await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
+          bad.push(...(await page.run(`__press('${step}')`)).filter((j) => j[2] > 3));
+          await page.send('Animation.setPlaybackRate', { playbackRate: 0.5 });
+          await wait(90);
+        }
+        await page.send('Animation.setPlaybackRate', { playbackRate: 1 });
+        assert.deepEqual(bad, [], `nothing jumps in ${look}: ${steps.join(' > ')}`);
+        await page.run('document.getElementById("tess-np").classList.contains("open") || __acts.open()');
+        await page.run('document.getElementById("tess-np").classList.contains("mode-lyrics") || __acts.lyrics()');
+        const rest = `(() => {
+          const np = document.getElementById('tess-np'), d = np.querySelector('.tn-disc').getBoundingClientRect(), b = np.querySelector('.tn-body').getBoundingClientRect();
+          const moving = np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && !['tn-spin', 'tess-marquee'].includes(a.animationName));
+          return { moving: moving.map((a) => (a.effect.target.className.baseVal ?? a.effect.target.className) + ' ' + (a.transitionProperty || a.animationName || 'move')), old: np.querySelectorAll('.tn-old-label').length,
+            faces: np.querySelectorAll('.tn-wax canvas').length, stray: [...np.classList].filter((c) => ['asleep', 'nowhere', 'cover-home', 'cover-back', 'landing'].includes(c)),
+            cards: np.querySelectorAll('.tn-card, .tn-words-leaving').length, onDeck: Math.abs(d.left - b.left) + Math.abs(d.width - b.width) < 1,
+            arm: np.querySelector('.tn-arm').classList.contains('held'), words: Number(getComputedStyle(np.querySelector('.tn-lyrics')).opacity) };
+        })()`;
+        assert.ok(await page.until(`(() => { const s = ${rest}; return !s.moving.length && !s.cards && s.words === 1 && s.faces <= 1; })()`, 5000), `it comes to rest after ${steps.join(' > ')}: ${JSON.stringify(await page.run(rest))}`);
+        const s = await page.run(rest);
+        assert.deepEqual({ old: s.old, stray: s.stray, onDeck: s.onDeck, arm: s.arm }, { old: 0, stray: [], onDeck: true, arm: false }, `nothing is left over after ${steps.join(' > ')}`);
+        assert.ok(s.faces <= 1, `one record face, not ${s.faces}`);
+      }
+    }),
+    it('the words stay readable while the queue comes in and are back before it has gone', 'long-queue', async (page) => {
+      await openPlayer(page);
+      assert.ok(await page.until(`${lyricLines} > 2`, 4000), 'the words are there');
+      await settle(page, 700);
+      await page.send('Animation.enable');
+      await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
+      const words = (t) => page.run(`(async () => {
+        const np = document.getElementById('tess-np');
+        for (const a of np.getAnimations({ subtree: true })) if (a.animationName !== 'tn-spin') a.currentTime = ${t};
+        await new Promise(requestAnimationFrame);
+        const all = [...np.querySelectorAll('.tn-lyrics, .tn-words-leaving')], l = all.find((n) => n.checkVisibility()) || all[0];
+        return { shown: l.checkVisibility(), words: Number(getComputedStyle(l).opacity), covers: Number(getComputedStyle(np.querySelector('.tn-flow')).opacity), y: Math.round(l.getBoundingClientRect().top), copies: all.length };
+      })()`);
+      const top = (await words(0)).y;
+      for (const [press, way] of [['.tn-q', 'in'], ['.tn-lyr', 'out']]) {
+        await page.run(`document.querySelector('#tess-np ${press}').click()`);
+        const early = await words(90), late = await words(way === 'in' ? 260 : 460);
+        assert.ok(early.shown && early.words > 0.05 && early.words < 1, `${way}: the words fade, they do not blink out (${JSON.stringify(early)})`);
+        assert.ok(way === 'in' ? late.words < early.words : late.words > early.words, `${way}: and keep going the same way (${early.words} -> ${late.words})`);
+        assert.equal(early.y, top, `${way}: they stay on their lines`);
+        await page.send('Animation.setPlaybackRate', { playbackRate: 1 });
+        await settle(page, 700);
+        await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
+      }
+    }),
+    it('opening and closing the player over and over leaves no canvas, drawing context, timer frame or listener behind', 'long-queue', async (page) => {
+      const lap = `(async () => {
+        const $ = (s) => document.querySelector(s).click(), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+        document.querySelector('#tess-bar .tb-art').click(); await pause(60);
+        $('#tess-np [data-look=vinyl]'); await pause(60); $('#tess-np .tn-q'); await pause(60); $('#tess-np .tn-lyr'); await pause(60); $('#tess-np .tn-close'); await pause(40);
+      })()`;
+      const count = async () => {
+        await page.run('document.getElementById("tess-np").classList.contains("asleep") || 0');
+        assert.ok(await page.until('document.getElementById("tess-np").classList.contains("asleep") && !document.querySelector("#tess-np .tn-wax canvas")', 4000), 'closed, the player sleeps and gives its record back');
+        await wait(700);
+        await page.send('HeapProfiler.collectGarbage');
+        const { jsEventListeners } = await page.send('Memory.getDOMCounters');
+        return { listeners: jsEventListeners, ...await page.run(`({ canvases: document.querySelectorAll('canvas').length, cards: document.querySelectorAll('.tn-card').length, gl: window.__gl, workers: window.__workers, nodes: document.querySelectorAll('#tess-np *').length })`) };
+      };
+      for (let i = 0; i < 2; i++) await page.run(lap);
+      const first = await count();
+      for (let i = 0; i < 6; i++) await page.run(lap);
+      const last = await count();
+      assert.ok(last.listeners <= first.listeners + 2, `listeners: ${first.listeners} -> ${last.listeners}`);
+      assert.deepEqual({ ...last, listeners: 0 }, { ...first, listeners: 0 }, 'nothing piles up');
+    }, { first: `window.__gl = 0; window.__workers = 0;
+      for (const C of [HTMLCanvasElement, OffscreenCanvas]) { const get = C.prototype.getContext, had = new WeakSet(); C.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !had.has(this)) { had.add(this); __gl++; } return c; }; }
+      window.Worker = class extends Worker { constructor(...a) { super(...a); __workers++; } };` }),
+    it('without WebGL the record is still drawn and still has its arm', 'long-queue', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      const face = `(() => {
+        const c = document.querySelector('#tess-np .tn-platter.pressed .tn-wax canvas');
+        if (!c?.width) return 0;
+        const d = c.getContext('2d').getImageData(0, c.height / 2 | 0, c.width, 1).data;
+        let inked = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) inked++;
+        return inked / c.width;
+      })()`;
+      assert.ok(await page.until(`${face} > 0.8`, 6000), 'a whole record is drawn without WebGL');
+      assert.equal(await page.run('TessRecord3D.supported()'), false);
+      assert.ok(await page.run('document.querySelector("#tess-np .tn-arm").checkVisibility()'));
+      await page.run('document.querySelector("#tess-np .tn-lyr").click()');
+      await settle(page, 700);
+      assert.ok(await page.until(`${face} > 0.8`, 4000), 'and again at a new size');
+    }, { first: `for (const C of [HTMLCanvasElement, OffscreenCanvas]) { const get = C.prototype.getContext; C.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : get.call(this, t, ...a); }; } window.Worker = undefined;` }),
+    it('a page too busy to report in time still gets its record on the deck', 'long-queue', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-platter.pressed")', 6000), 'the record is drawn');
+      assert.ok(await page.run('__batched > 0'), 'the old and new reports came together');
+    }, { first: `window.__batched = 0; window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(f, o) {
+        const held = new Map();
+        // Each element's reports wait for the first "visible" one, then arrive together, as they do after a long task.
+        super((news, me) => { for (const e of news) {
+          const all = [...held.get(e.target) || [], e];
+          if (!e.isIntersecting) { held.set(e.target, all); continue; }
+          held.delete(e.target);
+          if (all.length > 1) __batched++;
+          f(all, me);
+        } }, o);
+      }
+    };` }),
+    it('losing WebGL while the player is open keeps a whole record on the deck', 'long-queue', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      const inked = `(() => {
+        const c = document.querySelector('#tess-np .tn-wax canvas');
+        if (!c?.width) return 0;
+        const d = c.getContext('2d').getImageData(0, c.height / 2 | 0, c.width, 1).data;
+        let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++;
+        return n / c.width;
+      })()`;
+      assert.ok(await page.until(`${inked} > 0.8 && __gls.length`, 6000), 'drawn with WebGL');
+      await page.run(`for (const g of __gls) g.getExtension('WEBGL_lose_context').loseContext()`);
+      await wait(200);
+      assert.ok(await page.run(`${inked} > 0.8`), 'the record on screen stays');
+      await page.run('document.querySelector("#tess-np .tn-lyr").click()');
+      await settle(page, 700);
+      assert.ok(await page.until(`${inked} > 0.8`, 4000), 'and a new size is drawn too');
+    }, { needs: process.platform !== 'linux' || !!process.env.SWIFTSHADER, first: `window.Worker = undefined; window.__gls = []; { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !__gls.includes(c)) __gls.push(c); return c; }; }` }),
+    it('paused, hidden or closed, the player draws nothing', 'long-queue', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-platter.pressed")', 6000), 'the record is drawn');
+      const hide = (on) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
+      const busy = async () => {
+        await settle(page, 1300);
+        return page.run(`(async () => {
+          window.__frames = []; let changes = 0;
+          const np = document.getElementById('tess-np'), mo = new MutationObserver((l) => { changes += l.length; });
+          mo.observe(np, { subtree: true, attributes: true, childList: true, characterData: true });
+          await new Promise((r) => setTimeout(r, 1200));
+          mo.disconnect();
+          return { frames: __frames.slice(), changes, moving: document.hidden ? [] : np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').map((a) => a.animationName || a.transitionProperty || 'move') };
+        })()`);
+      };
+      const nothing = { frames: [], changes: 0, moving: [] };
+      const playing = await busy();
+      assert.ok(playing.moving.includes('tn-spin'), 'playing, the record turns');
+      assert.deepEqual(playing.frames, [], 'and turning costs the page no frame callbacks');
+      await page.run('__fake.setPaused(true)');
+      assert.deepEqual(await busy(), nothing, 'paused');
+      await page.run('__fake.setPaused(false)');
+      await settle(page, 400);
+      await hide(true);
+      assert.deepEqual(await busy(), nothing, 'hidden');
+      await hide(false);
+      assert.ok((await busy()).moving.includes('tn-spin'), 'back in view it turns again');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      await page.until('document.getElementById("tess-np").classList.contains("asleep")', 3000);
+      assert.deepEqual(await busy(), nothing, 'closed');
+    }, { first: `window.__frames = []; { const raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { __frames.push(f.name || String(f).slice(0, 60)); f(t); }); }` }),
     it('the queue shows in all three looks and gives the record back when closed', 'normal', async (page) => {
       await openQueue(page);
       for (const look of ['cover', 'canvas', 'vinyl']) {

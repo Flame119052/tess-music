@@ -603,27 +603,51 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   inset: 0;
   z-index: 9999;
   overflow: hidden;
-  background: #121214;
   color: var(--tess-text);
   font-family: var(--tess-font);
-  opacity: 0;
   visibility: hidden;
-  transform: scale(1.03);
-  transition: opacity 0.45s, transform 0.6s var(--tess-spring), visibility 0s 0.45s;
+  pointer-events: none;
+  transition: visibility 0s 520ms;
 }
 #tess-np.asleep { display: none !important; }
 #tess-np.open {
-  opacity: 1;
   visibility: visible;
-  transform: none;
-  transition: opacity 0.45s, transform 0.6s var(--tess-spring), visibility 0s;
+  pointer-events: auto;
+  transition: visibility 0s;
 }
+/* The room fades, the record does not: it stays solid all the way between the bar and its place. The words and
+   buttons leave before the page shows through, so two sets of text are never read on top of each other. */
+.tn-bg, .tn-pill, .tn-controls, .tn-disc { transition: opacity 340ms var(--tess-ease-out); }
+#tess-np:not(.open) .tn-bg { opacity: 0; transition: opacity 400ms 60ms; }
+#tess-np:not(.open) :is(.tn-pill, .tn-controls, .tn-lyrics) { opacity: 0; transition: opacity 130ms; }
+.tn-words-leaving { pointer-events: none; }
+#tess-np:not(.open) .tn-flow { opacity: 0; transition: opacity 260ms; }
+#tess-np:not(.open) .tn-disc { opacity: 0; transition: opacity 120ms 400ms; }
+#tess-np.nowhere:not(.open) .tn-disc { transition: opacity 260ms; }
+/* Closing from the queue, the cover on screen is what goes back to the bar, whatever the look. */
+#tess-np.cover-home.cover-home .tn-cover { opacity: 1; scale: 1; transition: none; }
+#tess-np.cover-home.cover-home .tn-cover video { opacity: 0; transition: none; }
+#tess-np.cover-home.cover-home:not(.open) .tn-disc { animation: tn-home 520ms both; }
+#tess-np.cover-back .tn-disc { transition: none; }
+#tess-np.cover-back .tn-flow { z-index: 0; }
+#tess-np.cover-back .tn-card[data-when="now"] { visibility: hidden; opacity: 0; }
+@keyframes tn-home { 0%, 77% { opacity: 1; } 100% { opacity: 0; } }
+#tess-np.cover-home.cover-home :is(.tn-platter, .tn-arm), #tess-np.cover-home.cover-home .tn-card[data-when="now"] { visibility: hidden; opacity: 0; transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  #tess-np :is(.tn-bg, .tn-disc, .tn-arm, .tn-cover, .tn-platter), #tess-np { transition-delay: 0s !important; }
+}
+@starting-style {
+  #tess-np.open :is(.tn-bg, .tn-pill, .tn-controls) { opacity: 0; }
+}
+#tess-np:not(.open) * { pointer-events: none !important; }
+.tn-controls { position: relative; z-index: 2; }
 .tn-bg {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  background: #121214;
 }
-.tn-glow {
+.tn-glow, .tn-previous {
   /* painted at 128x72 by the script and stretched: the stretch itself is the blur */
   position: absolute;
   inset: 0;
@@ -681,13 +705,16 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-player {
   justify-self: center;
   /* never so tall that it reaches under the top pills */
-  width: min(600px, 100%, 56vh, 100vh - 330px);
-  transition: width 0.6s var(--tess-spring);
+  width: min(840px, 100%, 56vh, 100vh - 330px);
 }
 #tess-np.mode-none .tn-stage { grid-template-columns: 1fr; }
-#tess-np.mode-none .tn-player { width: min(680px, 64vh); }
-#tess-np.mode-none .tn-lyrics,
-#tess-np.mode-queue .tn-lyrics { display: none; }
+#tess-np.mode-none .tn-player { width: min(920px, 64vh, 70vw, 100vh - 298px); }
+#tess-np:is(.mode-none, .mode-queue, .no-lyrics) .tn-lyrics {
+  display: none;
+  opacity: 0;
+  transform: translateX(28px);
+  pointer-events: none;
+}
 
 .tn-cover {
   position: relative;
@@ -695,10 +722,12 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   aspect-ratio: 1;
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.38), 0 4px 14px rgba(0, 0, 0, 0.25);
-  transition: transform 0.55s var(--tess-spring);
+  box-shadow: 0 1px #626265, 0 3px #363639, 0 4px #171719,
+    0 30px 65px -8px #0008, 0 7px 12px -3px #0007;
+  z-index: 1;
+  transition: transform 230ms var(--tess-ease-out), scale 520ms var(--tess-spring), opacity 160ms;
 }
-#tess-np.paused .tn-cover { transform: scale(0.86); }
+#tess-np.paused .tn-cover { scale: .9; }
 .tn-cover img,
 .tn-cover video {
   position: absolute;
@@ -707,7 +736,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   height: 100%;
   object-fit: cover;
 }
-.tn-cover video { opacity: 0; transition: opacity 0.8s; }
+.tn-cover video { opacity: 0; transition: opacity 480ms; }
 #tess-np.has-canvas .tn-cover video { opacity: 1; }
 
 .tn-meta {
@@ -795,15 +824,21 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-btns .tn-play svg { width: 22px; height: 22px; }
 
 /* lyrics */
-.tn-lyrics {
-  position: relative;
-  /* the column ends above the corner buttons */
-  height: calc(100% - 64px);
-  align-self: start;
+/* Its own column lets the words fade out while the cover travels to the centre. */
+.tn-lyrics, .tn-words-leaving {
+  position: absolute;
+  inset: 68px var(--np-edge) 72px calc(50% + clamp(14px, 2.5vw, 44px));
+  transition: opacity 460ms, transform 520ms var(--tess-ease-out);
   overflow: hidden;
   /* the blur on unsung lines spills left of the text; the clipped box starts this far out so it is not cut flat */
   margin-left: -16px;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 calc(100% - 56px), transparent);
+}
+#tess-np:not(.mode-queue) .tn-lyrics {
+  transition: opacity 460ms, transform 520ms var(--tess-ease-out), display 520ms allow-discrete;
+}
+@starting-style {
+  #tess-np.mode-lyrics .tn-lyrics { opacity: 0; transform: translateX(28px); }
 }
 .tn-lines {
   position: absolute;
@@ -892,17 +927,10 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-nolyr svg { width: 14px; height: 14px; opacity: 0.7; }
 #tess-np.mode-lyrics.no-lyrics .tn-stage { grid-template-columns: 1fr; }
 #tess-np.mode-lyrics.no-lyrics .tn-lyrics { display: none; }
-#tess-np.mode-lyrics.no-lyrics .tn-player { width: min(820px, 74vh, 70vw); }
-/* artwork: gently alive while it plays */
-#tess-np.mode-lyrics.no-lyrics:not(.vinyl):not(.paused):not(.has-canvas) .tn-cover {
-  animation: tn-breathe 7s ease-in-out infinite;
-}
-@keyframes tn-breathe {
-  50% { transform: scale(1.025); }
-}
+#tess-np.mode-lyrics.no-lyrics .tn-player { width: min(920px, 74vh, 70vw, 100vh - 298px); }
 /* a Canvas video plays full height, the way it's made (tall) */
 #tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-player { width: min(46vh, 60vw); }
-#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { aspect-ratio: 9 / 16; border-radius: 18px; }
+#tess-np.mode-lyrics.no-lyrics.has-canvas:not(.vinyl) .tn-cover { width: min(100%, (100vh - 298px) * .5625); margin: auto; aspect-ratio: 9 / 16; border-radius: 18px; }
 @media (prefers-reduced-motion: reduce) {
   #tess-np.mode-lyrics.no-lyrics .tn-cover { animation: none !important; }
 }
@@ -1957,21 +1985,15 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
   opacity: 1;
 }
 
-/* the same look control floats over the panel cover, glass because it has no pill around it here */
+/* Keep the look switch clear of the picture and the arm. */
 .tess-cover-wrap .tess-side-look {
   position: absolute;
   left: 50%;
-  bottom: 28px;
+  top: 16px;
   z-index: 2;
   transform: translateX(-50%);
   white-space: nowrap;
-  background: rgba(20, 20, 24, 0.48);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 8px 24px rgba(0, 0, 0, 0.32);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
+  background: var(--tess-pill);
 }
 .tess-side-look button {
   all: unset;
@@ -2148,10 +2170,6 @@ html.tess #queue-panel [data-encore-id="buttonPrimary"] {
 /* the slow zoom is only for still photos; a playing video already moves */
 html.tess.tess-artist .tess-hero-bg.video-ready {
   animation: none;
-}
-/* the closed full-screen player costs nothing */
-#tess-np:not(.open) .tn-glow {
-  display: none;
 }
 html.tess #queue-panel [data-tess-jam-btn-host] {
   background: none !important;
@@ -2576,31 +2594,19 @@ html.tess .Root__right-sidebar-peek [data-tess-mask] {
 /* ================= full-screen player: Cover Flow + Vinyl, liquid glass ================= */
 .tn-player {
   position: relative;
-  perspective: 1600px;
+
 }
 .tn-cover {
   z-index: 2;
 }
-/* A still cover is shown as it is, with nothing drawn over it. The rim and sheen stay on the moving looks: video, and
-   the record (below). */
-#tess-np:is(.has-canvas, .vinyl) .tn-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.22), transparent 28%, transparent 70%, rgba(255, 255, 255, 0.06));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-}
 /* ---- the queue (#173): every song side by side, played to the left of the one playing, coming to the right ---- */
 .tn-flow {
-  --tn-card: min(440px, 30vw, 46vh);
+  --tn-card: min(640px, 30vw, 46vh);
   position: absolute;
   left: calc(50% - 50vw);
   width: 100vw;
   top: -80px;
-  z-index: 1;
+  z-index: 2;
 }
 .tn-track {
   position: relative;
@@ -2613,10 +2619,15 @@ html.tess .Root__right-sidebar-peek [data-tess-mask] {
   padding: 0 calc(50% - var(--tn-card) * 0.31);
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  user-select: none;
   scrollbar-width: none;
 }
 .tn-track::-webkit-scrollbar { display: none; }
 #tess-np .tn-card {
+  /* Native scroll already interpolates. A button transition here chases each
+     frame with another 250 ms transform and leaves hit targets behind. */
+  transition: none;
   position: relative;
   flex: 0 0 var(--tn-card);
   height: var(--tn-card);
@@ -2626,36 +2637,34 @@ html.tess .Root__right-sidebar-peek [data-tess-mask] {
   border-radius: 14px;
   overflow: visible;
   background: #222228;
-  box-shadow: 0 16px 16px -16px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 18px 14px -18px rgba(0, 0, 0, 0.65);
 }
-.tn-flow.opening .tn-card { transition: transform 0.6s var(--tess-spring), opacity 0.45s var(--tess-ease-out); }
+#tess-np .tn-card:active img { transform: scale(.96); }
+#tess-np .tn-card:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.tn-card img:not([src]) { visibility: hidden; }
 .tn-card img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: inherit;
+  /* spelled out: `inherit` would make every child restyle on each frame of a scroll */
+  border-radius: 14px;
   display: block;
 }
-/* Captions sit below the covers. The centre already has the playing song's title below it. */
+/* Keep the title of the song being browsed separate from the playing controls. */
 .tn-card span {
   position: absolute;
-  left: 14%;
-  right: 14%;
-  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 10px);
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-family: var(--tess-font);
-}
-.tn-card[data-centre][data-when="now"] span { opacity: 0; }
-.tn-card[data-centre]:not([data-when="now"]) span {
-  top: auto;
-  bottom: calc(100% + 8px);
-  flex-direction: row;
   justify-content: center;
   align-items: baseline;
   gap: 8px;
+  opacity: 0;
+  font-family: var(--tess-font);
+  pointer-events: none;
 }
+.tn-card[data-centre]:not([data-when="now"]) span { opacity: 1; }
 .tn-card b,
 .tn-card small {
   white-space: nowrap;
@@ -2688,102 +2697,146 @@ html.tess .Root__right-sidebar-peek [data-tess-mask] {
 }
 #tess-np .tn-flow-now[hidden] { display: none; }
 #tess-np .tn-flow-now:active { transform: translateX(-50%) scale(0.96); }
-#tess-np:not(.mode-queue) .tn-flow { display: none; }
+#tess-np.open .tn-flow { transition: opacity 460ms, display 520ms allow-discrete; }
+#tess-np:not(.mode-queue) .tn-flow { display: none; opacity: 0; pointer-events: none; }
+@starting-style {
+  #tess-np.mode-queue .tn-flow { opacity: 0; }
+}
 #tess-np.mode-queue .tn-stage { grid-template-columns: 1fr; }
-#tess-np.mode-queue .tn-player { width: min(440px, 30vw, 46vh); }
+#tess-np.mode-queue .tn-player { width: min(640px, 30vw, 46vh); }
 /* the row takes the record's place; its title and controls stay under it, above the row's edge */
-.tn-disc { transition: opacity 0.35s var(--tess-ease-out); }
-#tess-np.mode-queue .tn-disc { opacity: 0; visibility: hidden; transition: opacity 0.35s var(--tess-ease-out), visibility 0s 0.35s; }
-#tess-np.mode-queue :is(.tn-meta, .tn-scrub, .tn-times, .tn-btns) { position: relative; z-index: 2; }
+/* The big cover or record stays solid beneath the arriving row, so nothing goes see-through on the way. */
+#tess-np.open.mode-queue .tn-disc { opacity: 0; visibility: hidden; transition: opacity 0s 500ms, visibility 0s 500ms; }
+#tess-np.open.vinyl.mode-queue .tn-disc { transition: opacity 260ms 200ms, visibility 0s 480ms; }
+#tess-np.mode-queue .tn-disc, #tess-np.mode-queue .tn-disc * { pointer-events: none; }
 /* Spotify's "the DJ doesn't have a queue", only while its songs are shown in the queue */
 html.tess [data-tess-dj-card] { display: none !important; }
 
-/* vinyl: the cover becomes the label of a spinning record, a tonearm swings on while it plays */
-#tess-np .tn-arm,
-.tess-cover-wrap .tn-arm {
-  display: none;
+/* A single coordinate system for all three record sizes. Only the paper and
+   the run-out move. The light, the spindle and the contact shadow stay put. */
+.tn-disc, .tess-disc, .tn-body { position: relative; }
+/* The words pass behind the record as it crosses to the middle; the queue passes in front of both. */
+#tess-np .tn-disc { z-index: 1; }
+/* Changing between Artwork and Vinyl: the record lies solid under the cover, and the cover shrinks onto its label
+   (or grows back out of it). Two see-through things are never mixed. */
+#tess-np .tn-platter {
   position: absolute;
+  inset: 0;
+  transition: transform 520ms var(--tess-ease-out);
 }
-#tess-np.vinyl .tn-cover {
-  border-radius: 50%;
-  background:
-    radial-gradient(circle, transparent 29%, rgba(255, 255, 255, 0.04) 29.5%, transparent 30.5%),
-    repeating-radial-gradient(circle, #0d0d10 0 1.6px, #1a1a1c 1.6px 3.2px);
-  box-shadow: 0 40px 90px rgba(0, 0, 0, 0.55), inset 0 0 0 2px rgba(255, 255, 255, 0.06);
-  animation: tn-spin 3.4s linear infinite;
+#tess-np:not(.vinyl) .tn-platter {
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(.94);
+  pointer-events: none;
+  transition: opacity 0s 460ms, transform 520ms var(--tess-ease-out), visibility 0s 460ms;
 }
-#tess-np.vinyl.paused .tn-cover {
-  animation-play-state: paused;
-  transform: none;
+#tess-np:not(.vinyl) .tn-arm {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 450ms, visibility 0s 450ms;
 }
-#tess-np.vinyl .tn-cover img {
-  inset: 30%;
-  width: 40%;
-  height: 40%;
-  border-radius: 50%;
-  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.5);
-}
-#tess-np.vinyl .tn-cover video {
+.tn-wax, .tn-runout, .tn-rotor, .tn-pin, .tn-arm {
+  position: absolute;
   display: none;
+  pointer-events: none;
 }
-#tess-np.vinyl .tn-cover::after {
+.tn-wax, .tn-rotor { inset: 0; }
+.tn-wax canvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+.tn-wax::before {
+  content: "";
+  position: absolute;
+  inset: 4.5%;
   border-radius: 50%;
-  background: conic-gradient(from 20deg, transparent, rgba(255, 255, 255, 0.12), transparent 22%, transparent 50%, rgba(255, 255, 255, 0.08), transparent 72%);
+  box-shadow: 0 18px 32px -8px #0009, 0 4px 10px #0006;
+}
+:not(.pressed) > .tn-wax::before {
+  background: conic-gradient(from -42deg, #fff4, transparent 12%, transparent 40%, #fff2 50%, transparent 60%, transparent 90%, #fff4),
+    repeating-radial-gradient(circle, #161619 0 1px, #0d0d10 1.5px 3px);
+}
+:is(#tess-np, .tess-cover-wrap.vinyl) :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin) { display: block; }
+.tn-runout {
+  inset: 32.7%;
+  width: 34.6%;
+  height: 34.6%;
+  border-radius: 50%;
+}
+.tn-rotor, .tess-cover-wrap.vinyl .tess-side-cover {
+  animation: tn-spin 8s linear infinite paused;
+}
+.turning > .tn-rotor, .tess-cover-wrap.vinyl .turning > .tess-side-cover {
+  animation-play-state: running;
+}
+@keyframes tn-spin { to { transform: rotate(360deg); } }
+.tn-rotor img, .tess-cover-wrap.vinyl .tess-side-cover img {
+  position: absolute;
+  inset: 34.8%;
+  width: 30.4%;
+  height: 30.4%;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #222 center / cover;
+}
+/* No artwork: plain paper, not the browser's outline of a missing picture. */
+:is(.tn-rotor, .tn-cover, .tess-side-cover) img:not([src]) { content: linear-gradient(#2b2b2e, #2b2b2e); }
+.tn-pin {
+  inset: 49%;
+  z-index: 3;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 23%, #fafafa, #a4a4a5 35%, #49494b 65%, #151517);
+  box-shadow: 0 1px 2px 1px #0009;
+}
+#tess-np.vinyl .tn-cover { opacity: 0; scale: .304; pointer-events: none; transition: scale 480ms var(--tess-ease-out), opacity 220ms 180ms; }
+.tess-cover-wrap.vinyl .tess-side-cover {
+  border-radius: 50%;
+  background: transparent;
   box-shadow: none;
+  overflow: visible;
 }
-.tn-spindle {
-  display: none;
-}
-#tess-np.vinyl .tn-spindle {
+.tess-cover-wrap.vinyl .tess-side-cover video { display: none; }
+.tess-cover-wrap.vinyl .tess-side-look { left: calc(50% - 5px); }
+/* The shadow is cast by the same outline. It travels farther from the
+   cartridge and softens as the listener lifts the arm. */
+:is(#tess-np, .tess-cover-wrap.vinyl) .tn-arm {
   display: block;
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 3.4%;
-  height: 3.4%;
-  margin: -1.7%;
+  left: 81%;
+  top: 2.5%;
+  width: 18%;
+  height: 75%;
   z-index: 4;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #f4f4f6, #9a9aa2);
-}
-/* the record's own square box: the arm anchors to this, never the stage, so it tracks the vinyl
-   wherever the stage puts it \002014  and it does not shrink when a paused cover scales down */
-.tn-disc,
-.tess-disc { position: relative; }
-#tess-np.vinyl .tn-arm,
-.tess-cover-wrap.vinyl .tn-arm {
-  display: block !important;
-  position: absolute;
-  right: -4%;
-  top: -5%;
-  width: 21%;
-  z-index: 5;
+  overflow: visible;
+  pointer-events: auto;
   transform-origin: 50% 10%;
-  transform: rotate(-28deg);
-  transition: transform 0.45s var(--tess-ease-out);
-  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.5));
   cursor: grab;
   touch-action: none;
+  outline-offset: 3px;
+  transition: opacity 450ms;
 }
-.tess-cover-wrap.vinyl .tn-arm {
-  right: 0;
+.tn-arm .tn-shade {
+  filter: brightness(0) blur(2.4px);
+  opacity: .66;
+  transform: translate(3.5px, 6px);
+  transition: transform 160ms var(--tess-ease-out), opacity 160ms;
 }
-.tess-cover-wrap.vinyl .tess-side-look {
-  left: calc(50% - 5px);
+.tn-wand {
+  transform-origin: 30px 25px;
+  transition: transform 160ms var(--tess-spring);
 }
-#tess-np.vinyl .tn-arm.held,
-.tess-cover-wrap.vinyl .tn-arm.held {
-  cursor: grabbing;
-  transition: none;
-}
-@keyframes tn-spin {
-  to { transform: rotate(360deg); }
-}
-#tess-np .tn-style { color: var(--tess-dim); }
-#tess-np.vinyl .tn-style { color: #fff; }
-
-@media (prefers-reduced-motion: reduce) {
-  #tess-np.vinyl .tn-cover { animation: none; }
+.tn-arm.held { cursor: grabbing; }
+.tn-arm.held .tn-wand { transform: scale(1.035, .982); }
+.tn-arm.held .tn-shade { transform: translate(8px, 14px); opacity: .42; }
+.tn-arm:focus-visible { outline: 2px solid #fff; border-radius: 8px; }
+:is(#tess-np, .tess-cover-wrap, #tess-dial) .tn-arm.parking:not(.held) { transition: transform 480ms var(--tess-ease-out), opacity 450ms; }
+/* On opening, the arm waits for the record to land before it swings over. */
+#tess-np.landing .tn-arm.parking:not(.held) { transition-delay: 240ms, 0s; }
+@starting-style {
+  #tess-np.open.vinyl .tn-arm { opacity: 0; }
 }
 
 /* Spotify 1.3.9 paints the now-playing panel (via a ::before layer) and the top bar solid; Tess keeps them clear */
@@ -3208,7 +3261,7 @@ html.tess ::-webkit-scrollbar-track {
   opacity: 1 !important;
   border-radius: 999px;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.78), #fff) !important;
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.45);
+  box-shadow: none;
   position: absolute;
 }
 /* a small glass knob at the playhead, shown on hover */
@@ -3315,35 +3368,6 @@ html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
 /* while you've scrolled away, the pill says "Back to now" and stands out a little */
 #tess-np.lyr-manual .tn-sync .tn-sync-now { background: rgba(255, 255, 255, 0.92); color: #1d1d1f; }
 
-/* Vinyl in the Now Playing panel too */
-.tess-cover-wrap.vinyl .tess-side-cover {
-  border-radius: 50%;
-  background: repeating-radial-gradient(circle, #0d0d10 0 1.6px, #1a1a1c 1.6px 3.2px);
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.5);
-  /* one calm turn every 8 s, smooth instead of stepped */
-  animation: tn-spin 8s linear infinite;
-  animation-play-state: paused;
-}
-html.tess-playing .tess-cover-wrap.vinyl .tess-side-cover { animation-play-state: running; }
-.tess-cover-wrap.vinyl .tess-side-cover img {
-  inset: 30%; width: 40%; height: 40%; border-radius: 50%; box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.5);
-}
-.tess-cover-wrap.vinyl .tess-side-cover video { display: none; }
-.tess-cover-wrap.vinyl .tess-side-cover::after {
-  content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
-  background: conic-gradient(from 20deg, transparent, rgba(255, 255, 255, 0.12), transparent 22%, transparent 50%, rgba(255, 255, 255, 0.08), transparent 72%);
-}
-
-/* Video mode with no video anywhere: the cover drifts and breathes instead of sitting still */
-@keyframes tess-cover-drift {
-  0% { transform: scale(1.04) translate(0, 0); }
-  50% { transform: scale(1.12) translate(-2.5%, -2%); }
-  100% { transform: scale(1.06) translate(2%, 1.5%); }
-}
-#tess-np.look-canvas:not(.has-canvas):not(.vinyl) .tn-cover img,
-.tess-cover-wrap.look-canvas .tess-side-cover:not(.has-canvas) img {
-  animation: tess-cover-drift 26s ease-in-out infinite alternate;
-}
 html.tess [data-testid="settings-page"] [role="radiogroup"] *:not(input):not([class*="indicator"]) {
   background-color: transparent !important;
 }
