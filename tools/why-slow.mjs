@@ -1,13 +1,14 @@
 // Find out what makes Spotify slow on this Mac: the same idle, scroll and page-change scenario, with one part of
-// Tess switched off at a time. Needs the window visible and in front, nothing playing, and :9222 open.
-// Usage: node tools/why-slow.mjs [out.json] [--reload]   (about a minute, two with --reload; --reload adds two runs that reload the page:
+// Tess switched off at a time. Needs :9222 open and nothing playing. It never brings Spotify forward: open it with
+// --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling to measure under other windows.
+// Usage: node tools/why-slow.mjs [out.json] [--parts] [--reload]   (under a minute each; --parts switches parts of Tess off one at a time; --reload adds two runs that reload the page:
 //        the installed Tess, and Spotify without Tess. It ends on a normal reload, so hot-load again afterwards.)
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 
 const out = process.argv.slice(2).find((a) => !a.startsWith('--')) || '/tmp/why-slow.json';
-const reload = process.argv.includes('--reload');
+const reload = process.argv.includes('--reload'), parts = process.argv.includes('--parts');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sh = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
 const targets = await (await fetch('http://localhost:9222/json')).json();
@@ -95,7 +96,11 @@ async function scenario(label, { nav = true } = {}) {
   if (nav) {
     r.pages = {};
     const uri = await ev(`document.querySelector('.Root__main-view a[href^="/playlist/"]')?.getAttribute('href') || ''`);
-    for (const p of ['/collection/tracks', uri, '/search', '/'].filter(Boolean)) { r.pages[p.split('/').slice(0, 2).join('/') || '/'] = await ev(`__ws.go(${JSON.stringify(p)})`); await sleep(700); }
+    // three rounds and the middle one: a single reading on a busy Mac says little
+    const all = {};
+    for (let i = 0; i < 3; i++) for (const p of ['/collection/tracks', uri, '/search', '/'].filter(Boolean)) { (all[p.split('/').slice(0, 2).join('/') || '/'] ??= []).push(await ev(`__ws.go(${JSON.stringify(p)})`)); await sleep(600); }
+    const mid = (xs) => xs.sort((x, y) => x - y)[Math.floor(xs.length / 2)];
+    for (const [k, xs] of Object.entries(all)) r.pages[k] = { settled: mid(xs.map((x) => x.settled)), worstFrame: mid(xs.map((x) => x.worstFrame)), all: xs.map((x) => x.settled) };
   }
   save();
   console.log(label, JSON.stringify({ idleCpu: r.idle.cpu['spotify-page'], idleGpu: r.idle.cpu['spotify-gpu'], task: r.idle.page.TaskDuration, scroll: r.scroll.frames }));
@@ -107,7 +112,10 @@ async function profile(work) {
   await work();
   const { result } = await send('Profiler.stop'); const p = result.profile;
   const node = new Map(p.nodes.map((n) => [n.id, n])); const self = new Map();
-  p.samples.forEach((s, i) => { const f = node.get(s).callFrame; const k = `${f.functionName || '(anon)'} ${f.url.split('/').pop().slice(0, 40)}:${f.lineNumber}`; self.set(k, (self.get(k) || 0) + p.timeDeltas[i] / 1000); });
+  const up = new Map(); for (const n of p.nodes) for (const c of n.children || []) up.set(c, n);
+  // a browser call like getBoundingClientRect has no place of its own: say who asked for it
+  const name = (n) => { const f = n.callFrame; const own = `${f.functionName || '(anon)'} ${f.url.split('/').pop().slice(0, 40)}:${f.lineNumber}`; return f.url || !up.get(n.id) || /^\(/.test(f.functionName) ? own : `${f.functionName} < ${name(up.get(n.id))}`; };
+  p.samples.forEach((s, i) => { const k = name(node.get(s)); self.set(k, (self.get(k) || 0) + p.timeDeltas[i] / 1000); });
   return [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => `${Math.round(v)} ms ${k}`);
 }
 
@@ -121,8 +129,7 @@ const VARIANTS = {
   'no masks or blends': '*,*::before,*::after{mask:none!important;-webkit-mask:none!important;mix-blend-mode:normal!important}',
 };
 
-await send('Performance.enable'); await send('Page.bringToFront');
-sh('open', ['-a', 'Spotify']); await sleep(1500);
+await send('Performance.enable');
 const drawn = await ev('new Promise((r) => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 1000 ? requestAnimationFrame(f) : r(n); }; requestAnimationFrame(f); })', 4000);
 console.log('frames drawn in a second:', JSON.stringify(drawn));
 if (typeof drawn !== 'number' || drawn < 20) { console.log('The Spotify window is covered, or the screen is off. Uncover it and run this again.'); process.exit(2); }
@@ -137,7 +144,8 @@ report.runs.push(await scenario('as it is'));
 await ev(HELP);
 report.profileIdle = await profile(() => sleep(3000));
 report.profileScroll = await profile(() => ev('__ws.scroll(3000)'));
-report.profilePage = await profile(async () => { await ev(`__ws.go('/collection/tracks')`); await sleep(500); await ev(`__ws.go('/')`); await sleep(500); });
+for (const [k, p] of Object.entries({ liked: '/collection/tracks', search: '/search', home: '/' })) report['profile-' + k] = await profile(async () => { await ev(`__ws.go(${JSON.stringify(p)})`); await sleep(400); });
+if (parts) {
 for (const [name, css] of Object.entries(VARIANTS)) {
   await ev(`(() => { const s = document.createElement('style'); s.id = 'tess-why'; s.textContent = ${JSON.stringify(css)}; document.head.appendChild(s); })()`);
   report.runs.push(await scenario(name, { nav: false }));
@@ -146,6 +154,7 @@ for (const [name, css] of Object.entries(VARIANTS)) {
 await ev(`(() => { window.__off = [...document.styleSheets].filter((s) => /user\\.css|tess/i.test(s.href || s.ownerNode.id || '')); __off.forEach((s) => { s.disabled = true; }); })()`);
 report.runs.push(await scenario('Tess styles off, scripts on', { nav: false }));
 await ev(`__off.forEach((s) => { s.disabled = false; })`);
+}
 if (reload) {
   const again = async (label) => { await send('Page.reload'); await sleep(12000); report.runs.push(await scenario(label)); };
   await again('installed Tess');

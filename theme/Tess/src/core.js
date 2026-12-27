@@ -544,15 +544,13 @@
     if (car.hasAttribute('data-tess-arrows')) return;
     pruneArrowSubs();
     car.setAttribute('data-tess-arrows', '');
-    const sync = () => {
-      car.toggleAttribute('data-tess-overflow', sc.scrollWidth > sc.clientWidth + 4);
-      car.toggleAttribute('data-at-start', sc.scrollLeft <= 4);
-      car.toggleAttribute('data-at-end', sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 4);
-    };
-    car.__tessArrowSync = sync;
+    // measuring and marking are apart, so a pass over many shelves measures them all in one layout
+    const measure = () => { const { scrollWidth: all, clientWidth: seen, scrollLeft: at } = sc; return [all > seen + 4, at <= 4, at + seen >= all - 4]; };
+    const show = ([over, start, end]) => { car.toggleAttribute('data-tess-overflow', over); car.toggleAttribute('data-at-start', start); car.toggleAttribute('data-at-end', end); };
+    const sync = () => show(measure());
+    car.__tessArrows = { measure, show };
     sc.addEventListener('scroll', sync, { passive: true });
     arrowSubs.add({ car, sc, sync });
-    sync();
   }
   // the arrows sit in their own little box beside the scroll area, so ancestors are no help — the smallest
   // box wrapping both is the shelf to mark, and the scroll-timeline animation already names the scroller
@@ -562,7 +560,6 @@
     for (let n = hint.parentElement, depth = 0; n && depth < 10; n = n.parentElement, depth++) if (n.contains(sc)) return n;
     return null;
   };
-  let lastScrollHints = 0;
   // Spotify's own artist line under the title in the Now Playing panel: when its structure is a known clipping
   // wrapper around one line holding every artist link, mark that line and its clipping parent so fitMarquees
   // scrolls the whole line as one piece. Leave anything unrecognised alone.
@@ -788,11 +785,11 @@
   // Spotify's shelf arrows fade in with an animation tied to each shelf's scroll position. Those animations are
   // always "running", so every arrow was its own GPU layer (~40 of them, plus everything forced over them),
   // composited every frame. The same affordance now comes from marks on the carousel — arrows show whenever the
-  // shelf can scroll and the dead-end one fades — with no per-arrow layers, re-checked every 2 s
+  // shelf can scroll and the dead-end one fades — with no per-arrow layers
   // (reading the page's animations is not free).
   const markScrollHints = () => {
-    if (!(typeof ScrollTimeline !== 'undefined' && performance.now() - lastScrollHints > 2000)) return;
-    lastScrollHints = performance.now();
+    if (typeof ScrollTimeline === 'undefined' || document.hidden) return;
+    const found = [];
     for (const an of document.getAnimations()) {
       if (!(an.timeline instanceof ScrollTimeline)) continue;
       const t = an.effect?.target;
@@ -807,15 +804,25 @@
       if (!(sc instanceof Element) || sc.scrollWidth <= sc.clientWidth + 4) continue;
       const car = commonRoot(t, sc);
       if (!car) continue;
-      mark(t, 'data-tess-scrollhint');
       const cr = car.getBoundingClientRect();
-      mark(t, 'data-tess-hint', box.left + box.width / 2 < cr.left + cr.width / 2 ? 'prev' : 'next');
+      found.push([t, car, sc, box.left + box.width / 2 < cr.left + cr.width / 2 ? 'prev' : 'next']);
+    }
+    for (const [t, car, sc, side] of found) {
+      mark(t, 'data-tess-scrollhint');
+      mark(t, 'data-tess-hint', side);
       mark(car, 'data-tess-carousel');
       wireCarouselArrows(car, sc);
     }
     // shelves grow as art streams in, so re-check scrollability on the same slow pass
-    for (const car of document.querySelectorAll('[data-tess-carousel]')) car.__tessArrowSync?.();
+    const cars = [...document.querySelectorAll('[data-tess-carousel]')].filter((car) => car.__tessArrows);
+    const sizes = cars.map((car) => car.__tessArrows.measure());
+    cars.forEach((car, i) => car.__tessArrows.show(sizes[i]));
   };
+  // Never while Spotify is still drawing: measuring a half-built page makes the browser lay it out again and again.
+  // The arrows only matter once someone points at a shelf, so they wait until the drawing has been quiet for a moment.
+  let hintTimer = 0;
+  const queueScrollHints = () => { clearTimeout(hintTimer); hintTimer = setTimeout(markScrollHints, 450); };
+  onDispose(() => clearTimeout(hintTimer));
   // How light a colour looks, 0 to 255.
   const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   // Spotify paints an album or playlist header in the cover's colour. On a pale one its text turns dark.
@@ -862,7 +869,7 @@
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
   onDraw(markArtist, { roots: ['[data-testid="artist-page"]', '.before-scroll-node', '.tess-hero-bg'], attrs: ['class'] });
   onDraw(markHomeCards, { roots: ['[data-testid="home-page"] [data-encore-id="card"]'], selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
-  onDraw(markScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
+  onDraw(queueScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
   // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
   // Spotify's Settings is one long page. Tess groups its sections, puts a list of the groups on the left (it follows
