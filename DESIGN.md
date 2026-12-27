@@ -81,10 +81,16 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - **Mixed playlist**: the shelf becomes one wave, each song in its cover's colour and as long as it lasts. The height is
   Spotify's own loudness data; without it a plain even band, never an invented wave. A join opens Spotify's editor.
 - **Panels**: the right panel (side cover, live lyrics, queue) sits on the same surface. Its actions are quiet grey.
-- **Top strip** on pages: appears together with the page's name once the page title scrolls under it.
+- **Top strip** on pages: appears together with the page's name once the page title scrolls under it. It is the only
+  thing pinned: a song list's column names scroll away with the header.
+- **Artist**: the photo fills the header and melts into the page; the name stands on its foot, where it is darkened
+  enough to read on any picture. Photo / Video sits small at the top right.
+- **Search**: a Browse tile keeps Spotify's colour, calmed, with its cover upright and melting into it from the right.
+- **Colour of controls**: no Spotify green. Main buttons are white with black in them; what is on or playing takes the
+  playing cover's colour, white with nothing playing.
 - **Home**: greeting, the **Dial** (12 covers orbiting a lying record; click the front one to open it, double click to
-  play), Spotify's shortcuts, On this day as small tiles, then all of Spotify's rows. The greeting scrolls away; only
-  the filters stay, as solid pills with nothing painted behind them. Rows take three shapes in turn, never two alike
+  play), Spotify's shortcuts, On this day as small tiles, then all of Spotify's rows. The greeting and
+  the filters scroll away together: pills floating over covers only get in the way. Rows take three shapes in turn, never two alike
   together: tall cards standing on their cover's own colour (`--card-color`, which Spotify already works out), a
   three-line list, and plain covers. "Hide" shows beside "Show all" only when the row is pointed at.
 - **Settings**: a section list on the left, every section a quiet group, Tess's first.
@@ -111,6 +117,9 @@ taken from that day's most played cover and darkened like dyed vinyl.
 
 ## Performance rules (each one measured on this app)
 
+- **Never match part of a class name and then go deeper** (`[class*="x"] *`, `[class*="x"] div`). One such rule makes every
+  class change anywhere restyle everything inside that element: 170 ms against 0.6 ms on a page of 6,000 elements. The
+  build refuses it. `node tools/class-cost.mjs` measures it on a running Spotify.
 - No broad `:has()`. A rule like `div:has(> img)` is checked against every div on every change; with an attribute test
   inside (`[style*=…]`) any inline style change anywhere re-checks up to `<body>`. Mark the element in `markLayout`
   (`core.js`) with a `data-tess-*` attribute and target that.

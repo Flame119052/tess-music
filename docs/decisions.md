@@ -1296,6 +1296,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   window" setting is gone. The full-screen player keeps the cover's colour. The page's edge and the fade under the bar
   are one overlay drawn over the page, not a mask on the scrolling layer, so scrolling costs no extra repaint.
   *Replaces* D-134's tint.
+- **D-201 · 27 Dec 2026 · Agent** — Changes after seeing the new look in the real app: Home's filters and a song list's
+  column names are no longer pinned (pills ran into the covers, and two glass strips stood on each other); the artist photo
+  fills the header instead of standing above a dark block; Spotify's green gives way to white and the cover's colour at
+  the variables Spotify keeps it in; Browse tiles hold their cover upright; Spotify's moving-cover button beside Play is
+  hidden, being a second picture of the cover. Krish has not judged these yet.
 - **D-200 · 27 Dec 2026 · Agent** — No Tess rule may match part of a class name and then go deeper (`[class*="tooltip"] *`)
   (#200). With one such rule in the sheet, Chrome restyles everything inside any element whose class changes, anywhere in
   Spotify. On a stand-in page with 6,000 elements one class change on the window's root cost 127–154 ms and now costs
