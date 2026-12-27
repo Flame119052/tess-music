@@ -327,6 +327,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(result, [1, 'Paper Planes', false]);
     }),
+    it('Home: returning to the same scroller releases the old page listener', 'normal', async page => {
+      const { result } = await page.send('Runtime.evaluate', {
+        expression: 'document.querySelector(".main-view-container__scroll-node")',
+      });
+      const scrollCount = async () => {
+        await page.run(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+        const { listeners } = await page.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+        return listeners.filter(event => event.type === 'scroll').length;
+      };
+      const count = await scrollCount();
+      assert.ok(count > 0);
+      for (let i = 0; i < 3; i++) {
+        await page.run("__fake.setPath('/search')");
+        assert.equal(await scrollCount(), count - 1);
+        await page.run("__fake.setPath('/')");
+        assert.equal(await scrollCount(), count);
+      }
+    }),
     it('live updates: reloading Tess keeps one set of Spotify listeners', 'normal', async page => {
       const counts = () => page.run(`(() => {
         const s = __fake.state;
