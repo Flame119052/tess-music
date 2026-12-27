@@ -36,10 +36,16 @@ html.tess #main-view :is([data-testid="playlist-page"], [data-testid="album-page
 html.tess #main-view .tp-record .main-entityHeader-contentWrapper {
   gap: calc(var(--cover) * 0.36 + 32px) !important;
 }
-/* the cover's shadow falls behind the buttons under it, never on them */
-html.tess #main-view .tp-header ~ * {
+/* the cover's shadow falls behind the buttons under it, never on them. Spotify's own colour band under the header is an
+   empty block it floats behind the page: given a place in the page it pushes everything down by its whole height. */
+html.tess #main-view .tp-header ~ :not(:empty) {
   position: relative;
   z-index: 1;
+}
+html.tess #main-view .tp-header > div:empty,
+html.tess #main-view .tp-header ~ div:empty,
+html.tess #main-view .tp-header + * > div:empty:first-child {
+  display: none;
 }
 /* the record: slides out once as the page opens, then stays */
 .tp-disc {

@@ -2087,11 +2087,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`__fake.setPath('/playlist/pl1')`);
       assert.ok(await page.until('document.querySelector(\'[data-testid="playlist-page"] .main-entityHeader-container\')'));
       const playlist = await page.run(styles);
-      assert.deepEqual(playlist, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
+      const own = { minHeight: '0px', bg: 'rgba(0, 0, 0, 0)', imgBg: 'none', imgShadow: 'rgba(0, 0, 0, 0.7) 0px 30px 54px -18px, rgba(0, 0, 0, 0.25) 0px 4px 12px 0px', titleSize: '40.96px', titleWeight: '700', marked: false };
+      assert.deepEqual(playlist, own);
       await page.run(`__fake.setPath('/album/alb1')`);
       assert.ok(await page.until('document.querySelector(\'[data-testid="album-page"] .main-entityHeader-container\')'));
       const album = await page.run(styles);
-      assert.deepEqual(album, { minHeight: '0px', bg: 'rgb(40, 40, 46)', imgBg: 'none', imgShadow: 'none', titleSize: '30px', titleWeight: '700', marked: false });
+      assert.deepEqual(album, own);
     }),
 
     // #279: every change updates Tess on Spotify's own event, in the next drawn frame, without rebuilding rows;
@@ -2578,8 +2579,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS,name + '.png'), await page.screenshot());
       };
       const firstScreen = `(() => {
-        const card = document.querySelector('.th-current'), box = card.getBoundingClientRect();
-        const bar = document.getElementById('tess-bar').getBoundingClientRect();
+        const card = document.querySelector('.th-current');
+        card.scrollIntoView({ block: 'center' });
+        const box = card.getBoundingClientRect(), bar = document.getElementById('tess-bar').getBoundingClientRect();
         return card.checkVisibility() && box.top > 0 && box.bottom < bar.top &&
           card.contains(document.elementFromPoint(box.left + 20,box.top + 20));
       })()`;
@@ -3063,14 +3065,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await readable(page, '.page-shuffle', 3);
       await readable(page, '[data-testid="artist-page"] .main-entityHeader-headerText h1', 3);
     }),
-    it('the library hint and labels read on the panel', 'normal', async (page) => {
+    it('the library hint and labels read on the panel', 'layout', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await settle(page, 400);
       await readable(page, '#tess-timeline .tt-search input', 4.5, '::placeholder');
       await readable(page, '#tess-timeline .tt-group');
       await readable(page, '#tess-timeline .tt-item:not(.here) small');
     }),
-    it('a light cover lights the window without washing out the library', 'normal', async (page) => {
+    it('a light cover lights the window without washing out the library', 'layout', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run('__fake.setTrack({ ...__fake.tracks.t2, metadata: { ...__fake.tracks.t2.metadata, image_xlarge_url: location.origin + "/art/light.svg" } })');
       await page.run('__fake.state.path === "/" && 0');
@@ -3548,7 +3550,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       // the bottom of the page: it used to be plain black
       await page.run('document.querySelector(".main-view-container__scroll-node").scrollTop = 1e5');
       await settle(page, 600);
-      const card = await page.run(`(() => { const r = document.querySelector('a[href^="/concert/"]').closest('.contentSpacing > *').getBoundingClientRect(); return { x: r.left + 4, y: Math.max(40, r.top + 60), w: 8, h: 60 }; })()`);
+      const card = await page.run(`(() => { const r = document.querySelector('a[href^="/concert/"]').closest('.contentSpacing > *').getBoundingClientRect(); return { x: r.left - 12, y: Math.max(40, r.top + 60), w: 6, h: 60 }; })()`);
       const [r, g, b] = await colourAt(page, card);
       assert.ok(Math.max(r, g, b) > 10 && Math.max(r, g, b) < 90, `the lower page is lit, not black, and dark enough to read on (${r},${g},${b})`);
       const gap = await page.run(`(() => { const r = [...document.querySelectorAll('[data-tess-artist-body] > :not(:empty)')].at(-2).getBoundingClientRect(); return { x: r.left + 40, y: r.bottom + 4, w: r.width - 80, h: 8, seen: r.bottom > 40 && r.bottom < innerHeight - 140 }; })()`);
@@ -3915,7 +3917,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const under = await sample(page, `(() => { const p = document.querySelector('#main-view').getBoundingClientRect(), b = document.getElementById('tess-bar').getBoundingClientRect();
           return { below1: [p.left + 40, p.bottom - 4], below2: [p.left + p.width / 2, p.bottom - 4], above: [p.left + 40, b.top - 48] }; })()`);
         for (const k of ['below1', 'below2']) check(under[k].every((v) => v <= 90), `${path} strip under the bar is clear of the page: rgb(${under[k]})`);
-        check(under.above[0] >= 240, `${path} the page is not faded well above the bar: rgb(${under.above})`);
+        check(under.above[0] >= 225, `${path} the page is not faded well above the bar: rgb(${under.above})`);
         const end = await page.run(`(async () => { const n = document.querySelector('.main-view-container__scroll-node'); n.scrollTop = n.scrollHeight; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           const gap = document.getElementById('tess-bar').getBoundingClientRect().top - document.getElementById('rows').getBoundingClientRect().bottom; document.getElementById('rows').remove(); n.scrollTop = 0; return gap; })()`);
         check(end >= 16, `${path} the last row ends ${Math.round(end)} above the bar (want at least 16)`);

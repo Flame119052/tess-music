@@ -63,6 +63,25 @@
   --spice-rgb-notification-error: 226, 33, 52;
   --spice-rgb-misc: 127, 127, 134;
 }
+/* Spotify's green, replaced where Spotify itself keeps it: what is switched on or playing takes the playing cover's
+   colour (white with nothing playing), and every main button is white with black in it */
+html.tess, html.tess .encore-dark-theme,
+html.tess .encore-dark-theme :is(.encore-base-set, .encore-inverted-dark-set, .encore-muted-accent-set, .encore-app-frame-set) {
+  --text-bright-accent: var(--tess-accent, #fff);
+  --text-positive: var(--tess-accent, #fff);
+  --essential-bright-accent: var(--tess-accent, #fff);
+  --essential-positive: var(--tess-accent, #fff);
+}
+html.tess :is(.encore-dark-theme, .encore-light-theme) :is(.encore-bright-accent-set, .encore-positive-set) {
+  --background-base: #fff;
+  --background-highlight: #ececee;
+  --background-press: #d6d6d9;
+  --background-elevated-base: #fff;
+  --background-elevated-highlight: #ececee;
+  --background-tinted-base: #fff;
+  --background-tinted-highlight: #ececee;
+  --background-tinted-press: #d6d6d9;
+}
 /* Spotify's floating surfaces: one glass look for menus, dropdowns, dialogs and tooltips */
 html.tess [data-tippy-root] > div:first-child:has([role="menu"], form, #context-menu) {
   background: rgba(36, 36, 38, 0.94) !important;
@@ -1192,6 +1211,8 @@ html.tess.tess-discography [data-testid="artist-page"] > div:first-child {
 
 /* ================= artist pages ================= */
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-container {
+  position: relative;
+  isolation: isolate;
   height: var(--tess-hero-h, 80vh) !important;
   min-height: 0;
   display: flex;
@@ -1204,9 +1225,12 @@ html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-contentWrap
   flex: none;
   justify-content: center;
   text-align: center;
-  padding: 10px var(--tess-margin, 24px) 8px;
+  padding: 10px var(--tess-margin, 24px) 4px;
   background: transparent !important;
 }
+html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-contentWrapper > :not(:empty) { margin-block: 0; }
+/* the mark beside "Verified by Spotify" is Spotify's green; it reads the same in white */
+html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText button svg { filter: grayscale(1) brightness(1.3); }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText h1 { margin: 0; }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText {
   align-items: center;
@@ -1222,18 +1246,15 @@ html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-title h1 {
   font-family: var(--tess-font) !important;
   font-size: clamp(44px, 4.6vw, 76px) !important;
   font-weight: 700 !important;
-  letter-spacing: -0.01em !important;
-  line-height: 1.05 !important;
+  letter-spacing: -0.02em !important;
+  /* room for the tails of g and y, which Spotify's own box cuts */
+  line-height: 1.24 !important;
 }
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText,
 html.tess.tess-artist [data-testid="artist-page"] .main-entityHeader-headerText * {
   color: #fff !important;
   text-shadow: 0 2px 22px rgba(0, 0, 0, 0.45);
   transition: color 0.6s, text-shadow 0.6s;
-}
-/* the photo falls into the page's floor behind the name and the play row */
-html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar"] {
-  background: linear-gradient(transparent, var(--tess-floor)) !important;
 }
 html.tess.tess-artist [data-testid="artist-page"] [data-testid="action-bar-row"] {
   justify-content: center;
@@ -1269,6 +1290,8 @@ html.tess.tess-artist .tess-hero-bg {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* these are tall phone clips: a wide window keeps the face, not the chin */
+  object-position: 50% 24%;
   opacity: 0;
   transition: opacity 1.2s;
 }
@@ -1279,12 +1302,12 @@ html:not(.tess-artist) .tess-hero-video {
   display: none;
 }
 
-/* The photo stays put while the page scrolls over it, so the body is solid floor right to the last row (#184). The
-   sections stand on it without boxes: space and headings keep them apart. */
+/* The photo is part of the header and leaves with it, so the body needs no paint of its own: one lit surface from the
+   photo to the last row. The sections stand on it without boxes: space and headings keep them apart. */
 html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] {
   padding-top: 8px;
   padding-bottom: 8px;
-  background: var(--tess-floor) !important;
+  background: transparent !important;
 }
 html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-body] > :not(:empty) {
   margin: 0 0 32px !important;
@@ -1719,7 +1742,13 @@ html.tess .tess-sticky-glass {
   background: rgba(26, 26, 28, 0.78) !important;
   -webkit-backdrop-filter: blur(30px) saturate(1.2);
   backdrop-filter: blur(30px) saturate(1.2);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+html.tess .main-topBar-topbarContent .main-playButton-PlayButton :is(button, button > span) {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
 }
 html.tess.tess-artist .before-scroll-node > [style*="background-color"] {
   background: none !important;
@@ -2140,30 +2169,16 @@ html.tess:not(.tess-artist) .before-scroll-node [data-testid="background-image"]
   -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 30%, transparent 100%);
 }
-/* the sticky column header (# / Title / Album): nothing behind it at rest; once stuck, a floating piece of glass over
-   the rows, not a bar from edge to edge, so songs under it are only colour (#182) */
+/* The column names (# / Title / Album) scroll away with the header: once you are down the list the strip with the page's
+   name is the only thing pinned over the songs. */
+html.tess .main-trackList-trackListHeader {
+  position: relative !important;
+  top: auto !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
 html.tess .main-trackList-trackListHeader [role="columnheader"] {
   color: rgb(255 255 255 / 82%);
-}
-html.tess .main-trackList-trackListHeader {
-  background: transparent;
-}
-html.tess .main-trackList-trackListHeader.main-trackList-trackListHeaderStuck,
-html.tess .main-trackList-trackListHeader.tess-stuck {
-  background: transparent !important;
-  border-bottom-color: transparent;
-  box-shadow: none;
-}
-html.tess .main-trackList-trackListHeader:is(.main-trackList-trackListHeaderStuck, .tess-stuck)::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0 8px;
-  border-radius: 12px;
-  background: rgba(32, 32, 34, 0.9);
-  -webkit-backdrop-filter: blur(30px);
-  backdrop-filter: blur(30px);
-  box-shadow: inset 0 0 0 1px var(--tess-hairline), 0 8px 20px rgba(0, 0, 0, 0.22);
 }
 
 /* expanded library sits over the page: solid, and the covered page stops painting */
@@ -2459,10 +2474,10 @@ html.tess #main-view .main-view-container {
 
 /* artist header: Photo / Video, remembered per artist */
 .tess-hero-switch {
-  position: relative;
-  align-self: center;
-  flex: none;
-  margin: 0 0 8px;
+  position: absolute;
+  z-index: 2;
+  top: 18px;
+  right: var(--tess-margin, 24px);
   display: flex;
   gap: 2px;
   padding: 3px;
@@ -2506,11 +2521,25 @@ html.tess :is(#main-view, #Desktop_LeftSidebar_Id, .Root__right-sidebar-peek) {
 }
 /* Spotify draws icons on its green buttons in the page-background colour; inside the panels that is now clear,
    so the green buttons get it back as solid black */
-html.tess :is(#main-view, #Desktop_LeftSidebar_Id, .Root__right-sidebar-peek) [class*="button-primary__inner"] {
+html.tess :is(#main-view, #Desktop_LeftSidebar_Id, .Root__right-sidebar-peek) [class*="button-primary__inner"]:not(.encore-over-media-set) {
   color: #000 !important;
 }
+/* Add, Mix, Name & details: quiet glass, not main buttons */
+html.tess #main-view [class*="button-primary__inner"].encore-over-media-set {
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+}
+html.tess #main-view button:hover > [class*="button-primary__inner"].encore-over-media-set {
+  background: rgba(255, 255, 255, 0.15) !important;
+}
+/* Spotify's moving-cover button beside Play: a second picture of the cover already on the page */
+html.tess #main-view [data-testid="action-bar-row"] [data-testid="watch-feed-entity-button"] {
+  display: none !important;
+}
 /* tooltips (e.g. hovering the collapsed library): one background, no coloured boxes behind lines of text */
-html.tess :is([role="tooltip"], .encore-tooltip, [data-tippy-root] [class*="tooltip"], [data-tippy-root] [class*="Tooltip"]) * {
+/* never "[class*=...] *" or "[class*=...] div": with one such rule, any class changing on any element makes Chrome work
+   out the style of everything inside it again (tools/build.mjs refuses it) */
+html.tess :is([role="tooltip"], .encore-tooltip) :is(div, span, p) {
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -3204,16 +3233,21 @@ html.tess [data-testid="settings-zoom"] *, html.tess #desktop\.settings\.zoom ~ 
   background: transparent !important;
 }
 
-/* The frame clips the moving photo to its own row, including when a portrait is the only picture. */
+/* The photo fills the header with the name standing on its foot. It has no lower edge: it darkens under the name, so
+   the name reads on a bright photo too, and melts into the page. */
 .tess-hero-made {
-  position: relative;
-  flex: 1 1 0;
-  min-height: 0;
-  width: 100%;
+  position: absolute;
+  z-index: -1;
+  inset: 0;
   overflow: hidden;
-  /* the photo has no lower edge: it melts into the page above the name */
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 170px), transparent);
-  mask-image: linear-gradient(#000 calc(100% - 170px), transparent);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 300px), rgba(0, 0, 0, 0.55) calc(100% - 130px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 300px), rgba(0, 0, 0, 0.55) calc(100% - 130px), transparent);
+}
+.tess-hero-made::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent calc(100% - 340px), rgba(15, 15, 17, 0.5) calc(100% - 210px), rgba(15, 15, 17, 0.78));
 }
 .tess-hero-made .tess-hero-bg {
   position: absolute;

@@ -534,6 +534,7 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   margin: 0;
   font: 700 21px/1.2 var(--tess-font);
   letter-spacing: -0.015em;
+  color: #fff;
 }
 .otd-head small {
   font: 13px/1.2 var(--tess-font);
@@ -541,7 +542,7 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
 }
 .otd-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   gap: 12px;
 }
 .otd-song {
@@ -577,22 +578,16 @@ html.tess.tess-home #main-view main > div > [style*="background-color"]:first-ch
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.otd-song b { grid-area: name; font-size: 14px; font-weight: 650; line-height: 20px; }
+.otd-song b { grid-area: name; color: #fff; font-size: 14px; font-weight: 650; line-height: 20px; }
 .otd-song small { grid-area: by; font-size: 12.5px; line-height: 18px; color: var(--tess-dim); }
 .otd-song em { grid-area: when; font-style: normal; font-size: 11.5px; line-height: 17px; color: rgb(255 255 255 / .6); }
 
-/* Spotify pins its filters. Only the pills stay, solid, with nothing painted behind them: no slab over the page. */
+/* Spotify pins its filters. Here they scroll away with the greeting: pills floating over covers only get in the way. */
 .tess-home-sticky {
-  isolation: isolate;
-  z-index: 20 !important;
-  pointer-events: none;
+  position: relative !important;
+  top: auto !important;
 }
 .tess-home-sticky > :is(.tess-sticky-glass, div:empty) { display: none !important; }
-.tess-home-sticky [data-encore-id="chip"] { pointer-events: auto; }
-html.tess .tess-home-sticky [data-encore-id="chip"]:not([aria-checked="true"]) > span,
-html.tess .tess-home-sticky [data-encore-id="chip"]:not([aria-checked="true"]) > span:hover {
-  background-color: #2b2b2f !important;
-}
 
 /* the record rests while the Dial is scrolled out of view (home.js) */
 #tess-dial.offscreen .td-record { animation-play-state: paused; }

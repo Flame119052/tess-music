@@ -4515,8 +4515,8 @@ window.TessSidebar = (() => {
     const artist = document.querySelector('[data-testid="artist-page"]');
     if (!artist) return;
     for (const n of artist.querySelectorAll('[data-testid="action-bar"], [style*="--background-base-70"], [style*="background-color"]:empty')) mark(n.parentElement, 'data-tess-artist-clear');
-    // everything under the play row; the play row is a .contentSpacing too. Its parent is Spotify's opaque page fill.
-    const body = artist.querySelector('.contentSpacing:not([data-testid="action-bar"])');
+    // everything under the play row; the header and the play row are .contentSpacing too. Its parent is Spotify's opaque page fill.
+    const body = artist.querySelector('.contentSpacing:not([data-testid="action-bar"], .main-entityHeader-contentWrapper)');
     mark(body, 'data-tess-artist-body');
     mark(body?.parentElement, 'data-tess-artist-clear');
   };
@@ -8764,9 +8764,6 @@ window.TessSidebar = (() => {
     heroScroll(e.target);
     bandTitle(e.target);
     if (setNav) markSettingsNav();
-    // track lists: the sticky column header turns to glass only while it is actually stuck
-    const head = e.target.querySelector?.('.main-trackList-trackListHeader');
-    if (head) head.classList.toggle('tess-stuck', head.getBoundingClientRect().top <= parseFloat(getComputedStyle(head).top) + e.target.getBoundingClientRect().top + 1 && e.target.scrollTop > 0);
   }, { capture: true, passive: true });
   const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
