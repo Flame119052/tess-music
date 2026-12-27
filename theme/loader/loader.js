@@ -19,7 +19,7 @@
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const enc = new TextEncoder();
   const ls = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
-  const put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
   // The highest release this Mac has actually started, per channel. It only goes up, so a correctly signed but older
   // release served by a mirror or a stale CDN is refused. Per channel: switching stable → dev is not a downgrade.
   const floorKey = `tess:rev:${channel}`;
@@ -161,7 +161,9 @@
       // raised the floor while either download was still in flight.
       if (background) await new Promise((r) => setTimeout(r, 15));
       if (result.bundle.rev < floor()) return null;
-      put('tess:bundle', result.bundle);
+      // With storage full, keeping the old copy would start that old release for ever. Without it the next start
+      // downloads the update and runs it directly; tess:good still covers a start with no network.
+      if (!put('tess:bundle', result.bundle)) put('tess:bundle', null);
     }
     return result?.bundle || null;
   }
