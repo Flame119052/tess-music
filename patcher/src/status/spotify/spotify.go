@@ -78,10 +78,20 @@ func Get(appsFolder string) Status {
 		apps:  appsFolder}
 }
 
-// IsBackupable decides whether an existing backup may be replaced, so it asks for a whole xpui.spa: any other archive
-// lying beside an unpacked player would leave a backup Spotify cannot be restored from.
+// IsBackupable decides whether an existing backup may be replaced, so it asks for everything a restore needs: a whole
+// xpui.spa, since any other archive beside an unpacked player would leave a backup Spotify cannot be restored from, and
+// a whole login.spa whenever there is a sign-in app, packed or unpacked.
 func (s status) IsBackupable() bool {
-	return (s.state == STOCK || s.state == MIXED) && utils.CheckArchiveFile(filepath.Join(s.apps, "xpui.spa")) == nil
+	if (s.state != STOCK && s.state != MIXED) || utils.CheckArchiveFile(filepath.Join(s.apps, "xpui.spa")) != nil {
+		return false
+	}
+	signIn := filepath.Join(s.apps, "login.spa")
+	_, packed := os.Lstat(signIn)
+	_, unpacked := os.Lstat(filepath.Join(s.apps, "login"))
+	if os.IsNotExist(packed) && os.IsNotExist(unpacked) {
+		return true
+	}
+	return utils.CheckArchiveFile(signIn) == nil
 }
 
 func (s status) IsModdable() bool {
