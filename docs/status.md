@@ -2,6 +2,10 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Pop-ups, 27 Dec 2026
+
+Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share one glass lit by the playing cover
+(D-222; coverage in [screens.md](screens.md) section 7). Checked on the stand-in page only, not yet seen in real Spotify.
 ## Five layout fixes, 27 Dec 2026
 
 Home's list rows with linked descriptions, the empty playlist page, the artist's About pop-up, the size of the top
