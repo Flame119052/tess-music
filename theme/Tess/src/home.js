@@ -630,13 +630,17 @@
     otdDone = true;
   }
 
+  // Spotify keeps the scroller when it replaces Home. Each old handler would retain a whole page.
+  let stopHomeScroll;
+  onDispose(() => stopHomeScroll?.());
+
   // ---------- placement ----------
   function render() {
     if (gone || window.__tessHome !== self) return;
     // clear anything a stale copy of this script left behind
     document.querySelectorAll('#tess-home-masthead, #tess-dial, #tess-otd, #tess-home-picks').forEach((n) => { if (n !== masthead && n !== dial && n !== otd && n !== shortcuts) n.remove(); });
     html.classList.toggle('tess-home', isHome());
-    if (!isHome()) return;
+    if (!isHome()) { stopHomeScroll?.(); return; }
     const page = document.querySelector('[data-testid="home-page"]');
     if (!page) return;
     // the sticky filter bar; found once per page (style lookups force layout, so check inline style first and
@@ -668,9 +672,11 @@
     if (!chipRow && content && !masthead.isConnected) content.prepend(masthead);
     if (chipRow && masthead.parentElement !== chipRow) { chipRow.prepend(masthead); chipRow.classList.add('tess-home-sticky'); }
     if (chipRow && !chipRow.dataset.tessScroll) {
+      stopHomeScroll?.();
       chipRow.dataset.tessScroll = '1';
       const targetRow = chipRow;
-      requestAnimationFrame(() => {
+      let unlisten;
+      const frame = requestAnimationFrame(() => {
         if (gone || !targetRow.isConnected) return;
         let sc = targetRow.closest('.main-view-container__scroll-node');
         if (!sc) {
@@ -679,8 +685,14 @@
         }
         const onSc = () => targetRow.classList.toggle('tess-compact', sc.scrollTop > 40);
         sc?.addEventListener('scroll', onSc, { passive: true });
-        onDispose(() => { sc?.removeEventListener('scroll', onSc); delete targetRow.dataset.tessScroll; });
+        unlisten = () => sc?.removeEventListener('scroll', onSc);
       });
+      stopHomeScroll = () => {
+        cancelAnimationFrame(frame);
+        unlisten?.();
+        delete targetRow.dataset.tessScroll;
+        stopHomeScroll = null;
+      };
     }
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
     idle(() => { if (!gone && isHome()) { if (catalogue.length) pick(); refreshDial(); } }, { timeout: 800 });

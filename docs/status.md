@@ -10,6 +10,12 @@ branch supplies the account and the shared listening tracker. Until those arrive
 Spotify's own choices and session-only feedback. See [the synthetic replay](algorithms.md#predicting-the-next-play).
 Real Mac timing, Spotify's queue transitions and the availability of related music are still open.
 Nothing here has been released.
+## Startup and live updates, 27 Dec 2026
+
+[Draft #290](https://github.com/Flame119052/tess-music/pull/290) brings the playing bar up with working controls
+and shares the work of handling simultaneous song and player updates. The [Linux measurements](startup-profile.md)
+still miss the 10 ms startup goal. A heavily slowed launch can show Spotify's own bar first. The real Mac
+launch, visible playback, idle CPU and memory still need checking. This work has not shipped.
 
 ## Theme integration, 26 Dec 2026
 
