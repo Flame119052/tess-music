@@ -2683,7 +2683,7 @@ window.TessSidebar = (() => {
         <canvas aria-hidden="true"></canvas></button>
       <span id="tw-hint">Use the arrow keys to explore days. Enter pins a day. Escape returns.</span>
       <div class="tw-line"><b></b><span>Loading your listening record…</span></div>
-      <div class="tw-detail" hidden><div class="tw-head"><h3></h3><button hidden>All days</button></div><div class="tw-tracks"></div></div>
+      <div class="tw-detail" hidden><div class="tw-head"><h3></h3><small></small><button hidden>All days</button></div><div class="tw-tracks"></div></div>
       <div class="tw-archive" hidden><h3>Finished records</h3><div class="tw-weeks"></div></div>
       <button class="tw-jump">Browse library ↓</button>
     </section>`);
@@ -2702,23 +2702,39 @@ window.TessSidebar = (() => {
     const time = at => (clock ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })).format(at);
     const songCount = n => n ? n.toLocaleString() + (n === 1 ? ' song' : ' songs') : '';
     let store, unsubscribe, loaded, current, selected, focused, pinned, days = [];
-    let view, width, pixelRatio, historyKey, detailList, library = new Map();
+    let view, width, pixelRatio, historyKey, detailList, library = new Map(), peak = 0;
     let wide, rail, dirty, spin, disposed, queued, lastProgress = -Infinity;
     const miniatures = new Map();
 
-    function playItem(old, song) {
-      const item = { uri: song.uri, name: song.name || song.artist || 'Track', image: imageUrl(song.cover) };
-      const row = sleeve(old, item, 0, 0, time(song.at) + ' · ' + duration(song.ms));
-      row.onclick = () => Spicetify.Player.playUri(song.uri);
-      return row;
+    // A day reads as sittings: songs played one after another from the same
+    // saved item are one row, as long as the music did not stop for half an hour.
+    function sittings(segments) {
+      const rows = [];
+      for (const song of segments) {
+        const item = library.get(song.context), last = rows.at(-1);
+        const end = song.at + song.ms;
+        if (item && last?.item?.uri === item.uri && song.at - last.end < 1800000) {
+          last.ms += song.ms;
+          last.end = end;
+        } else rows.push({ item, song, at: song.at, ms: song.ms, end });
+      }
+      return rows;
+    }
+    function playRow(old, row) {
+      const { song } = row;
+      const item = row.item || { uri: song.uri, name: song.name || song.artist || 'Track', image: imageUrl(song.cover) };
+      const node = sleeve(old, item, row.ms, peak, time(row.at) + ' · ' + duration(row.ms));
+      node.onclick = () => row.item ? Spicetify.Platform.History.push(libPath(item.uri)) : Spicetify.Player.playUri(item.uri);
+      node.ondblclick = () => Spicetify.Player.playUri(item.uri);
+      return node;
     }
     function mostPlayed() {
       const ranked = current.contexts.filter(row => library.has(row.uri)).sort((a,b) => b.ms - a.ms).slice(0, 5);
       const episodes = !current.totalMs && current.podcasts.totalMs;
       const entries = ranked.length ? ranked : store.top(current, episodes ? 'episode' : 'track', 5);
-      const nodes = entries.map(({uri, ms, name, cover, artist}) => {
+      const nodes = entries.map(({uri, ms, plays, name, cover, artist}) => {
         const item = library.get(uri) || { uri, name: name || artist || 'Track', image: imageUrl(cover) };
-        const row = sleeve(null, item, ms, entries[0].ms, library.has(uri) ? null : duration(ms));
+        const row = sleeve(null, item, ms, entries[0].ms, [duration(ms), !episodes && songCount(plays)].filter(Boolean).join(' · '));
         row.onclick = () => library.has(uri) ? Spicetify.Platform.History.push(libPath(uri)) : Spicetify.Player.playUri(uri);
         return row;
       });
@@ -2734,9 +2750,15 @@ window.TessSidebar = (() => {
       const sub = ms ? (!music ? 'Podcasts · ' : '') + label : hint;
       q(line, 'b').textContent = text;
       q(line, 'span').textContent = sub;
-      q(caption, 'h2').textContent = ms ? text + ' ' + label : 'Your listening record';
-      q(caption, 'p').textContent = !ms ? hint : !music ? 'Podcasts this week' :
-        [songCount(day ? day.songs : current.songs), !day && spoken && duration(spoken) + ' of podcasts separately'].filter(Boolean).join(' · ');
+      // A finished week is named by its dates; this week by how long it is.
+      const past = selected && !day;
+      q(caption, 'h2').textContent = !ms ? 'Your listening record' : past ? label : text + ' ' + label;
+      const songs = songCount(day ? day.songs : current?.songs);
+      q(caption, 'p').textContent = !ms ? hint : !music ? 'Podcasts this week' : [
+        past && text,
+        songs && (day || past ? songs : songs + '. One turn of the groove for every hour.'),
+        !day && spoken && duration(spoken) + ' of podcasts separately',
+      ].filter(Boolean).join(' · ');
       back.hidden = !selected;
       turn.setAttribute('aria-label', [text, sub, day && songCount(day.songs)].filter(Boolean).join(', '));
       turn.setAttribute('aria-pressed', String(!!pinned));
@@ -2744,14 +2766,19 @@ window.TessSidebar = (() => {
       view?.record.highlight(day ? [day.from, day.from + day.ms] : null);
       board.classList.toggle('tw-day', !!day);
       board.classList.toggle('tw-empty', !ms);
-      allDays.hidden = !day;
+      allDays.hidden = !(day && pinned);
       detail.hidden = !day && !(wide && ms);
       detailList?.dispose();
       detailList = null;
+      const count = q(detail, 'small');
+      count.textContent = day && !pinned ? songCount(day.songs) : '';
       if (day) {
         q(detail, 'h3').textContent = label;
-        detailList = viewport(tracks, false, playItem);
-        detailList.set(store.day(day.start).segments.map((s, i) => ({ ...s, key: i + 1 })), true);
+        const rows = sittings(store.day(day.start).segments);
+        peak = 0;
+        for (const row of rows) peak = Math.max(peak, row.ms);
+        detailList = viewport(tracks, false, playRow);
+        detailList.set(rows.map((row, i) => ({ ...row, key: i + 1 })), true);
       } else {
         tracks.replaceChildren();
         q(detail, 'h3').textContent = 'Most played';
@@ -2879,6 +2906,8 @@ window.TessSidebar = (() => {
       if (!days[focused]) focused = pinned = undefined;
       draw();
       history();
+      // Only a library with no record at all gives up the space beside each cover.
+      timeline.classList.toggle('tw-new', !!loaded && !current.totalMs && !current.podcasts.totalMs && !store.weeks().length);
       totals(current);
     }
     function schedule({ type }) {
