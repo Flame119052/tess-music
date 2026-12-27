@@ -2919,7 +2919,7 @@ window.TessSidebar = (() => {
   'use strict';
 
   function connect({ listen, onEmitter, onDispose, stale, safe, within, switched }) {
-    let owner, service, generation = 0;
+    let owner, service, generation = 0, told = false;
     function leave() {
       if (!owner) return;
       if (window.__tessListening === owner) delete window.__tessListening;
@@ -2947,7 +2947,9 @@ window.TessSidebar = (() => {
       catch { return; }
       if (ticket !== generation || stale()) return;
       const account = user?.username || user?.id || user?.uri?.match(/^spotify:user:(.+)$/)?.[1];
-      if (account && owner?.account === account) return;
+      // Still nobody signed in is not news: listeners start over on every event.
+      if (account ? owner?.account === account : !owner && told) return;
+      told = true;
       if (owner) {
         leave();
         switched();
