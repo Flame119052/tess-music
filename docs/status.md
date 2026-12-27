@@ -4,8 +4,9 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 
 ## Welcome and What's New, 27 Dec 2026
 
-Both are now one full-window tour built from the playing cover (D-243). A draft awaiting Krish's approval of the
-design. Checked on the stand-in page only; the real app's window buttons, the song's video and CPU are still to check.
+Both are now a record with two sides: side A teaches by doing, side B walks round the real controls (D-243). A draft
+awaiting Krish's approval of the design. Checked on the stand-in page only. Still to check in real Spotify: the
+window's own buttons over side A, side B on the real pages, a real song's video, and CPU on a Mac.
 
 ## Tess DJ card and Home's light, 27 Dec 2026
 

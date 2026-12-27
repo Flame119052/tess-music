@@ -86,7 +86,7 @@
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
-  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
+  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-guide, #tess-settings, #tess-glass-defs';
   const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-dj, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 512;
   const fullChange = () => ({ full: true });
@@ -480,15 +480,14 @@
   const spotifyButton = (sel) => document.querySelector(`[data-testid="now-playing-bar"] ${sel}`);
   const route = () => Spicetify.Platform.History.location?.pathname || '';
 
-  // The words for the tour shown once after an update (see `tour` below). A new release edits this object: change `id`
+  // The words for the tour shown once after an update (tour.js). A new release edits this object: change `id`
   // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
   // a build is pushed, and declaring a release copies that build unchanged.
   const WHATS_NEW = {
     id: 'redesign-2026-12',
-    eyebrow: "What\u2019s New in Tess",
-    title: 'Tess, redesigned',
-    subtitle: 'A new look, lit by whatever is playing.',
-    also: 'Also new: a record with real weight, menus in the song\u2019s colour, and a queue you can scroll back through.',
+    title: 'Tess, redesigned.',
+    subtitle: 'The whole window now takes its light from the song.',
+    also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
 
   // ---------------- settings ----------------
@@ -536,7 +535,7 @@
     openNP: (mode) => earlyClicks.push(() => hooks.openNP(mode)),
     openMini: () => earlyClicks.push(() => hooks.openMini()),
     closeNP: () => {}, applyNpStyle: () => {},
-    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, fitMarqueeBox: () => {},
+    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, guide: () => {}, fitMarqueeBox: () => {},
   };
   const settingChanged = () => { saveSettings(); applySettings(); hooks.applyNpStyle(); hooks.syncTrack(); hooks.onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
@@ -585,7 +584,9 @@
     again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); };
     const news = el('<button class="tess-set-link">What\u2019s new</button>');
     news.onclick = () => hooks.whatsNew(true);
-    meta.append(ch, again, news);
+    const around = el('<button class="tess-set-link">Show me around</button>');
+    around.onclick = () => hooks.guide();
+    meta.append(ch, again, news, around);
     window.TessSidebar.settings(meta, el);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
@@ -1165,7 +1166,10 @@
   const addMenuItem = () => {
     const menuItem = new Spicetify.Menu.Item('Tess Music settings', false, openSettings);
     menuItem.register();
-    onDispose(() => menuItem.deregister());
+    // Tess's section in Spotify's Settings does not show up everywhere, so the walk has its own way back
+    const walk = new Spicetify.Menu.Item('Show me around Tess', false, () => hooks.guide());
+    walk.register();
+    onDispose(() => { menuItem.deregister(); walk.deregister(); });
   };
 
   // small glyphs for Settings and the account menu, same family as the player's icons
@@ -2720,258 +2724,34 @@
   });
   listen(window, 'resize', fitMarquees);
 
-  // ---------------- the welcome and What's New: one tour ----------------
-  // New users and people updating into this release see the same screens, one idea each, with a small working
-  // demonstration built from the covers they are playing. Every demonstration is CSS that runs a few times and rests;
-  // there are no timers and no drawing loops, and closing the tour removes all of it.
-  const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const COVER = '<img class="ob-art" alt="" draggable="false">';
-  const LINES = ['Every line arrives on time', 'word by word, as it plays', 'and if you loved that part', 'one click takes you back'];
-  const LINE_SECONDS = 2.4;
-  function tour(kind) {
-    const fresh = kind === 'new';
-    const release = () => { try { localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {} };
-    const lyricDemo = `<div class="ob-lyrics">${LINES.map((line, i) => `<button type="button" data-line="${i}">${
-      line.split(' ').map((word, w, all) => `<span style="--at:${(i * LINE_SECONDS + (w / all.length) * 1.9).toFixed(2)}s">${word}</span>`).join(' ')}</button>`).join('')}</div>`;
-    const pages = {
-      hello: {
-        demo: `<div class="ob-hero">${COVER}</div>`,
-        title: fresh ? 'Welcome to Tess' : WHATS_NEW.title,
-        text: fresh ? 'Your Spotify, lit by whatever is playing.' : WHATS_NEW.subtitle,
-      },
-      look: {
-        demo: `<div class="ob-look" data-look="cover">
-            <div class="ob-screen"><div class="ob-still">${COVER}<video muted playsinline aria-hidden="true"></video></div>
-              <div class="ob-deck"><div class="ob-record"><div class="ob-label">${COVER}</div></div>${armMarkup('tn-ob')}</div></div>
-          </div>`,
-        title: 'Three ways to watch it play',
-        text: 'Choose what fills the full-screen player.',
-        extra: `<div class="ob-choices" role="radiogroup" aria-label="Full-screen player">${[['cover', 'Artwork'], ['canvas', 'Video'], ['vinyl', 'Vinyl']]
-          .map(([v, name]) => `<button type="button" role="radio" data-v="${v}">${name}</button>`).join('')}</div>`,
-      },
-      lyrics: { demo: lyricDemo, title: 'Lyrics that move with you', text: 'Words light up as the song goes. Click a line to jump there.' },
-      run: {
-        demo: `<div class="ob-run"><div class="ob-strip">${'<i></i>'.repeat(44)}<b></b></div><p>${COVER}<span>Drag along. Let go to play.</span></p></div>`,
-        title: 'A whole playlist, at a glance',
-        text: 'Every song in one strip, sized by how long it runs.',
-      },
-      dj: {
-        demo: `<div class="ob-dj"><div class="ob-crate">${'<img class="ob-sleeve" alt="">'.repeat(3)}${COVER}</div><div class="ob-djname"><b>Tess DJ</b><span>Start Tess DJ</span></div></div>`,
-        title: 'Press once. Keep listening',
-        text: 'Tess DJ, on Home, picks from your library and what you play.',
-      },
-      mini: {
-        demo: `<div class="ob-desk"><div class="ob-win"><i></i><i></i><i></i><i></i></div><div class="ob-win"><i></i><i></i><i></i></div>
-            <div class="ob-mini">${COVER}<div><b class="ob-name"></b><small class="ob-by"></small><span class="ob-keys">${I.prev}${I.pause}${I.next}</span></div></div></div>`,
-        title: 'Keep it close',
-        text: 'A small player that floats over your other apps. Open it from the bar.',
-      },
-      window: {
-        demo: `<div class="ob-toggles">${[['circadian', 'Dimmer at night', 'A little darker after 8 pm.'], ['artistVideo', 'Moving artist pages', 'Artist pages open on a video when there is one.'], ['sideLyrics', 'Lyrics beside the music', 'In the Now Playing panel.']]
-          .map(([key, name, hint]) => `<label><span><b>${name}</b><small>${hint}</small></span><input type="checkbox" role="switch" data-key="${key}"></label>`).join('')}</div>`,
-        title: 'Make it yours',
-        text: 'Change these any time in Settings.',
-      },
-      done: {
-        demo: `<div class="ob-hero ob-end">${COVER}</div>`,
-        title: fresh ? 'You\u2019re all set' : 'That\u2019s the new Tess',
-        text: fresh ? 'Press <kbd>\u2318</kbd> <kbd>K</kbd> to search anything.' : WHATS_NEW.also,
-      },
-    };
-    const names = ['hello', 'look', 'lyrics', 'run', 'dj', 'mini', ...(fresh ? ['window'] : []), 'done'];
-    const sheet = mount(el(`
-      <div id="tess-welcome" data-kind="${kind}" role="dialog" aria-modal="true" aria-label="${fresh ? 'Welcome to Tess' : escapeHtml(WHATS_NEW.eyebrow)}">
-        <div class="ob-light" aria-hidden="true"></div>
-        <div class="ob-top"><span>${fresh ? 'Tess Music' : escapeHtml(WHATS_NEW.eyebrow)}</span><button type="button" class="ob-skip">Skip</button></div>
-        <div class="ob-pages" tabindex="-1">${names.map((name) => `
-          <section class="ob-page" data-page="${name}">
-            <div class="ob-demo"${name === 'window' || name === 'lyrics' ? '' : ' aria-hidden="true"'}>${pages[name].demo}</div>
-            <h1>${pages[name].title}</h1>
-            <p>${pages[name].text}</p><div class="ob-under">${pages[name].extra || ''}</div>
-          </section>`).join('')}
-        </div>
-        <footer>
-          <div class="ob-side">${fresh ? '' : '<button type="button" class="ob-settings">Open Settings</button>'}<button type="button" class="ob-back">Back</button></div>
-          <span class="ob-dots" aria-hidden="true">${'<i></i>'.repeat(names.length)}</span>
-          <div class="ob-side"><button type="button" class="ob-next">Continue</button></div>
-        </footer>
-        <p class="ob-say" role="status"></p>
-      </div>`));
-    const all = (sel) => [...sheet.querySelectorAll(sel)];
-    const one = (sel) => sheet.querySelector(sel);
-    const lyricBox = one('.ob-lyrics'), stage = one('.ob-look'), video = one('.ob-still video');
-    let step = 0, closing = false, filmFor = '';
-
-    // the covers: the song playing now, and what comes after it
-    const paint = () => {
-      const art = artUrl();
-      const around = safe(() => [...(P.data?.nextItems || []), ...(P.data?.previousItems || [])], [])
-        .map((song) => imageUrl(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url)).filter((url) => url && url !== art);
-      const others = [...new Set(around)].slice(0, 8);
-      all('.ob-art').forEach((img) => setArt(img, art));
-      all('.ob-sleeve').forEach((img, i) => setArt(img, others[i] || art));
-      one('.ob-name').textContent = (item() && (meta().title || item().name)) || 'Your music';
-      one('.ob-by').textContent = (item() && meta().artist_name) || 'Tess Mini';
-      Promise.all([art, ...others.slice(0, 4)].map((url) => loadArt(url))).then((images) => {
-        if (!sheet.isConnected || artUrl() !== art) return;
-        const tones = images.map((img) => paletteOf(img));
-        tones[0].lights.forEach((rgb, i) => sheet.style.setProperty(`--ob-light-${i}`, `rgb(${rgb.map((v) => Math.min(255, Math.round(v * 1.5)))})`));
-        sheet.style.setProperty('--ob-accent', tones[0].accent);
-        const colours = tones.map((t) => t.accent).filter((c) => c !== '#fff');
-        all('.ob-strip i').forEach((bar, i) => {
-          const colour = colours.length ? colours[(i * 7 >> 2) % colours.length] : '#8e8e93';
-          bar.style.background = `color-mix(in srgb, ${colour} ${[100, 72, 52, 86][i % 4]}%, #1c1c1f)`;
-        });
-      });
-    };
-    // widths stand for song length, heights for how often an artist turns up
-    all('.ob-strip i').forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); bar.style.height = `${38 + ((i * 37) % 11) * 6}%`; });
-
-    const stopFilm = () => { filmFor = ''; video.onended = null; releaseCanvas(video); stage.classList.remove('has-film'); };
-    // the song's own video for the Video look, twice through and then it rests
-    const film = () => {
-      const uri = item()?.uri;
-      const wanted = names[step] === 'look' && stage.dataset.look === 'canvas' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!wanted || !uri) return stopFilm();
-      if (filmFor === uri) return;
-      stopFilm();
-      filmFor = uri;
-      songVideo(uri).then((id) => {
-        if (filmFor !== uri || !id) return;
-        let plays = 0;
-        video.onended = () => { if (++plays < 2) video.play().catch(() => {}); };
-        playCanvas(video, id, (ok) => {
-          if (!ok || filmFor !== uri) return;
-          video.loop = false;
-          video.play().catch(() => {});
-          stage.classList.add('has-film');
-        });
-      }).catch(() => {});
-    };
-
-    const look = () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover');
-    const showLook = () => {
-      stage.dataset.look = look();
-      all('.ob-choices button').forEach((b) => {
-        const on = b.dataset.v === look();
-        b.setAttribute('aria-checked', String(on));
-        b.tabIndex = on ? 0 : -1;
-      });
-      film();
-    };
-    const choose = (b) => {
-      settings.npStyle = b.dataset.v === 'vinyl' ? 'vinyl' : 'cover';
-      if (b.dataset.v !== 'vinyl') settings.coverVideo = b.dataset.v === 'canvas';
-      showLook();
-    };
-    all('.ob-choices button').forEach((b) => { b.onclick = () => choose(b); });
-    all('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
-
-    // the demonstration sings from any line that is clicked; Spotify's song is left where it is
-    const sing = (from) => {
-      lyricBox.classList.remove('singing');
-      void lyricBox.offsetWidth;
-      lyricBox.style.setProperty('--from', `${from * LINE_SECONDS}s`);
-      lyricBox.classList.add('singing');
-    };
-    all('.ob-lyrics button').forEach((b) => { b.onclick = () => sing(+b.dataset.line); });
-
-    const show = (to) => {
-      step = Math.max(0, Math.min(names.length - 1, to));
-      all('.ob-page').forEach((page, i) => { page.classList.toggle('on', i === step); page.inert = i !== step; });
-      all('.ob-dots i').forEach((dot, i) => dot.classList.toggle('on', i === step));
-      sheet.dataset.page = names[step];
-      one('.ob-back').hidden = step === 0;
-      if (!fresh) one('.ob-settings').hidden = step !== names.length - 1;
-      if (!fresh && step === names.length - 1) one('.ob-back').hidden = true;
-      one('.ob-skip').hidden = step === names.length - 1;
-      one('.ob-next').textContent = step < names.length - 1 ? 'Continue' : fresh ? 'Start listening' : 'Done';
-      one('.ob-say').textContent = `${step + 1} of ${names.length}. ${one('.ob-page.on h1').textContent}`;
-      if (names[step] === 'lyrics') sing(0);
-      film();
-    };
-
-    const controls = () => all('.ob-page.on button, .ob-page.on input, footer button, .ob-skip').filter((n) => !n.hidden && n.tabIndex >= 0);
-    // captured on the document so the keys work wherever focus is, and Spotify's own shortcuts don't also fire
-    const onKey = (e) => {
-      const arrow = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
-      if (!['Escape', 'Tab', 'Enter', ' '].includes(e.key) && !arrow) return;
-      const at = document.activeElement, inside = sheet.contains(at);
-      e.stopPropagation();
-      // Space and Enter press the control that has the keyboard, as anywhere else
-      if ((e.key === 'Enter' || e.key === ' ') && inside && at.matches('button, input')) {
-        if (e.key === 'Enter' && at.matches('input')) { e.preventDefault(); at.click(); }
-        return;
-      }
-      e.preventDefault();
-      if (e.key === 'Escape') return finish();
-      if (e.key === 'Enter') return step < names.length - 1 ? show(step + 1) : finish();
-      if (arrow) {
-        if (inside && at.matches('[role="radio"]')) {
-          const radios = all('.ob-choices button');
-          const next = radios[(radios.indexOf(at) + arrow + radios.length) % radios.length];
-          choose(next);
-          next.focus();
-        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-          show(step + arrow);
-          one('.ob-pages').focus({ preventScroll: true });
-        }
-        return;
-      }
-      if (e.key === 'Tab') {
-        const order = controls(), i = order.indexOf(at);
-        order[i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
-      }
-    };
-    const onSong = () => { paint(); film(); };
-    const letGo = () => {
-      document.removeEventListener('keydown', onKey, true);
-      P.removeEventListener('songchange', onSong);
-      stopFilm();
-    };
-    document.addEventListener('keydown', onKey, true);
-    P.addEventListener('songchange', onSong);
-    onDispose(() => { if (!closing) letGo(); });
-    const previous = document.activeElement;
-    const finish = (toSettings = false) => {
-      if (closing) return;
-      closing = true;
-      letGo();
-      saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
-      // a brand-new user has just seen everything; don't greet them with this release's note straight after
-      if (fresh) { try { localStorage.setItem('tess:onboarded', '1'); } catch {} }
-      release();
-      sheet.classList.add('bye');
-      setTimeout(() => sheet.remove(), 400);
-      if (toSettings) openSettings();
-      else if (previous?.isConnected && previous !== document.body) { try { previous.focus({ preventScroll: true }); } catch {} }
-    };
-    one('.ob-next').onclick = () => (step < names.length - 1 ? show(step + 1) : finish());
-    one('.ob-back').onclick = () => { show(step - 1); if (one('.ob-back').hidden) one('.ob-next').focus(); };
-    one('.ob-skip').onclick = () => finish();
-    if (!fresh) one('.ob-settings').onclick = () => finish(true);
-    paint();
-    showLook();
-    show(0);
-    one('.ob-pages').focus({ preventScroll: true });
-  }
-
-  // first launch; everything it sets is also in Settings → Theme
+  // ---------------- the welcome, What's New and the walk round Tess (tour.js) ----------------
+  // Compiled and wired the first time one is opened, which for most starts is never.
+  let tours = null;
+  const tour = () => (tours ||= window.TessTour.create({
+    el, mount, P, I, item, meta, duration, settings, armMarkup, imageUrl, artUrl, loadArt, setArt, paletteOf, paintField,
+    songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, news: WHATS_NEW,
+    go: (path) => Spicetify.Platform.History.push(path),
+    setLook(look) {
+      settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
+      if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    },
+    saved() { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); },
+  }));
+  const guide = () => tour().sideB();
+  // first launch
   function onboarding() {
     let done = false;
     try { done = !!localStorage.getItem('tess:onboarded'); } catch {}
-    if (!done && !document.getElementById('tess-welcome')) tour('new');
+    if (!done) tour().sideA('new');
   }
-
   // once per release, for people who finished the welcome in an earlier one, until they close it by any route
   function whatsNew(force = false) {
-    if (document.getElementById('tess-welcome')) return;
     if (!force) {
       try {
         if (localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
-    tour('update');
+    tour().sideA('update');
   }
 
   // ---------------- layout by available room (#268) ----------------
@@ -5881,6 +5661,10 @@
         }).filter((i) => i.uri && i.name);
       } catch { spotItems = []; }
     }
+    // Tess answers to its own name. This is the way back that needs nothing of Spotify's to be there.
+    if (/^(tess|tour|welcome|help|side [ab]|what.?s new)/i.test(term.trim())) spotItems.unshift(
+      { uri: '', name: 'Show me around Tess', sub: 'Side B: a walk round the real controls', kind: 'Tess', img: '', act: guide },
+      { uri: '', name: 'Play with Tess', sub: 'Side A: the welcome, again', kind: 'Tess', img: '', act: () => whatsNew(true) });
     // last row: Spotify's full search page for everything else (songs lists, podcasts, profiles, genres)
     if (term.trim()) spotItems.push({ uri: '', name: `See all results for “${term.trim()}”`, sub: 'Opens Spotify search', kind: '', img: '', all: term.trim() });
     spotSel = 0;
@@ -5889,6 +5673,7 @@
   function actSpot(it, playNow) {
     if (!it) return;
     closeSpot();
+    if (it.act) { it.act(); return; }
     if (it.all) { Spicetify.Platform.History.push('/search/' + encodeURIComponent(it.all)); return; }
     if (it.isTrack || playNow) Spicetify.Player.playUri(it.uri);
     else Spicetify.Platform.History.push(Spicetify.URI.fromString(it.uri).toURLPath(true));
@@ -6373,9 +6158,9 @@
       onRoute();
     });
   });
-  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
+  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, guide, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), guide: () => guide(), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
   // Split initial placement across short turns after first paint so no single Tess task exceeds 10 ms (#200).
   // Start the DOM MutationObserver after initial placement so startup writes do not trigger a duplicate flushPlacers.
