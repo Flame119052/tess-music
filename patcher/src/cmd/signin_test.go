@@ -10,16 +10,16 @@ import (
 func TestSwapKeepsTheSignInApp(t *testing.T) {
 	for _, live := range []string{"login.spa", "login/index.html"} {
 		apps, staged := setupSpotify(t)
-		write(t, filepath.Join(apps, live), "sign in")
+		signIn := writeSignIn(t, apps, live)
 		if code := SwapApps([]string{apps, staged}); code == 0 {
 			t.Fatalf("%s: a copy without the sign-in app was switched in", live)
 		}
 		assertKept(t, apps)
-		if got, err := os.ReadFile(filepath.Join(apps, live)); err != nil || string(got) != "sign in" {
+		if got, err := os.ReadFile(filepath.Join(apps, live)); err != nil || string(got) != signIn {
 			t.Fatalf("%s changed: %q %v", live, got, err)
 		}
 		// With it, packed or unpacked, the switch happens.
-		write(t, filepath.Join(staged, "login.spa"), "sign in")
+		write(t, filepath.Join(staged, "login.spa"), spa(t, "sign in"))
 		if code := SwapApps([]string{apps, staged}); code != 0 {
 			t.Fatalf("%s: a whole copy was refused (%d)", live, code)
 		}
@@ -28,19 +28,33 @@ func TestSwapKeepsTheSignInApp(t *testing.T) {
 
 func TestRestoreFromAnIncompleteBackupIsRefused(t *testing.T) {
 	setupApps(t)
-	write(t, filepath.Join(appDestPath, "login", "index.html"), "sign in")
+	writeSignIn(t, appDestPath, "login/index.html")
 	backup := t.TempDir()
-	write(t, filepath.Join(backup, "xpui.spa"), "stock")
-	restore := func(dir string) error { return copyInterface(backup, dir, true) }
-	if err := swapApps(restore); err == nil {
+	player := spa(t, "stock")
+	write(t, filepath.Join(backup, "xpui.spa"), player)
+	if err := restoreFrom(backup); err == nil {
 		t.Fatal("an incomplete backup was restored")
 	}
 	appsHas(t, "original")
-	write(t, filepath.Join(backup, "login.spa"), "stock sign in")
-	if err := swapApps(restore); err != nil {
+	write(t, filepath.Join(backup, "login.spa"), spa(t, "stock sign in"))
+	if err := restoreFrom(backup); err != nil {
 		t.Fatal(err)
 	}
-	appsHas(t, "stock")
+	appsHas(t, player)
+}
+
+// writeSignIn puts a whole sign-in app in apps, packed or unpacked, and returns the named file's content.
+func writeSignIn(t *testing.T, apps, form string) string {
+	t.Helper()
+	if form == "login.spa" {
+		text := spa(t, "sign in")
+		write(t, filepath.Join(apps, form), text)
+		return text
+	}
+	const page = `<html><body><script src="/login.js"></script></body></html>`
+	write(t, filepath.Join(apps, "login", "index.html"), page)
+	write(t, filepath.Join(apps, "login", "login.js"), "// sign in")
+	return page
 }
 
 // `refresh` writes in place, so it must never style the sign-in screen of a Spotify that is installed.

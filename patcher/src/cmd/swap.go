@@ -59,7 +59,10 @@ func SwapApps(args []string) int {
 		if err := copyTreeAt(dirfd, src, stepped); err != nil {
 			return err
 		}
-		return verifyCopyAt(dirfd, src)
+		if err := verifyCopyAt(dirfd, src); err != nil {
+			return err
+		}
+		return checkPlayerArchiveAt(dirfd)
 	})
 	if err != nil {
 		utils.PrintError("Spotify's interface folder was left as it was: " + err.Error())
