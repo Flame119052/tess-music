@@ -42,3 +42,41 @@ func TestRestoreFromAnIncompleteBackupIsRefused(t *testing.T) {
 	}
 	appsHas(t, "stock")
 }
+
+// `refresh` writes in place, so it must never style the sign-in screen of a Spotify that is installed.
+func TestRefreshLeavesAnInstalledSpotifysSignInAlone(t *testing.T) {
+	oldDest, oldTheme, oldCSS := appDestPath, themeFolder, injectCSS
+	defer func() { appDestPath, themeFolder, injectCSS = oldDest, oldTheme, oldCSS }()
+	themeFolder, injectCSS = t.TempDir(), true
+	write(t, filepath.Join(themeFolder, "login.css"), "a{}")
+	const page = "<head></head>"
+	read := func(apps string) string {
+		b, err := os.ReadFile(filepath.Join(apps, "login", "index.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	live := makeApp(t, t.TempDir(), "Spotify.app", "com.spotify.client")
+	write(t, filepath.Join(live, "login", "index.html"), page)
+	link := filepath.Join(t.TempDir(), "Apps")
+	if err := os.Symlink(live, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range []string{live, link} {
+		appDestPath = dest
+		RefreshSignIn()
+		if read(live) != page {
+			t.Fatalf("refresh changed the installed sign-in screen through %s", dest)
+		}
+	}
+
+	staged := filepath.Join(t.TempDir(), "theme-spotify", "Apps")
+	write(t, filepath.Join(staged, "login", "index.html"), page)
+	appDestPath = staged
+	RefreshSignIn()
+	if read(staged) == page {
+		t.Fatal("the staged copy was not styled")
+	}
+}
