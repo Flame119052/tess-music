@@ -74,14 +74,18 @@ taken from that day's most played cover and darkened like dyed vinyl.
 - **Library**: your week as one line (a small record and your hours), one search field with the filter in it, then your
   music. Pointing at the record names a day; a click opens it. A record looks out of its sleeve only while it plays or
   under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves.
-- **Playlist**: a record half out of the cover, then the shelf: one spine per song, neighbours from one album forming
-  their cover. Point to part the row, click to play. Arranged by artist, year or your order.
+- **Playlist**: cover, title and actions, then the shelf: one record per album standing in a row, with nothing written
+  on it. Point to part the row, click to go to its first song, double click to play. No disc, labels or switches: the
+  page had passed the point where there is too much to take in. A disc slides out of the cover only on an album page.
 - **Mixed playlist**: the shelf becomes one wave, each song in its cover's colour and as long as it lasts. The height is
   Spotify's own loudness data; without it a plain even band, never an invented wave. A join opens Spotify's editor.
 - **Panels**: the right panel (side cover, live lyrics, queue) sits on the same surface. Its actions are quiet grey.
 - **Top strip** on pages: appears together with the page's name once the page title scrolls under it.
-- **Home**: greeting (no eyebrow), Spotify's filters, the **Dial** (12 covers orbiting a lying record; click the front one
-  to open it, double click to play), picks for now, On this day.
+- **Home**: greeting, the **Dial** (12 covers orbiting a lying record; click the front one to open it, double click to
+  play), Spotify's shortcuts, On this day as small tiles, then all of Spotify's rows. The greeting scrolls away; only
+  the filters stay, as solid pills with nothing painted behind them. Rows take three shapes in turn, never two alike
+  together: tall cards standing on their cover's own colour (`--card-color`, which Spotify already works out), a
+  three-line list, and plain covers. "Hide" shows beside "Show all" only when the row is pointed at.
 - **Settings**: a section list on the left, every section a quiet group, Tess's first.
 - **Account menu**: glass card with you on top, grouped items with icons.
 - **Labels**: no eyebrow/kicker label above a heading. State or reason goes in the line under the title
@@ -117,6 +121,8 @@ taken from that day's most played cover and darkened like dyed vinyl.
   only while visible, work pauses while the window is hidden.
 - Don't run timers faster than the thing changes (the progress line updates when it would move a pixel). Prefer one
   shared timer and draw-triggered placement (`onDraw`) to many intervals.
+- Measure first, change after, and never while Spotify is still building a page: a measurement between two changes makes
+  the browser lay the whole page out again. Anything that only matters on hover waits for a quiet moment.
 - Spotify's DOM is not Tess's: never move Spotify's elements (React owns them); add classes/attributes or order them
   with CSS. Classes Tess adds to Spotify's elements can be wiped when Spotify re-renders; prefer `data-tess-*`
   attributes or structural CSS.

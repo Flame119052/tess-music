@@ -1566,3 +1566,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-195 · 27 Dec 2026 · Agent** — Spotify's own Mix keeps its editor. Tess draws the mix as one wave and opens that
   editor at a join instead of building a second one. Loudness comes from Spotify's waveform extension; when it is
   missing the wave is a plain band.
+- **D-196 · 27 Dec 2026 · Krish / Agent** — Home is a long, varied feed (Krish: it "looks very plain, Spotify's homepage
+  scrolls on for quite a bit"). All of Spotify's rows stay, in three shapes by turns. Considered: one shape for every
+  row; one giant feature card. Tess's own picks step aside when Spotify's shortcuts grid is there, since both named the
+  same things.
+- **D-197 · 27 Dec 2026 · Krish / Agent** — The playlist page is simpler (Krish: "there's too much to take in"): one record
+  per album, no labels, no arrange switch, no disc. Considered: keeping a spine per song with labels and a switch.
+- **D-198 · 27 Dec 2026 · Agent** — Spotify hands covers out as `spotify:image:` and `spotify:mosaic:` links that can be
+  read only when loaded without `crossOrigin`, while `i.scdn.co` is the opposite. Tess tries the right way first. A
+  picture that can be shown but not read is shown and never used for a colour.
+- **D-199 · 27 Dec 2026 · Agent** — Shelf arrows are marked 450 ms after a page stops changing, all measured before any is
+  marked (#200). Marking them while Spotify was still drawing made the page lay itself out again for every row.
