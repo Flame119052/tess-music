@@ -201,9 +201,9 @@
 
 .ob-strip { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); right: -3vw; bottom: 15vh; z-index: 40; height: 40vh; display: flex; align-items: flex-end; gap: 3px; cursor: grab; touch-action: none; }
 .ob-strip:active { cursor: grabbing; }
-.ob-strip > i { flex: 1 1 0; min-width: 0; height: var(--h); border-radius: 4px 4px 2px 2px; background: #2a2727; transform-origin: bottom; opacity: 0.3; transition: opacity 0.25s; }
+.ob-strip > i { flex: 1 1 0; min-width: 0; height: var(--h); border-radius: 4px 4px 2px 2px; background: #2a2727; transform-origin: bottom; opacity: 0.3; }
 .ob-strip > i.on { opacity: 1; }
-.on > .ob-strip > i { animation: ob-grow 0.8s var(--tess-ease-out) both; }
+.on > .ob-strip > i { animation: ob-grow 0.8s var(--tess-ease-out) backwards; }
 .on > .ob-strip > i:nth-child(n+10) { animation-delay: 0.06s; }
 .on > .ob-strip > i:nth-child(n+20) { animation-delay: 0.12s; }
 .on > .ob-strip > i:nth-child(n+30) { animation-delay: 0.18s; }
