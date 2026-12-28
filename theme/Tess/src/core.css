@@ -3168,7 +3168,7 @@ html.tess ::-webkit-scrollbar-track {
 .tess-set-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tess-set-link:disabled { cursor: default; opacity: 0.6; }
 /* erasing is not one of the everyday actions: it stands apart, and says so quietly */
-.tess-set-link.tw-erase { margin-left: auto; background: none; color: rgba(255, 255, 255, 0.55); }
+.tess-set-link.tw-erase { background: none; color: rgba(255, 255, 255, 0.55); }
 .tess-set-link.tw-erase:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
 
 /* ================= full-screen scrubber: one rich glass track ================= */
