@@ -8,22 +8,9 @@ import (
 	"strings"
 )
 
-func MigrateConfigFolder() {
-	if runtime.GOOS == "windows" {
-		source := filepath.Join(os.Getenv("USERPROFILE"), ".spicetify")
-		if _, err := os.Stat(source); err == nil {
-			spinner, _ := Spinner.Start("Migrating config folder")
-			destination := GetSpicetifyFolder()
-			err := Copy(source, destination, true, nil)
-			if err != nil {
-				spinner.Fail("Failed to migrate config folder")
-				Fatal(err)
-			}
-			os.RemoveAll(source)
-			spinner.Success("Migrated config folder")
-		}
-	}
-}
+// MigrateConfigFolder did, upstream, move %USERPROFILE%\.spicetify into the patcher's own folder on Windows and delete
+// the original. In Tess's fork that folder belongs to someone's Spicetify, not to us, so it is never touched.
+func MigrateConfigFolder() {}
 
 func MigrateFolders() {
 	backupPath := filepath.Join(GetSpicetifyFolder(), "Backup")
