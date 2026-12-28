@@ -5710,16 +5710,19 @@ Object.defineProperty(window, 'TessTour', {
     for (const [key, title, hint] of THEME_ROWS) {
       const row = rowTemplate.cloneNode(true);
       const id = 'tess.settings.' + key;
-      const textBox = row.querySelector('label[for]').parentElement;
+      // Spotify 1.3.14's rows have no label[for]; their first text is the title either way
+      const textBox = row.querySelector('label[for], label[data-encore-id="text"]').parentElement;
       textBox.innerHTML = '';
       const label = el('<label class="e-101040-text encore-text-body-small encore-internal-color-text-base" data-encore-id="text"></label>');
       label.htmlFor = id;
+      label.id = id + '.label';
       label.textContent = title;
       const sub = el('<span class="e-101040-text encore-text-marginal encore-internal-color-text-subdued tess-set-hint" data-encore-id="text"></span>');
       sub.textContent = hint;
       textBox.append(label, sub);
       const input = row.querySelector('input[type="checkbox"]');
       input.id = id;
+      input.setAttribute('aria-labelledby', label.id);
       input.checked = !!settings[key];
       input.onchange = () => { settings[key] = input.checked; settingChanged(); };
       divider ? divider.before(row) : section.appendChild(row);
@@ -9168,8 +9171,9 @@ Object.defineProperty(window, 'TessTour', {
           const d = Math.abs(j - center);
           const on = j === i;
           const past = j < i;
-          // Side card only shows i-1..i+2 inside its 220px masked window; full screen shows +-3 lines.
-          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3) ? String(d) : '';
+          // Side card only shows i-1..i+2 inside its 220px masked window. Full screen shows many more, so every timed line
+          // off the current one is softened: sharp lines below three blurred ones read as a fault (#318).
+          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3 || lyrics.sync !== 'UNSYNCED') ? String(Math.min(d, 3)) : '';
           const far = d > 3;
           if (lineEl.classList.contains('on') !== on) lineEl.classList.toggle('on', on);
           if (lineEl.classList.contains('past') !== past) lineEl.classList.toggle('past', past);
@@ -9334,6 +9338,11 @@ Object.defineProperty(window, 'TessTour', {
       spotifyLyrics.before(side);
       views[1].last = -2;
     }
+    // Spotify lays its own header strip over the top of the panel, above Tess's Artwork / Video / Vinyl switch; marked
+    // so that only its buttons take clicks
+    let head = document.querySelector('#Desktop_PanelContainer_Id')?.querySelector('button[aria-label="Hide Now Playing view"]');
+    while (head?.parentElement && head.parentElement.id !== 'Desktop_PanelContainer_Id' && head.parentElement.getBoundingClientRect().height < 100) head = head.parentElement;
+    head?.setAttribute('data-tess-npv-head', '');
     // Tess owns the top of the panel: one square cover (Canvas inside it), whatever Spotify would show there
     // (cover, tall Canvas, music video). The panel's own text column stays as it is.
     // Found from the song title (always present), not the lyrics card (missing on songs without lyrics):
@@ -11464,8 +11473,12 @@ Object.defineProperty(window, 'TessTour', {
       }
       return;
     }
-    const title = scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
-    const past = title ? title.getBoundingClientRect().bottom < band.getBoundingClientRect().bottom + 4 : top > 240;
+    // where the page has its own row of buttons, wait for that too: sooner and the strip's play button and name sat on
+    // the description, with two play buttons on screen
+    const title = scroller.querySelector('[data-testid="action-bar-row"]') || scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
+    // a row of buttons has to have left the view altogether, or it shows faintly through the glass under the strip
+    const edge = band.getBoundingClientRect()[title?.matches('[data-testid="action-bar-row"]') ? 'top' : 'bottom'];
+    const past = title ? title.getBoundingClientRect().bottom < edge + 12 : top > 240;
     if (band.hasAttribute('data-tess-titled') !== past) band.toggleAttribute('data-tess-titled', past);
   }
   let scrollFrame = 0;
