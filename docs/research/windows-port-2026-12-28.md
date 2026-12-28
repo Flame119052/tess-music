@@ -88,7 +88,7 @@ Windows gets `tess status | update | repair | uninstall`.
 
 ## The advisor's review of the finished code (GPT-6.3 Astra, 28 Dec)
 
-It found seven faults; all were fixed before the draft left.
+It found seven faults, and all were changed as below.
 
 | Fault | Fix |
 | --- | --- |
