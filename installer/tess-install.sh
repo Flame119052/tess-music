@@ -91,7 +91,7 @@ INBOX="https://tess-music-player.janus.ing"
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 step() { printf '  \033[32m●\033[0m %s\n' "$1"; }
-PAUSED=""; WAS_RUNNING=""; lock_owner=""; STOPPED_JOBS=""; TMP=""
+PAUSED=""; WAS_RUNNING=""; lock_owner=""; STOPPED_JOBS=""; TMP=""; ASKING=""
 LOCK="$HOME_TESS/.installing"
 # One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
 # <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
@@ -189,6 +189,7 @@ cleanup() {
   _status=$?
   [ -z "$TMP" ] || rm -rf "$TMP" || true
   release_lock
+  [ -z "$ASKING" ] || rm -f "$HOME_TESS/state/prompt-owner"
   # A failed write can also exit through set -e, without ever calling fail.
   if [ "$_status" -ne 0 ] && [ -n "$PAUSED" ]; then
     start_helpers || true
@@ -335,6 +336,16 @@ mkdir -p "$HOME_TESS" 2>/dev/null || fail "Tess's own folder can't be created. C
 # A person who pastes the install line should not be turned away because a routine background check happens to
 # be running: it gets a fair time to finish. Then the helpers are stopped, so nothing new starts, and the marker is
 # taken. If something of Tess's is still running after that, this run stops here and nothing has been changed.
+# An updater that is only showing its permission prompt is still a running updater. It is told to close, so a repair is
+# never made to wait for a person; one that holds either lock may be writing and is left to finish (#28).
+close_prompt() {
+  _po=$(cat "$HOME_TESS/state/prompt-owner" 2>/dev/null) || return 0
+  case $_po in updater:*) ;; *) return 0 ;; esac
+  lock_owner_alive "$_po" || return 0
+  if marker_held "$(cat "$LOCK" 2>/dev/null)" || update_lock_held; then return 0; fi
+  _pp=${_po#*:}; kill -TERM "${_pp%%:*}" 2>/dev/null || true
+}
+close_prompt
 _i=0
 while busy; do
   [ "$_i" -ge "$LOCK_WAIT" ] && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
@@ -545,14 +556,54 @@ mkdir -p "$TMP/p" && tar -xzf "$TMP/patcher.tgz" -C "$TMP/p"
 usable_patcher "$TMP/p" || fail "The patcher download is incomplete. Spotify was left alone."
 same_spotify
 # The parent can be writable while Apps itself is protected. A missing Apps folder is repaired below.
-cw=0
-for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
-  [ -d "$probe" ] || continue
-  "$TMP/p/tess-patcher" can-write "$probe" >/dev/null 2>&1 || { cw=$?; break; }
-done
+probe_spotify() {  # sets cw, and probe to the folder that was refused
+  cw=0
+  for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
+    [ -d "$probe" ] || continue
+    "$TMP/p/tess-patcher" can-write "$probe" >/dev/null 2>&1 || { cw=$?; break; }
+  done
+}
+# Only a person at a terminal is waited for. `tess repair` run by the rescue line has no terminal and fails at once.
+# The piped install line's stdin is the script itself, so the answer is read from the terminal, never from stdin.
+TERMINAL=/dev/tty
+[ -n "$TESS_TEST" ] && TERMINAL=${TESS_TEST_TTY:-}
+someone_here() {
+  [ -z "${TESS_PERMISSION_WAITED-}" ] && [ -f "$0" ] && [ -n "$TERMINAL" ] || return 1
+  if [ -z "$TESS_TEST" ]; then [ -t 1 ] && (: < "$TERMINAL") 2>/dev/null; fi
+}
+wait_for_permission() {
+  someone_here || fail "macOS blocked Tess from updating Spotify. $APP_MGMT Then run this again."
+  # nothing is held while a person is away, and the helper is told someone is already being asked
+  release_lock; lock_owner=""; start_helpers; PAUSED=""
+  mkdir -p "$HOME_TESS/state"; ASKING=1
+  printf 'installer:%s:%s:asking\n' "$$" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :')" > "$HOME_TESS/state/prompt-owner"
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  [ -n "$TESS_TEST" ] || open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles" 2>/dev/null || true
+  step "macOS needs your OK. $APP_MGMT"
+  _end=$(($(date +%s) + ${TESS_TEST_PERMISSION_WAIT:-600}))
+  while :; do
+    step "Press Return to try again (Ctrl-C to stop)."
+    _left=$((_end - $(date +%s))); [ "$_left" -gt 0 ] || break
+    /bin/zsh -c 'read -r -t "$1" _answer' _ "$_left" < "$TERMINAL" || break
+    probe_spotify
+    if [ "$cw" -ne 3 ]; then
+      # every check is made again, from the start and under the lock
+      rm -f "$HOME_TESS/state/prompt-owner"; rm -rf "$TMP"
+      exec /usr/bin/env TESS_PERMISSION_WAITED=1 /bin/sh "$0"
+    fi
+    step "Still blocked."
+  done
+  fail "macOS is still blocking Tess. $APP_MGMT Then run this again."
+}
+# TERM_PROGRAM is only a hint at which app macOS is judging.
+case "${TERM_PROGRAM-}" in Apple_Terminal) _term=" (Terminal)" ;; iTerm.app) _term=" (iTerm)" ;; *) _term="" ;; esac
+APP_MGMT="Open System Settings > Privacy & Security > App Management. If your terminal app$_term, or the app named in macOS's notice, is listed, turn it on."
+# before macOS 13 there is no such setting
+ver_ge "$MACOS" "13.0" || APP_MGMT="Spotify's files are locked. Check their permissions in Finder."
+probe_spotify
 case "$cw" in
   0) ;;
-  3) fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on your terminal app and tess-patcher if it is listed, then run this again." ;;
+  3) wait_for_permission ;;
   4)
   owner=$(stat -f %u "$probe" 2>/dev/null) || fail "Couldn't check who owns Spotify. Nothing was changed."
   [ "$owner" != "$(id -u)" ] || fail "Spotify's files are not writable. Check their permissions in Finder and run this again."
@@ -660,7 +711,7 @@ same_spotify "$ORIGINAL_PLAYER"
 if ! "$PATCHER" backup apply --no-restart >"$TMP/apply.log" 2>&1; then
   put_back || fail "Tess couldn't put Spotify's files back, so Spotify may not open. Run the install line again, or reinstall Spotify (https://www.spotify.com/download/mac/); your account, library and downloads are kept."
   if grep -q "operation not permitted" "$TMP/apply.log"; then
-    fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on your terminal app and tess-patcher if it is listed, then run this again."
+    fail "macOS blocked Tess partway, so Spotify was left with its own look. $APP_MGMT Then run this again."
   fi
   tail -5 "$TMP/apply.log" 2>/dev/null || true
   fail "Couldn't apply Tess to Spotify $SPV. Spotify was put back exactly as it was."
@@ -1157,7 +1208,20 @@ stop_order() {  # <rescue folder> -> prints "stopped" when it stopped something
   echo stopped
 }
 case "$1" in
-  update) /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
+  update)
+    # While Tess is waiting for permission, the helper must do the looking: macOS judges a terminal separately.
+    if [ -f "$T/state/permission" ]; then
+      touch "$T/state/permission-retry"
+      if lctl kickstart "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1; then
+        echo "Tess is checking again in the background. A notification tells you the result."
+        exit 0
+      fi
+      # Looking from this terminal would answer for the terminal, not the helper. The request stays for the helper.
+      echo "Tess couldn't start its background helper, so it hasn't checked yet. Your request is saved."
+      echo "Log out and back in (or restart this Mac) to start it."
+      exit 1
+    fi
+    /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
   repair) V="$T/bin/patcher/tess-verify"; [ -x "$V" ] || { echo "Tess's verifier is missing; run the install line to repair Tess."; exit 1; }; exec /usr/bin/env TESS_CHANNEL="$(channel)" TESS_VERIFY="$V" /bin/sh "$T/installer.sh" ;;
   uninstall) exec /bin/sh "$T/uninstall.sh" ;;
   doctor) /bin/zsh "$T/doctor.sh" ;;
@@ -1237,8 +1301,43 @@ case "$1" in
          else echo "The Tess rescue line is on. (tess rescue off)"; fi ;;
     esac ;;
   status)
+    # Three different things, never one number: the release list last accepted, the theme files in Spotify, and what
+    # Spotify is running right now. "unknown" whenever there is no fresh proof (#28).
     VERSION=$(cat "$T/state/version" 2>/dev/null || echo unknown)
-    echo "Tess $VERSION ($(channel))"
+    echo "Latest release seen:    $VERSION ($(channel))"
+    APPSDIR="$( . "$T/updater.env" >/dev/null 2>&1; printf '%s' "$SPOTIFY" )/Contents/Resources/Apps"
+    INSTALLED=unknown
+    if [ -f "$APPSDIR/xpui.spa" ] && [ ! -d "$APPSDIR/xpui" ]; then
+      INSTALLED="none (Spotify is stock)"
+    elif [ -f "$T/state/theme-valid" ] && [ -f "$APPSDIR/xpui/extensions/theme.js" ]; then
+      read -r TV TC TH < "$T/state/theme-valid" || true
+      if [ "$TC" = "$(channel)" ] && [ "$TH" = "$(shasum -a 256 "$APPSDIR/xpui/extensions/theme.js" | cut -d' ' -f1)" ]; then
+        INSTALLED="from $TV"
+      fi
+    fi
+    echo "Installed theme files:  $INSTALLED"
+    RUNNING=unknown
+    if { [ -n "$TESS_TEST" ] && [ "${TESS_TEST_SPOTIFY_RUNNING-}" = 1 ]; } || { [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; }; then
+      if [ -f "$T/state/running" ]; then
+        read -r RV RT < "$T/state/running" || true
+        case $RT in ''|*[!0-9]*) RT=0 ;; esac
+        AGE=$(($(date +%s) - RT))
+        if [ "$AGE" -ge 0 ] && [ "$AGE" -lt 150 ]; then RUNNING="$RV (seen $AGE s ago)"; fi
+      fi
+    else
+      RUNNING="unknown (Spotify is not running)"
+    fi
+    echo "Running in Spotify:     $RUNNING"
+    if [ -f "$T/state/permission" ]; then
+      if grep -qx granted=1 "$T/state/permission"; then
+        echo "Waiting:                Tess is allowed; it finishes once music is paused"
+      else
+      USED=$(sed -n 's/^used=//p' "$T/state/permission")
+      echo "Waiting:                a Tess update needs your OK (asked $USED of 3)"
+      fi
+      echo "  Open System Settings > Privacy & Security > App Management. If tess-patcher, or the app named in macOS's notice,"
+      echo "  is listed, turn it on. Then run: \"$T/tess\" update"
+    fi
     lctl print "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 && echo "Updater: running" || echo "Updater: stopped"
     lctl print "gui/$(id -u)/music.tess.wake" >/dev/null 2>&1 && echo "Wake check: running" || echo "Wake check: stopped"
     FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1 | tr -d '\\')
@@ -1300,6 +1399,10 @@ for n in patcher theme updater doctor installer uninstall wake command; do
   part "$n" 2 > "$HOME_TESS/state/$n.new" && mv -f "$HOME_TESS/state/$n.new" "$HOME_TESS/state/$n" || exit 1
 done
 awk '$1 == "version" { print $2 }' "$TMP/components.txt" > "$HOME_TESS/state/version"
+# which release put these files in Spotify, for `tess status`
+if [ -f "$APPS/xpui/extensions/theme.js" ]; then
+  printf '%s %s %s\n' "$(cat "$HOME_TESS/state/version" 2>/dev/null)" "$CH" "$(shasum -a 256 "$APPS/xpui/extensions/theme.js" | cut -d' ' -f1)" > "$HOME_TESS/state/theme-valid" || true
+fi
 if [ -n "$rev" ]; then echo "$rev" > "$HOME_TESS/state/rev-$CH.new" && mv -f "$HOME_TESS/state/rev-$CH.new" "$HOME_TESS/state/rev-$CH" || exit 1; fi
 
 rescue_notice() {

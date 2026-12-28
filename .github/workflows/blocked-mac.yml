@@ -10,6 +10,7 @@ on:
       - 'installer/**'
       - 'patcher/**'
       - 'tools/test-app-management.mjs'
+      - 'mini/TessInvite.swift'
       - 'tools/test-real-archives.mjs'
       - '.github/workflows/blocked-mac.yml'
 permissions: { contents: read }
@@ -59,6 +60,18 @@ jobs:
         env:
           TESS_TEST_SCRATCH: ${{ runner.temp }}
         run: node tools/test-app-management.mjs
+      - name: 'The permission card compiles, and each of its screens is drawn (#28)'
+        run: |
+          set -euo pipefail
+          swiftc -O mini/TessInvite.swift -o "$RUNNER_TEMP/tess-invite" -framework AppKit -framework SwiftUI
+          [ "$("$RUNNER_TEMP/tess-invite" --check)" = "tess-invite 3" ]
+          swiftc -typecheck -parse-as-library mini/MiniGate.swift mini/TessMini.swift
+          mkdir -p "$RUNNER_TEMP/cards"
+          for screen in permission permissionWait; do "$RUNNER_TEMP/tess-invite" --snapshot "$screen" "$RUNNER_TEMP/cards/$screen.png"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: permission-card
+          path: ${{ runner.temp }}/cards
       - name: Keep the sandbox logs when this fails
         if: failure()
         uses: actions/upload-artifact@v4

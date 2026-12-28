@@ -79,10 +79,20 @@ actions and smuggled text are refused. Rescue lines installed before 13 Nov 2026
 ## Spotify updates itself
 
 Its files go back to stock (`Apps/xpui.spa`). The updater notices (LaunchAgent WatchPaths), and:
-1. tries once per Spotify version (never on a timer): `tess-patcher can-write Apps` first;
-2. blocked by macOS App Management → Spotify untouched, one dialog with "Open Settings" and "Try Again";
+1. tries once per Spotify version (never on a timer): `tess-patcher can-write` on `Resources` and `Apps` first, before
+   looking at playback;
+2. blocked by macOS App Management → Spotify untouched and the person is asked (below);
 3. allowed → copies Apps aside, `backup apply`, verifies the wrapper; on failure swaps the copy back and notifies once.
 `tess doctor` (run by the user) clears the "tried" stamp so the next run tries again.
+
+## Asking for permission (#28, D-246)
+
+A blocked reapply or theme update saves `state/permission` (prompts used, when the next is due, whether access has been
+seen). The person is asked at once, a day later, three days after that, then not again. Nothing automatic probes or
+writes outside that schedule, except to finish a write after access was seen while music was playing. The prompt is
+shown after the run has let go of both locks; an installer closes it instead of waiting. "Try again" and `tess update`
+have the helper itself look again, because macOS judges a terminal separately. Only a write by the helper clears the
+request. The installer waits only at its early check and only at a real terminal.
 
 ## Safety mechanisms
 

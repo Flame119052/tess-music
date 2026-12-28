@@ -145,7 +145,20 @@ stop_order() {  # <rescue folder> -> prints "stopped" when it stopped something
   echo stopped
 }
 case "$1" in
-  update) /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
+  update)
+    # While Tess is waiting for permission, the helper must do the looking: macOS judges a terminal separately.
+    if [ -f "$T/state/permission" ]; then
+      touch "$T/state/permission-retry"
+      if lctl kickstart "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1; then
+        echo "Tess is checking again in the background. A notification tells you the result."
+        exit 0
+      fi
+      # Looking from this terminal would answer for the terminal, not the helper. The request stays for the helper.
+      echo "Tess couldn't start its background helper, so it hasn't checked yet. Your request is saved."
+      echo "Log out and back in (or restart this Mac) to start it."
+      exit 1
+    fi
+    /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
   repair) V="$T/bin/patcher/tess-verify"; [ -x "$V" ] || { echo "Tess's verifier is missing; run the install line to repair Tess."; exit 1; }; exec /usr/bin/env TESS_CHANNEL="$(channel)" TESS_VERIFY="$V" /bin/sh "$T/installer.sh" ;;
   uninstall) exec /bin/sh "$T/uninstall.sh" ;;
   doctor) /bin/zsh "$T/doctor.sh" ;;
@@ -225,8 +238,43 @@ case "$1" in
          else echo "The Tess rescue line is on. (tess rescue off)"; fi ;;
     esac ;;
   status)
+    # Three different things, never one number: the release list last accepted, the theme files in Spotify, and what
+    # Spotify is running right now. "unknown" whenever there is no fresh proof (#28).
     VERSION=$(cat "$T/state/version" 2>/dev/null || echo unknown)
-    echo "Tess $VERSION ($(channel))"
+    echo "Latest release seen:    $VERSION ($(channel))"
+    APPSDIR="$( . "$T/updater.env" >/dev/null 2>&1; printf '%s' "$SPOTIFY" )/Contents/Resources/Apps"
+    INSTALLED=unknown
+    if [ -f "$APPSDIR/xpui.spa" ] && [ ! -d "$APPSDIR/xpui" ]; then
+      INSTALLED="none (Spotify is stock)"
+    elif [ -f "$T/state/theme-valid" ] && [ -f "$APPSDIR/xpui/extensions/theme.js" ]; then
+      read -r TV TC TH < "$T/state/theme-valid" || true
+      if [ "$TC" = "$(channel)" ] && [ "$TH" = "$(shasum -a 256 "$APPSDIR/xpui/extensions/theme.js" | cut -d' ' -f1)" ]; then
+        INSTALLED="from $TV"
+      fi
+    fi
+    echo "Installed theme files:  $INSTALLED"
+    RUNNING=unknown
+    if { [ -n "$TESS_TEST" ] && [ "${TESS_TEST_SPOTIFY_RUNNING-}" = 1 ]; } || { [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; }; then
+      if [ -f "$T/state/running" ]; then
+        read -r RV RT < "$T/state/running" || true
+        case $RT in ''|*[!0-9]*) RT=0 ;; esac
+        AGE=$(($(date +%s) - RT))
+        if [ "$AGE" -ge 0 ] && [ "$AGE" -lt 150 ]; then RUNNING="$RV (seen $AGE s ago)"; fi
+      fi
+    else
+      RUNNING="unknown (Spotify is not running)"
+    fi
+    echo "Running in Spotify:     $RUNNING"
+    if [ -f "$T/state/permission" ]; then
+      if grep -qx granted=1 "$T/state/permission"; then
+        echo "Waiting:                Tess is allowed; it finishes once music is paused"
+      else
+      USED=$(sed -n 's/^used=//p' "$T/state/permission")
+      echo "Waiting:                a Tess update needs your OK (asked $USED of 3)"
+      fi
+      echo "  Open System Settings > Privacy & Security > App Management. If tess-patcher, or the app named in macOS's notice,"
+      echo "  is listed, turn it on. Then run: \"$T/tess\" update"
+    fi
     lctl print "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 && echo "Updater: running" || echo "Updater: stopped"
     lctl print "gui/$(id -u)/music.tess.wake" >/dev/null 2>&1 && echo "Wake check: running" || echo "Wake check: stopped"
     FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1 | tr -d '\\')

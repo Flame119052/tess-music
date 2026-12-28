@@ -447,6 +447,7 @@ final class App: NSObject, NSApplicationDelegate {
         case .show: self.show()
         case .hide: self.hide()
         case .lyric(let text): self.sp.lyric = text
+        case .running(let version): noteRunning(version)
         case .lines(let body):
           if let d = body.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
              let lines = o["l"] as? [[Double]], let dur = o["d"] as? Double {
@@ -459,6 +460,13 @@ final class App: NSObject, NSApplicationDelegate {
       sendReply()
     }
   }
+}
+
+// Which release Spotify is running, with the time it said so. `tess status` treats an old note as unknown.
+func noteRunning(_ version: String) {
+  let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Tess/state/running")
+  if version.isEmpty { try? FileManager.default.removeItem(at: file); return }
+  try? "\(version) \(Int(Date().timeIntervalSince1970))\n".write(to: file, atomically: true, encoding: .utf8)
 }
 
 #if !TESS_MINI_TEST
