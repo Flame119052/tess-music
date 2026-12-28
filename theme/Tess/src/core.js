@@ -2974,7 +2974,7 @@
     const unplace = () => { sized.disconnect(); removeEventListener('resize', place); };
     onDispose(unplace);
     place();
-    let drag = null, dragged = false;
+    let drag = null, droppedAt = -1000;
     card.addEventListener('pointerdown', (e) => {
       if (e.button || e.target.closest('.tu-close, .tu-min, .tu-actions')) return;
       const r = card.getBoundingClientRect();
@@ -2997,8 +2997,7 @@
       if (drag?.on) {
         held = { right: parseFloat(card.style.right), bottom: parseFloat(card.style.bottom) };
         try { localStorage.setItem('tess:update-place', JSON.stringify(held)); } catch {}
-        dragged = true;
-        setTimeout(() => { dragged = false; }, 0); // the click that ends a drag opens nothing
+        droppedAt = performance.now();
       }
       drag = null;
     };
@@ -3007,7 +3006,8 @@
       f('pointermove', move); f('pointerup', drop); f('pointercancel', drop);
     }
     onDispose(() => follow(false));
-    card.addEventListener('click', (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); } }, true);
+    // the click that ends a drag opens nothing; only a pointer's click (detail), never a key's
+    card.addEventListener('click', (e) => { if (e.detail && performance.now() - droppedAt < 100) { e.preventDefault(); e.stopPropagation(); } }, true);
     card.remove = () => { unplace(); follow(false); P.removeEventListener('songchange', redress); cancelAnimationFrame(winding); Element.prototype.remove.call(card); };
     if (offer) needle(false); else requestAnimationFrame(() => needle(true, true));
     if (offer) card.dataset.offer = version;
