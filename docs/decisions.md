@@ -610,6 +610,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
     It never touches Paperclip, PostgreSQL, or the Tincan relay. *Trade-off:* running on the same host means `setup.sh`
     runs once with `sudo -E` to create the user and unit, and the provider API quota is shared with other personal Go
     usage, mitigated by the daily cap.
+- **D-246 · 28 Dec 2026 · Owner & Agent** — When macOS blocks Tess, ask at once, a day later, three days after that,
+  then stop (replaces the "ask once" of D-21 and the three-day re-offer of D-121). Theme updates ask too, and music
+  playing no longer hides the question. A grant seen while music plays is remembered and finished at the next pause.
+  Nothing else touches Spotify after the third prompt; `tess update` is the way back. Only the version 3 card is shown,
+  because older ones promised a switch macOS may not list. `tess status` shows the latest release seen, the installed
+  theme files and the running release separately, "unknown" without fresh proof. Considered and cut: rechecking on a
+  timer, a status file between card and helper, and a banner inside Spotify. (#28)
 
 ## Releases and process
 
@@ -1705,6 +1712,19 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   `fillWords`: only the sung word moves, its own word wake starts it (no extra clock), and the fill is dropped when the
   card is scrolled away or hidden. Considered: giving the line its own layer as in full screen (no measurable saving on
   the small card); a fill updated once a second (visibly steps).
+
+- **D-251 · 28 Dec 2026 · Agent** — A Spotify left open looks for a new look every five minutes and offers only a
+  copy it has verified and stored (#323). Swapping it in under the music stays behind a test switch
+  (`tess:live-apply`) until a Mac shows playback carries on. While music plays the helper no longer fetches or stages
+  the theme. Considered: a push server (not needed); keeping downloaded parts for later (more to re-verify).
+- **D-250 · 28 Dec 2026 · Owner and Agent** — Every release gets one small card (#323): Skip this time and Never show
+  again hide it, and updates still install. It takes no focus, stays quiet over the welcome and What's New, and offers
+  Update now only when the loader says a live swap is safe. Considered: a modal sheet (interrupts the music); a native
+  macOS dialog (cannot share the opt-out, and three buttons at most). It is the welcome's record, small (D-244): dark
+  with its needle off while an update waits, wound with the song's cover once the update is on. The first choice is the
+  white button. It starts as a strip with the first change on it and opens on a click (Krish: less intrusive); one that
+  only says what changed leaves after 20 seconds. Considered: open from the start; the pop-up glass with an accent button (looked like the old onboarding); words alone.
+
 - **D-244 · 27 Dec 2026 · Agent (Krish approved the design "for now", 28 Dec)** — The welcome and What's New are a record with two sides
   (`src/tour.js`, read only when first opened). Side A is one record that stays on screen from the first moment to the
   last and turns into each thing being taught: you drop its needle and the song's colours run round its first grooves, flip it
@@ -1720,3 +1740,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   (a new listener's Home may still be loading); a sound when the needle lands (Tess never makes a sound of its own);
   a room lit by the cover, a wash of its colour or one accent (all rejected as
   slop); the player's steel arm (this one is plain white); opening the real menu and search during side B (each has a button that plays); confetti.
+- **D-245 · 28 Dec 2026 · Agent** — Startup stays all-or-nothing: the things that stopped it half way (saved records of
+  the wrong shape, Spicetify's menu throwing) are fixed where they happen, and `tools/test-break.mjs` breaks the
+  stand-in Spotify on purpose to find more. Unloading a release now takes Home and the playlist page with it.
+  Considered: wrapping every startup step in try/catch, which would report a broken release as healthy and stop the
+  loader going back to the last good one.

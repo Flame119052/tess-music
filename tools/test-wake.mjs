@@ -78,6 +78,7 @@ esac
   reset();
   run();
   assert.deepEqual(kicks(), [], 'no change is quiet');
+
   assert.equal(lines(curlLog).length, 2, 'reads exactly two files');
   assert.match(lines(curlLog)[0], /raw\.githubusercontent\.com\/Flame119052\/tess-music\/beta\/dist\/manifest\.json/);
   assert.match(lines(curlLog)[1], /raw\.githubusercontent\.com\/Flame119052\/tess-music\/rescue\/rescue\.txt/);
@@ -86,6 +87,15 @@ esac
   reset({ published: '1.2.4' });
   run();
   assert.ok(kicks().some((line) => line.endsWith('music.tess.guard')), 'new version wakes updater');
+
+  // a new release skips the updater's 20-minute wait once, not on every later wake
+  reset({ published: '1.2.4' });
+  rmSync(join(state, '.wake-new'), { force: true });
+  run();
+  assert.ok(existsSync(join(state, '.wake-hint')), 'a new release leaves the hint');
+  rmSync(join(state, '.wake-hint'));
+  run();
+  assert.ok(!existsSync(join(state, '.wake-hint')), 'and only once');
 
   reset({ serial: 6 });
   run();

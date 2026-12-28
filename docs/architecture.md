@@ -40,6 +40,11 @@ Inside Spotify (`Spotify.app/Contents/Resources/Apps/xpui`): Spicetify's wrapper
    seconds. The loader records the version and channel in `tess:starting` before execution. If startup was interrupted,
    it prefers a fix or another verified good version. An early quit alone never marks a release bad. A running theme
    that misses its readiness deadline falls back to the last verified good copy or the installed baseline.
+   While Spotify stays open, the loader reads the channel manifest every five minutes (raw GitHub, backing off on
+   failure) and stages a newer release the same way. It publishes `window.__tessUpdate = { offer, apply }` and a
+   `tess:update` event for the theme's update card (#323). `apply` swaps the look in place only with the
+   `tess:live-apply` test switch on. The card's lines come from `theme/notes.json`, signed into `theme.js` by the
+   release. `wake.sh` lets the helper skip its 20-minute wait once when it sees a new release.
 2. **Everything else** (updater, patcher, Tess Mini, doctor, loader theme): `updater.sh` reads the signed
    `dist/components.txt` for its channel (`name sha256 url source-hash` per line, plus `version` and `rev`), verifies
    the signature with `tess-verify`, refuses a lower `rev` than the channel has already installed, downloads only parts
@@ -79,10 +84,20 @@ actions and smuggled text are refused. Rescue lines installed before 13 Nov 2026
 ## Spotify updates itself
 
 Its files go back to stock (`Apps/xpui.spa`). The updater notices (LaunchAgent WatchPaths), and:
-1. tries once per Spotify version (never on a timer): `tess-patcher can-write Apps` first;
-2. blocked by macOS App Management → Spotify untouched, one dialog with "Open Settings" and "Try Again";
+1. tries once per Spotify version (never on a timer): `tess-patcher can-write` on `Resources` and `Apps` first, before
+   looking at playback;
+2. blocked by macOS App Management → Spotify untouched and the person is asked (below);
 3. allowed → copies Apps aside, `backup apply`, verifies the wrapper; on failure swaps the copy back and notifies once.
 `tess doctor` (run by the user) clears the "tried" stamp so the next run tries again.
+
+## Asking for permission (#28, D-246)
+
+A blocked reapply or theme update saves `state/permission` (prompts used, when the next is due, whether access has been
+seen). The person is asked at once, a day later, three days after that, then not again. Nothing automatic probes or
+writes outside that schedule, except to finish a write after access was seen while music was playing. The prompt is
+shown after the run has let go of both locks; an installer closes it instead of waiting. "Try again" and `tess update`
+have the helper itself look again, because macOS judges a terminal separately. Only a write by the helper clears the
+request. The installer waits only at its early check and only at a real terminal.
 
 ## Safety mechanisms
 

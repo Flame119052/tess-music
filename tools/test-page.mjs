@@ -1001,6 +1001,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const text = 'document.querySelector(".tw-tracks b")?.textContent';
       assert.ok(await page.until(`(() => { const c = ${button}.querySelector('canvas'); return c.width > 30 && c.getContext('2d').getImageData(c.width/2,c.height/3,1,1).data[3] > 0; })()`));
       const sample = () => page.run(`${button}.querySelector('canvas').toDataURL()`);
+      // a day's rows are named from the library: have it listed before pointing at the record
+      assert.ok(await page.until(`[...document.querySelectorAll('#tess-timeline .tt-item')].some((n) => n.textContent.includes('Test Playlist'))`), 'the library is listed');
       await settle(page, 600);
       const resting = await sample();
       const [x,y] = await page.run(`(() => { const r = ${button}.getBoundingClientRect();return [r.left + r.width*.91, r.top + r.height*.5]; })()`);
@@ -1011,7 +1013,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 300);
       assert.notEqual(await sample() === resting, true, 'the other grooves dim');
       await clickAt(page,x,y);
-      assert.ok(await page.until(`${text} === 'Test Playlist'`), 'a click opens that day');
+      const opened = await page.until(`${text} === 'Test Playlist'`);
+      // failed once on GitHub's Mac and never here: say what was on screen instead
+      const seen = opened ? '' : JSON.stringify(await page.run(`({ pressed: ${button}.getAttribute('aria-pressed'), label: ${button}.getAttribute('aria-label'), rows: [...document.querySelectorAll('.tw-tracks b')].map((n) => n.textContent), heading: document.querySelector('.tw-detail h3')?.textContent })`));
+      assert.ok(opened, `a click opens that day ${seen}`);
       assert.deepEqual(await page.run(`[...document.querySelectorAll('.tw-tracks b')].map(n => n.textContent)`), ['Test Playlist', 'Loose song'], 'songs from one playlist are one sitting');
       assert.ok(await page.until(`document.querySelector('.tw-tracks small').textContent.includes(' · ')`));
       await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:680,y:400 });
@@ -1027,7 +1032,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(still === await sample(), true, 'reduced motion has no spin');
       const slides = await page.run(`[...document.querySelectorAll('.tt-list .tt-disc:not([hidden])')].map(n => parseFloat(n.style.transform.slice(11)))`);
       assert.ok(slides.length === 2 && slides[0] > slides[1] && slides[1] > 0);
-    }, { reduced: true, first: `window.Worker=undefined;
+    // The test writes plays on this week's Monday and Tuesday, which early on a Monday have not happened yet. Its page
+    // gets a clock that starts on a fixed Friday noon, so both days are always behind it.
+    }, { reduced: true, first: `{ const Real = Date, ahead = new Real(2027, 0, 8, 12).getTime() - Real.now();
+      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + ahead); } static now() { return Real.now() + ahead; } }; }
+      window.Worker=undefined;
       const context=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(kind,...args) {return kind.startsWith('webgl') ? null : context.call(this,kind,...args)};` }),
 
@@ -5614,5 +5623,86 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`Spicetify.Player.setShuffle(true); __fake.emitPlayerEvent('update', { data: Spicetify.Player.data })`);
       assert.ok(await page.until(`document.querySelector('#tess-np .tn-shuffle').classList.contains('active')`, 4000), 'follows a change made elsewhere');
     }),
+    it('update card: once per release, after an update and for a staged one, and never after opting out (#323)', 'normal', async (page) => {
+      const card = 'document.getElementById("tess-update")';
+      const text = `(${card}?.textContent || '').replace(/\\s+/g, ' ')`;
+      const reload = async () => {
+        // keep=1: the stand-in page otherwise empties Tess's storage on every load
+        const url = await page.run('(() => { const u = new URL(location.href); u.searchParams.set("keep", "1"); u.searchParams.set("n", Date.now()); return u.href; })()');
+        await page.send('Page.navigate', { url });
+        await wait(600);
+        assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), 'Tess starts again');
+      };
+      const offer = (o) => page.run(`window.__applied = []; window.__tessUpdate = { offer: ${JSON.stringify(o)}, apply: async (v) => { __applied.push(v); return ${o.ok !== false}; } }; window.dispatchEvent(new Event('tess:update'))`);
+      assert.ok(await page.until(`${card}?.checkVisibility()`, 4000), 'the first run of a release says what changed');
+      assert.match(await page.run(text), /Tess, updated\..*9\.0\.1.*Skip this time.*Never show again/);
+      assert.equal(await page.run(`${card}.querySelector('.tu-now, .tu-later, p')`), null, 'nothing to apply');
+      assert.ok(await page.run(`!${card}.contains(document.activeElement)`), 'takes no focus');
+      assert.ok(await page.until(`${card}.querySelector('.tu-record.on canvas').width > 0`, 3000), 'its record is wound');
+      assert.ok(await page.run(`${card}.offsetHeight < 64 && !${card}.querySelector('ul').checkVisibility()`), 'a strip until it is opened');
+      for (const [width, height, open] of [[1440, 900], [900, 640], [900, 640, true], [1440, 900, true]]) {
+        if (open) await page.run(`${card}.querySelector('.tu-open').click()`);
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await settle(page, 900);
+        assert.deepEqual(await page.run(`(() => { const c = ${card}.getBoundingClientRect(); return [...document.querySelectorAll('#tess-bar button, #tess-bar input, #tess-dial button, .tn-look button')].filter((n) => n.checkVisibility()).filter((n) => { const r = n.getBoundingClientRect(); return r.width && r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top; }).map((n) => n.className + n.textContent); })()`), [], `covers no music control at ${width}${open ? ', open' : ''}`);
+      }
+      assert.ok(await page.run(`${card}.querySelector('ul').checkVisibility() && ${card}.querySelector('.tu-skip').checkVisibility()`), 'opened, it says the rest');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'update-landed.png'), await page.screenshot());
+      await reload();
+      assert.equal(await page.run(card), null, 'shown once');
+
+      await offer({ version: '9.0.2', notes: ['<b>one</b>', 'two', 'three', 'four'] });
+      assert.match(await page.run(text), /A new Tess is ready.*9\.0\.2.*next time Spotify starts.*On next restart/);
+      assert.equal(await page.run(`${card}.querySelectorAll('li').length`), 3);
+      assert.equal(await page.run(`${card}.querySelector('li b, .tu-now')`), null, 'notes are text, and no live swap unless the loader says so');
+      await offer({ version: '9.0.3', notes: ['newer'], live: true, seconds: 3.2 });
+      assert.equal(await page.run('document.querySelectorAll("#tess-update").length'), 1, 'a newer release replaces the card');
+      assert.match(await page.run(text), /about 4 seconds\. Music keeps playing/);
+      if (process.env.SHOTS) {
+        for (const [n, colour] of [['warm', '#c2502a'], ['pale', '#f4f1e8'], ['saturated', '#00d5ff'], ['grey', '#777777']]) {
+          await playCover(page, colour, n);
+          await settle(page, 1500);
+          writeFileSync(join(process.env.SHOTS, `update-offer-${n}.png`), await page.screenshot());
+        }
+      }
+      await page.run(`${card}.querySelector('.tu-now').click(); ${card}?.querySelector('.tu-now')?.click()`);
+      assert.ok(await page.until(`!${card}`, 2000), 'closes once applied');
+      assert.deepEqual(await page.run('__applied'), ['9.0.3'], 'a second click does nothing');
+      await offer({ version: '9.0.3', notes: ['newer'] });
+      assert.equal(await page.run(card), null, 'not offered twice');
+
+      await offer({ version: '9.0.4', notes: ['x'], live: true, ok: false });
+      await page.run(`${card}.querySelector('.tu-now').click()`);
+      assert.ok(await page.until(`${card}.querySelector('p').textContent.includes('didn')`, 2000), 'a failed swap says so');
+      assert.doesNotMatch(await page.run(text), /seconds|Update now/);
+      await page.run(`${card}.querySelector('.tu-never').click()`);
+      await offer({ version: '9.0.5', notes: ['x'] });
+      assert.equal(await page.run(card), null, 'opted out');
+      await reload();
+      assert.equal(await page.run(card), null, 'and it stays that way');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).updateNotes'), false);
+    }, { first: 'window.__tessVersion = "9.0.1";' }),
+    it('update card: the What\'s New tour carries Never show again for a returning user, and no second screen follows (#323)', 'whatsnew-auto', async (page) => {
+      assert.ok(await page.until('document.querySelector("#tess-welcome[data-kind=update] .ob-never")?.checkVisibility()', 4000));
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+      assert.equal(await page.run('localStorage.getItem("tess:update-seen:stable")'), null, 'not spent before the person has chosen');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'update-whatsnew.png'), await page.screenshot());
+      await page.run('document.querySelector("#tess-welcome .ob-never").click()');
+      assert.ok(await page.until('!document.getElementById("tess-welcome") && localStorage.getItem("tess:update-seen:stable") === "9.0.1"', 3000));
+      assert.equal(await page.run('document.getElementById("tess-update")'), null, 'no second screen');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).updateNotes'), false);
+    }, { first: 'window.__tessVersion = "9.0.1";' }),
+    it('update card: not on top of the welcome (#323)', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 4000));
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+      // an offer that arrives during the welcome waits for it, with no further event
+      await page.run(`window.__tessUpdate = { offer: { version: '9.0.2', notes: ['x'] } }; window.dispatchEvent(new Event('tess:update'))`);
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+      await page.run('document.getElementById("tess-welcome").remove()');
+      assert.ok(await page.until('document.getElementById("tess-update")?.textContent.includes("Tess 9.0.2")', 2000), 'shown when the welcome goes');
+      // and one the loader withdraws takes its card with it
+      await page.run(`window.__tessUpdate = { offer: null }; window.dispatchEvent(new Event('tess:update'))`);
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+    }, { first: 'window.__tessVersion = "9.0.1";' }),
   ]);
 });

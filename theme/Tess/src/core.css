@@ -123,6 +123,15 @@ html.tess aside[data-testid="now-playing-bar"] {
 html.tess .main-view-container__scroll-node-child {
   padding-bottom: 96px;
 }
+/* The page only moves up and down: a sideways swipe used to drag or bounce the whole window. Rows that scroll
+   sideways have their own scroller inside, so they still do. */
+html.tess,
+html.tess body { overscroll-behavior-x: none; }
+html.tess .main-view-container__scroll-node,
+html.tess .main-view-container__scroll-node [data-overlayscrollbars-viewport] {
+  overflow-x: hidden !important;
+  overscroll-behavior-x: none;
+}
 
 /* One piece of glass. The cover stands on it and reaches out above it; the song's progress runs along the top edge. */
 #tess-bar {
@@ -3947,6 +3956,74 @@ html.tess dialog[data-tess-pop]::backdrop {
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
+
+/* the update card (#323): the welcome's record, small, on side B's card. The room is near black, the words and buttons
+   are white, and the only colour is the cover's own pixels. A strip in the
+   corner above the bar; a click opens what changed and what to do about it. */
+#tess-update {
+  position: fixed;
+  right: 16px;
+  bottom: 112px;
+  z-index: 60;
+  box-sizing: border-box;
+  width: min(270px, calc(100vw - 32px));
+  padding: 8px;
+  border-radius: 16px;
+  color: #fff;
+  background: #0a0909;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 24px 60px -12px #000;
+  font: 400 13px/1.45 var(--tess-font);
+  animation: tu-rise 0.4s var(--tess-ease-out) both;
+}
+@keyframes tu-rise { from { opacity: 0; transform: translateY(12px); } }
+#tess-update.open { width: min(312px, calc(100vw - 32px)); padding: 16px 16px 12px; border-radius: 22px; }
+#tess-update .tu-top { --d: 40px; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 11px; padding-right: 32px; }
+#tess-update.open .tu-top { --d: 108px; flex-direction: row; align-items: flex-end; justify-content: space-between; padding: 0; }
+#tess-update .tu-words { min-width: 0; }
+#tess-update .tu-first { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: rgba(255, 255, 255, 0.62); }
+#tess-update.open :is(.tu-first, .tu-open, .tu-close), #tess-update:not(.open) :is(.tu-version, ul, p, .tu-actions, .tu-record svg) { display: none; }
+#tess-update h2 { margin: 0; font: 700 13.5px/1.35 var(--tess-font); letter-spacing: -0.01em; }
+#tess-update.open h2 { font: 760 23px/1.04 var(--tess-font); letter-spacing: -0.035em; text-wrap: balance; }
+#tess-update .tu-version { display: block; margin-top: 5px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+#tess-update .tu-record {
+  position: relative;
+  flex: none;
+  width: var(--d);
+  height: var(--d);
+  border-radius: 50%;
+  /* the wax: near black, two wedges of light, and grooves too fine to count */
+  background:
+    conic-gradient(from 18deg, transparent 0 6%, rgba(255, 255, 255, 0.2) 12%, transparent 19% 54%, rgba(255, 255, 255, 0.15) 61%, transparent 68%),
+    repeating-radial-gradient(circle, #161515 0 1px, #0f0e0e 1px 3px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 10px 24px -8px #000;
+}
+#tess-update .tu-record canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#tess-update .tu-label { position: absolute; inset: 33%; width: 34%; height: 34%; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 calc(var(--d) * 0.018) #0c0b0b; opacity: 0.28; transition: opacity 1.2s; }
+#tess-update .tu-label:not([src]) { visibility: hidden; }
+#tess-update .tu-record i { position: absolute; inset: 48.4%; border-radius: 50%; background: #0a0909; }
+#tess-update .tu-record svg { position: absolute; left: 81%; top: 2.5%; width: 18%; height: 75%; overflow: visible; transform-origin: 50% 10%; transform: rotate(-6deg); transition: transform 0.7s var(--tess-ease-out); filter: drop-shadow(-2px 4px 3px rgba(0, 0, 0, 0.55)); }
+#tess-update .tu-record.on .tu-label { opacity: 1; }
+#tess-update .tu-record.on svg { transform: rotate(16deg); }
+#tess-update ul { margin: 12px 0 0; padding: 0; list-style: none; color: rgba(255, 255, 255, 0.82); }
+#tess-update li { text-wrap: pretty; }
+#tess-update li + li { margin-top: 3px; }
+#tess-update p { margin: 8px 0 0; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+#tess-update .tu-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 12px; }
+#tess-update button { all: unset; box-sizing: border-box; cursor: pointer; height: 34px; padding: 0 15px; border-radius: 999px; font: 600 13px/34px var(--tess-font); color: rgba(255, 255, 255, 0.76); transition: transform 0.14s var(--tess-ease-out), background-color 0.15s, color 0.15s; }
+#tess-update button:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+#tess-update .tu-actions button:first-child { color: #0a0909; background: #fff; }
+#tess-update .tu-later:not(:first-child) { color: #fff; background: rgba(255, 255, 255, 0.14); }
+/* with an offer there are two rows: what to do about it, then the ways past it */
+#tess-update .tu-later + .tu-skip { margin-left: -15px; }
+#tess-update[data-offer] .tu-actions { max-width: 300px; }
+#tess-update .tu-open { position: absolute; inset: 0; height: auto; padding: 0; border-radius: inherit; }
+#tess-update .tu-open:hover { background: rgba(255, 255, 255, 0.05); }
+#tess-update .tu-close { position: absolute; right: 12px; top: 50%; width: 26px; height: 26px; margin-top: -13px; padding: 7px; }
+#tess-update .tu-close svg { display: block; width: 12px; height: 12px; }
+#tess-update button:not(.tu-open):active { transform: scale(0.96); }
+#tess-update button:disabled { opacity: 0.6; cursor: default; }
+#tess-update button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { #tess-update, #tess-update * { animation: none !important; transition: none !important; } }
 
 /* rows */
 html.tess [data-tess-pop] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]) {

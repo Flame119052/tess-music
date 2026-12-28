@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## macOS permission guidance, 28 Dec 2026
+
+A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
+three versions. It passes sandbox tests only. The real App Management prompt, list entry and card still need a Mac.
+
 ## Welcome and What's New, 27 Dec 2026
 
 Both are now a record with two sides: side A teaches by doing, side B walks round the real controls (D-244). The room
@@ -63,6 +68,12 @@ open. This draft has not shipped.
 On a branch awaiting review: the playlist shelf is now a still strip of the whole playlist to drag through, and the
 library shows Spotify's own recent and top listening under Tess's record. Checked on the stand-in page only. The public
 Web API refused on a real Mac (429) and was dropped; the in-app sources that replaced it are unconfirmed (D-231, D-232).
+
+## Broken on purpose, 28 Dec 2026
+
+Saved settings of the wrong shape, or Spicetify's menu failing, no longer stop Tess half way through starting, and
+unloading a rejected release now removes Home too. `tools/test-break.mjs` covers these on the stand-in page. Nothing
+has run in the real Spotify app.
 
 ## Listening on Home, 27 Dec 2026
 

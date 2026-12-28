@@ -135,6 +135,7 @@ label=\${2##*/}
 case "$1" in
   print) [ -f "$TESS_LOADED_DIR/$label" ] || exit 113 ;;
   bootout) [ "$label" = "$TESS_STUCK_JOB" ] && exit 5; rm -f "$TESS_LOADED_DIR/$label" ;;
+  kickstart) [ -n "$TESS_KICKSTART_FAIL" ] && exit 5 ;;
   bootstrap) [ -n "$TESS_NO_BOOTSTRAP" ] && exit 5; l=\${3##*/}; : > "$TESS_LOADED_DIR/\${l%.plist}" ;;
 esac
 exit 0

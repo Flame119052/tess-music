@@ -130,14 +130,10 @@ restart_spotify_when_idle() {
   open -a "$SPOTIFY"
 }
 
-# The Liquid Glass card (mini/TessInvite.swift, the signed `invite` part) handles both App Management permission prompts
-# (version >= 2) and Tess Support invites/progress. Never pass tokens, install IDs, or invite IDs to it (`env -u`).
+# The Liquid Glass card (mini/TessInvite.swift, the signed `invite` part) handles the App Management permission prompt
+# (version >= 3; older cards promise more than Tess can) and Tess Support invites/progress. Never pass tokens, install IDs, or invite IDs to it (`env -u`).
 SUPPORT_UI="$HOME_TESS/bin/tess-invite"
 support_ui() { [ -x "$SUPPORT_UI" ] && [ -f "$SUPPORT_UI" ]; }
-perm_card_ui() {
-  support_ui || return 1
-  "$SUPPORT_UI" --check 2>/dev/null | grep -Eq '^tess-invite ([2-9]|[1-9][0-9]+)'
-}
 
 # Krish invites one Mac by its 32-hex install id (`tools/reports.mjs support invite add …`, run on his Mac). Nothing about Tess
 # Support is downloaded, shown or even mentioned unless this Mac was invited, and the check answers only yes or no.
@@ -457,22 +453,31 @@ lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still go
 # A kernel lock survives sleep and is released when its owner exits. Keep its inode even when nobody owns it.
 zmodload zsh/system || exit 0
 : >> "$LOCK.guard" || exit 0
-zsystem flock -t 0 -f update_lock_fd "$LOCK.guard" 2>/dev/null || exit 0
-lock_line=$(cat "$LOCK" 2>/dev/null)
-case $lock_line in
-  # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
-  *:*:*:*) if lock_owner_alive "$lock_line"; then exit 0; fi ;;
-  # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
-  *:*:*) old_pid=${lock_line#*:}; old_pid=${old_pid%%:*}
-    if kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
-  # an even older one wrote an empty marker, which names nobody
-  *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
-esac
 lock_owner="updater:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-# Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
-# folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
-[ -d "$LOCK" ] && rm -rf "$LOCK"
-printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" || exit 0
+take_update_lock() {  # <seconds to wait for the kernel lock>: 0 once this run holds both
+  local line old_pid busy=""
+  zsystem flock -t $1 -f update_lock_fd "$LOCK.guard" 2>/dev/null || return 1
+  line=$(cat "$LOCK" 2>/dev/null)
+  case $line in
+    # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
+    *:*:*:*) lock_owner_alive "$line" && busy=1 ;;
+    # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+    *:*:*) old_pid=${line#*:}; old_pid=${old_pid%%:*}
+      kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && busy=1 ;;
+    # an even older one wrote an empty marker, which names nobody
+    *) [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && busy=1 ;;
+  esac
+  if [ -z "$busy" ]; then
+    # Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
+    # folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
+    [ -d "$LOCK" ] && rm -rf "$LOCK"
+    printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" && return 0
+  fi
+  zsystem flock -u "$update_lock_fd" 2>/dev/null || true
+  update_lock_fd=""
+  return 1
+}
+take_update_lock 0 || exit 0
 owns_update_lock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ]; }
 require_update_lock() { owns_update_lock || exit 0; }
 release_update_lock() {
@@ -487,6 +492,9 @@ trap 'release_update_lock' EXIT
 # go and this run leaves. Only this run's own line is ever removed.
 on_signal() {
   trap '' INT TERM HUP
+  want_prompt=""
+  [ -n "$prompt_child" ] && kill "$prompt_child" 2>/dev/null
+  forget_prompt
   release_update_lock
   exit "$1"
 }
@@ -523,7 +531,187 @@ if [ -L "$mini_dir" ] || [ -L "$mini_dir.old" ] || { [ -z "$TESS_TEST" ] && ! re
   skip_mini=1
   log "mini: skipped because the Mini folder is linked or could not be recovered"
 fi
+# macOS's App Management protection (13 and later) can stop the patcher, and only the person can allow it. Tess asks when
+# a real write is waiting: now, a day later, three days after that, then never again by itself (issue #28). Nothing here
+# probes or writes on a timer outside that schedule, so macOS does not post a notice every few minutes. The request is
+# kept in $PERM (used = prompts shown, due = when the next one may be, granted = access was seen and a write is waiting
+# for the music to pause), and only a write made by this helper clears it: macOS judges a terminal separately.
+SETTINGS_URL="x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
+PERM="$STATE/permission"
+PROMPT_OWNER="$STATE/prompt-owner"
+# All the waiting one prompt may do. It stays under the installer's five minutes, so `tess repair` always gets through.
+PROMPT_CAP=240
+[ -n "$TESS_TEST" ] && PROMPT_CAP=${TESS_TEST_PROMPT_CAP:-$PROMPT_CAP}
+MANUAL_STEP='Turn it on, then run: ~/Library/Application\ Support/Tess/tess update'
+PERM_WORDS="macOS stopped Tess from changing Spotify. Spotify still works.
+
+Open System Settings › Privacy & Security › App Management. If tess-patcher, or the app named in macOS's notice, is listed, turn it on. Then press Try again.
+
+Missed this? $MANUAL_STEP"
+want_prompt=""; prompt_child=""; user_try=""; theme_pending=""; reservation=""
+
+# A sandbox opens no window, so a test that has to prove how often a person was asked cannot see the card. Setting this
+# path records every prompt and result that was actually put in front of a person; it is only read in a sandbox.
+prompt_made() { [ -n "$TESS_TEST" ] && [ -n "${TESS_TEST_PROMPT_LOG:-}" ] && echo "$1" >> "$TESS_TEST_PROMPT_LOG"; return 0; }
+now() { if [ -n "$TESS_TEST" ] && [ -n "${TESS_TEST_NOW:-}" ]; then echo "$TESS_TEST_NOW"; else date +%s; fi; }
+perm_get() {  # <key>: a number, 0 when absent
+  local v=$(sed -n "s/^$1=//p" "$PERM" 2>/dev/null | head -1)
+  case $v in ''|*[!0-9]*) v=0 ;; esac
+  echo "$v"
+}
+perm_save() {  # <used> <due> <granted> <failed>
+  printf 'used=%s\ndue=%s\ngranted=%s\nfailed=%s\n' "$1" "$2" "$3" "$4" > "$PERM.new" && mv -f "$PERM.new" "$PERM"
+}
+perm_set_granted() { [ -f "$PERM" ] && perm_save "$(perm_get used)" "$(perm_get due)" "$1" "$(perm_get failed)"; return 0; }
+# The request is over: the write happened, nothing is pending, or what stopped Tess turned out not to be macOS. A prompt
+# queued earlier in this same run goes with it.
+perm_done() { rm -f "$PERM"; want_prompt=""; }
+# Whether an automatic probe, apply or swap may run at all.
+may_try() {
+  [ -f "$PERM" ] || return 0
+  [ "$(perm_get granted)" = 1 ] && return 0
+  [ "$(perm_get used)" -lt 3 ] && [ "$(now)" -ge "$(perm_get due)" ]
+}
+# May the patcher change Spotify? Resources and Apps are both asked: 3 macOS blocks it, 4 another account's files.
+perm_probe() {
+  local d rc=0 other=0 scratch
+  # The patcher rewrites its settings file whenever it starts, so a question gets a throwaway one.
+  scratch=$(mktemp -d) || return 1
+  for d in "$SPOTIFY/Contents/Resources" "$APPS"; do
+    [ -d "$d" ] || continue
+    SPICETIFY_CONFIG="$scratch" "$PATCHER" can-write "$d" >/dev/null 2>&1; rc=$?
+    [ "$rc" -eq 0 ] || other=$rc
+    [ "$rc" -eq 3 ] && break
+  done
+  rm -rf "$scratch"
+  return $other
+}
+perm_refused() {  # <Spotify version or "theme">: a probe of Spotify's own folder said macOS blocks the patcher
+  local left="stock"; [ "$1" = theme ] && left="as it was"
+  problem "Spotify $1: macOS App Management is blocking tess-patcher; Spotify left $left"
+  [ -f "$PERM" ] || perm_save 0 0 0 0
+  # access was granted once and is refused again: stop quietly, `tess update` is the way back
+  if [ "$(perm_get granted)" = 1 ]; then perm_set_granted 0; return 0; fi
+  [ -z "$user_try" ] && may_try && want_prompt=1
+  return 0
+}
+permission_say() { log "permission: $1"; prompt_made "notice: $1"; notify "$1"; }
+# Requests made by an older updater. Only .asked-* proves a person was asked; a lone .reapply-tried-* was written before
+# that updater even looked, so it stays what it is: the pause after an ordinary failure.
+migrate_permission() {
+  local m newest=0 t
+  if [ ! -f "$PERM" ]; then
+    for m in "$STATE"/.asked-*(N); do
+      t=$(stat -f %m "$m" 2>/dev/null) || t=$(now)
+      [ "$t" -gt "$newest" ] && newest=$t
+    done
+    [ "$newest" -gt 0 ] && perm_save 1 $((newest + 86400)) 0 0
+  fi
+  rm -f "$STATE"/.asked-*(N) "$STATE"/.perm-card-*(N)
+}
+forget_prompt() { [ -n "$lock_owner" ] && [ "$(cat "$PROMPT_OWNER" 2>/dev/null)" = "$lock_owner" ] && rm -f "$PROMPT_OWNER"; return 0; }
+# The prompt's place in the schedule is taken while the update lock is still held, so two runs can never show two.
+reserve_prompt() {
+  local owner=$(cat "$PROMPT_OWNER" 2>/dev/null) used=$(perm_get used) wait=86400
+  [ -n "$owner" ] && lock_owner_alive "$owner" && return 1
+  # only a request that is still there, due and not yet allowed
+  [ -f "$PERM" ] && [ "$used" -lt 3 ] && [ "$(perm_get granted)" = 0 ] && [ "$(now)" -ge "$(perm_get due)" ] || return 1
+  [ "$used" -ge 1 ] && wait=259200
+  perm_save $((used + 1)) $(($(now) + wait)) 0 "$(perm_get failed)" || return 1
+  reservation=$(cat "$PERM")
+  printf '%s\n' "$lock_owner" > "$PROMPT_OWNER"
+}
+# A prompt no one could see gives its place back, a few times at most.
+# Another run may have saved a grant or finished the write while the prompt was trying, so the lock is taken again and
+# only the reservation exactly as this run made it is changed.
+unreserve_prompt() {
+  take_update_lock 10 || return 0
+  local failed=$(perm_get failed)
+  if [ "$failed" -lt 3 ] && [ "$(cat "$PROMPT_OWNER" 2>/dev/null)" = "$lock_owner" ] &&
+     [ "$(cat "$PERM" 2>/dev/null)" = "$reservation" ]; then
+    perm_save $(($(perm_get used) - 1)) $(($(now) + 3600)) 0 $((failed + 1))
+  fi
+  release_update_lock
+}
+macos_has_app_management() { local v=$(sw_vers -productVersion 2>/dev/null); [ "${v%%.*}" -ge 13 ] 2>/dev/null; }
+# Waited for with `wait`, so a stop order (an installer about to run) is obeyed at once and takes the prompt with it.
+prompt_run() {  # <output file> <command...>
+  local out=$1 rc; shift
+  "$@" > "$out" 2>/dev/null < /dev/null &
+  prompt_child=$!
+  wait $prompt_child; rc=$?
+  prompt_child=""
+  return $rc
+}
+# A sandbox never reaches the real osascript; a test that wants the dialogs puts a stand-in first on PATH.
+dialogs_allowed() { [ -z "$TESS_TEST" ] || [ "$(command -v osascript)" != /usr/bin/osascript ]; }
+ask_dialog() {  # <output file> <seconds> <words> <button> <default button>
+  dialogs_allowed || return 1
+  prompt_run "$1" osascript -e "display dialog \"$(as_esc "$3")\" with title \"Tess Music\" buttons {\"$4\", \"$5\"} default button 2 giving up after $2" -e 'button returned of result'
+}
+# 0 = the person says try again; 1 = not now; 2 = nothing could be shown.
+show_prompt() {  # <scratch folder>
+  local out="$1/answer" deadline=$(($(date +%s) + PROMPT_CAP)) left rc
+  prompt_made "prompt $(perm_get used)"
+  [ -n "$TESS_TEST" ] && [ "${TESS_TEST_PERMISSION_UI:-}" != 1 ] && return 1
+  if macos_has_app_management && support_ui && "$SUPPORT_UI" --check 2>/dev/null | grep -Eq '^tess-invite ([3-9]|[1-9][0-9]+)'; then
+    prompt_run "$out" env -u TESS_SUPPORT_TOKEN "$SUPPORT_UI" permission --timeout $PROMPT_CAP; rc=$?
+    case $rc in 0) return 0 ;; 1|2) return 1 ;; esac
+    log "app management card exited $rc; falling back to plain dialog"
+  fi
+  if ! macos_has_app_management; then
+    ask_dialog "$out" $PROMPT_CAP "Spotify's files are locked, so Tess could not update. Spotify still works. Check the permissions of Spotify in Finder, then press Try again." "Later" "Try again" || return 2
+    [ "$(cat "$out")" = "Try again" ]; return $?
+  fi
+  ask_dialog "$out" $PROMPT_CAP "$PERM_WORDS" "Later" "Open Settings" || return 2
+  [ "$(cat "$out")" = "Open Settings" ] || return 1
+  open "$SETTINGS_URL"
+  left=$((deadline - $(date +%s))); [ "$left" -gt 0 ] || return 1
+  ask_dialog "$out" $left "When it is turned on, press Try again.
+
+Missed this? $MANUAL_STEP" "Later" "Try again" || return 1
+  [ "$(cat "$out")" = "Try again" ]
+}
+# The last thing a run does: both locks are let go first, so a prompt never holds up an install, repair or removal.
+ask_then_leave() {
+  local asking="" scratch rc
+  if [ -n "$want_prompt" ] && owns_update_lock && reserve_prompt; then asking=1; fi
+  want_prompt=""
+  release_update_lock
+  [ -n "$asking" ] || return 0
+  scratch=$(mktemp -d) || return 0
+  show_prompt "$scratch"; rc=$?
+  rm -rf "$scratch"
+  [ "$rc" -ne 2 ] || unreserve_prompt
+  forget_prompt
+  case $rc in
+    0) # a fresh run that checks everything again, not the rest of this one
+       rm -rf "$TMP"
+       exec /usr/bin/env TESS_FORCE=1 TESS_AFTER_GRANT=1 /bin/zsh "$HOME_TESS/updater.sh" ;;
+  esac
+  return 0
+}
+end_run() { [ -n "$TMP" ] && rm -rf "$TMP"; ask_then_leave; }
+# from here on, every way out may still owe a prompt
+trap 'ask_then_leave' EXIT
 mkdir -p "$STATE"
+migrate_permission
+# The person said "try again" (the prompt's button, or `tess update`): one look, as this helper, whatever the schedule.
+if [ -n "${TESS_AFTER_GRANT:-}" ] || [ -f "$STATE/permission-retry" ]; then
+  rm -f "$STATE/permission-retry"
+  unset TESS_AFTER_GRANT
+  user_try=1; TESS_FORCE=1
+  if [ -f "$PERM" ] && usable_executable "$PATCHER"; then
+    if perm_probe; then
+      perm_set_granted 1
+      if spotify_running && spotify_playing; then permission_say "Saved. Tess finishes at a later check, once music is paused."
+      else permission_say "Thanks. Tess is finishing the update now."; fi
+    else
+      perm_set_granted 0
+      permission_say "Tess is still blocked. $MANUAL_STEP"
+    fi
+  fi
+fi
 if [ -f "$STATE/.restart-pending" ]; then restart_spotify_when_idle || true; fi
 # Tidy-ups for older installs. This script updates itself, so a change to how Tess is set up on a Mac goes here.
 rm -f "$HOME_TESS/reapply.sh"; find "$STATE" -name ".reapply-failed-*" -delete 2>/dev/null
@@ -654,41 +842,10 @@ install_wake
 
 # --- 1. Spotify updated itself: its files are stock again, so apply Tess -------------------------------------------
 # Tess is put back only when there is a reason to expect it to work: Spotify's version changed since the last try, a
-# newer patcher arrived (step 2), or the user asked (tess repair, or "Try Again" below). Never on a timer, so one
-# failure can't turn into a stream of macOS alerts. Before touching anything the patcher asks macOS whether it may
-# change Spotify's files at all; if not, Spotify is left exactly as it is (stock, working) and the user is asked once.
-SETTINGS_URL="x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
-asked=""
-# A sandbox opens no window, so a test that has to prove "asked once" cannot see the card. Setting this path records
-# every prompt that was actually put in front of a person; it is only read in a sandbox.
-prompt_made() { [ -n "$TESS_TEST" ] && [ -n "${TESS_TEST_PROMPT_LOG:-}" ] && echo "$1" >> "$TESS_TEST_PROMPT_LOG"; return 0; }
-blocked() {   # macOS's App Management protection stopped the patcher
-  problem "Spotify $1: macOS App Management is blocking tess-patcher; Spotify left stock"
-  [ -n "$asked" ] && return 0; asked=1
-  touch "$STATE/.asked-$1" "$STATE/.reapply-tried-prefs-$1"
-  if [ -n "$TESS_TEST" ] && [ "${TESS_TEST_PERMISSION_UI:-}" != 1 ]; then
-    return 0
-  fi
-  if perm_card_ui; then
-    prompt_made "$1"
-    touch "$STATE/.perm-card-v2-$1"
-    local ui_rc
-    env -u TESS_SUPPORT_TOKEN "$SUPPORT_UI" permission --timeout 900 >/dev/null 2>&1 </dev/null; ui_rc=$?
-    case $ui_rc in
-      0) reapply now; return 0 ;;
-      1|2) return 0 ;;
-    esac
-    log "app management card exited $ui_rc; falling back to plain dialog"
-  fi
-  [ -n "$TESS_TEST" ] && return 0
-  local b=$(osascript -e 'display dialog "Spotify updated, and macOS is stopping Tess from putting its look back. Spotify works normally in the meantime.
-
-To allow it once: in System Settings › Privacy & Security › App Management, turn on tess-patcher." with title "Tess Music" buttons {"Later", "Open Settings"} default button 2 giving up after 900' -e 'button returned of result' 2>/dev/null)
-  [ "$b" = "Open Settings" ] || return 0
-  open "$SETTINGS_URL"
-  b=$(osascript -e 'display dialog "When tess-patcher is turned on, click Try Again." with title "Tess Music" buttons {"Later", "Try Again"} default button 2 giving up after 900' -e 'button returned of result' 2>/dev/null)
-  [ "$b" = "Try Again" ] && reapply now
-}
+# newer patcher arrived (step 2), or the user asked (tess repair, tess update, or "Try again" on the prompt). Never on a
+# timer, so one failure can't turn into a stream of macOS alerts. Before touching anything the patcher asks macOS whether
+# it may change Spotify's files at all; if not, Spotify is left exactly as it is (stock, working) and the person is asked
+# on the schedule above.
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
 # checked, then exchanged with the original where the filesystem supports it. Never delete-then-copy: a block
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
@@ -707,7 +864,7 @@ swap_apps() {
     4) log "Spotify swap: Spotify's files belong to another user; Spotify left as it was" ;;
     *) log "Spotify swap: tess-patcher couldn't switch the folder (code $rc); Spotify left as it was" ;;
   esac
-  return 1
+  return $rc
 }
 # Resolve aliases before testing the location. A removable drive is fine, a mounted disk image is temporary.
 spotify_patchable() {
@@ -748,49 +905,36 @@ reapply() {
     return 0
   fi
   local tried="$STATE/.reapply-tried-prefs-$spv"
-  # A pre-fix failure could have been caused by absent prefs. Give it one new attempt, but retain the original
-  # cooldown for Macs where we know App Management blocked the patcher.
-  if [ ! -f "$tried" ] && [ -f "$STATE/.asked-$spv" ] && [ -f "$STATE/.reapply-tried-$spv" ]; then
-    cp -p "$STATE/.reapply-tried-$spv" "$tried"
-  fi
-  local cw=0 rechecked=""
-  if [ -z "$1" ] && [ -f "$tried" ]; then
-    # When an earlier attempt hit App Management, gently re-offer once on the prominent v2 card and then at most
-    # once every 3 days if Spotify is still stock and tess-patcher is still blocked.
-    if perm_card_ui && [ -f "$STATE/.asked-$spv" ] && { [ ! -f "$STATE/.perm-card-v2-$spv" ] || [ -n "$(find "$tried" -mmin +4320 2>/dev/null)" ]; }; then
-      local running_now=$(spotify_running && echo 1)
-      [ -n "$running_now" ] && spotify_playing && return 0
-      "$PATCHER" can-write "$APPS" >/dev/null 2>&1; cw=$?
-      case $cw in
-        0) rechecked=1 ;;
-        3) blocked "$spv"; return 0 ;;
-        *) return 0 ;;
-      esac
-    else
-      return 0
-    fi
-  fi
-  local running=$(spotify_running && echo 1)
-  if [ -n "$running" ] && spotify_playing; then
-    log "Spotify $spv is stock; reapply deferred while music is playing"
+  # A permission request is ruled by its own schedule; the tried marker only pauses ordinary failures.
+  if [ -f "$PERM" ]; then
+    may_try || return 0
+  elif [ -z "$1" ] && [ -f "$tried" ]; then
     return 0
   fi
-  [ -z "$1" ] && [ -z "$rechecked" ] && sleep 8   # let Spotify's own update finish writing
+  [ -z "$1" ] && sleep 8   # let Spotify's own update finish writing
   require_update_lock
   # Playback and the bundle can both change during the wait for Spotify's self-update.
   [ -f "$APPS/xpui.spa" ] && [ "$build" = "$(spotify_build)" ] || return 0
   original_player=$(player_id) || return 0
-  running=$(spotify_running && echo 1)
-  if [ -n "$running" ] && spotify_playing; then return 0; fi
-  touch "$tried" || return 0
-  "$PATCHER" can-write "$APPS" >/dev/null 2>&1; cw=$?
+  # Asked before looking at playback: someone listening all evening still has to hear that Tess is blocked.
+  local cw=0
+  perm_probe; cw=$?
   case $cw in
     0) ;;
-    3) blocked "$spv"; return 0 ;;
-    4) problem "Spotify $spv: its files belong to another user; Spotify left stock"
+    3) perm_refused "$spv"; return 0 ;;
+    4) touch "$tried"; perm_done
+       problem "Spotify $spv: its files belong to another user; Spotify left stock"
        notify "Spotify updated, and its files belong to another account on this Mac. Run: tess repair"; return 0 ;;
-    *) problem "Spotify $spv: couldn't check whether Tess may change Spotify (code $cw); Spotify left stock"; return 0 ;;
+    *) touch "$tried"; perm_done
+       problem "Spotify $spv: couldn't check whether Tess may change Spotify (code $cw); Spotify left stock"; return 0 ;;
   esac
+  local running=$(spotify_running && echo 1)
+  if [ -n "$running" ] && spotify_playing; then
+    perm_set_granted 1
+    log "Spotify $spv is stock; reapply deferred while music is playing"
+    return 0
+  fi
+  touch "$tried" || return 0
   require_update_lock
   log "Spotify $spv is stock; applying Tess"
   local bak="$HOME_TESS/.apps-before-reapply"
@@ -806,7 +950,8 @@ reapply() {
     return 0
   fi
   if patcher_uncut backup apply --no-restart && [ ! -f "$APPS/xpui.spa" ] && grep -q spicetifyWrapper "$APPS/xpui/index.html" 2>/dev/null; then
-    rm -rf "$bak"; find "$STATE" \( -name ".reapply-*" -o -name ".asked-*" -o -name ".perm-card-*" \) -delete
+    rm -rf "$bak"; find "$STATE" -name ".reapply-*" -delete
+    perm_done
     log "Tess applied to Spotify $spv"
     [ -n "$running" ] && restart_spotify_when_idle || true
   else
@@ -817,6 +962,10 @@ reapply() {
     # Current patchers leave a failed apply untouched. Only an older patcher
     # that lost the stock player needs the backup switched back in.
     if [ ! -s "$APPS/xpui.spa" ]; then swap_apps "$bak" && rm -rf "$bak"; fi
+    # The patcher exits 1 for every failure, so only a refusal of Spotify's own folder counts as a permission block.
+    perm_probe; cw=$?
+    if [ "$cw" -eq 3 ]; then rm -f "$tried"; perm_refused "$spv"; return 0; fi
+    perm_done
     notify "Spotify updated to a version Tess doesn't support yet. Spotify works normally; Tess comes back by itself once it's supported."
     trouble=1
     log "Spotify $spv: Tess couldn't apply yet; Spotify left stock (tried again when a newer patcher arrives)"
@@ -833,13 +982,14 @@ HB="$STATE/.heartbeat"
 if [ ! -f "$HB" ] || [ -n "$(find "$HB" -mmin +1440 2>/dev/null)" ]; then touch "$HB"; doctor --heartbeat; fi
 
 # --- 2. Tess's own parts --------------------------------------------------------------------------------------------
-# At most every 20 minutes (TESS_FORCE=1 checks now).
+# At most every 20 minutes (TESS_FORCE=1 checks now, and so does a new release seen by wake.sh, once).
 STAMP="$STATE/.checked"
-[ -z "$TESS_FORCE" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
+[ -z "$TESS_FORCE" ] && [ ! -f "$STATE/.wake-hint" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
 touch "$STAMP"
+rm -f "$STATE/.wake-hint"
 usable_executable "$VERIFY" || exit 0
 TMP=$(mktemp -d) || exit 1
-trap 'rm -rf "$TMP"; release_update_lock' EXIT
+trap 'end_run' EXIT
 fetch_components || exit 0
 require_update_lock
 part_file() {
@@ -933,6 +1083,18 @@ while read -r name sha url _src; do
       [ "$(cat "$STATE/theme-staged" 2>/dev/null)" != "$sha $(cat "$STATE/patcher" 2>/dev/null)" ] || continue
   fi
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
+  # While macOS blocks Tess, a new theme waits for the schedule (or a grant) before anything is downloaded or swapped.
+  if [ "$name" = theme ] && [ -d "$APPS/xpui" ]; then theme_pending=1; may_try || continue; fi
+  # The theme cannot be switched in under music, so while it plays nothing is fetched or staged for it, blocked or not.
+  # A block is still asked about: a person listening all evening has to hear of it.
+  if [ "$name" = theme ] && [ -d "$APPS/xpui" ] && spotify_running && spotify_playing && usable_executable "$PATCHER"; then
+    perm_probe; case $? in
+      0) perm_set_granted 1 ;;
+      3) perm_refused theme ;;
+      *) problem "theme: Spotify's folder cannot be changed; left as it was" ;;
+    esac
+    continue
+  fi
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
   [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ] || { problem "$name: checksum mismatch; ignored"; continue; }
@@ -1007,7 +1169,13 @@ while read -r name sha url _src; do
         cmp -s "$TMP/theme/Tess/user.css" "$player/user.css" || { problem "theme: staged files are incomplete"; continue; }
       require_update_lock
       [ ! -f "$APPS/xpui.spa" ] && [ "$theme_build" = "$(spotify_build)" ] && [ "$theme_player" = "$(player_id)" ] || continue
-      if spotify_running && spotify_playing; then continue; fi
+      # Asked before looking at playback, and only now that there is a checked change to make.
+      perm_probe; case $? in
+        0) ;;
+        3) perm_refused theme; continue ;;
+        *) perm_done; problem "theme: Spotify's folder cannot be changed; left as it was"; continue ;;
+      esac
+      if spotify_running && spotify_playing; then perm_set_granted 1; continue; fi
       # Written before the switch and renamed after it: a record that cannot be written must stop the switch, not leave
       # it to be made again every 20 minutes (#293).
       [ ! -d "$STATE/theme-staged" ] && echo "$sha $(cat "$STATE/patcher" 2>/dev/null)" > "$STATE/theme-staged.new" ||
@@ -1020,7 +1188,13 @@ while read -r name sha url _src; do
         continue
       fi
       # A rejected switch kept the original Apps. Never attempt a second switch over it.
-      swap_apps "$TMP/theme-spotify/Apps" || { problem "theme: checked Spotify swap failed"; restore_settings; continue; }
+      if ! swap_apps "$TMP/theme-spotify/Apps"; then
+        problem "theme: checked Spotify swap failed"; restore_settings
+        # the staged copy can be refused too; only Spotify's own folder saying so means App Management
+        perm_probe
+        if [ $? -eq 3 ]; then perm_refused theme; else perm_done; fi
+        continue
+      fi
       installed_player=$(player_id) || continue ;;
     *) continue ;;
   esac
@@ -1040,8 +1214,15 @@ while read -r name sha url _src; do
   [ "$name" != theme ] || mv -f "$STATE/theme-staged.new" "$STATE/theme-staged" ||
     { touch "$STATE/bad-theme-$sha"; problem "theme: could not record the install; not repeating it"; }
   touch "$LOCK"
+  if [ "$name" = theme ]; then
+    theme_pending=""; perm_done
+    # which release put these files in Spotify, for `tess status`; it shows this only while the live file still matches
+    [ -f "$APPS/xpui/extensions/theme.js" ] && echo "$(cat "$STATE/version" 2>/dev/null) $CHANNEL $(shasum -a 256 "$APPS/xpui/extensions/theme.js" | cut -d' ' -f1)" > "$STATE/theme-valid"
+  fi
   log "$name: updated"; changed=$((changed + 1))
 done < "$TMP/components.txt"
+# nothing left that needs Spotify changed, so there is nothing left to ask for
+[ -f "$PERM" ] && [ -z "$theme_pending" ] && [ ! -f "$APPS/xpui.spa" ] && perm_done
 require_update_lock
 if [ -n "$rev" ]; then
   echo "$rev" > "$STATE/rev-$CHANNEL.new" && mv -f "$STATE/rev-$CHANNEL.new" "$STATE/rev-$CHANNEL" || exit 1
@@ -1058,7 +1239,7 @@ require_update_lock
 # --- 3. A private Tess Support invite (issue #137) ----------------------------------------------------------------
 # Helpers and check_support_invite() are defined near the top so TESS_SUPPORT_ACTION=install can run before $LOCK.
 # From here on this run no longer owns .installing, so leaving must never delete a lock someone else took meanwhile.
-release_update_lock; trap 'rm -rf "$TMP"' EXIT
+ask_then_leave; trap 'rm -rf "$TMP"' EXIT
 check_support_invite
 
 exit 0
