@@ -1,6 +1,6 @@
 # Tess 3.1.0 beta
 
-Source: [`c302dff3fcee`](https://github.com/Flame119052/tess-music/commit/c302dff3fceed81f04ece3615939bfcc51e58d5b)
+Source: [`278fbcaf87ee`](https://github.com/Flame119052/tess-music/commit/278fbcaf87ee748616d7f34cefe4cac6d96730de)
 
 ## Changes since the previous beta
 
