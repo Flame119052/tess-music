@@ -1477,6 +1477,28 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`!document.documentElement.classList.contains('tess-np-open') && ${words}[3].getAnimations().length === 1`, 4000));
       assert.deepEqual(await fills(), [100, 100, 100, 100]);
     }),
+    it('the side card in the floating panel drops its fill when closed and redraws it on reopen or docking', 'layout', async (page) => {
+      await size(page, 800);
+      const card = 'document.querySelector(".tess-side-lyrics")';
+      const fills = `${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word')).length`;
+      const first = `Math.round(100 - parseFloat(getComputedStyle(${card}.querySelector('.tn-line.on .tn-word')).backgroundPositionX))`;
+      const toggle = () => page.run('document.querySelector("#tess-bar .tb-queue").click()');
+      const sheet = (state) => page.until(`document.documentElement.dataset.tessSheet === ${state}`, 4000);
+      // this page's panel holds only the queue: give it Spotify's lyrics preview, which Tess puts its card in place of
+      await page.run(`document.querySelector('.Root__right-sidebar-peek aside').insertAdjacentHTML('beforeend', '<div data-testid="lyrics-npv-section"></div>')`);
+      assert.ok(await page.until(`${card}?.querySelectorAll('.tn-line').length === 4`, 6000), 'the side card has the words');
+      await page.run('Spicetify.Player.pause(); Spicetify.Player.seek(5000)');
+      await toggle();
+      assert.ok(await sheet('"open"') && await page.until(`${fills} > 0 && ${first} === 100`, 4000), 'open: the first word is sung');
+      for (const back of ['reopen', 'dock']) {
+        await page.press('Escape');
+        assert.ok(await sheet('"closed"') && await page.until(`${fills} === 0`, 4000), 'closed: no fill is left');
+        await page.run('Spicetify.Player.seek(150)');
+        if (back === 'reopen') await toggle(); else await size(page, 1440);
+        assert.ok(await page.until(`${fills} > 0 && ${first} > 0 && ${first} < 100`, 4000), `${back}: the first word is part way filled`);
+        if (back === 'reopen') await page.run('Spicetify.Player.seek(5000); __tess.debug.npTick()');
+      }
+    }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np .tn-q").click(); __fake.arrive()');
