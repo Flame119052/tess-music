@@ -149,7 +149,7 @@ rest, and let through only the presses the step names.
 The room is `#090808`, words and controls are white, and there is no accent, tint or gradient behind anything. Colour is
 only ever a cover, or a cover's own pixels: the record's lit grooves, the bars of a playlist. Never average a cover into
 a colour for this screen (thin colour over black turns yellow olive), and check it with a dark, a pale, a warm and a
-black-and-white cover. See `src/tour.js`.
+black-and-white cover. The update card (`#tess-update`) is the same record, small, and follows the same rules. See `src/tour.js`.
 
 ## Performance rules (each one measured on this app)
 

@@ -102,7 +102,7 @@ esac
   const gone = (pid) => { for (let i = 0; i < 40 && alive(pid); i++) pause(50); return !alive(pid); };
 
   let out = run('status');
-  assert.match(out, /Tess 1\.2\.3 \(beta\)/);
+  assert.match(out, /Latest release seen: +1\.2\.3 \(beta\)/);
   assert.match(out, /Updater: running/);
   // "Loaded" is the launchd job. A person asking status wants to know whether an order is in progress, so that is said.
   assert.match(out, new RegExp(`Rescue: on, loaded; no order is running \\(verifier SHA-256 ${fingerprint}\\)`));

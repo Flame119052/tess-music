@@ -114,6 +114,10 @@ if curl -fsSL --connect-timeout 5 --max-time 15 "$version_url" -o "$TMP/version"
   published=$(awk -F'"' '/"version"[[:space:]]*:/ { print $4; exit }' "$TMP/version")
   installed=$(cat "$STATE/version" 2>/dev/null)
   if [ -n "$published" ] && [ "$published" != "$installed" ]; then
+    # Once per release, let the updater look now instead of waiting out its 20 minutes (#323).
+    if [ "$published" != "$(cat "$STATE/.wake-new" 2>/dev/null)" ]; then
+      echo "$published" > "$STATE/.wake-new" && touch "$STATE/.wake-hint"
+    fi
     launchctl kickstart "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 || true
   fi
 else
