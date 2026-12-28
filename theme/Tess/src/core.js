@@ -4194,8 +4194,22 @@
     openNP('lyrics', sideDisc);
   }, true);
 
+  // Spotify lays its own header strip over the top of the panel, above the Artwork / Video / Vinyl switch. Found by
+  // what actually covers the switch (its button names are translated), then marked so only its buttons take clicks.
+  const freeSwitch = () => {
+    const host = document.querySelector('#Desktop_PanelContainer_Id');
+    if (!host || !coverWrap.isConnected || host.querySelector('[data-tess-npv-head]')) return;
+    const box = coverWrap.querySelector('button')?.getBoundingClientRect();
+    if (!box?.height) return;
+    let over = document.elementFromPoint(box.left + box.width / 2, box.top + 2);
+    if (!over || !host.contains(over) || coverWrap.contains(over)) return;
+    while (over.parentElement && over.parentElement !== host && !over.parentElement.contains(coverWrap)) over = over.parentElement;
+    if (!over.contains(coverWrap)) over.setAttribute('data-tess-npv-head', '');
+  };
+
   // Put the Tess lyrics card in place of Spotify's preview, and make the cover open the full-screen player.
   const placeSidePanel = () => {
+    freeSwitch();
     // fast path: everything already where it belongs
     if (coverWrap.isConnected && coverWrap.parentElement?.isConnected && (side.isConnected || !document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]')) && coverWrap.nextElementSibling?.classList.contains('tess-npv-col')) return;
     const spotifyLyrics = document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]');
@@ -4203,11 +4217,6 @@
       spotifyLyrics.before(side);
       views[1].last = -2;
     }
-    // Spotify lays its own header strip over the top of the panel, above Tess's Artwork / Video / Vinyl switch; marked
-    // so that only its buttons take clicks
-    let head = document.querySelector('#Desktop_PanelContainer_Id')?.querySelector('button[aria-label="Hide Now Playing view"]');
-    while (head?.parentElement && head.parentElement.id !== 'Desktop_PanelContainer_Id' && head.parentElement.getBoundingClientRect().height < 100) head = head.parentElement;
-    head?.setAttribute('data-tess-npv-head', '');
     // Tess owns the top of the panel: one square cover (Canvas inside it), whatever Spotify would show there
     // (cover, tall Canvas, music video). The panel's own text column stays as it is.
     // Found from the song title (always present), not the lyrics card (missing on songs without lyrics):
