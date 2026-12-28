@@ -69,7 +69,7 @@ try {
     await page.run(`(() => { const later = setTimeout, frame = requestAnimationFrame, clock = performance.now.bind(performance), from = clock();
       const at = (t) => from + (t - from) / ${SLOW};
       window.setTimeout = (fn, ms = 0, ...rest) => later(fn, ms * ${SLOW}, ...rest);
-      window.requestAnimationFrame = (fn) => frame((t) => fn(at(t)));
+      window.requestAnimationFrame = (fn) => frame(() => fn(at(clock()))); // the time Chrome passes is slowed already
       performance.now = () => at(clock()); })()`);
     const frames = join(out, `frames-${part}`);
     mkdirSync(frames, { recursive: true });
