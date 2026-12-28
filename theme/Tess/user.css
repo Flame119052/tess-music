@@ -917,6 +917,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
      and zero 60 fps filter transitions across 6-8 lines every line change); opacity/transform animate cheaply. */
   transition: opacity 0.45s, transform 0.7s var(--tess-spring);
 }
+/* full screen only: the softness eases from one depth to the next instead of jumping */
+#tess-np .tn-line:not(.on) { transition: opacity 0.45s, transform 0.7s var(--tess-spring), color 0.3s, text-shadow 0.3s; }
 .tn-line.past { color: rgba(255, 255, 255, 0.3); }
 .tn-line[data-d="1"] { color: transparent; text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.42); }
 .tn-line[data-d="2"] { color: transparent; text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.38); }
@@ -2298,7 +2300,7 @@ html.tess #queue-panel [data-encore-id="buttonPrimary"] {
   font-size: 13px !important;
 }
 
-/* lyric lines far from the current one: dimmer, never blurred */
+/* lyric lines far from the current one: dimmer too */
 .tn-line.far {
   opacity: 0.55;
 }
@@ -2330,6 +2332,16 @@ html.tess :is([data-testid="playlist-page"], [data-testid="album-page"]) [style*
 html.tess :is([data-testid="playlist-page"], [data-testid="album-page"]) :is(.main-actionBarBackground-background, .playlist-playlist-actionBarBackground-background) {
   display: none !important;
 }
+/* a second colour layer Spotify fades in as you scroll; it turned a neutral page the cover's colour and lingered
+   after leaving it */
+html.tess:not(.tess-artist) .before-scroll-node [data-testid="background-image"] + *::after {
+  display: none !important;
+}
+/* the panel's own header strip lay over the Artwork / Video / Vinyl switch and took its clicks */
+html.tess [data-tess-npv-head],
+html.tess [data-tess-npv-head] * { pointer-events: none; }
+html.tess [data-tess-npv-head] button,
+html.tess [data-tess-npv-head] button * { pointer-events: auto; }
 html.tess:not(.tess-artist) .before-scroll-node [data-testid="overscroll-background"] {
   -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 35%, transparent 80%);
   mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 35%, transparent 80%);
