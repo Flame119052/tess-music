@@ -11,7 +11,7 @@ three versions. It passes sandbox tests only. The real App Management prompt, li
 
 Both are now a record with two sides: side A teaches by doing, side B walks round the real controls (D-244). The room
 is near black, the controls are white, and the only colour is the covers' own pixels. Krish
-approved the design for now (#319). Checked on the stand-in page only. Still to check in real Spotify: the
+approved the design for now (#319). With Tess 3 every existing listener gets the whole of it once (D-252). Checked on the stand-in page only. Still to check in real Spotify: the
 window's own buttons over side A, side B on the real pages, a real song's video, and CPU on a Mac.
 
 ## Tess DJ card and Home's light, 27 Dec 2026
