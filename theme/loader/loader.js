@@ -195,6 +195,9 @@
       try { json = JSON.stringify(result.bundle); } catch { /* treat as a failed write */ }
       if (background) await yieldToSpotify();
       if (result.bundle.rev < floor()) return null;
+      // A download that finishes late must not replace a newer verified copy stored meanwhile.
+      const held = background ? ls('tess:bundle') : null;
+      if (held && held.channel === channel && Number(held.rev) > result.bundle.rev && (await verified(held))) return held;
       // With storage full, keeping the old copy would start that old release for ever. Without it the next start
       // downloads the update and runs it directly; tess:good still covers a start with no network.
       if (!json || !put('tess:bundle', json, true)) put('tess:bundle', null);
@@ -325,6 +328,96 @@
     };
     document.head.appendChild(link);
   };
+  // ---- updates while Spotify stays open (#323) ----
+  // The theme's update card reads window.__tessUpdate.offer ({ version, notes, live, seconds } or null), hears
+  // `tess:update` when it changes, and calls apply(version) when `live`. Nothing else is shared with it. An offer is
+  // only ever a copy this loader has verified and stored, which the next start would run anyway.
+  function follow(running) {
+    const EVERY = 300000;
+    let current = running, staged = null, busy = false, wait = EVERY;
+    const channelNow = () => ls('tess:settings')?.channel || 'stable';
+    // Swapping the look under a playing Spotify is not proven on a Mac yet (#323), so it needs this switch to test.
+    const canSwap = () => stored('tess:live-apply') === '1';
+    const notes = (js) => {
+      try { return JSON.parse(/^window\.__tessNotes = (\[.*\]);$/m.exec(js.slice(0, 4000))[1]).filter((n) => typeof n === 'string').slice(0, 3); } catch { return []; }
+    };
+    const api = { offer: null };
+    const offer = (b) => {
+      staged = b && b.channel === channel && channelNow() === channel && Number(b.rev) > Number(current.rev)
+        && b.version !== current.version && b.version !== ls('tess:bad') ? b : null;
+      const next = staged && { version: staged.version, notes: notes(staged.js), live: canSwap(), seconds: (Number(ls('tess:swap-ms')) || 0) / 1000 };
+      if (JSON.stringify(next) === JSON.stringify(api.offer)) return;
+      api.offer = next;
+      try { window.dispatchEvent(new Event('tess:update')); } catch {}
+    };
+    const offerStored = async () => {
+      const held = ls('tess:bundle');
+      offer(held && (await verified(held)) ? held : null);
+    };
+    const check = async () => {
+      if (busy) return;
+      busy = true;
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 10000);
+      try {
+        if (channelNow() !== channel) return offer(null);
+        // The raw address has no hourly limit, unlike the API. It only hints: fetchRelease verifies everything.
+        const m = JSON.parse(await text(`https://raw.githubusercontent.com/${REPO}/${channel}/dist/manifest.json`, { signal: abort.signal, cache: 'no-store' }));
+        if (Number(m.rev) > Math.max(Number(current.rev), Number(staged?.rev) || 0)) {
+          await fetchRelease(true);
+          await offerStored();
+          if (Number(staged?.rev) !== Number(m.rev)) throw new Error('not stored');
+        }
+        wait = EVERY;
+      } catch {
+        wait = Math.min(wait * 2, 3600000);
+      } finally {
+        clearTimeout(timeout);
+        busy = false;
+      }
+    };
+    const swap = async (b) => {
+      try {
+        window.__tess?.dispose?.();
+        run(b);
+      } catch { return false; }
+      for (let i = 0; i < 40 && !window.__tessReady; i++) await new Promise((r) => setTimeout(r, 500));
+      return !!window.__tessReady;
+    };
+    api.apply = async (version) => {
+      if (busy || !canSwap()) return false;
+      busy = true;
+      try {
+        const b = staged;
+        if (!b || b.version !== version || !(await verified(b))) return false;
+        // Checked after the wait above: the channel, the floor, the bad mark and the stored copy can all have moved.
+        if (channelNow() !== channel || Number(b.rev) < floor() || ls('tess:bad') === b.version || !sameBundle(ls('tess:bundle'), b)) return false;
+        if (!put('tess:starting', { version: b.version, channel })) return false;
+        const began = Date.now();
+        const ok = await swap(b);
+        if (ok) {
+          current = goodCache = b;
+          goodLoaded = true;
+          // The floor rises only once B is the saved fallback, or a later failure could find nothing it may run.
+          if (put('tess:good', b) && b.rev > floor()) put(floorKey, b.rev);
+          put('tess:swap-ms', Date.now() - began);
+        } else {
+          put('tess:bad', b.version);
+          await swap(current);
+        }
+        put('tess:starting', null);
+        return ok;
+      } finally {
+        busy = false;
+        await offerStored();
+      }
+    };
+    window.__tessUpdate = api;
+    // one timer for the life of the page; it backs off while GitHub cannot be reached
+    const tick = async () => { await check(); setTimeout(tick, wait); };
+    offerStored().then(() => setTimeout(tick, wait));
+  }
+
   run(bundle);
   if (!bundle || !bundle.js.includes('__tessReady')) {
     if (bgFetch) await bgFetch;
@@ -344,6 +437,8 @@
     if (bad === bundle.version) put('tess:bad', null);
     if (bgFetch) await bgFetch;
     if (!keepInterruptedMarker) put('tess:starting', null);
+    // only a theme that can show the card needs watching for
+    if (bundle.js.includes('__tessUpdate')) follow(bundle);
     return;
   }
   put('tess:bad', bundle.version);

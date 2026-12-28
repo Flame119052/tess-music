@@ -40,6 +40,11 @@ Inside Spotify (`Spotify.app/Contents/Resources/Apps/xpui`): Spicetify's wrapper
    seconds. The loader records the version and channel in `tess:starting` before execution. If startup was interrupted,
    it prefers a fix or another verified good version. An early quit alone never marks a release bad. A running theme
    that misses its readiness deadline falls back to the last verified good copy or the installed baseline.
+   While Spotify stays open, the loader reads the channel manifest every five minutes (raw GitHub, backing off on
+   failure) and stages a newer release the same way. It publishes `window.__tessUpdate = { offer, apply }` and a
+   `tess:update` event for the theme's update card (#323). `apply` swaps the look in place only with the
+   `tess:live-apply` test switch on. The card's lines come from `theme/notes.json`, signed into `theme.js` by the
+   release. `wake.sh` lets the helper skip its 20-minute wait once when it sees a new release.
 2. **Everything else** (updater, patcher, Tess Mini, doctor, loader theme): `updater.sh` reads the signed
    `dist/components.txt` for its channel (`name sha256 url source-hash` per line, plus `version` and `rev`), verifies
    the signature with `tess-verify`, refuses a lower `rev` than the channel has already installed, downloads only parts
