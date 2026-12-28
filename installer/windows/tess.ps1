@@ -200,7 +200,7 @@ function Test-Applied {
 }
 function Get-SpotifyProcess {
   if ($Test) { if ($env:TESS_TEST_SPOTIFY_RUNNING -eq '1') { return 'simulated' }; return }
-  Get-Process -Name Spotify -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($SpotifyDir + '\', 'OrdinalIgnoreCase') }
+  Get-Process -Name Spotify -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Get-Item -LiteralPath $SpotifyDir).FullName + '\', 'OrdinalIgnoreCase') }
 }
 # Only for a person at the keyboard. The background updater never closes Spotify: Windows gives no dependable answer to
 # "is music playing?" for a window hidden in the tray.
@@ -242,7 +242,8 @@ function Save-Original {
     if (-not (Test-Path -LiteralPath (Join-Path $staged 'xpui.spa'))) { throw 'Spotify''s files look incomplete. Reinstall Spotify and run this again.' }
     Set-Folder $staged $orig
   } finally { Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue }
-  Get-ChildItem -LiteralPath $TessHome -Directory -Filter 'original-*' | Where-Object { $_.FullName -ne $orig } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+  # by name: Windows may spell one folder two ways (a short alias in the environment, the long name from a listing)
+  Get-ChildItem -LiteralPath $TessHome -Directory -Filter 'original-*' | Where-Object { $_.Name -ne "original-$version" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 # Puts stock files back through the checked switch. Returns $true when Apps is stock afterwards.
 function Restore-Stock {
