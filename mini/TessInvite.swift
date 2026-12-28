@@ -326,12 +326,16 @@ struct InviteCard: View {
   var foot: some View { Rectangle().fill(LinearGradient(colors: [.clear, Color.white.opacity(0.12), .clear], startPoint: .leading, endPoint: .trailing)).frame(height: 1).padding(.horizontal, 36) }
 
   func pillTag(_ text: String, tint: Tint? = nil) -> some View {
-    Text(text)
+    // the colours are named and typed here: inline, the compiler gives up on the whole expression
+    let ink: Color = tint?.ink ?? Color.white.opacity(0.86)
+    let fill: Color = tint?.lo ?? Color.white.opacity(0.1)
+    let edge: Color = tint?.edge ?? Color.white.opacity(0.09)
+    return Text(text)
       .font(.system(size: 12, weight: .semibold))
-      .foregroundColor(tint?.ink ?? Color.white.opacity(0.86))
+      .foregroundColor(ink)
       .padding(.horizontal, 13).padding(.vertical, 5)
-      .background(Capsule().fill(tint?.lo ?? Color.white.opacity(0.1)))
-      .overlay(Capsule().strokeBorder(tint?.edge ?? Color.white.opacity(0.09), lineWidth: 1))
+      .background(Capsule().fill(fill))
+      .overlay(Capsule().strokeBorder(edge, lineWidth: 1))
   }
 
   var ask: some View {

@@ -453,22 +453,31 @@ lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still go
 # A kernel lock survives sleep and is released when its owner exits. Keep its inode even when nobody owns it.
 zmodload zsh/system || exit 0
 : >> "$LOCK.guard" || exit 0
-zsystem flock -t 0 -f update_lock_fd "$LOCK.guard" 2>/dev/null || exit 0
-lock_line=$(cat "$LOCK" 2>/dev/null)
-case $lock_line in
-  # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
-  *:*:*:*) if lock_owner_alive "$lock_line"; then exit 0; fi ;;
-  # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
-  *:*:*) old_pid=${lock_line#*:}; old_pid=${old_pid%%:*}
-    if kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
-  # an even older one wrote an empty marker, which names nobody
-  *) if [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ]; then exit 0; fi ;;
-esac
 lock_owner="updater:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-# Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
-# folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
-[ -d "$LOCK" ] && rm -rf "$LOCK"
-printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" || exit 0
+take_update_lock() {  # <seconds to wait for the kernel lock>: 0 once this run holds both
+  local line old_pid busy=""
+  zsystem flock -t $1 -f update_lock_fd "$LOCK.guard" 2>/dev/null || return 1
+  line=$(cat "$LOCK" 2>/dev/null)
+  case $line in
+    # this version's line, whoever wrote it; two updates are already kept apart by the kernel lock above
+    *:*:*:*) lock_owner_alive "$line" && busy=1 ;;
+    # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+    *:*:*) old_pid=${line#*:}; old_pid=${old_pid%%:*}
+      kill -0 "$old_pid" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && busy=1 ;;
+    # an even older one wrote an empty marker, which names nobody
+    *) [ -e "$LOCK" ] && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && busy=1 ;;
+  esac
+  if [ -z "$busy" ]; then
+    # Written beside the marker and renamed, so a run reading it never sees half a line. A stale marker left as a
+    # folder would swallow the rename and be re-dated, so it is cleared once the lock is free.
+    [ -d "$LOCK" ] && rm -rf "$LOCK"
+    printf '%s\n' "$lock_owner" > "$LOCK.new" && mv -f "$LOCK.new" "$LOCK" && return 0
+  fi
+  zsystem flock -u "$update_lock_fd" 2>/dev/null || true
+  update_lock_fd=""
+  return 1
+}
+take_update_lock 0 || exit 0
 owns_update_lock() { [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ]; }
 require_update_lock() { owns_update_lock || exit 0; }
 release_update_lock() {
@@ -539,7 +548,7 @@ PERM_WORDS="macOS stopped Tess from changing Spotify. Spotify still works.
 Open System Settings › Privacy & Security › App Management. If tess-patcher, or the app named in macOS's notice, is listed, turn it on. Then press Try again.
 
 Missed this? $MANUAL_STEP"
-want_prompt=""; prompt_child=""; user_try=""; theme_pending=""
+want_prompt=""; prompt_child=""; user_try=""; theme_pending=""; reservation=""
 
 # A sandbox opens no window, so a test that has to prove how often a person was asked cannot see the card. Setting this
 # path records every prompt and result that was actually put in front of a person; it is only read in a sandbox.
@@ -554,7 +563,9 @@ perm_save() {  # <used> <due> <granted> <failed>
   printf 'used=%s\ndue=%s\ngranted=%s\nfailed=%s\n' "$1" "$2" "$3" "$4" > "$PERM.new" && mv -f "$PERM.new" "$PERM"
 }
 perm_set_granted() { [ -f "$PERM" ] && perm_save "$(perm_get used)" "$(perm_get due)" "$1" "$(perm_get failed)"; return 0; }
-perm_done() { rm -f "$PERM"; }
+# The request is over: the write happened, nothing is pending, or what stopped Tess turned out not to be macOS. A prompt
+# queued earlier in this same run goes with it.
+perm_done() { rm -f "$PERM"; want_prompt=""; }
 # Whether an automatic probe, apply or swap may run at all.
 may_try() {
   [ -f "$PERM" ] || return 0
@@ -603,16 +614,24 @@ forget_prompt() { [ -n "$lock_owner" ] && [ "$(cat "$PROMPT_OWNER" 2>/dev/null)"
 reserve_prompt() {
   local owner=$(cat "$PROMPT_OWNER" 2>/dev/null) used=$(perm_get used) wait=86400
   [ -n "$owner" ] && lock_owner_alive "$owner" && return 1
-  [ "$used" -lt 3 ] || return 1
+  # only a request that is still there, due and not yet allowed
+  [ -f "$PERM" ] && [ "$used" -lt 3 ] && [ "$(perm_get granted)" = 0 ] && [ "$(now)" -ge "$(perm_get due)" ] || return 1
   [ "$used" -ge 1 ] && wait=259200
   perm_save $((used + 1)) $(($(now) + wait)) 0 "$(perm_get failed)" || return 1
+  reservation=$(cat "$PERM")
   printf '%s\n' "$lock_owner" > "$PROMPT_OWNER"
 }
 # A prompt no one could see gives its place back, a few times at most.
+# Another run may have saved a grant or finished the write while the prompt was trying, so the lock is taken again and
+# only the reservation exactly as this run made it is changed.
 unreserve_prompt() {
+  take_update_lock 10 || return 0
   local failed=$(perm_get failed)
-  [ "$failed" -lt 3 ] || return 0
-  perm_save $(($(perm_get used) - 1)) $(($(now) + 3600)) 0 $((failed + 1))
+  if [ "$failed" -lt 3 ] && [ "$(cat "$PROMPT_OWNER" 2>/dev/null)" = "$lock_owner" ] &&
+     [ "$(cat "$PERM" 2>/dev/null)" = "$reservation" ]; then
+    perm_save $(($(perm_get used) - 1)) $(($(now) + 3600)) 0 $((failed + 1))
+  fi
+  release_update_lock
 }
 macos_has_app_management() { local v=$(sw_vers -productVersion 2>/dev/null); [ "${v%%.*}" -ge 13 ] 2>/dev/null; }
 # Waited for with `wait`, so a stop order (an installer about to run) is obeyed at once and takes the prompt with it.
@@ -663,12 +682,12 @@ ask_then_leave() {
   scratch=$(mktemp -d) || return 0
   show_prompt "$scratch"; rc=$?
   rm -rf "$scratch"
+  [ "$rc" -ne 2 ] || unreserve_prompt
   forget_prompt
   case $rc in
     0) # a fresh run that checks everything again, not the rest of this one
        rm -rf "$TMP"
        exec /usr/bin/env TESS_FORCE=1 TESS_AFTER_GRANT=1 /bin/zsh "$HOME_TESS/updater.sh" ;;
-    2) unreserve_prompt ;;
   esac
   return 0
 }
@@ -903,10 +922,10 @@ reapply() {
   case $cw in
     0) ;;
     3) perm_refused "$spv"; return 0 ;;
-    4) touch "$tried"
+    4) touch "$tried"; perm_done
        problem "Spotify $spv: its files belong to another user; Spotify left stock"
        notify "Spotify updated, and its files belong to another account on this Mac. Run: tess repair"; return 0 ;;
-    *) touch "$tried"
+    *) touch "$tried"; perm_done
        problem "Spotify $spv: couldn't check whether Tess may change Spotify (code $cw); Spotify left stock"; return 0 ;;
   esac
   local running=$(spotify_running && echo 1)
@@ -946,6 +965,7 @@ reapply() {
     # The patcher exits 1 for every failure, so only a refusal of Spotify's own folder counts as a permission block.
     perm_probe; cw=$?
     if [ "$cw" -eq 3 ]; then rm -f "$tried"; perm_refused "$spv"; return 0; fi
+    perm_done
     notify "Spotify updated to a version Tess doesn't support yet. Spotify works normally; Tess comes back by itself once it's supported."
     trouble=1
     log "Spotify $spv: Tess couldn't apply yet; Spotify left stock (tried again when a newer patcher arrives)"
@@ -1142,7 +1162,7 @@ while read -r name sha url _src; do
       perm_probe; case $? in
         0) ;;
         3) perm_refused theme; continue ;;
-        *) problem "theme: Spotify's folder cannot be changed; left as it was"; continue ;;
+        *) perm_done; problem "theme: Spotify's folder cannot be changed; left as it was"; continue ;;
       esac
       if spotify_running && spotify_playing; then perm_set_granted 1; continue; fi
       # Written before the switch and renamed after it: a record that cannot be written must stop the switch, not leave
@@ -1160,7 +1180,8 @@ while read -r name sha url _src; do
       if ! swap_apps "$TMP/theme-spotify/Apps"; then
         problem "theme: checked Spotify swap failed"; restore_settings
         # the staged copy can be refused too; only Spotify's own folder saying so means App Management
-        perm_probe; [ $? -eq 3 ] && perm_refused theme
+        perm_probe
+        if [ $? -eq 3 ]; then perm_refused theme; else perm_done; fi
         continue
       fi
       installed_player=$(player_id) || continue ;;

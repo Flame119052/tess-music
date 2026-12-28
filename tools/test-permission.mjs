@@ -302,5 +302,172 @@ function installing() {
   assert.ok(!existsSync(join(s.box, 'card.log')), 'the version 2 card is not opened');
 }
 
+// 11. A patcher that arrives in the same run and gets through leaves nothing to ask about.
+{
+  const s = box({ stock: true });
+  const dist = join(s.box, 'new-patcher');
+  mkdirSync(dist);
+  // the same stand-in without the block, as a signed patcher part
+  const next = join(s.box, 'next-patcher');
+  mkdirSync(next);
+  const bin = join(s.tess, 'bin', 'patcher');
+  writeFileSync(join(next, 'tess-patcher'), read(join(bin, 'tess-patcher')).replace(`[ -f "${s.blocked}" ] && exit 3; `, ''));
+  writeFileSync(join(next, 'tess-verify'), read(join(bin, 'tess-verify')));
+  chmodSync(join(next, 'tess-patcher'), 0o755);
+  chmodSync(join(next, 'tess-verify'), 0o755);
+  execFileSync('tar', ['-czf', join(dist, 'patcher.tgz'), '-C', next, '.']);
+  writeFileSync(s.env.TESS_COMPONENTS, `patcher ${sha(readFileSync(join(dist, 'patcher.tgz')))} test://patcher.tgz src\nversion 9.9.9\n`);
+  s.at(T0, { TESS_INSTALL_DIST: dist });
+  assert.equal(s.applied(), 1, 'the new patcher applied Tess');
+  assert.equal(s.shown(), 0, 'so nobody is asked for anything');
+  assert.ok(!existsSync(s.perm), 'and no request is left behind');
+}
+
+// 12. After a grant, a failure that is not macOS's is an ordinary one again: once, not on every run.
+for (const [what, extra] of [['an unsupported version', { TESS_APPLY_FAIL: '1' }], ["another account's files", { TESS_CAN_WRITE: '4' }]]) {
+  const s = box({ stock: true });
+  s.at(T0);
+  rmSync(s.blocked);
+  writeFileSync(join(s.state, 'permission-retry'), '');
+  if (extra.TESS_CAN_WRITE) {
+    // allowed when the helper is asked to look, another account's by the time it writes
+    s.at(T0 + 60, { TESS_PLAYING: '1', TESS_TEST_SPOTIFY_RUNNING: '1' });
+    assert.equal(s.state_().granted, '1');
+  }
+  s.at(T0 + 120, extra);
+  const log = () => lines(join(s.tess, 'guard.log')).filter((l) => /couldn't apply yet|belong to another user/.test(l)).length;
+  assert.equal(log(), 1, `${what} is reported`);
+  s.at(T0 + 180, extra);
+  s.at(T0 + 10 * DAY, extra);
+  assert.equal(log(), 1, `${what} is not retried or announced again by scheduled runs`);
+  assert.ok(!existsSync(s.perm), 'the permission request is over');
+}
+
+// 13. A prompt that could not be shown gives its turn back only if nothing changed while it was trying.
+for (const [what, change, check] of [
+  ['nothing', ':', (s) => assert.equal(s.state_().used, '0', 'the turn is given back')],
+  ['a saved grant', `printf 'used=1\\ndue=5\\ngranted=1\\nfailed=0\\n' > "$PERM"`, (s) => {
+    assert.equal(s.state_().granted, '1', 'a grant saved meanwhile is kept');
+    assert.equal(s.state_().used, '1');
+  }],
+  ['a finished write', 'rm -f "$PERM"', (s) => assert.ok(!existsSync(s.perm), 'a finished request is not brought back')],
+]) {
+  const s = box({ stock: true });
+  s.env.TESS_TEST_PERMISSION_UI = '1';
+  writeFileSync(join(s.bin, 'osascript'), `#!/bin/sh\nPERM="${s.perm}"\n${change}\nexit 1\n`);
+  chmodSync(join(s.bin, 'osascript'), 0o755);
+  s.at(T0);
+  assert.equal(s.shown(), 1, `${what}: the dialog was tried`);
+  check(s);
+  assert.ok(!existsSync(join(s.state, 'prompt-owner')));
+}
+
+// 14. A helper that cannot be started: the request stays for it, and the terminal does not look in its place.
+function refusedKickstart(s, command) {
+  const before = lines(s.probes).length;
+  const r = spawnSync('/bin/sh', [command, 'update'], { env: { ...s.env, TESS_KICKSTART_FAIL: '1', TESS_TEST_NOW: String(T0 + 60) }, encoding: 'utf8' });
+  assert.notEqual(r.status, 0, 'it does not claim to have checked');
+  assert.match(r.stdout, /couldn't start its background helper/);
+  assert.ok(existsSync(join(s.state, 'permission-retry')), 'the request waits for the helper');
+  assert.equal(lines(s.probes).length, before, 'and the terminal asked macOS nothing');
+  const status = () => execFileSync('/bin/sh', [command, 'status'], { env: s.env, encoding: 'utf8' });
+  assert.match(status(), /needs your OK/);
+  writeFileSync(s.perm, 'used=1\ndue=5\ngranted=1\nfailed=0\n');
+  assert.match(status(), /Waiting: +Tess is allowed; it finishes once music is paused/);
+}
+{
+  const s = box({ stock: true });
+  s.at(T0);
+  const command = join(s.tess, 'tess');
+  writeFileSync(command, readFileSync(join(root, 'installer/tess-command.sh')));
+  refusedKickstart(s, command);
+}
+{
+  // the copy of `tess` that the installer writes
+  const s = installing();
+  rmSync(s.blocked);
+  const installed = spawnSync('/bin/sh', s.args, { env: s.envFor(), encoding: 'utf8', timeout: 60000 });
+  assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+  writeFileSync(s.perm, 'used=1\ndue=5\ngranted=0\nfailed=0\n');
+  refusedKickstart(s, join(s.tess, 'tess'));
+}
+
+// 15. A Mac on the public 0.2.61 updater: its first pass, then this build's next ordinary run.
+const oldUpdater = readFileSync(join(root, 'tools/fixtures/upgrade/0.2.61/tess-updater.sh'));
+assert.equal(sha(oldUpdater), '02428d82453a09edbabfe07b16f4fb4409d8b891d720f3663abb88011e90575a', 'the pinned 0.2.61 release asset');
+const newUpdater = readFileSync(join(root, 'installer/updater.sh'));
+function publicMac(s, dist) {
+  writeFileSync(join(s.tess, 'updater.sh'), oldUpdater);
+  writeFileSync(join(dist, 'updater.sh'), newUpdater);
+  s.env.TESS_INSTALL_DIST = dist;
+  // the public run, and then ordinary ones: nothing forced
+  s.env.TESS_FORCE = '';
+}
+const aged = (s) => { const stamp = join(s.state, '.checked'); if (existsSync(stamp)) utimesSync(stamp, 1, 1); };
+{
+  // blocked and stock: the old markers are real, and one helper does not download the first time
+  const s = box({ stock: true });
+  const dist = join(s.box, 'release');
+  mkdirSync(dist);
+  publicMac(s, dist);
+  card(s, 'exit 1', 2);
+  // the plain dialog this build uses instead: the person presses Later
+  writeFileSync(join(s.bin, 'osascript'), '#!/bin/sh\necho Later\n');
+  chmodSync(join(s.bin, 'osascript'), 0o755);
+  const doctor = read(join(s.tess, 'doctor.sh')) + '# next\n';
+  writeFileSync(s.env.TESS_COMPONENTS, `doctor ${sha(doctor)} test://doctor.sh src\nupdater ${sha(newUpdater)} test://updater.sh src\nversion 9.9.9\n`);
+  s.run();
+  for (const marker of ['.asked-1.3.9.2055', '.reapply-tried-1.3.9.2055', '.perm-card-v2-1.3.9.2055']) {
+    assert.ok(existsSync(join(s.state, marker)), `0.2.61 left ${marker}`);
+  }
+  assert.equal(sha(readFileSync(join(s.tess, 'updater.sh'))), sha(newUpdater), 'and installed this build');
+  assert.ok(!existsSync(join(s.state, 'doctor')), 'while the doctor did not download');
+  const asked = lines(join(s.box, 'card.log')).length;
+
+  writeFileSync(join(dist, 'doctor.sh'), doctor);
+  const now = Math.floor(Date.now() / 1000);
+  aged(s);
+  s.at(now);
+  assert.equal(s.state_().used, '1', 'the next run counts the old prompt');
+  assert.equal(s.shown(), 0, 'and does not ask again the same day');
+  assert.equal(read(join(s.state, 'doctor')).trim(), sha(doctor), 'and finishes the partial download');
+  s.at(now + DAY + 60);
+  assert.equal(s.shown(), 1, 'asked again a day later');
+  assert.equal(s.state_().used, '2');
+  assert.equal(lines(join(s.box, 'card.log')).length, asked, 'never on the old card');
+  rmSync(s.blocked);
+  writeFileSync(join(s.state, 'permission-retry'), '');
+  s.at(now + DAY + 120);
+  assert.equal(s.applied(), 1, 'allowed: applied');
+  assert.ok(!existsSync(s.perm));
+}
+{
+  // the old updater recorded the theme; this build stages that same digest once more (#293), with no new release
+  const s = themed();
+  rmSync(s.blocked);
+  publicMac(s, s.env.TESS_INSTALL_DIST);
+  writeFileSync(s.env.TESS_COMPONENTS, `${read(s.env.TESS_COMPONENTS)}updater ${sha(newUpdater)} test://updater.sh src\n`);
+  const release = read(s.env.TESS_COMPONENTS);
+  s.run();
+  const digest = read(join(s.state, 'theme')).trim();
+  assert.ok(digest, '0.2.61 recorded the theme');
+  assert.ok(!existsSync(join(s.state, 'theme-staged')));
+  writeFileSync(s.blocked, '');
+  aged(s);
+  s.at(T0);
+  assert.equal(s.shown(), 1, 'the restage is blocked, so the person is asked');
+  rmSync(s.blocked);
+  writeFileSync(join(s.state, 'permission-retry'), '');
+  s.at(T0 + 60);
+  assert.match(read(join(s.state, 'theme-staged')), new RegExp(`^${digest} `), 'staged once allowed');
+  assert.ok(!existsSync(s.perm));
+  assert.equal(read(s.env.TESS_COMPONENTS), release, 'with no new release');
+  const staged = () => lines(join(s.tess, 'guard.log')).filter((l) => l.endsWith('theme: updated')).length;
+  const count = staged();
+  aged(s);
+  s.at(T0 + 120);
+  assert.equal(staged(), count, 'and only once');
+}
+
 for (const dir of boxes) rmSync(dir, { recursive: true, force: true });
 console.log('permission tests passed (schedule, grant while playing, manual retry, old markers, offline, theme updates, status, locks, installer wait)');

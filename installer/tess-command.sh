@@ -153,6 +153,10 @@ case "$1" in
         echo "Tess is checking again in the background. A notification tells you the result."
         exit 0
       fi
+      # Looking from this terminal would answer for the terminal, not the helper. The request stays for the helper.
+      echo "Tess couldn't start its background helper, so it hasn't checked yet. Your request is saved."
+      echo "Log out and back in (or restart this Mac) to start it."
+      exit 1
     fi
     /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
   repair) V="$T/bin/patcher/tess-verify"; [ -x "$V" ] || { echo "Tess's verifier is missing; run the install line to repair Tess."; exit 1; }; exec /usr/bin/env TESS_CHANNEL="$(channel)" TESS_VERIFY="$V" /bin/sh "$T/installer.sh" ;;
@@ -262,8 +266,12 @@ case "$1" in
     fi
     echo "Running in Spotify:     $RUNNING"
     if [ -f "$T/state/permission" ]; then
+      if grep -qx granted=1 "$T/state/permission"; then
+        echo "Waiting:                Tess is allowed; it finishes once music is paused"
+      else
       USED=$(sed -n 's/^used=//p' "$T/state/permission")
       echo "Waiting:                a Tess update needs your OK (asked $USED of 3)"
+      fi
       echo "  Open System Settings > Privacy & Security > App Management. If tess-patcher, or the app named in macOS's notice,"
       echo "  is listed, turn it on. Then run: \"$T/tess\" update"
     fi
