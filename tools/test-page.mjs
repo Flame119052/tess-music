@@ -3380,7 +3380,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const light = `document.querySelector('#tess-ambient canvas.on').toDataURL()`;
       const before = await page.run(light);
       const glowing = `document.querySelector('#tess-dial .td-glow').classList.contains('on')`;
-      await page.run(`document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))`);
+      // The ring's order changes with the date, and the DJ's card never tints (its picture cannot be read): step past it.
+      await page.run(`(() => {
+        const right = () => document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }));
+        right();
+        if (/DJ-/.test(document.querySelector('#tess-dial .td-cover.on img').src)) right();
+      })()`);
       assert.ok(await page.until(glowing, 3000), 'the Dial takes a tint of the chosen cover');
       await settle(page, 900);
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'dial-browsing.png'), await page.screenshot());
