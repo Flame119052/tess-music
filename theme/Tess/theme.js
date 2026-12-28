@@ -12791,7 +12791,11 @@ Object.defineProperty(window, 'TessDialPick', {
   const route = () => Spicetify.Platform.History.location?.pathname || '';
   const isHome = () => route() === '/' || route() === '/home';
   const el = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
+  // A Home card's title id is its URI plus, on many rows, the card's place in the row ("\u2026-6"). Spotify opens no artist or
+  // album page for that: an artist stayed on "Loading", an album said something went wrong and took the page view with it.
+  const bare = (uri) => uri.replace(/^(spotify:(?:artist|album|playlist|show|episode|track):[A-Za-z0-9]+)-\d+$/, '$1');
   const pathOf = (uri) => {
+    uri = bare(uri); // also for one already remembered with the number on it
     if (uri === 'spotify:local-files') return '/collection/local-files';
     try { return Spicetify.URI.fromString(uri).toURLPath(true); } catch { const [, t, id] = uri.split(':'); return `/${t}/${id}`; }
   };
@@ -13109,7 +13113,7 @@ Object.defineProperty(window, 'TessDialPick', {
         if (all) all.before(button);
         else { button.classList.add('alone'); shelf.prepend(button); }
         button.onclick = () => {
-          const uris = [...shelf.querySelectorAll('[id^="card-title-spotify:"]')].map(n => n.id.slice('card-title-'.length));
+          const uris = [...shelf.querySelectorAll('[id^="card-title-spotify:"]')].map(n => bare(n.id.slice('card-title-'.length)));
           for (const link of shelf.querySelectorAll('a[href]')) {
             const match = link.getAttribute('href').match(/^\/(album|playlist|artist|track|show|episode)\/([a-zA-Z0-9]+)/);
             if (match) uris.push('spotify:' + match[1] + ':' + match[2]);
@@ -13153,7 +13157,8 @@ Object.defineProperty(window, 'TessDialPick', {
       const shelfId = shelfKey(shelf);
       const source = shelfSource(shelf.querySelector('h2')?.textContent);
       shelf.querySelectorAll('[data-encore-id="card"]').forEach((card, position) => {
-        const uri = card.querySelector('[id^="card-title-spotify:"]')?.id.replace('card-title-', '');
+        const id = card.querySelector('[id^="card-title-spotify:"]')?.id;
+        const uri = id && bare(id.replace('card-title-', ''));
         const img = card.querySelector('img')?.src || '';
         if (!uri || !img) return;
         out.push({
