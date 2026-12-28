@@ -729,8 +729,10 @@
     }
     sideMarqueeMut.disconnect();
     sideMarqueeRes.disconnect();
-    sideMarqueeMut.observe(line, { characterData: true, subtree: true });
+    // React can swap the whole text node, and a font or a shorter name can resize the line but not its box
+    sideMarqueeMut.observe(line, { characterData: true, childList: true, subtree: true });
     sideMarqueeRes.observe(box);
+    sideMarqueeRes.observe(line);
   }
   function clearSideMarquee() {
     sideMarqueeMut?.disconnect();
@@ -2916,6 +2918,7 @@
             <svg viewBox="0 0 60 250"><defs>${WAND}</defs><circle cx="30" cy="25" r="19.5" fill="#0a0909" stroke="#fff" stroke-opacity=".2"/><use href="#ob-wand"/></svg></div>
         </div>
         <button type="button" class="tu-open" aria-expanded="false" aria-label="See what changed"></button>
+        <button type="button" class="tu-min" aria-label="Minimize"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
         <button type="button" class="tu-close" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
         <ul>${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
         ${offer ? `<p>${live ? `${takes}Music keeps playing.` : 'It applies the next time Spotify starts.'}</p>` : ''}
@@ -2949,13 +2952,73 @@
     P.addEventListener('songchange', redress);
     onDispose(() => P.removeEventListener('songchange', redress));
     // every way the card goes ends here; a paused player may not change song for hours
-    card.remove = () => { P.removeEventListener('songchange', redress); cancelAnimationFrame(winding); Element.prototype.remove.call(card); };
+    // In the window's bottom right corner; above the bar only where the bar reaches into that corner. Dragged, it keeps
+    // its distance from those two edges, so it stays put as the window changes size.
+    let held = null;
+    try { held = JSON.parse(localStorage.getItem('tess:update-place')); } catch {}
+    const place = () => {
+      if (!card.isConnected) return;
+      const w = card.offsetWidth, h = card.offsetHeight, within = (v, max) => `${Math.round(Math.max(8, Math.min(v, max)))}px`;
+      let right = 16, bottom = 18;
+      if (held) ({ right, bottom } = held);
+      else {
+        const b = bar.getBoundingClientRect();
+        if (b.width && b.right + 10 > innerWidth - right - w) bottom = innerHeight - b.top + 10;
+      }
+      card.style.right = within(right, innerWidth - w - 8);
+      card.style.bottom = within(bottom, innerHeight - h - 8);
+    };
+    const sized = new ResizeObserver(place);
+    sized.observe(card); sized.observe(bar);
+    addEventListener('resize', place);
+    const unplace = () => { sized.disconnect(); removeEventListener('resize', place); };
+    onDispose(unplace);
+    place();
+    let drag = null, droppedAt = -1000;
+    card.addEventListener('pointerdown', (e) => {
+      if (e.button || e.target.closest('.tu-close, .tu-min, .tu-actions')) return;
+      const r = card.getBoundingClientRect();
+      drag = { x: e.clientX, y: e.clientY, right: innerWidth - r.right, bottom: innerHeight - r.bottom, on: false };
+      follow(true); // on the window: a quick flick leaves the small strip before it could hold the pointer
+    });
+    const move = (e) => {
+      if (!drag) return;
+      if (!e.buttons) return drop();
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.on) {
+        if (Math.hypot(dx, dy) < 5) return;
+        drag.on = true;
+      }
+      held = { right: drag.right - dx, bottom: drag.bottom - dy };
+      place();
+    };
+    const drop = () => {
+      follow(false);
+      if (drag?.on) {
+        held = { right: parseFloat(card.style.right), bottom: parseFloat(card.style.bottom) };
+        try { localStorage.setItem('tess:update-place', JSON.stringify(held)); } catch {}
+        droppedAt = performance.now();
+      }
+      drag = null;
+    };
+    function follow(on) {
+      const f = on ? addEventListener : removeEventListener;
+      f('pointermove', move); f('pointerup', drop); f('pointercancel', drop);
+    }
+    onDispose(() => follow(false));
+    // the click that ends a drag opens nothing; only a pointer's click (detail), never a key's
+    card.addEventListener('click', (e) => { if (e.detail && performance.now() - droppedAt < 100) { e.preventDefault(); e.stopPropagation(); } }, true);
+    card.remove = () => { unplace(); follow(false); P.removeEventListener('songchange', redress); cancelAnimationFrame(winding); Element.prototype.remove.call(card); };
     if (offer) needle(false); else requestAnimationFrame(() => needle(true, true));
     if (offer) card.dataset.offer = version;
     mark(version);
     const close = () => card.remove();
     card.querySelector('.tu-skip').onclick = card.querySelector('.tu-close').onclick = close;
-    card.querySelector('.tu-open').onclick = () => {
+    const opener = card.querySelector('.tu-open');
+    // minimized it is the record alone, and stays until it is dealt with
+    card.querySelector('.tu-min').onclick = () => { card.classList.add('min'); opener.setAttribute('aria-label', 'Show the update'); opener.focus({ preventScroll: true }); };
+    opener.onclick = () => {
+      if (card.classList.contains('min')) { card.classList.remove('min'); opener.setAttribute('aria-label', 'See what changed'); return; }
       card.classList.add('open');
       dress(false); // a larger record holds more grooves
       card.querySelector('.tu-actions button').focus({ preventScroll: true });
@@ -2963,7 +3026,7 @@
     if (!offer) {
       let left = 20;
       const leaving = setInterval(() => {
-        if (!card.isConnected || card.classList.contains('open')) return clearInterval(leaving);
+        if (!card.isConnected || card.matches('.open, .min') || held) return clearInterval(leaving);
         if (!document.hidden && !card.matches(':hover, :focus-within') && --left <= 0) close();
       }, 1000);
       onDispose(() => clearInterval(leaving));

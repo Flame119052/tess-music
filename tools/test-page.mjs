@@ -628,6 +628,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('!document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 1500), 'the short name stops scrolling');
       assert.equal(await page.run(`getComputedStyle(document.querySelector('.npv-artist [data-tess-marquee-text]')).animationName`), 'none');
     }),
+    it('the artist line refits when its text node is replaced, so a name that fits is never faded', 'long-title', async (page) => {
+      assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
+      await settle(page, 300);
+      await page.run(`document.querySelector('.npv-artist a span').textContent = 'Short'`);
+      assert.ok(await page.until('!document.querySelector(".npv-artist").hasAttribute("data-tess-scrolling")', 1500), 'the short name is not faded');
+    }),
     it('the artist line refits when its panel box resizes', 'long-title', async (page) => {
       assert.ok(await page.until('document.querySelector(".npv-artist")?.hasAttribute("data-tess-scrolling")', 4000));
       await page.run(`(() => { const p = document.querySelector('.Root__right-sidebar-peek'); p.style.width = '1000px'; document.getElementById('main').style.right = '1000px'; })()`);
@@ -5778,6 +5784,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.deepEqual(await page.run(`(() => { const c = ${card}.getBoundingClientRect(); return [...document.querySelectorAll('#tess-bar button, #tess-bar input, #tess-dial button, .tn-look button')].filter((n) => n.checkVisibility()).filter((n) => { const r = n.getBoundingClientRect(); return r.width && r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top; }).map((n) => n.className + n.textContent); })()`), [], `covers no music control at ${width}${open ? ', open' : ''}`);
       }
       assert.ok(await page.run(`${card}.querySelector('ul').checkVisibility() && ${card}.querySelector('.tu-skip').checkVisibility()`), 'opened, it says the rest');
+      assert.ok(await page.run(`(() => { const r = ${card}.getBoundingClientRect(); return innerWidth - r.right <= 24 && r.right <= innerWidth && r.bottom <= innerHeight; })()`), 'it sits against the right edge, inside the window');
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'update-landed.png'), await page.screenshot());
       await reload();
       assert.equal(await page.run(card), null, 'shown once');
@@ -5787,6 +5794,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(`${card}.querySelectorAll('li').length`), 3);
       assert.equal(await page.run(`${card}.querySelector('li b, .tu-now')`), null, 'notes are text, and no live swap unless the loader says so');
       await offer({ version: '9.0.3', notes: ['newer'], live: true, seconds: 3.2 });
+      await settle(page, 600);
+      await page.run(`${card}.querySelector('.tu-min').click()`);
+      assert.ok(await page.run(`${card}.offsetWidth < 70 && ${card}.offsetHeight < 70`), 'minimized without opening');
+      await page.run(`${card}.querySelector('.tu-open').click()`);
+      assert.ok(await page.run(`!${card}.classList.contains('open') && !${card}.classList.contains('min')`), 'a click brings the strip back, not the whole card');
+      const from = await page.run(`(() => { const r = ${card}.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2, left: r.left, top: r.top }; })()`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x - 200, y: from.y - 150, button: 'left', buttons: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x - 200, y: from.y - 150, button: 'left', buttons: 0, clickCount: 1 });
+      const moved = await page.run(`(() => { const r = ${card}.getBoundingClientRect(); return { left: r.left, top: r.top, open: ${card}.classList.contains('open') }; })()`);
+      assert.ok(Math.abs(moved.left - (from.left - 200)) < 3 && Math.abs(moved.top - (from.top - 150)) < 3 && !moved.open, 'dragged without opening: ' + JSON.stringify({ from, moved }));
       assert.equal(await page.run('document.querySelectorAll("#tess-update").length'), 1, 'a newer release replaces the card');
       assert.match(await page.run(text), /about 4 seconds\. Music keeps playing/);
       if (process.env.SHOTS) {
@@ -5797,7 +5815,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         }
       }
       await page.run(`${card}.querySelector('.tu-now').click(); ${card}?.querySelector('.tu-now')?.click()`);
-      assert.ok(await page.until(`!${card}`, 2000), 'closes once applied');
+      assert.ok(await page.until(`!${card}`, 2000), 'closes once applied: ' + await page.run(`JSON.stringify({ applied: __applied, card: ${card}?.outerHTML.slice(0, 300) })`));
       assert.deepEqual(await page.run('__applied'), ['9.0.3'], 'a second click does nothing');
       await offer({ version: '9.0.3', notes: ['newer'] });
       assert.equal(await page.run(card), null, 'not offered twice');
