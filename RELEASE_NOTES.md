@@ -1,7 +1,8 @@
-# Tess 3.0.4 beta
+# Tess 3.0.5 beta
 
-Source: [`dace1d93f663`](https://github.com/Flame119052/tess-music/commit/dace1d93f663a7462b5a1328b771e11c389b7e06)
+Source: [`5583031fc836`](https://github.com/Flame119052/tess-music/commit/5583031fc836a45de3ed0de8196716573a17183b)
 
 ## Changes since the previous beta
 
-- [#338](https://github.com/Flame119052/tess-music/pull/338) Dial: artist and album pages open again (@Flame119052)
+- [#339](https://github.com/Flame119052/tess-music/pull/339) Take the unused phone app out, and write down what a phone remote could do (@Flame119052)
+- [#340](https://github.com/Flame119052/tess-music/pull/340) Readable discography name, no colour left behind, lyrics never cut off (@Flame119052)
