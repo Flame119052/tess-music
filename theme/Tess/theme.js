@@ -5998,7 +5998,7 @@ Object.defineProperty(window, 'TessTour', {
         const url = picture(li);
         if (url) li.style.setProperty('--tess-slide', `url("${url}")`);
       }
-      mark(d, 'data-tess-sheet');
+      mark(d, 'data-tess-artist-sheet');
     }
   };
   // ---------------- pop-ups: menus, dialogs, pickers and pop-overs share one glass ----------------
@@ -6065,7 +6065,7 @@ Object.defineProperty(window, 'TessTour', {
       pops.add(box);
     }
     for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], .GenericModal')) {
-      if (d.closest('[id^="tess-"], .ts-panel, [data-tippy-root], [data-tess-sheet]') || d.querySelector('[role="dialog"], [role="alertdialog"], dialog, .GenericModal')) continue;
+      if (d.closest('[id^="tess-"], .ts-panel, [data-tippy-root], [data-tess-artist-sheet]') || d.querySelector('[role="dialog"], [role="alertdialog"], dialog, .GenericModal')) continue;
       const box = popSurface(d);
       if (!box) continue;
       mark(box, 'data-tess-dialog');
