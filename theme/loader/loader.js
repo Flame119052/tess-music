@@ -336,8 +336,8 @@
     const EVERY = 300000;
     let current = running, staged = null, busy = false, wait = EVERY;
     const channelNow = () => ls('tess:settings')?.channel || 'stable';
-    // Swapping the look under a playing Spotify is not proven on a Mac yet (#323), so it needs this switch to test.
-    const canSwap = () => stored('tess:live-apply') === '1';
+    // Proven on a Mac with a song playing: no pause or jump through six swaps (#323, D-254). '0' turns it off.
+    const canSwap = () => stored('tess:live-apply') !== '0';
     const notes = (js) => {
       try { return JSON.parse(/^window\.__tessNotes = (\[.*\]);$/m.exec(js.slice(0, 4000))[1]).filter((n) => typeof n === 'string').slice(0, 3); } catch { return []; }
     };
