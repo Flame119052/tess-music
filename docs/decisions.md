@@ -1705,3 +1705,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   `fillWords`: only the sung word moves, its own word wake starts it (no extra clock), and the fill is dropped when the
   card is scrolled away or hidden. Considered: giving the line its own layer as in full screen (no measurable saving on
   the small card); a fill updated once a second (visibly steps).
+
+- **D-250 · 28 Dec 2026 · Owner and Agent** — Every release gets one small card (#323): Skip this time and Never show
+  again hide it, and updates still install. It takes no focus, stays quiet over the welcome and What's New, and offers
+  Update now only when the loader says a live swap is safe. Considered: a modal sheet (interrupts the music); a native
+  macOS dialog (cannot share the opt-out, and three buttons at most).

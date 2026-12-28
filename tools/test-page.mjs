@@ -5299,5 +5299,60 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`Spicetify.Player.setShuffle(true); __fake.emitPlayerEvent('update', { data: Spicetify.Player.data })`);
       assert.ok(await page.until(`document.querySelector('#tess-np .tn-shuffle').classList.contains('active')`, 4000), 'follows a change made elsewhere');
     }),
+    it('update card: once per release, after an update and for a staged one, and never after opting out (#323)', 'normal', async (page) => {
+      const card = 'document.getElementById("tess-update")';
+      const text = `(${card}?.textContent || '').replace(/\\s+/g, ' ')`;
+      const reload = async () => {
+        // keep=1: the stand-in page otherwise empties Tess's storage on every load
+        const url = await page.run('(() => { const u = new URL(location.href); u.searchParams.set("keep", "1"); u.searchParams.set("n", Date.now()); return u.href; })()');
+        await page.send('Page.navigate', { url });
+        await wait(600);
+        assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), 'Tess starts again');
+      };
+      const offer = (o) => page.run(`window.__applied = []; window.__tessUpdate = { offer: ${JSON.stringify(o)}, apply: async (v) => { __applied.push(v); return ${o.ok !== false}; } }; window.dispatchEvent(new Event('tess:update'))`);
+      assert.ok(await page.until(`${card}?.checkVisibility()`, 4000), 'the first run of a release says what changed');
+      assert.match(await page.run(text), /updated to 9\.0\.1.*Skip this time.*Never show again/);
+      assert.equal(await page.run(`${card}.querySelector('.tu-now, .tu-later, p')`), null, 'nothing to apply');
+      assert.ok(await page.run(`!${card}.contains(document.activeElement)`), 'takes no focus');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'update-landed.png'), await page.screenshot());
+      await reload();
+      assert.equal(await page.run(card), null, 'shown once');
+
+      await offer({ version: '9.0.2', notes: ['<b>one</b>', 'two', 'three', 'four'] });
+      assert.match(await page.run(text), /9\.0\.2 is ready.*next time Spotify starts.*On next restart/);
+      assert.equal(await page.run(`${card}.querySelectorAll('li').length`), 3);
+      assert.equal(await page.run(`${card}.querySelector('li b, .tu-now')`), null, 'notes are text, and no live swap unless the loader says so');
+      await offer({ version: '9.0.3', notes: ['newer'], live: true, seconds: 3.2 });
+      assert.equal(await page.run('document.querySelectorAll("#tess-update").length'), 1, 'a newer release replaces the card');
+      assert.match(await page.run(text), /about 4 seconds\. Music keeps playing/);
+      if (process.env.SHOTS) {
+        for (const [n, colour] of [['warm', '#c2502a'], ['pale', '#f4f1e8'], ['saturated', '#00d5ff'], ['grey', '#777777']]) {
+          await playCover(page, colour, n);
+          await settle(page, 1500);
+          writeFileSync(join(process.env.SHOTS, `update-offer-${n}.png`), await page.screenshot());
+        }
+      }
+      await page.run(`${card}.querySelector('.tu-now').click(); ${card}?.querySelector('.tu-now')?.click()`);
+      assert.ok(await page.until(`!${card}`, 2000), 'closes once applied');
+      assert.deepEqual(await page.run('__applied'), ['9.0.3'], 'a second click does nothing');
+      await offer({ version: '9.0.3', notes: ['newer'] });
+      assert.equal(await page.run(card), null, 'not offered twice');
+
+      await offer({ version: '9.0.4', notes: ['x'], live: true, ok: false });
+      await page.run(`${card}.querySelector('.tu-now').click()`);
+      assert.ok(await page.until(`${card}.querySelector('p').textContent.includes('didn')`, 2000), 'a failed swap says so');
+      assert.doesNotMatch(await page.run(text), /seconds|Update now/);
+      await page.run(`${card}.querySelector('.tu-never').click()`);
+      await offer({ version: '9.0.5', notes: ['x'] });
+      assert.equal(await page.run(card), null, 'opted out');
+      await reload();
+      assert.equal(await page.run(card), null, 'and it stays that way');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).updateNotes'), false);
+    }, { first: 'window.__tessVersion = "9.0.1";' }),
+    it('update card: not on top of the welcome (#323)', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 4000));
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+      assert.equal(await page.run('localStorage.getItem("tess:update-seen:stable")'), '9.0.1');
+    }, { first: 'window.__tessVersion = "9.0.1";' }),
   ]);
 });

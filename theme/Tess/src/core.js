@@ -499,8 +499,15 @@
     ],
   };
 
+  // The changelog on the update card (see updateCard below): up to three plain lines about this release.
+  const UPDATE_NOTES = [
+    'A calmer layout that fits every window size',
+    'Library, playlist and artist pages redrawn',
+    'Lyrics fill in as they are sung, in the side panel too',
+  ];
+
   // ---------------- settings ----------------
-  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true };
+  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true, updateNotes: true };
   const settings = (() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tess:settings') || '{}') }; } catch { return { ...DEFAULTS }; }
   })();
@@ -536,6 +543,7 @@
     ['sideLyrics', 'Live lyrics in the Now Playing panel', 'Synced lyrics that follow the song. Off shows Spotify’s preview card.'],
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
     ['circadian', 'Dimmer at night', 'The window gets a little darker after 8 pm.'],
+    ['updateNotes', 'Show what changed after updates', 'A small card says what is new. Updates install either way.'],
   ];
   // Hooks bound by initRest() after the bar's first paint, allowing V8 to lazily pre-parse the ~3,000 lines
   // of post-paint UI until after Spotify's bar and Tess's bar have painted together (#200).
@@ -2820,7 +2828,7 @@
     if (document.getElementById('tess-whatsnew') || document.getElementById('tess-welcome')) return;
     if (!force) {
       try {
-        if (localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
+        if (!settings.updateNotes || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
     const previous = document.activeElement;
@@ -2875,6 +2883,58 @@
     settingsBtn.onclick = () => close(true);
     continueBtn.onclick = () => close();
     card.focus({ preventScroll: true });
+  }
+
+  // ---------------- update card (#323) ----------------
+  // One small card per channel and release. It never blocks the page or takes focus, and nothing on it stops an update
+  // installing. Two cases: a loader that can stage a release publishes it as window.__tessUpdate.offer and announces
+  // it with a `tess:update` event; under today's loader the card says what changed the first time a new release runs.
+  function updateCard() {
+    const offer = window.__tessUpdate?.offer;
+    const version = String(offer?.version || window.__tessVersion || '');
+    if (!/^\d+(\.\d+)*$/.test(version)) return;
+    const key = `tess:update-seen:${settings.channel || 'stable'}`;
+    const seen = () => { try { localStorage.setItem(key, version); } catch {} };
+    // The welcome and What's New already say what is new; a second screen on top of one would be nagging.
+    if (document.getElementById('tess-welcome') || document.getElementById('tess-whatsnew')) { if (!offer) seen(); return; }
+    try {
+      const last = localStorage.getItem(key);
+      if (last && version.localeCompare(last, undefined, { numeric: true }) <= 0) return;
+    } catch { return; }
+    const notes = (offer ? offer.notes || [] : UPDATE_NOTES).slice(0, 3);
+    if (!settings.updateNotes || !notes.length) return;
+    document.getElementById('tess-update')?.remove(); // a newer release replaces an unanswered card
+    const live = !!offer?.live && typeof window.__tessUpdate.apply === 'function';
+    // only figures the loader measured on this Mac; without one the card gives none
+    const takes = live && offer.seconds > 0 ? `Takes about ${Math.ceil(offer.seconds)} seconds. ` : '';
+    const card = mount(el(`
+      <section id="tess-update" aria-labelledby="tu-title">
+        <h2 id="tu-title">${offer ? `Tess ${version} is ready` : `Tess was updated to ${version}`}</h2>
+        <ul>${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
+        ${offer ? `<p>${live ? `${takes}Music keeps playing.` : 'It applies the next time Spotify starts.'}</p>` : ''}
+        <div class="tu-actions">
+          ${live ? '<button type="button" class="tu-now">Update now</button>' : ''}
+          ${offer ? '<button type="button" class="tu-later">On next restart</button>' : ''}
+        </div>
+        <div class="tu-quiet"><button type="button" class="tu-skip">Skip this time</button><button type="button" class="tu-never">Never show again</button></div>
+      </section>`));
+    seen();
+    const close = () => card.remove();
+    card.querySelector('.tu-skip').onclick = close;
+    card.querySelector('.tu-never').onclick = () => { settings.updateNotes = false; saveSettings(); close(); };
+    card.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    if (offer) card.querySelector('.tu-later').onclick = close;
+    if (live) card.querySelector('.tu-now').onclick = async (e) => {
+      const buttons = card.querySelectorAll('button');
+      buttons.forEach((b) => { b.disabled = true; });
+      e.target.textContent = 'Updating\u2026';
+      let applied = false;
+      try { applied = await window.__tessUpdate.apply(version); } catch {}
+      if (applied || stale()) return close();
+      card.querySelector('p').textContent = 'That didn\u2019t work. It applies the next time Spotify starts.';
+      card.querySelector('.tu-now').remove();
+      buttons.forEach((b) => { b.disabled = false; });
+    };
   }
 
   // ---------------- layout by available room (#268) ----------------
@@ -6326,6 +6386,8 @@
   onRoute();
   onboarding();
   whatsNew();
+  listen(window, 'tess:update', updateCard);
+  updateCard();
   // tells the loader this release started cleanly, so it can be kept as the last good copy
   window.__tessReady = true;
   }
