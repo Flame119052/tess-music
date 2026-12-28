@@ -1462,8 +1462,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (const [name, s] of Object.entries(seen)) assert.ok(s.worst >= 4.5, `${name}: grey words read at ${s.worst.toFixed(2)}:1`);
       for (const name of ['black', 'white', 'grey']) assert.equal(seen[name].accent, '#fff', `${name} has no colour to give`);
       for (const name of ['sky', 'neon', 'yellow', 'red']) {
-        assert.match(seen[name].accent, /^hsl/, `${name} gives an accent`);
-        assert.ok(seen[name].spread > 55, `${name} lights the window richly: ${seen[name].spread}`);
+        assert.match(seen[name].accent, /^rgb/, `${name} gives an accent`);
+        assert.ok(seen[name].spread > (name === 'sky' ? 25 : 55), // a dusty blue stays dusty
+           `${name} lights the window richly: ${seen[name].spread}`);
       }
       assert.notEqual(seen.neon.line, seen.red.line, 'the progress line follows the song');
       // the full-screen line, the volume line and the look switch wear it too
@@ -1473,7 +1474,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.match(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-vol")).backgroundImage'), /linear-gradient/);
       assert.deepEqual([scrub !== 'rgba(255, 255, 255, 0.88)', look !== 'rgba(255, 255, 255, 0.92)'], [true, true]);
     }),
-    it('no cover and no tile of Spotify\'s ever lights the window with a gradient of several hues, or with blue and purple', 'normal', async (page) => {
+    it('no cover and no tile of Spotify\'s ever lights the window with a gradient of several hues', 'normal', async (page) => {
       const field = `(() => {
         const c = document.querySelector('#tess-ambient canvas.on'); if (!c) return null;
         const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, hues = [];
@@ -1496,13 +1497,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         seen[name] = await page.run(field);
       }
       for (const [name, s] of Object.entries(seen)) assert.ok(s.spread <= 25, `${name}: one hue, not ${s.spread} degrees of them`);
-      for (const name of ['tile', 'dusk', 'violet', 'blue and purple']) {
-        assert.ok(seen[name].chroma <= 24, `${name} gives a calm tone: ${seen[name].chroma}`);
-        assert.equal(seen[name].accent, '#fff', `${name} turns nothing lavender`);
-      }
-      for (const name of ['red and green', 'orange']) {
-        assert.ok(seen[name].chroma > 55, `${name} still lights the window richly: ${seen[name].chroma}`);
-        assert.match(seen[name].accent, /^hsl/);
+      for (const name of ['violet', 'red and green', 'orange']) {
+        assert.ok(seen[name].chroma > 45, `${name} lights the window in its colour: ${seen[name].chroma}`);
+        assert.match(seen[name].accent, /^rgb/);
       }
       // the Liked Songs page asks for its tile's light, and Home's Dial for its patch: the orange song keeps the window
       await page.run('__tess.light("https://misc.scdn.co/liked-songs/liked-songs-300.jpg")');
@@ -1511,6 +1508,47 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (const url of ['https://misc.scdn.co/liked-songs/liked-songs-300.jpg', 'https://daily-mix.scdn.co/covers/1.jpg', 'https://pickasso.spotifycdn.com/image/x']) assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(url)})`), '', url);
       assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(two('#1f9a4a', '#177a3a'))})`), '', 'no green patch on an orange window');
       assert.match(await page.run(`__tess.tintOf(${JSON.stringify(two('#d8501a', '#b04010'))})`), /^rgb/, 'one of the same hue is welcome');
+    }),
+    it('a lavender cover with skin and dark hair gives lavender everywhere, never royal blue or brown', 'normal', async (page) => {
+      // the shares of a portrait on a coloured ground: what the owner saw go blue and brown in full screen, and black elsewhere
+      const portrait = (ground) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${ground}"/><ellipse cx="150" cy="130" rx="55" ry="85" fill="#2b211f"/><ellipse cx="150" cy="120" rx="30" ry="42" fill="#d9a88a"/><rect x="85" y="200" width="130" height="100" fill="#cf9c7c"/><rect x="110" y="280" width="80" height="20" fill="#4c9aa8"/></svg>`)}`;
+      // hue and strength as the eye sees them (OKLCH), and how the quietest words of each place read
+      const field = (canvas, words) => page.run(`(() => {
+        const c = document.querySelector('${canvas}'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        const lum = (rgb) => rgb.reduce((t, v, i) => t + lin(v) * [0.2126, 0.7152, 0.0722][i], 0);
+        let from = 999, to = -999, strongest = 0, worst = 99;
+        for (let i = 0; i < d.length; i += 4) {
+          const rgb = [d[i], d[i + 1], d[i + 2]], [r, g, b] = rgb.map(lin);
+          const l = Math.cbrt(.4122 * r + .5363 * g + .0514 * b), m = Math.cbrt(.2119 * r + .6807 * g + .1074 * b), s = Math.cbrt(.0883 * r + .2817 * g + .63 * b);
+          const x = 1.978 * l - 2.4286 * m + .4506 * s, y = .0259 * l + .7828 * m - .8087 * s, h = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+          from = Math.min(from, h); to = Math.max(to, h); strongest = Math.max(strongest, Math.hypot(x, y));
+          worst = Math.min(worst, (lum(rgb.map((v) => v * (1 - ${words}) + 255 * ${words})) + .05) / (lum(rgb) + .05));
+        }
+        return { from: Math.round(from), to: Math.round(to), strongest, worst };
+      })()`);
+      const play = (url, n) => page.run(`(() => { const t = __fake.tracks.t1, url = ${JSON.stringify(url)}; __fake.setTrack({ ...t, uri: 'spotify:track:port${n}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
+      await play(portrait('#8c7fc4'), 0);
+      await settle(page, 1300);
+      const window = await field('#tess-ambient canvas.on', 0.6);
+      await openPlayer(page);
+      await settle(page, 300);
+      const room = await field('#tess-np .tn-glow', 0.74);
+      for (const [name, f] of Object.entries({ window, room })) {
+        assert.ok(f.from >= 280 && f.to <= 312, `${name}: lavender from edge to edge, got hues ${f.from} to ${f.to}`);
+        assert.ok(f.strongest > 0.05 && f.strongest < 0.12, `${name}: seen, and not neon: ${f.strongest.toFixed(3)}`);
+        assert.ok(f.worst >= 4.5, `${name}: the quietest words read at ${f.worst.toFixed(1)}:1`);
+      }
+      const accent = (await page.run(`document.documentElement.style.getPropertyValue('--tess-accent')`)).match(/\d+/g).map(Number);
+      assert.ok(accent[2] > accent[0] && accent[0] >= accent[1] - 2 && accent[2] - accent[1] > 40, `what is on is lavender too: ${accent}`);
+      // every other kind of cover: the room's words read, and the light is one hue
+      for (const [n, ground] of ['#e9e4f7', '#d8b98a', '#e01525', '#0a0a0c', '#fbfbfb', '#ffe000', '#00d0ff'].entries()) {
+        await play(portrait(ground), n + 1);
+        await settle(page, 60);
+        await page.until(`!document.querySelector('#tess-np .tn-previous')?.getAnimations().length`, 3000);
+        const f = await field('#tess-np .tn-glow', 0.74);
+        assert.ok(f.worst >= 4.5, `${ground}: ${f.worst.toFixed(1)}:1`);
+      }
     }),
     // ---- the things that should feel real ----
     it('the record has weight, catches the light, and turns under the hand on the progress line', 'long-queue', async (page) => {
@@ -5234,7 +5272,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           const hue = !chroma ? 0 : (60 * (max === r ? (g - b) / chroma : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4) + 360) % 360;
           report.push(`${name} ${where}: rgb(${rgb})`);
           if (!(name in hues)) assert.ok(chroma <= 4, `${name} cover: ${where} is neutral, got rgb(${rgb})`);
-          else assert.ok(chroma >= 4 && Math.abs(((hue - hues[name] + 540) % 360) - 180) <= 12, `${name} cover: ${where} keeps hue ${hues[name]}, got rgb(${rgb})`);
+          // a dark yellow leans to amber: kept at its own hue it reads as olive
+          else assert.ok(chroma >= 4 && Math.abs(((hue - hues[name] + 540) % 360) - 180) <= (name === 'yellow' ? 20 : 12), `${name} cover: ${where} keeps hue ${hues[name]}, got rgb(${rgb})`);
         }
       }
       for (const name of Object.keys(hues)) assert.ok(seen.windowTop[name] >= 16, `a ${name} cover is seen in the window (${JSON.stringify(seen.windowTop)})`);

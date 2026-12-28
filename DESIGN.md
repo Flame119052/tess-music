@@ -24,7 +24,7 @@ direction wins; when an outside guide (Impeccable, Emil Kowalski, Taste) conflic
 | `--tess-text` | `#fff` | primary text |
 | `--tess-dim` | white 74% | secondary text (meets 4.5:1 on Tess glass) |
 | `--tess-faint` | white 38% | only for non-text marks (dividers, inactive dots); never body text |
-| `--tess-accent` | the playing cover's main colour, lifted to read on dark; white if it has none | progress and volume lines, what is playing, switched on or selected, lyric tint, focus |
+| `--tess-accent` | the playing cover's own colour, lifted to read on dark; near white for a pale cover, white if it has none | progress and volume lines, what is playing, switched on or selected, lyric tint, focus |
 | `--tess-glass-fill` | `rgba(30,30,32,.9)` | fill of what floats |
 | `--tess-floor` | `#0f0f11` | the dark the light falls off into; where the page ends |
 | `--tess-panel` | white 5.5% | a quiet group on the surface (settings, a floating panel) |
@@ -40,18 +40,23 @@ generous between groups, more space above a heading than below it.
 
 ## Colour
 
-One palette per cover (`paletteOf` in `core.js`, worked out once per song): the accent and up to three deep colours.
+One palette per cover (`paletteOf` in `core.js`, worked out once per song), and **one hue in it**: the colour a person
+would name the cover by. It is measured in OKLCH, so hue and strength are what the eye sees: a lavender cover gives
+lavender, a dusty one stays dusty. Area, vividness and the ground at the edges count; skin, hair and wood give way to
+any other colour. Everything else is that hue, darker or lighter; a second hue is never added, in the window or in
+full screen (D-262).
 
 The window takes its light from one cover: the page you are on (playlist, album, artist), otherwise the playing song;
 the full-screen player's room takes it from the song. Browsing Home's Dial tints only the Dial's own patch, which fades
-four seconds after the last turn. With no song at all, the chosen Dial cover lights the window. The Tess DJ card under
-the Dial is lit by its current cover only while a set runs. The window's light has
-one hue, the cover's strongest, never a gradient between hues; a violet cover, or one running from blue to pink, gives
-a dim greyed tone and a white accent, and Spotify's own tiles (Liked Songs, Daily Mix) light nothing (D-253). Only the
-full-screen room shows all three. They are painted once
-into a tiny picture and stretched, so only the compositor moves it. Each colour is held to the lightest value at which
-white at 60% still reads at 4.5:1 on it, so a yellow and a blue both stay legible. A cover without colour gives
-graphite and a white accent; no colour is invented for it. Glass, menus and panels stay neutral and let the light
+four seconds after the last turn, and only when its hue is close to the window's. With no song at all, the chosen Dial
+cover lights the window. The Tess DJ card under the Dial is lit by its current cover only while a set runs. Spotify's own
+tiles (Liked Songs, Daily Mix) light nothing. The light is painted once into a tiny picture and stretched, so only the
+compositor moves it, and in the window it falls off into `--tess-floor`.
+
+In the window the light is held to the lightest value at which white at 60% still reads at 4.5:1; the full-screen room
+may be lighter, held to white at 74%, its quietest words. A dark cover gives a darker room than a bright one. Dark yellow leans to amber (kept
+at its hue it looks olive), dark violet leans away from blue. A cover without colour gives graphite and a white accent;
+one with only a trace gives a hint; no colour is invented. Glass, menus and panels stay neutral and let the light
 through. Spotify's green is gone.
 
 **A still cover is shown as the original picture** (the owner's word): no gloss, tint, gradient, filter or recolouring

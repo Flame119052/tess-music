@@ -1783,3 +1783,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   background updater never closes Spotify (*considered:* guessing from the window title whether music plays). The
   checker for signatures is the Mac's Go program built for Windows. Left out: Tess Mini, rescue, health reports, doctor.
   *Open for Krish:* the two-rename gap is weaker than the Mac's promise.
+- **D-262 · 28 Dec 2026 · Krish / Agent** — The app wears the cover's own colour, one hue, everywhere (Krish, on a
+  lavender cover: near-black in the app, royal blue running to brown in full screen). Two causes, both by design until
+  now: D-253 switched colour off for every violet cover (hue 240 to 320) and every blue-to-pink one, and full screen
+  still used up to three hues, each forced to at least 65% HSL saturation and darkened in HSL, which turns lavender into
+  royal blue; the second hue was skin. Now `coverColour` finds one hue in OKLCH with the strength it really has, and
+  window, full-screen room and accent are shades of it. *Replaces* D-253's grey for violet covers and the three hues in full
+  screen; its other rules (one hue, Spotify's tiles light nothing) stay. The full-screen room is lighter than before
+  and its waiting lyrics are brighter to match. Considered: the blurred cover itself (a second hue comes back, and
+  pale covers go grey, D-224); a second hue when it is close to the first (hard to tell from an accident); keeping
+  violet grey (the report); Spotify's own extracted colour (a request per song, and one flat value).

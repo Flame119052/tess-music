@@ -912,7 +912,7 @@ html.tess-win .tn-pill.tr { top: 44px; }
   font-weight: 800;
   line-height: 1.18;
   letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.36);
+  color: rgba(255, 255, 255, 0.5);
   cursor: pointer;
   transform-origin: left center;
   /* Depth-of-field blur is painted once into the glyph via text-shadow (zero extra GPU filter render passes
@@ -921,13 +921,13 @@ html.tess-win .tn-pill.tr { top: 44px; }
 }
 /* full screen only: the softness eases from one depth to the next instead of jumping */
 #tess-np .tn-line:not(.on) { transition: opacity 0.45s, transform 0.7s var(--tess-spring), color 0.3s, text-shadow 0.3s; }
-.tn-line.past { color: rgba(255, 255, 255, 0.3); }
-.tn-line[data-d="1"] { color: transparent; text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.42); }
-.tn-line[data-d="2"] { color: transparent; text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.38); }
-.tn-line[data-d="3"] { color: transparent; text-shadow: 0 0 5px rgba(255, 255, 255, 0.34); }
-.tn-line.past[data-d="1"] { text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.34); }
-.tn-line.past[data-d="2"] { text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.30); }
-.tn-line.past[data-d="3"] { text-shadow: 0 0 5px rgba(255, 255, 255, 0.26); }
+.tn-line.past { color: rgba(255, 255, 255, 0.38); }
+.tn-line[data-d="1"] { color: transparent; text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.54); }
+.tn-line[data-d="2"] { color: transparent; text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.46); }
+.tn-line[data-d="3"] { color: transparent; text-shadow: 0 0 5px rgba(255, 255, 255, 0.42); }
+.tn-line.past[data-d="1"] { text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.42); }
+.tn-line.past[data-d="2"] { text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.38); }
+.tn-line.past[data-d="3"] { text-shadow: 0 0 5px rgba(255, 255, 255, 0.34); }
 .tn-line:hover,
 .tn-line[data-d]:hover { color: rgba(255, 255, 255, 0.6); text-shadow: none; }
 .tn-line.on {
@@ -949,7 +949,7 @@ html.tess-win .tn-pill.tr { top: 44px; }
   color: inherit;
 }
 .tn-line.on .tn-word {
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.56);
 }
 .tn-line.on .tn-word.sung {
   color: var(--tess-lit);
@@ -959,7 +959,7 @@ html.tess-win .tn-pill.tr { top: 44px; }
   #tess-np .tn-line.on .tn-word,
   .tess-side-lyrics .tn-line.on .tn-word {
     color: transparent;
-    background: linear-gradient(90deg, var(--tess-lit) 40%, rgba(255, 255, 255, 0.4) 60%) 100% 0 / 250% 100% no-repeat;
+    background: linear-gradient(90deg, var(--tess-lit) 40%, rgba(255, 255, 255, 0.5) 60%) 100% 0 / 250% 100% no-repeat;
     -webkit-background-clip: text;
     background-clip: text;
     transition: none;
@@ -4386,7 +4386,7 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
   background: color-mix(in srgb, var(--tess-accent) 22%, transparent);
 }
 #tess-bar .tb-tools > button[aria-pressed="true"] { color: var(--tess-accent); }
-#tess-np .tn-card[data-when="now"] small { color: var(--tess-accent); }
+#tess-np .tn-card[data-when="now"] small { color: color-mix(in srgb, var(--tess-accent) 60%, #fff); } /* small words on the lit room */
 #tess-bar :is(.tb-heart, .tb-shuffle, .tb-repeat, .tb-quality),
 #tess-np :is(.tn-heart, .tn-shuffle, .tn-repeat) {
   transition: color 0.9s ease, transform 0.16s var(--tess-ease-out), background-color 0.16s;

@@ -5520,89 +5520,113 @@ Object.defineProperty(window, 'TessTour', {
     return artImages.get(url);
   }
   // ---------------- the song's colours ----------------
-  // Everything that takes its colour from the artwork reads it from here: one accent (--tess-accent) and three deep
-  // colours for the light behind the window and the full-screen player. Worked out once per cover.
-  const NO_COLOUR = [[0, 0], [0, 0], [0, 0]];
-  const hslRgb = (h, s, l) => {
-    const a = s * Math.min(l, 1 - l);
-    return [0, 8, 4].map((n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); });
-  };
-  const luminance = (rgb) => rgb.reduce((t, v, i) => t + (((v / 255 + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][i], 0);
-  // The lightest a colour may be and still carry the quietest words: white at 60%, on a card that adds 5.5% white,
-  // at 4.6 to 1. A blue may then be far stronger than a yellow, so every cover glows as richly as it can.
-  function deepest(h, s) {
-    let low = 0, high = 0.6;
-    for (let n = 0; n < 10; n++) {
-      const l = (low + high) / 2, under = hslRgb(h, s, l).map((v) => v * 0.945 + 14);
-      if ((luminance(under.map((v) => v * 0.4 + 153)) + 0.05) / (luminance(under) + 0.05) >= 4.6) low = l; else high = l;
+  // Everything that takes its colour from the artwork reads it from here: one accent (--tess-accent), and one deep
+  // colour in a few strengths for the light behind the window and in the full-screen player. Worked out once per cover.
+  // It is done in OKLCH, where lightness, strength and hue are what the eye sees: darkening a lavender in HSL, as
+  // before, turned it royal blue and a yellow olive (D-262).
+  const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const luminance = (rgb) => rgb.reduce((t, v, i) => t + linear(v / 255) * [0.2126, 0.7152, 0.0722][i], 0);
+  const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  const ramp = (v, from, to) => Math.min(1, Math.max(0, (v - from) / (to - from)));
+  function toOklch(...rgb) {
+    const [r, g, b] = rgb.map((v) => linear(v / 255));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const x = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, y = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, Math.hypot(x, y), (Math.atan2(y, x) * 180 / Math.PI + 360) % 360];
+  }
+  // A colour the screen cannot show loses strength until it can; its hue and lightness stay.
+  function fromOklch(L, C, h) {
+    for (const turn = h * Math.PI / 180; ; C = C < 0.004 ? 0 : C * 0.94) {
+      const x = C * Math.cos(turn), y = C * Math.sin(turn);
+      const l = (L + 0.3963377774 * x + 0.2158037573 * y) ** 3, m = (L - 0.1055613458 * x - 0.0638541728 * y) ** 3, s = (L - 0.0894841775 * x - 1.291485548 * y) ** 3;
+      const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+      if (C && rgb.some((v) => v < -0.0005 || v > 1.0005)) continue;
+      return rgb.map((v) => { v = Math.min(1, Math.max(0, v)); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)); });
     }
+  }
+  // The one colour a person would name the cover by: the strongest family of near hues, with the hue and strength it
+  // really has there. How much of the cover it holds and how vivid it is both count, and the ground round the edges
+  // counts more than what stands on it. Skin, hair and wood give way to any other colour, yet a cover of sand is sand.
+  function coverColour(d) {
+    const all = d.length / 4, size = Math.sqrt(all), bins = new Array(36).fill(0), seen = [];
+    let light = 0;
+    for (let i = 0; i < all; i++) {
+      const [L, C, h] = toOklch(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+      light += L / all;
+      if (C < 0.02 || L < 0.14) continue; // a grey, or a black whose tint nobody sees
+      const x = i % size, y = Math.floor(i / size);
+      const ground = Math.min(x, y, size - 1 - x, size - 1 - y) < size / 8 ? 1.6 : 1;
+      const w = Math.min(C, 0.2) ** 1.6 * ground * (h > 30 && h < 80 && C < 0.13 ? 0.4 : 1);
+      seen.push([h, C, w]);
+      bins[Math.floor(h / 10) % 36] += w;
+    }
+    const near = (i, n) => bins[(i + n) % 36] + bins[(i + 36 - n) % 36];
+    const scores = bins.map((w, i) => w + 0.8 * near(i, 1) + 0.4 * near(i, 2));
+    const peak = scores.indexOf(Math.max(...scores)) * 10 + 5;
+    let x = 0, y = 0, sum = 0, chroma = 0, count = 0;
+    for (const [h, C, w] of seen) {
+      if (apart(h, peak) > 25) continue;
+      x += w * Math.cos(h * Math.PI / 180); y += w * Math.sin(h * Math.PI / 180);
+      sum += w; chroma += w * C; count++;
+    }
+    // a few stray coloured pixels on a black and white cover are not its colour
+    if (count < all * 0.04) return { hue: null, chroma: 0, light, share: 0, presence: 0 };
+    chroma /= sum;
+    const share = count / all;
+    return { hue: Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360), chroma, light, share, presence: ramp(chroma * share, 0, 0.02) };
+  }
+  // the lightest a colour may be before it fails the test
+  function lightest(C, h, passes) {
+    let low = 0, high = 0.7;
+    for (let n = 0; n < 9; n++) { const L = (low + high) / 2; if (passes(fromOklch(L, C, h))) low = L; else high = L; }
     return low;
   }
-  // One hue lights the window at a time: a dusk photo's blue, purple and brown in three corners read as an invented
-  // gradient (D-253). Violet looks invented even alone, and so does blue running to pink: such a cover gives one
-  // dim, greyed tone and a white accent. The full-screen player's room keeps all of a cover's colours.
-  const cold = ([h]) => h >= 200 && h <= 350;
-  const invented = (hues) => (hues[0][0] >= 240 && hues[0][0] <= 320) || (cold(hues[0]) && cold(hues[1] || [0]));
-  const near = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b)) < 45;
-  function windowLight(hues, calm) {
-    const [h, s] = hues[0], sat = calm ? 0.16 : s, dim = calm ? 0.6 : 1;
-    const shade = (hue, k) => hslRgb(hue, sat, deepest(hue, sat) * dim * k);
-    return { base: shade(h, 0.34), lights: [0, 8, 352].map((turn, i) => shade(calm ? h : (h + turn) % 360, [1, 0.94, 0.86][i])) };
-  }
-  function makePalette(hues, coloured, calm = false) {
-    const [h, s] = hues[0];
-    // the accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough
-    let lift = 0.6;
-    while (coloured && lift < 0.95 && luminance(hslRgb(h, Math.max(0.6, s), lift)) < 0.42) lift += 0.02;
+  // white at 60%, the quietest words, on a card that adds 5.5% white, at 4.6 to 1
+  const carriesWords = (rgb) => { const under = rgb.map((v) => v * 0.945 + 14); return (luminance(under.map((v) => v * 0.4 + 153)) + 0.05) / (luminance(under) + 0.05) >= 4.6; };
+  // The full-screen player's quietest words are white at 74% and stand on no card, so its room may be lighter.
+  const carriesPlayer = (rgb) => luminance(rgb) <= 0.085;
+  function makePalette({ hue, chroma, light, share, presence }) {
+    const h = hue || 0;
+    const about = (centre, inner, outer) => 1 - ramp(apart(h, centre), inner, outer);
+    // The eye reads a dark yellow as olive and a dark violet as blue, so each leans a little the other way.
+    const deepHue = h - 26 * about(95, 0, 35) + 7 * about(285, 0, 25);
+    // A cover that hardly has a colour, or is mostly black with a little red, only hints at it; violet and gold are kept softer than the rest, and red a little richer.
+    const much = ramp(share, 0, 0.35);
+    const deep = Math.min(chroma * 0.92, 0.125 - 0.03 * about(295, 15, 50) - 0.035 * about(85, 20, 45) + 0.03 * about(22, 10, 40)) * presence * (0.6 + 0.4 * much);
+    // a dark cover gives a darker room than a bright one, and one with little or no colour gives graphite, not grey
+    const mood = (0.68 + 0.32 * ramp(light, 0.18, 0.5)) * (0.8 + 0.2 * much);
+    // one hue at every strength: never a gradient between hues
+    const field = (passes, floor, steps) => {
+      const L = lightest(deep, deepHue, passes) * mood, at = (k) => fromOklch(Math.max(0.17, L * k), deep * k ** 0.6, deepHue); // never under --tess-floor
+      return { base: at(floor), lights: steps.map(at) };
+    };
+    // The accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough: a pale
+    // colour nearly to white, or cream turns khaki.
+    const strength = Math.min(0.15, Math.max(Math.min(0.07, chroma * 2), chroma)) * presence;
+    const bright = 0.8 - 0.3 * ramp(strength, 0.02, 0.07), accentHue = h - 12 * about(100, 0, 30);
+    let lift = 0.7;
+    while (lift < 0.97 && luminance(fromOklch(lift, strength, accentHue)) < bright) lift += 0.01;
     return {
-      hue: coloured ? h : null,
-      calm,
-      window: windowLight(hues, calm),
-      accent: coloured && !calm ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
-      base: hslRgb(h, s, deepest(h, s) * 0.34),
-      lights: hues.map(([hue, sat], i) => hslRgb(hue, sat, deepest(hue, sat) * [1, 0.94, 0.86][i])),
+      hue,
+      accent: hue !== null ? `rgb(${fromOklch(lift, strength, accentHue).join(', ')})` : '#fff',
+      window: field(carriesWords, 0.5, [1, 0.94, 0.86]),
+      room: field(carriesPlayer, 0.62, [1, 0.9, 0.8]),
     };
   }
   const palettes = new WeakMap();
-  const greyPalette = makePalette(NO_COLOUR, false);
+  const greyPalette = makePalette({ hue: null, chroma: 0, light: 0.3, share: 0, presence: 0 });
   function paletteOf(img) {
     if (!img) return greyPalette;
     let found = palettes.get(img);
     if (found) return found;
     found = greyPalette;
-    try {
-      const d = pixels(img, 24), bins = Array.from({ length: 24 }, () => ({ w: 0, h: 0, s: 0 }));
-      let total = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
-        const hi = Math.max(r, g, b), lo = Math.min(r, g, b), c = hi - lo, l = (hi + lo) / 2;
-        if (c < 0.08) continue;
-        const h = 60 * (hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4);
-        const w = c * c * (1 - Math.abs(l - 0.5)), bin = bins[Math.floor(h / 15) % 24];
-        bin.w += w; bin.h += h * w; bin.s += Math.min(1, c / (1 - Math.abs(2 * l - 1))) * w;
-        total += w;
-      }
-      // a few stray coloured pixels on a black and white cover are not its colour
-      if (total > 2) {
-        const ranked = bins.map((bin, i) => ({ ...bin, score: bin.w + (bins[(i + 1) % 24].w + bins[(i + 23) % 24].w) / 2 }))
-          .filter((bin) => bin.w > 0).sort((a, b) => b.score - a.score);
-        const hues = [];
-        for (const bin of ranked) {
-          const h = Math.round(bin.h / bin.w), s = Math.min(0.9, Math.max(0.65, bin.s / bin.w));
-          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => near(other, h)))) continue;
-          hues.push([h, s]);
-          if (hues.length === 3) break;
-        }
-        const calm = invented(hues);
-        // a cover of one colour gets no second one: only near shades of it
-        for (const turn of [8, 352]) if (hues.length < 3) hues.push([(hues[0][0] + turn) % 360, hues[0][1]]);
-        found = makePalette(hues, true, calm);
-      }
-    } catch {}
+    try { found = makePalette(coverColour(pixels(img, 24))); } catch {} // a picture that may be shown but not read
     palettes.set(img, found);
     return found;
   }
-  // Painted small and stretched by the GPU: three soft lights on a dark ground of the cover's first colour.
+  // Painted small and stretched by the GPU: three soft lights on a darker ground, all of the cover's one hue.
   function paintField(canvas, palette, spots) {
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
@@ -6636,7 +6660,7 @@ Object.defineProperty(window, 'TessTour', {
     const [img, lit] = await Promise.all([loadArt(artwork(url)), loadArt(lightNow())]);
     if (!img) return '';
     const own = paletteOf(img), room = paletteOf(lit);
-    const clash = !own.calm && !room.calm && own.hue !== null && room.hue !== null && !near(own.hue, room.hue);
+    const clash = own.hue !== null && room.hue !== null && apart(own.hue, room.hue) > 25;
     return clash ? '' : `rgb(${own.window.lights[0]})`;
   };
   self.restLight = (url = '') => { url = artwork(url); if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
@@ -10338,7 +10362,7 @@ Object.defineProperty(window, 'TessTour', {
     }
     paintedArt = img;
     if (glow.width !== 128 || glow.height !== 72) { glow.width = 128; glow.height = 72; }
-    paintField(glow, paletteOf(img), [[0.3, 0.3, 0.55], [0.74, 0.36, 0.5], [0.52, 0.76, 0.46]]);
+    paintField(glow, paletteOf(img).room, [[0.3, 0.3, 0.55], [0.74, 0.36, 0.5], [0.52, 0.76, 0.46]]);
   }
 
   // Spotify briefly clears the player between songs. Confirm an empty player once,
