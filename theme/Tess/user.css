@@ -124,6 +124,15 @@ html.tess aside[data-testid="now-playing-bar"] {
 html.tess .main-view-container__scroll-node-child {
   padding-bottom: 96px;
 }
+/* The page only moves up and down: a sideways swipe used to drag or bounce the whole window. Rows that scroll
+   sideways have their own scroller inside, so they still do. */
+html.tess,
+html.tess body { overscroll-behavior-x: none; }
+html.tess .main-view-container__scroll-node,
+html.tess .main-view-container__scroll-node [data-overlayscrollbars-viewport] {
+  overflow-x: hidden !important;
+  overscroll-behavior-x: none;
+}
 
 /* One piece of glass. The cover stands on it and reaches out above it; the song's progress runs along the top edge. */
 #tess-bar {
