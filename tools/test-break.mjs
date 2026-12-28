@@ -117,7 +117,7 @@ async function use(page) {
   };
   if (await page.run('!!document.querySelector("#tess-welcome")')) {
     await wait(500);
-    await clickOn('#tess-welcome .tw-skip', 'the welcome’s Skip');
+    await clickOn('#tess-welcome .ob-skip', 'the welcome’s Skip');
     if (!await page.until('!document.querySelector("#tess-welcome")', 3000)) problems.push('the welcome stays up');
   }
   const bar = await page.run('!!document.querySelector("#tess-bar")?.checkVisibility()');

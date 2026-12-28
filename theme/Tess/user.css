@@ -3142,246 +3142,6 @@ html.tess ::-webkit-scrollbar-track {
   transform: translateX(-50%);
 }
 
-/* ================= first-run welcome ================= */
-#tess-welcome {
-  position: fixed;
-  inset: 0;
-  z-index: 10002;
-  display: grid;
-  place-items: center;
-  background: rgba(0, 0, 0, 0.35);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  font-family: var(--tess-font);
-  animation: ts-fade 0.3s ease-out;
-  transition: opacity 0.35s;
-}
-#tess-welcome.bye { opacity: 0; }
-.tw-card {
-  outline: none;
-  position: relative;
-  width: min(560px, 92vw);
-  min-height: 400px;
-  padding: 40px 40px 28px;
-  border-radius: 28px;
-  color: #fff;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)), rgba(28, 28, 30, 0.72);
-  -webkit-backdrop-filter: blur(40px) saturate(1.2);
-  backdrop-filter: blur(40px) saturate(1.2);
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 40px 100px rgba(0, 0, 0, 0.5);
-  animation: ts-in 0.5s var(--tess-spring);
-}
-.tw-step { display: none; }
-.tw-step.on { display: block; animation: tess-home-enter 0.45s var(--tess-spring); }
-.tw-mark {
-  width: 64px; height: 64px; margin-bottom: 20px; border-radius: 18px;
-  background: conic-gradient(from 210deg, #5a5a5e, #c7c7cc, #5a5a5e, #c7c7cc, #5a5a5e);
-  box-shadow: 0 12px 30px rgba(30, 215, 96, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-}
-.tw-card h1 { margin: 0 0 10px; font: 800 34px/1.05 var(--tess-font); letter-spacing: -0.03em; }
-.tw-card h2 { margin: 0 0 8px; font: 750 24px/1.1 var(--tess-font); letter-spacing: -0.02em; }
-.tw-card p { margin: 0; font: 15px/1.5 var(--tess-font); color: rgba(255, 255, 255, 0.75); }
-.tw-card kbd { padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.14); font: 600 12px var(--tess-font); }
-.tw-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 22px; }
-.tw-choices button {
-  all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 10px;
-  padding: 16px 10px; border-radius: 18px; font: 650 14px var(--tess-font);
-  background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-  transition: background 0.2s, box-shadow 0.2s, transform 0.25s var(--tess-spring);
-}
-.tw-choices button:hover { transform: translateY(-2px); }
-.tw-choices button[aria-checked="true"] { background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 0 0 2px #fff; }
-.tw-ill { width: 82px; height: 82px; border-radius: 12px; background: linear-gradient(135deg, #6b4c9a, #e0815c); }
-.tw-video { background: linear-gradient(135deg, #1d4ed8, #22d3ee); position: relative; }
-.tw-video::after { content: "\0025b6"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 22px; }
-.tw-vinyl { border-radius: 50%; background: radial-gradient(circle, #e0815c 0 22%, #111 23% 25%, transparent 26%), repeating-radial-gradient(circle, #111 0 1.5px, #222 1.5px 3px); }
-.tw-toggles { display: flex; flex-direction: column; gap: 2px; margin-top: 16px; }
-.tw-toggles label { display: flex; align-items: center; gap: 16px; padding: 12px 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; }
-.tw-toggles label span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.tw-toggles b { font: 650 14.5px var(--tess-font); }
-.tw-toggles small { font: 12.5px var(--tess-font); color: rgba(255, 255, 255, 0.6); }
-.tw-toggles input { width: 20px; height: 20px; accent-color: #1ed760; }
-.tw-card footer { position: absolute; left: 40px; right: 40px; bottom: 26px; display: flex; align-items: center; gap: 10px; }
-.tw-dots { flex: 1; display: flex; gap: 6px; }
-.tw-dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.3); transition: width 0.3s var(--tess-spring), background 0.3s; }
-.tw-dots i.on { width: 22px; border-radius: 4px; background: #fff; }
-.tw-card footer button { all: unset; cursor: pointer; padding: 10px 18px; border-radius: 999px; font: 650 14px var(--tess-font); }
-.tw-skip { color: rgba(255, 255, 255, 0.65); }
-.tw-card footer .tw-next { background: #fff; color: #111; transition: transform 0.2s var(--tess-spring); }
-.tw-next:active { transform: scale(0.95); }
-/* ================= what's new (once per release) ================= */
-/* Everything here is static once it has arrived: a one-time entrance, no loops, no will-change. */
-#tess-whatsnew {
-  position: fixed;
-  inset: 0;
-  z-index: 10002;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(0, 0, 0, 0.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  backdrop-filter: blur(14px) saturate(1.2);
-  font-family: var(--tess-font);
-  animation: ts-fade 0.3s var(--tess-ease-out, ease-out);
-  transition: opacity 0.35s var(--tess-ease-out, ease-out);
-}
-#tess-whatsnew.bye { opacity: 0; pointer-events: none; }
-.twn-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: min(520px, 100%);
-  max-height: min(760px, 100%);
-  overflow: hidden;
-  border-radius: 30px;
-  color: #fff;
-  outline: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.03) 38%), rgba(26, 26, 28, 0.74);
-  -webkit-backdrop-filter: blur(44px) saturate(1.2);
-  backdrop-filter: blur(44px) saturate(1.2);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.25), 0 44px 110px rgba(0, 0, 0, 0.55);
-  animation: ts-in 0.5s var(--tess-spring);
-  transition: transform 0.3s var(--tess-ease-out, ease-out);
-}
-#tess-whatsnew.bye .twn-card { transform: translateY(6px) scale(0.98); }
-/* soft ambient light behind the emblem, painted once */
-.twn-card::before {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; top: 0;
-  height: 300px;
-  pointer-events: none;
-  background:
-    linear-gradient(transparent, transparent);
-}
-/* a gradient hairline rim: bright where light lands (top left), fading around the edge */
-.twn-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.1) 30%, rgba(255, 255, 255, 0.04) 60%, rgba(255, 255, 255, 0.22));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-.twn-head { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; padding: 38px 40px 8px; text-align: center; }
-.twn-emblem {
-  position: relative;
-  width: 68px; height: 68px;
-  margin-bottom: 20px;
-  border-radius: 20px;
-  background: conic-gradient(from 210deg, #5a5a5e, #c7c7cc, #5a5a5e, #c7c7cc, #5a5a5e);
-  box-shadow: 0 14px 36px rgba(30, 215, 96, 0.32), 0 2px 6px rgba(0, 0, 0, 0.3), inset 0 1px 0.5px rgba(255, 255, 255, 0.7), inset 0 -1px 1px rgba(0, 0, 0, 0.18);
-}
-/* glass sheen across the emblem's top half */
-.twn-emblem::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0) 52%);
-}
-.twn-pill {
-  display: inline-block;
-  margin-bottom: 14px;
-  padding: 5px 13px;
-  border-radius: 999px;
-  font: 600 12px/1.2 var(--tess-font);
-  letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.86);
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0.5px 0.5px rgba(255, 255, 255, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-}
-.twn-head h1 { margin: 0 0 10px; font: 780 32px/1.08 var(--tess-font); letter-spacing: -0.03em; text-wrap: balance; }
-.twn-head p { margin: 0; max-width: 400px; font: 14.5px/1.5 var(--tess-font); color: rgba(255, 255, 255, 0.7); text-wrap: balance; }
-.twn-list {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  margin: 0;
-  padding: 22px 40px 14px;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-.twn-list::-webkit-scrollbar { display: none; }
-.twn-row { display: flex; gap: 16px; align-items: flex-start; animation: twn-rise 0.55s var(--tess-spring) both; }
-.twn-row:nth-child(1) { animation-delay: 0.12s; }
-.twn-row:nth-child(2) { animation-delay: 0.18s; }
-.twn-row:nth-child(3) { animation-delay: 0.24s; }
-.twn-row:nth-child(4) { animation-delay: 0.3s; }
-@keyframes twn-rise { from { opacity: 0; transform: translateY(10px); } }
-.twn-well {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 42px; height: 42px;
-  border-radius: 13px;
-  color: var(--twn-ink);
-  background: linear-gradient(180deg, var(--twn-hi), var(--twn-lo));
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.35), inset 0 0 0 1px var(--twn-edge), 0 4px 14px var(--twn-glow);
-}
-.twn-well svg { width: 22px; height: 22px; }
-.twn-row[data-tint="green"] { --twn-ink: #6ff0a0; --twn-hi: rgba(30, 215, 96, 0.32); --twn-lo: rgba(30, 215, 96, 0.12); --twn-edge: rgba(30, 215, 96, 0.22); --twn-glow: rgba(30, 215, 96, 0.14); }
-.twn-row[data-tint="blue"] { --twn-ink: #8fc6ff; --twn-hi: rgba(64, 156, 255, 0.34); --twn-lo: rgba(64, 156, 255, 0.12); --twn-edge: rgba(64, 156, 255, 0.24); --twn-glow: rgba(64, 156, 255, 0.14); }
-.twn-row[data-tint="violet"] { --twn-ink: #c4b0ff; --twn-hi: rgba(167, 139, 250, 0.34); --twn-lo: rgba(167, 139, 250, 0.12); --twn-edge: rgba(167, 139, 250, 0.24); --twn-glow: rgba(167, 139, 250, 0.14); }
-.twn-row[data-tint="pink"] { --twn-ink: #ff9cc8; --twn-hi: rgba(244, 114, 182, 0.34); --twn-lo: rgba(244, 114, 182, 0.12); --twn-edge: rgba(244, 114, 182, 0.24); --twn-glow: rgba(244, 114, 182, 0.14); }
-.twn-row h2 { margin: 1px 0 3px; font: 650 15.5px/1.3 var(--tess-font); letter-spacing: -0.01em; }
-.twn-row p { margin: 0; font: 13.5px/1.48 var(--tess-font); color: rgba(255, 255, 255, 0.7); }
-.twn-row code { padding: 1px 6px; border-radius: 6px; font: 500 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: rgba(255, 255, 255, 0.92); background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); white-space: nowrap; }
-.twn-foot {
-  position: relative;
-  flex: none;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
-  padding: 18px 40px 28px;
-}
-/* a faint rule that fades in from the edges, so the list can scroll beneath without a hard cut */
-.twn-foot::before { content: ""; position: absolute; left: 40px; right: 40px; top: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent); }
-.twn-foot button {
-  all: unset;
-  box-sizing: border-box;
-  cursor: pointer;
-  padding: 11px 22px;
-  border-radius: 999px;
-  font: 650 14px/1 var(--tess-font);
-  transition-property: transform, background-color, box-shadow;
-  transition-duration: 160ms;
-  transition-timing-function: var(--tess-ease-out, ease-out);
-}
-.twn-foot button:active { transform: scale(0.96); }
-.twn-foot button:focus-visible { outline: 2px solid var(--tess-accent, #1ed760); outline-offset: 2px; }
-.twn-secondary { color: rgba(255, 255, 255, 0.88); background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0.5px 0.5px rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
-.twn-secondary:hover { background: rgba(255, 255, 255, 0.16); }
-.twn-primary {
-  min-width: 120px;
-  text-align: center;
-  color: #101012;
-  background: linear-gradient(180deg, #fff, #e8e8ee);
-  box-shadow: inset 0 1px 0.5px #fff, inset 0 -1px 1px rgba(0, 0, 0, 0.12), 0 6px 18px rgba(255, 255, 255, 0.16);
-}
-.twn-primary:hover { background: linear-gradient(180deg, #fff, #f2f2f6); box-shadow: inset 0 1px 0.5px #fff, inset 0 -1px 1px rgba(0, 0, 0, 0.12), 0 8px 22px rgba(255, 255, 255, 0.24); }
-@media (max-width: 520px), (max-height: 600px) {
-  .twn-head { padding: 28px 24px 4px; }
-  .twn-head h1 { font-size: 26px; }
-  .twn-emblem { width: 56px; height: 56px; margin-bottom: 14px; }
-  .twn-list { padding: 16px 24px 10px; gap: 16px; }
-  .twn-foot { padding: 14px 24px 22px; }
-  .twn-foot::before { left: 24px; right: 24px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  #tess-whatsnew, .twn-card, .twn-row { animation: none; }
-  #tess-whatsnew, .twn-card { transition-duration: 0.01ms; }
-}
-
 .tess-set-meta { margin: 4px 0 8px; font: 13px var(--tess-font); color: rgba(255, 255, 255, 0.6); }
 .tess-set-link { all: unset; cursor: pointer; color: #fff; text-decoration: underline; text-underline-offset: 2px; }
 .tess-set-link + .tess-set-link { margin-left: 16px; }
@@ -4144,8 +3904,7 @@ html.tess [data-tess-pop],
 html.tess #tess-menu,
 html.tess #tess-more,
 html.tess :is(#tess-menu, #tess-more).tess-liquid,
-html.tess #tess-spot .ts-panel,
-html.tess #tess-whatsnew .twn-card {
+html.tess #tess-spot .ts-panel {
   background: linear-gradient(180deg, color-mix(in srgb, var(--tess-pop-light) 13%, transparent), color-mix(in srgb, var(--tess-pop-light) 4%, transparent) 180px, transparent 360px), var(--tess-pop-base) !important;
   -webkit-backdrop-filter: blur(32px) saturate(1.3);
   backdrop-filter: blur(32px) saturate(1.3);
@@ -4158,8 +3917,7 @@ html.tess :is(#tess-menu, #tess-more).tess-liquid {
   backdrop-filter: blur(32px) saturate(1.3) !important;
 }
 html.tess [data-tess-pop][data-tess-dialog],
-html.tess #tess-spot .ts-panel,
-html.tess #tess-whatsnew .twn-card {
+html.tess #tess-spot .ts-panel {
   border-radius: 22px !important;
 }
 html.tess [data-tess-pop] {
@@ -4325,6 +4083,384 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
 #tess-np :is(.tn-heart, .tn-shuffle, .tn-repeat) {
   transition: color 0.9s ease, transform 0.16s var(--tess-ease-out), background-color 0.16s;
 }
+
+/* Tess Music \0000b7  side A (the welcome, What's New) and side B (the walk round the real controls). See tour.js.
+   One composition for every screen of side A: the words stand at the lower left and never move; the record, and what it
+   turns into, fills the rest and runs off the edge. --u is the one size everything on the stage follows.
+   The room is one near black and the interface is white. Every colour on it is a pixel of a cover (tour.js). */
+#tess-welcome {
+  --u: min(100vh, 62vw);
+  --cx: 66%;
+  --cy: 55%;
+  --edge: clamp(28px, 5vw, 80px);
+  --room: #090808;
+  position: fixed;
+  inset: 0;
+  z-index: 10002;
+  overflow: hidden;
+  color: #fff;
+  background: var(--room);
+  font-family: var(--tess-font);
+  user-select: none;
+  animation: ts-fade 0.5s var(--tess-ease-out);
+  -webkit-app-region: no-drag;
+}
+#tess-welcome.bye { opacity: 0; pointer-events: none; transition: opacity 0.36s var(--tess-ease-out); }
+#tess-welcome button { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+#tess-welcome [hidden] { display: none !important; }
+#tess-welcome :is(button, input, [tabindex="0"]):focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+.ob-words:focus { outline: none; }
+#tess-welcome img { display: block; object-fit: cover; }
+#tess-welcome img:not([src]) { background: #1b1919; }
+
+/* ---- the record, there from first to last ---- */
+.ob-stage { position: absolute; inset: 0; }
+.ob-obj {
+  position: absolute;
+  left: var(--cx);
+  top: var(--cy);
+  z-index: 12;
+  width: calc(var(--u) * 1.04);
+  height: calc(var(--u) * 1.04);
+  margin: calc(var(--u) * -0.52);
+  transition: transform 1s var(--tess-ease-out), opacity 0.5s;
+}
+.ob-turn, .ob-disc, .ob-still { position: absolute; inset: 0; }
+.ob-disc { border-radius: 50%; transition: transform 0.6s var(--tess-ease-out), opacity 0.2s; }
+#tess-welcome .ob-disc :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin, .tn-sheen, .tn-dust) { display: block; }
+/* the shine is quiet enough that it never washes a cover's colour out */
+#tess-welcome .tn-sheen { --glint: #fff; }
+#tess-welcome.lit .tn-sheen { opacity: 0.45; transition: opacity 1.2s; }
+.ob-grooves { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.8s linear; }
+.ob-grooves.on { opacity: 1; }
+/* the sound leaving the record when the needle lands */
+.ob-wave { position: absolute; inset: 6%; box-sizing: border-box; border: 1.5px solid; border-radius: 50%; pointer-events: none; }
+/* a plain arm casts a plain shadow, and lies flat enough to need little of it */
+#tess-welcome .tn-arm .tn-shade { opacity: 0.72; }
+/* this large, the player's hairlines read as cracks */
+#tess-welcome .tn-dust { opacity: 0.16; }
+.ob-draft { opacity: 0; }
+/* the paper is unlit until the needle is down */
+.ob-hush { position: absolute; inset: 34%; border-radius: 50%; background: var(--room); opacity: 0; transition: opacity 1.2s 0.1s; }
+.dark .ob-hush { opacity: 0.82; }
+.dark .ob-disc { opacity: 0.85; }
+.ob-b { position: absolute; inset: 34.8%; display: none; place-items: center; border-radius: 50%; background: #fff; color: #0a0909; font: 800 calc(var(--u) * 0.13)/1 var(--tess-font); letter-spacing: -0.04em; }
+#tess-welcome .ob-obj > .tn-arm {
+  position: absolute;
+  display: block;
+  left: 81%;
+  top: 2.5%;
+  z-index: 4;
+  width: 18%;
+  height: 75%;
+  overflow: visible;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 50% 10%;
+  touch-action: none;
+  transition: transform 0.9s var(--tess-ease-out), opacity 0.35s;
+}
+#tess-welcome .tn-arm:focus-visible { outline-offset: 0; border-radius: 12px; }
+#tess-welcome .tn-arm.held { transition: opacity 0.35s; }
+#tess-welcome:is([data-page="needle"], [data-page="done"]) .tn-arm { opacity: 1; }
+#tess-welcome.dark[data-page="needle"] .tn-arm { pointer-events: auto; cursor: grab; }
+#tess-welcome[data-page="look"] .ob-obj[data-look="vinyl"] > .tn-arm { opacity: 1; pointer-events: auto; cursor: grab; }
+#tess-welcome .tn-arm.held { cursor: grabbing; }
+/* it lifts a little, twice, and waits to be taken */
+.dark[data-page="needle"] .tn-wand { animation: ob-beckon 1.5s var(--tess-ease-out) 1.4s 3; }
+@keyframes ob-beckon { 0%, 100% { transform: none; } 35% { transform: rotate(2.6deg) scale(1.015); } }
+.dark .ob-turn { cursor: pointer; }
+
+/* a cover, or the song's own video, in the record's place */
+.ob-still {
+  inset: 14%;
+  border-radius: 14px;
+  overflow: hidden;
+  opacity: 0;
+  transform: scale(0.32);
+  box-shadow: 0 50px 90px -30px rgba(0, 0, 0, 0.75);
+  transition: transform 0.55s var(--tess-ease-out), opacity 0.2s, inset 0.01s;
+}
+#tess-welcome .ob-still :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ob-still video { opacity: 0; transition: opacity 0.6s; }
+.has-film .ob-still video { opacity: 1; }
+.ob-obj:is([data-look="cover"], [data-look="canvas"]) .ob-still { opacity: 1; transform: none; }
+.ob-obj:is([data-look="cover"], [data-look="canvas"]) .ob-disc { opacity: 0; transform: scale(0.9); }
+/* a song's video is taller than it is wide; a song without one keeps its artwork, drifting, as it does in the player */
+.has-film[data-look="canvas"] .ob-still { inset: 6% 25%; }
+.ob-obj[data-look="canvas"]:not(.has-film) .ob-still img { animation: ob-drift 8s ease-in-out 2 alternate both; }
+@keyframes ob-drift { from { transform: scale(1.02); } to { transform: scale(1.14) translateY(-3%); } }
+
+/* where the record is on each screen */
+#tess-welcome[data-page="look"] .ob-obj { transform: translate(-1%, -3%) scale(0.8); }
+#tess-welcome[data-page="look"] .ob-turn { cursor: grab; touch-action: pan-y; }
+#tess-welcome[data-page="look"] .ob-turn:active { cursor: grabbing; }
+#tess-welcome[data-page="lyrics"] .ob-obj { transform: translate(6%, 74%) scale(1.3); }
+#tess-welcome[data-page="dial"] .ob-obj { transform: translate(0, -10%) perspective(1500px) rotateX(67deg) scale(0.64); }
+#tess-welcome[data-page="run"] .ob-obj { transform: translate(20%, -84%) scale(0.94); }
+#tess-welcome[data-page="dj"] .ob-obj { transform: translate(10%, -7%) scale(0.4); z-index: 10; }
+#tess-welcome[data-page="mini"] .ob-obj { transform: translate(24%, 24%) scale(0.16); opacity: 0; transition: transform 0.7s var(--tess-ease-out), opacity 0.25s 0.2s; }
+#tess-welcome[data-page="window"] .ob-obj { transform: scale(0.7); opacity: 0; }
+/* the other side: the record lifts, turns over, and shows its B */
+.over .ob-turn { animation: ob-over 1.05s cubic-bezier(0.5, 0, 0.2, 1) forwards; }
+.over .ob-b { animation: ob-label-b 1.05s steps(1, end) forwards; display: grid; }
+@keyframes ob-over {
+  0% { transform: perspective(1800px) rotateY(0) scale(1); }
+  50% { transform: perspective(1800px) rotateY(90deg) scale(0.92); }
+  50.01% { transform: perspective(1800px) rotateY(-90deg) scale(0.92); }
+  100% { transform: perspective(1800px) rotateY(0) scale(1); }
+}
+@keyframes ob-label-b { 0%, 49% { visibility: hidden; } 50%, 100% { visibility: visible; } }
+
+/* ---- the words ---- */
+.ob-words {
+  position: absolute;
+  left: var(--edge);
+  bottom: max(11vh, 74px);
+  z-index: 200;
+  width: clamp(220px, 27vw, 420px);
+  display: flex;
+  flex-direction: column;
+}
+.ob-copy > * { animation: ob-rise 0.7s var(--tess-ease-out) both; }
+.ob-copy > p { animation-delay: 0.07s; }
+@keyframes ob-rise { from { opacity: 0; transform: translateY(14px); } }
+#tess-welcome h1 { margin: 0; font: 760 clamp(32px, 4.3vw, 68px)/1.02 var(--tess-font); letter-spacing: -0.035em; text-wrap: balance; }
+.ob-text { margin: clamp(10px, 1.8vh, 18px) 0 0; font: 400 clamp(14px, 1.3vw, 19px)/1.42 var(--tess-font); color: rgba(255, 255, 255, 0.8); text-wrap: pretty; }
+.ob-text svg { width: 18px; height: 18px; margin-left: 4px; vertical-align: -4px; }
+#tess-welcome kbd { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.16); font: 600 0.86em var(--tess-font); }
+.ob-under:not(:empty) { margin-top: clamp(14px, 2.4vh, 24px); animation: ob-rise 0.7s var(--tess-ease-out) both 0.12s; }
+.ob-go { display: flex; align-items: center; gap: 8px; margin-top: clamp(18px, 3.4vh, 34px); }
+#tess-welcome .ob-go button, #tess-welcome .ob-flipside { height: 40px; padding: 0 20px; border-radius: 999px; font: 600 14px/40px var(--tess-font); color: #fff; transition: transform 0.14s var(--tess-ease-out), background-color 0.25s, color 0.25s; }
+#tess-welcome .ob-go .ob-next { min-width: 116px; text-align: center; background: rgba(255, 255, 255, 0.16); }
+#tess-welcome .ob-go .ob-next:hover { background: rgba(255, 255, 255, 0.24); }
+/* it fills once the thing on this screen has been done */
+#tess-welcome.ready .ob-go .ob-next { color: #0a0909; background: #fff; }
+#tess-welcome .ob-go .ob-back { color: rgba(255, 255, 255, 0.74); }
+#tess-welcome :is(.ob-back, .ob-skip):hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+#tess-welcome button:active { transform: scale(0.96); }
+#tess-welcome .ob-flipside { background: #fff; color: #0a0909; }
+#tess-welcome[data-page="done"] .ob-go .ob-next { color: #fff; background: rgba(255, 255, 255, 0.14); }
+.ob-note { margin: 14px 0 0; font: 13px/1.45 var(--tess-font); color: rgba(255, 255, 255, 0.72); text-wrap: pretty; }
+.ob-note b { font-weight: 650; color: #fff; }
+#tess-welcome .ob-skip { position: absolute; right: 20px; top: 20px; z-index: 201; height: 32px; padding: 0 14px; border-radius: 999px; font: 600 13px/32px var(--tess-font); color: rgba(255, 255, 255, 0.8); }
+.ob-line { position: absolute; left: var(--edge); bottom: 34px; z-index: 200; display: flex; gap: 5px; }
+.ob-line i { width: 22px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.22); transition: background-color 0.4s; }
+.ob-line i.past { background: rgba(255, 255, 255, 0.6); }
+.ob-line i.on { background: #fff; }
+.dark .ob-line { opacity: 0; }
+.ob-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ob-choices { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); }
+#tess-welcome .ob-choices button { height: 30px; padding: 0 14px; border-radius: 999px; font: 600 13px/30px var(--tess-font); color: rgba(255, 255, 255, 0.8); transition: background-color 0.2s, color 0.2s; }
+#tess-welcome .ob-choices button[aria-checked="true"] { background: #fff; color: #0a0909; }
+
+/* ---- scenes ---- */
+.ob-scene { visibility: hidden; }
+.ob-scene.on { visibility: visible; }
+.ob-song { position: absolute; left: calc(var(--cx) - var(--u) * 0.34); width: calc(var(--u) * 0.68); bottom: 7vh; z-index: 60; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); opacity: 0; transition: opacity 0.3s; }
+.ob-song.on { opacity: 1; }
+/* under the words, never across the lit record: a pale cover would swallow a white line */
+#tess-welcome[data-page="lyrics"] .ob-song { left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 5vw); bottom: 36vh; }
+.ob-song i { display: block; height: 100%; border-radius: 2px; background: #fff; transform-origin: left; transform: scaleX(0.1); transition: transform 0.55s var(--tess-ease-out); }
+.seeking .ob-song i { transition: none; }
+.ob-song span { position: absolute; right: 0; bottom: 12px; font: 600 13px var(--tess-font); font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.86); }
+
+.ob-lyrics { --from: 0s; position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 5vw); right: 3vw; top: 13vh; z-index: 40; display: flex; flex-direction: column; align-items: flex-start; gap: 2.6vh; }
+#tess-welcome .ob-lyrics button { text-align: left; border-radius: 10px; transform-origin: left; font: 760 clamp(26px, 4.1vw, 66px)/1.12 var(--tess-font); letter-spacing: -0.03em; }
+.ob-lyrics span { opacity: 0.34; transition: opacity 0.2s; }
+.ob-lyrics button:hover span { opacity: 0.7; }
+.on > .singing span { animation: ob-sung 0.45s var(--tess-ease-out) forwards; animation-delay: calc(var(--at) - var(--from)); }
+.on > .singing button:hover span { opacity: 0.7; }
+@keyframes ob-sung { to { opacity: 1; } }
+
+/* The ring's covers stand before and behind the record, so nothing here may make a layer of its own round them. */
+.ob-ring { --cover: calc(var(--u) * 0.25); position: absolute; left: calc(var(--cx) - var(--u) * 0.46); top: calc(var(--cy) - var(--u) * 0.13); width: calc(var(--u) * 0.92); height: var(--cover); cursor: grab; touch-action: pan-y; border-radius: 20px; }
+.ob-ring:active { cursor: grabbing; }
+.ob-ring::before { content: ""; position: absolute; inset: -40% -6%; z-index: 90; }
+.ob-cover { position: absolute; left: 50%; top: -34%; width: var(--cover); height: var(--cover); margin-left: calc(var(--cover) / -2); border-radius: 14px; overflow: hidden; background: #232326; box-shadow: 0 30px 44px -20px rgba(0, 0, 0, 0.7); }
+.ob-cover img { width: 100%; height: 100%; }
+.on > .ob-ring .ob-cover { animation: ts-fade 0.6s var(--tess-ease-out) both 0.25s; }
+.ob-cap { position: absolute; left: calc(var(--cx) - var(--u) * 0.46); width: calc(var(--u) * 0.92); top: calc(var(--cy) + var(--u) * 0.205); margin: 0; z-index: 60; text-align: center; }
+.on > .ob-cap { animation: ob-rise 0.6s var(--tess-ease-out) both 0.35s; }
+.ob-cap b, .ob-lift b { display: block; font: 700 clamp(18px, 2vw, 28px)/1.2 var(--tess-font); letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-cap span, .ob-lift span { font: 14px/1.5 var(--tess-font); color: rgba(255, 255, 255, 0.78); }
+
+.ob-strip { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); right: -3vw; bottom: 15vh; z-index: 40; height: 40vh; display: flex; align-items: flex-end; gap: 3px; cursor: grab; touch-action: none; }
+.ob-strip:active { cursor: grabbing; }
+.ob-strip > i { flex: 1 1 0; min-width: 0; height: var(--h); border-radius: 4px 4px 2px 2px; background: #2a2727; transform-origin: bottom; opacity: 0.3; }
+.ob-strip > i.on { opacity: 1; }
+.on > .ob-strip > i { animation: ob-grow 0.8s var(--tess-ease-out) backwards; }
+.on > .ob-strip > i:nth-child(n+10) { animation-delay: 0.06s; }
+.on > .ob-strip > i:nth-child(n+20) { animation-delay: 0.12s; }
+.on > .ob-strip > i:nth-child(n+30) { animation-delay: 0.18s; }
+@keyframes ob-grow { from { transform: scaleY(0.04); } }
+.ob-at { position: absolute; left: -2px; top: -2vh; bottom: -14px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 3px var(--room); }
+.ob-lift { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); bottom: calc(57vh + 22px); z-index: 41; display: flex; align-items: center; gap: 18px; max-width: 460px; pointer-events: none; }
+.on > .ob-lift { animation: ts-fade 0.6s 0.3s both; }
+.ob-lift img { flex: none; width: calc(var(--u) * 0.2); height: calc(var(--u) * 0.2); border-radius: 12px; box-shadow: 0 30px 44px -18px rgba(0, 0, 0, 0.75); }
+.ob-lift p { margin: 0; min-width: 0; }
+
+.ob-crate { --s: calc(var(--u) * 0.44); position: absolute; left: calc(var(--cx) - var(--u) * 0.36); top: calc(var(--cy) - var(--u) * 0.29); width: var(--s); height: var(--s); }
+.ob-crate img { position: absolute; inset: 0; z-index: calc(20 - var(--n)); width: 100%; height: 100%; border-radius: 14px; transform-origin: 0 100%; box-shadow: 0 34px 50px -22px rgba(0, 0, 0, 0.75); transition: transform 0.62s var(--tess-spring), opacity 0.3s; }
+.ob-crate img[data-n="0"] { --n: 0; transform: none; }
+/* the record comes out of the front sleeve; those waiting stand behind both */
+.ob-crate img:not([data-n="0"]) { z-index: calc(6 - var(--n)); }
+.ob-crate img[data-n="1"] { --n: 1; transform: rotate(-8deg) scale(0.96); }
+.ob-crate img[data-n="2"] { --n: 2; transform: rotate(-16deg) scale(0.92); }
+.ob-crate img[data-n="3"] { --n: 3; transform: rotate(-24deg) scale(0.88); }
+.ob-crate img[data-n="4"], .ob-crate img[data-n="back"] { --n: 4; transform: rotate(-30deg) scale(0.84); opacity: 0; }
+.ob-crate img[data-n="back"] { transition: none; }
+.ob-crate img[data-n="gone"] { --n: 0; z-index: 30; transform: translate(18%, 76%) rotate(16deg); opacity: 0; transition: transform 0.45s cubic-bezier(0.4, 0, 0.8, 0.5), opacity 0.4s 0.05s; }
+.ob-crate[data-dj="spotify"] img:not([data-n="0"]) { transform: none; opacity: 0; }
+.ob-voice { position: absolute; left: 50%; top: 50%; z-index: 31; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 20px; border-radius: 999px; background: rgba(28, 28, 31, 0.94); box-shadow: 0 16px 32px -10px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.14); font: 600 14px var(--tess-font); transform: translate(-50%, -50%) scale(0.9); opacity: 0; transition: transform 0.4s var(--tess-spring), opacity 0.25s; }
+.ob-voice i { width: 3px; height: 18px; border-radius: 2px; background: #fff; transform: scaleY(0.3); }
+.ob-voice i:nth-child(5) { margin-right: 8px; }
+.ob-crate[data-dj="spotify"] .ob-voice { opacity: 1; transform: translate(-50%, -50%); }
+.on > .ob-crate[data-dj="spotify"] .ob-voice i { animation: ob-talk 0.7s ease-in-out 6 alternate; }
+.ob-voice i:nth-child(2n) { animation-delay: -0.35s !important; }
+.ob-voice i:nth-child(3n) { animation-delay: -0.55s !important; }
+@keyframes ob-talk { to { transform: scaleY(1); } }
+.ob-djbar { position: absolute; left: calc(var(--cx) - var(--u) * 0.36); top: calc(var(--cy) + var(--u) * 0.215); z-index: 60; width: calc(var(--u) * 0.8); display: flex; align-items: center; gap: 16px; }
+#tess-welcome .ob-dj-skip { flex: none; order: -1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 999px; font: 600 14px var(--tess-font); color: #0a0909; background: #fff; transition: transform 0.14s var(--tess-ease-out), opacity 0.2s; }
+#tess-welcome .ob-dj-skip:disabled { opacity: 0.3; cursor: default; }
+.ob-dj-skip svg { width: 18px; height: 18px; }
+.ob-djbar p { margin: 0; font: 600 clamp(15px, 1.4vw, 19px)/1.35 var(--tess-font); }
+.ob-versus { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+/* columns under a rule, not boxes: the one being shown is white, the other waits */
+#tess-welcome .ob-versus button { display: flex; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 12px 0 4px; border-top: 2px solid rgba(255, 255, 255, 0.2); color: rgba(255, 255, 255, 0.62); transition: color 0.25s, border-color 0.25s; }
+#tess-welcome .ob-versus button:hover { color: #fff; }
+#tess-welcome .ob-versus button[aria-checked="true"] { border-color: #fff; color: #fff; }
+.ob-versus b { font: 650 14px/1.3 var(--tess-font); }
+.ob-versus span { font: 12.5px/1.35 var(--tess-font); }
+
+.ob-win { box-sizing: border-box; position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 14px; padding: 52px 28px 24px; border-radius: 14px; background: #131111; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.ob-win::before { content: ""; position: absolute; left: 18px; top: 18px; width: 11px; height: 11px; border-radius: 50%; background: rgba(255, 255, 255, 0.24); box-shadow: 19px 0 rgba(255, 255, 255, 0.24), 38px 0 rgba(255, 255, 255, 0.24); }
+.ob-win i { height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.09); }
+.ob-win i:nth-child(1) { width: 46%; height: 18px; }
+.ob-win i:nth-child(3) { width: 84%; }
+.ob-win i:nth-child(4) { width: 92%; }
+.ob-win i:nth-child(5) { width: 58%; }
+.ob-win:nth-of-type(1), .ob-scene > .ob-win:first-child { left: calc(var(--cx) - var(--u) * 0.42); top: 14vh; width: calc(var(--u) * 0.66); height: calc(var(--u) * 0.54); }
+.ob-win + .ob-win { left: calc(var(--cx) - var(--u) * 0.12); top: 34vh; width: calc(var(--u) * 0.62); height: calc(var(--u) * 0.44); background: #fff; box-shadow: none; }
+.ob-win + .ob-win i { background: rgba(0, 0, 0, 0.12); }
+.ob-win + .ob-win i:nth-child(1) { background: #0a0909; }
+.ob-win + .ob-win::before { background: rgba(0, 0, 0, 0.2); box-shadow: 19px 0 rgba(0, 0, 0, 0.2), 38px 0 rgba(0, 0, 0, 0.2); }
+.on > .ob-win { animation: ob-settle 0.8s var(--tess-ease-out) both 0.05s; }
+.on > .ob-win + .ob-win { animation-delay: 0.12s; }
+@keyframes ob-settle { from { opacity: 0; transform: translateY(5vh) scale(1.06); } }
+#tess-welcome .ob-mini { position: absolute; z-index: 70; left: calc(var(--cx) + var(--u) * 0.04); top: 40vh; width: 236px; height: 264px; border-radius: 18px; overflow: hidden; cursor: grab; touch-action: none; box-shadow: 0 40px 60px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.12); scale: 1; transition: scale 0.25s var(--tess-spring), transform 0.42s var(--tess-ease-out); }
+.on > .ob-mini { animation: ts-fade 0.5s 0.3s both; }
+#tess-welcome .ob-mini.held { cursor: grabbing; scale: 1.05; transition: scale 0.2s var(--tess-ease-out); }
+#tess-welcome .ob-mini:active { transform: none; }
+.ob-mini > img { width: 100%; height: 100%; pointer-events: none; }
+.ob-mglass { position: absolute; left: 9px; right: 9px; bottom: 9px; display: flex; flex-direction: column; padding: 11px 13px 10px; border-radius: 16px; background: rgba(30, 30, 32, 0.8); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+.ob-mglass :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 14px/1.35 var(--tess-font); }
+.ob-mglass small { font-weight: 400; font-size: 12px; color: rgba(255, 255, 255, 0.76); }
+.ob-mglass em { height: 3px; margin: 9px 0 8px; border-radius: 2px; background: linear-gradient(90deg, #fff 38%, rgba(255, 255, 255, 0.26) 38%); }
+.ob-keys { display: flex; justify-content: center; align-items: center; gap: 26px; }
+.ob-keys svg { width: 18px; height: 18px; }
+
+.ob-app { position: absolute; left: calc(var(--cx) - var(--u) * 0.44); top: calc(var(--cy) - var(--u) * 0.32); width: calc(var(--u) * 0.94); height: calc(var(--u) * 0.6); z-index: 20; display: grid; grid-template-columns: 1fr 3fr; gap: 14px; padding: 16px; box-sizing: border-box; border-radius: 16px; overflow: hidden; background: #131111; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.on > .ob-app { animation: ob-settle 0.8s var(--tess-ease-out) both 0.05s; }
+.ob-app::after { content: ""; position: absolute; z-index: 3; inset: 0; background: rgba(0, 0, 0, 0.38); opacity: 0; transition: opacity 0.6s; }
+.ob-app[data-circadian]::after { opacity: 1; }
+.ob-lib { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
+.ob-lib span { display: flex; align-items: center; gap: 9px; }
+#tess-welcome .ob-lib img { flex: none; width: calc(var(--u) * 0.042); height: calc(var(--u) * 0.042); border-radius: 5px; }
+.ob-lib i { flex: 1; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.16); }
+.ob-lib span:nth-child(2n) i { flex: 0.7; }
+.ob-page { position: relative; overflow: hidden; border-radius: 12px; display: flex; flex-direction: column; gap: 12px; transition: margin-right 0.6s var(--tess-ease-out); }
+.ob-app[data-sidelyrics] .ob-page { margin-right: 34.5%; }
+/* an artist page darkens the foot of its picture so the name reads on anything */
+.ob-page::before { content: ""; position: absolute; z-index: 1; left: 0; right: 0; top: 34%; height: 24%; border-radius: 0 0 12px 12px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.6)); }
+.ob-pic { flex: none; height: 58%; overflow: hidden; border-radius: 12px; }
+#tess-welcome .ob-pic img { width: 100%; height: 150%; transform: translateY(-14%); }
+.on [data-artistvideo] .ob-pic img { animation: ob-pan 7s ease-in-out 2 alternate both; }
+@keyframes ob-pan { from { transform: translateY(-4%); } to { transform: translateY(-32%); } }
+.ob-page b { position: absolute; z-index: 1; left: 18px; right: 18px; top: 58%; font: 760 calc(var(--u) * 0.044)/1.1 var(--tess-font); letter-spacing: -0.03em; translate: 0 calc(-100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-page i { height: 12px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); }
+.ob-panel { position: absolute; z-index: 2; right: 16px; top: 16px; bottom: 16px; width: 24%; display: flex; flex-direction: column; gap: 11px; padding: 12px; box-sizing: border-box; border-radius: 12px; background: #0a0909; transform: translateX(112%); transition: transform 0.6s var(--tess-ease-out); }
+.ob-app[data-sidelyrics] .ob-panel { transform: none; }
+#tess-welcome .ob-panel img { width: 100%; aspect-ratio: 1; border-radius: 8px; }
+.ob-panel b { font: 720 calc(var(--u) * 0.0195)/1.2 var(--tess-font); letter-spacing: -0.02em; color: rgba(255, 255, 255, 0.4); }
+.ob-panel b:nth-of-type(2) { color: #fff; }
+.ob-app u { position: absolute; z-index: 2; left: 27%; right: 27%; bottom: 20px; height: 38px; display: flex; align-items: center; gap: 10px; border-radius: 999px; background: #252222; box-shadow: 0 12px 24px -8px rgba(0, 0, 0, 0.7); }
+#tess-welcome .ob-app u img { width: 38px; height: 38px; border-radius: 10px; }
+.ob-app u i { width: 44%; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.4); }
+.ob-toggles { display: flex; flex-direction: column; }
+.ob-toggles label { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; cursor: pointer; font: 600 15px var(--tess-font); }
+.ob-toggles label + label { border-top: 1px solid rgba(255, 255, 255, 0.12); }
+#tess-welcome .ob-toggles input { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 42px; height: 26px; margin: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.2); cursor: pointer; transition: background-color 0.2s; }
+.ob-toggles input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4); transition: transform 0.22s var(--tess-spring); }
+#tess-welcome .ob-toggles input:checked { background: #fff; }
+.ob-toggles input:checked::after { transform: translateX(16px); background: #111; }
+
+/* a narrow window: the stage above, the words below */
+@media (max-width: 780px) {
+  #tess-welcome { --u: min(54vh, 88vw); --cx: 50%; --cy: 31%; --edge: 28px; }
+  .ob-words { right: var(--edge); width: auto; bottom: 58px; }
+  #tess-welcome h1 { font-size: clamp(24px, 5.4vh, 38px); }
+  .ob-line { bottom: 26px; }
+  .ob-lyrics { left: var(--edge); top: 10vh; gap: 1.6vh; }
+  #tess-welcome .ob-lyrics button { font-size: clamp(20px, 4.8vh, 36px); }
+  #tess-welcome[data-page="lyrics"] .ob-obj { opacity: 0; }
+  .ob-strip, .ob-lift { left: var(--edge); }
+  .ob-strip { bottom: 44vh; height: 24vh; }
+  .ob-lift { bottom: calc(70vh + 12px); }
+  .ob-song { bottom: 44vh; }
+  #tess-welcome[data-page="lyrics"] .ob-song { left: var(--edge); bottom: 44vh; }
+  #tess-welcome[data-page="look"] .ob-song { opacity: 0; }
+  .ob-win:first-child, .ob-scene > .ob-win:first-child { top: 6vh; }
+  .ob-win + .ob-win { top: 14vh; }
+  /* these two have the most to say, so what they show is smaller */
+  #tess-welcome[data-page="dj"] { --u: 33vh; --cy: 17%; }
+  .ob-djbar { top: calc(var(--cy) + var(--u) * 0.2); width: 60vw; white-space: nowrap; }
+  .ob-app u { display: none; }
+  .ob-app { --u: 68vh; left: 15vw; top: 6vh; width: 70vw; height: 29vh; }
+  .ob-voice { zoom: 0.72; }
+  #tess-welcome .ob-mini { top: 12vh; width: 190px; height: 212px; }
+}
+/* a short window: the comparison and notes give up a little size, never the words */
+@media (max-height: 700px) {
+  .ob-words { bottom: 66px; }
+  .ob-note { margin-top: 10px; font-size: 12px; }
+  .ob-versus span { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #tess-welcome, #tess-welcome *, #tess-welcome *::before, #tess-welcome *::after { animation: none !important; transition: none !important; }
+  .ob-lyrics span { opacity: 1; }
+  .ob-lyrics button:not(:first-child) span { opacity: 0.62; }
+}
+
+/* ---- side B: one real control lit, everything else dimmed and out of reach ---- */
+#tess-guide { position: fixed; inset: 0; z-index: 10002; pointer-events: none; font-family: var(--tess-font); color: #fff; -webkit-app-region: no-drag; }
+#tess-guide:not(.on) { pointer-events: auto; background: rgba(0, 0, 0, 0.84); }
+#tess-guide:not(.on) > * { visibility: hidden; }
+.tg-pane { position: fixed; pointer-events: auto; }
+#tess-guide.live .tg-pane:nth-of-type(6) { pointer-events: none; }
+.tg-spot { position: fixed; border-radius: 20px; pointer-events: none; box-shadow: 0 0 0 200vmax rgba(6, 5, 5, 0.84), 0 0 0 1px rgba(255, 255, 255, 0.5); }
+/* a button that waits for the pointer shows itself while it is being talked about */
+.th-hide.tg-peek { opacity: 1; }
+/* the hole closes in on what it is about */
+#tess-guide.on .tg-spot { animation: tg-find 0.5s var(--tess-ease-out); }
+@keyframes tg-find { from { transform: scale(1.12); } }
+.tg-card { position: fixed; pointer-events: auto; box-sizing: border-box; width: min(360px, calc(100vw - 24px)); padding: 20px 20px 16px; border-radius: 22px; background: #0a0909; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 24px 60px -12px #000; }
+#tess-guide.on .tg-card { animation: ob-rise 0.4s var(--tess-ease-out) both; }
+.tg-card h2 { margin: 0 0 6px; font: 720 21px/1.2 var(--tess-font); letter-spacing: -0.022em; }
+.tg-card p { margin: 0; min-height: 2.9em; font: 14.5px/1.45 var(--tess-font); color: rgba(255, 255, 255, 0.76); text-wrap: pretty; }
+.tg-card kbd { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); font: 600 12.5px var(--tess-font); color: #fff; }
+.tg-line { display: block; height: 2px; margin: 14px 0 12px; border-radius: 1px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.tg-line i { display: block; height: 100%; background: #fff; transform-origin: left; transition: transform 0.4s var(--tess-ease-out); }
+.tg-card footer { display: flex; gap: 4px; }
+#tess-guide button { all: unset; box-sizing: border-box; cursor: pointer; height: 32px; padding: 0 13px; border-radius: 999px; font: 600 13px/32px var(--tess-font); color: rgba(255, 255, 255, 0.76); transition: transform 0.14s var(--tess-ease-out), background-color 0.16s; }
+#tess-guide button:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+#tess-guide button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+#tess-guide button:active { transform: scale(0.96); }
+#tess-guide [hidden] { display: none; }
+#tess-guide .tg-skip { margin: 0 auto 0 -8px; }
+#tess-guide .tg-next { min-width: 68px; text-align: center; color: #0a0909; background: #fff; }
+@media (prefers-reduced-motion: reduce) { #tess-guide, #tess-guide * { animation: none !important; transition: none !important; } }
+
 
 .tw-confirm {
   background: var(--tess-panel);

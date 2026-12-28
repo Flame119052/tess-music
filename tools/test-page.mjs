@@ -23,6 +23,26 @@ const settle = async (page, ms) => {
     }
   })()`);
 };
+// The welcome (side A) and the walk round the real controls (side B)
+const SCREENS = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window'];
+const onScreen = 'document.getElementById("tess-welcome").dataset.page';
+const nextScreen = 'document.querySelector("#tess-welcome .ob-next").click()';
+const stepAt = 'document.getElementById("tess-guide")?.dataset.step';
+const stepReady = 'document.getElementById("tess-guide")?.classList.contains("on")';
+// everything the stand-in was asked to do that a listener would hear or find changed
+const ACCOUNT = 'JSON.stringify({ logs: (__fake.logs || []).filter((l) => /^(play|pause|togglePlay|toggle|next|back|seek|skipTo|set|increase|decrease|LibraryAPI\\.(add|remove)|PlayerAPI|addToQueue|Spicetify\\.addToQueue|playlistAdd|playUri|clipboard|origin\\.play|spotify-miniplayer|mini\\.fetch|devices-button|queue-button|dj-stock)/.test(l)), paused: __fake.state.paused })';
+// a real pointer, as Chrome sends it
+const hands = (page) => {
+  const mouse = (type, x, y) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+  const box = (sel, fx = 0.5, fy = 0.5) => page.run(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.left + r.width * ${fx}, r.top + r.height * ${fy}]; })()`);
+  const drag = async ([x, y], [x2, y2]) => {
+    await mouse('mousePressed', x, y);
+    for (let i = 1; i <= 8; i++) await mouse('mouseMoved', x + (x2 - x) * i / 8, y + (y2 - y) * i / 8);
+    await mouse('mouseReleased', x2, y2);
+  };
+  const click = async (sel) => { const at = await box(sel); await mouse('mousePressed', ...at); await mouse('mouseReleased', ...at); };
+  return { box, drag, click };
+};
 const dragArm = (page, sel, toAngle) => page.run(`(() => {
   const arm = document.querySelector('${sel}');
   const p = arm.parentElement.getBoundingClientRect();
@@ -335,14 +355,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('__clickedBeforeRest'), true, 'the test clicked before the rest of the player was built');
       assert.ok(await page.until('document.querySelector("#tess-np.open") !== null'), 'the first click opened the player');
       assert.equal(await page.run('__fake.logs.filter(s => s === "next").length'), 1, 'transport runs once');
-      assert.deepEqual(await page.run('__lazyAtBar'), [true, true, true], 'nothing post-paint is compiled when the bar appears');
+      assert.deepEqual(await page.run('__lazyAtBar'), [true, true, true, true], 'nothing post-paint is compiled when the bar appears');
       assert.ok(await page.run(`['TessListening', 'TessRecord3D'].every(name => typeof window[name].create === 'function' && window[name] === window[name])`));
     }, { first: `window.__tessLoader = 1; window.__tessVersion = '0.1.0';
       const firstBar = new MutationObserver(() => {
         const bar = document.getElementById('tess-bar');
         if (!bar) return;
         firstBar.disconnect();
-        window.__lazyAtBar = ['TessListening', 'TessRecord3D', 'TessSidebar'].map(name => typeof Object.getOwnPropertyDescriptor(window, name)?.get === 'function');
+        window.__lazyAtBar = ['TessListening', 'TessRecord3D', 'TessSidebar', 'TessTour'].map(name => typeof Object.getOwnPropertyDescriptor(window, name)?.get === 'function');
         window.__clickedBeforeRest = !document.getElementById('tess-np');
         bar.querySelector('.tb-next').click();
         bar.querySelector('.tb-art').click();
@@ -1300,7 +1320,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
       assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
       await page.run('__fake.arrive()');
-      assert.ok(await page.until('(Spicetify.__menuItems || []).length === 1', 4000), 'the entry is added once');
+      assert.ok(await page.until('(Spicetify.__menuItems || []).length === 2', 4000), 'settings and the walk are each added once');
       await page.run('__tess.dispose()');
       assert.equal(await page.run('Spicetify.__menuItems.length'), 0, 'and goes away with Tess');
     }),
@@ -3927,24 +3947,319 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(gap.gap >= 8 && gap.inside, `the description clears the covers: ${JSON.stringify(gap)}`);
     }),
 
-    it('the welcome keeps the keyboard inside and Escape skips it', 'welcome', async (page) => {
+    // ---- the welcome and What's New (side A) and the walk round the real controls (side B), src/tour.js
+    it('the welcome keeps the keyboard inside, the needle opens it and Escape leaves', 'welcome', async (page) => {
       assert.ok(await page.until('document.getElementById("tess-welcome")'));
       const inside = 'document.getElementById("tess-welcome").contains(document.activeElement)';
       assert.ok(await page.run(inside), 'it has the keyboard from the start');
+      assert.ok(await page.run('document.getElementById("tess-welcome").classList.contains("dark")'), 'dark until the needle is down');
+      await page.press('Enter');
+      assert.ok(await page.until('document.getElementById("tess-welcome").classList.contains("lit")'), 'Enter drops the needle');
+      assert.equal(await page.run(onScreen), 'needle', 'and does not skip past the welcome it opens');
       const seen = new Set();
-      for (let step = 0; step < 4; step++) {
-        for (let n = 0; n < 7; n++) {
-          await page.press('Tab', n === 6);
-          assert.ok(await page.run(inside), `Tab ${n} on step ${step} stays inside`);
-          seen.add(await page.run('document.activeElement.className || document.activeElement.dataset.v || document.activeElement.dataset.key'));
+      for (const name of [...SCREENS, 'done']) {
+        assert.equal(await page.run(onScreen), name);
+        const stops = await page.run('[...document.querySelectorAll("#tess-welcome :is(button, input, [tabindex=\'0\'])")].filter((n) => !n.closest("[inert]")).length');
+        for (let n = 0; n < Math.min(stops + 1, 11); n++) {
+          await page.press('Tab', n === stops);
+          assert.ok(await page.run(inside), `Tab ${n} on ${name} stays inside`);
+          assert.ok(await page.run('document.activeElement.checkVisibility({ visibilityProperty: true })'), `the keyboard is never on something unseen (${name})`);
+          seen.add(await page.run('(({ className, dataset }) => dataset.v || dataset.key || dataset.line || dataset.dj || className)(document.activeElement)'));
         }
-        if (step < 3) await page.run('document.querySelector("#tess-welcome .tw-next").click()');
+        if (name !== 'done') await page.run(nextScreen);
       }
-      for (const control of ['tw-skip', 'tw-next', 'vinyl', 'sideLyrics']) assert.ok(seen.has(control), `Tab reaches ${control}`);
-      await page.run('document.querySelector("#tess-welcome .tw-skip").focus()');
+      for (const control of ['ob-skip', 'ob-next', 'ob-back', 'canvas', 'sideLyrics', '2', 'ob-ring', 'ob-strip', 'ob-dj-skip', 'tess', 'ob-mini', 'ob-flipside']) assert.ok(seen.has(control), `Tab reaches ${control}: ${[...seen]}`);
       await page.press('Escape');
       assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
       assert.equal(await page.run('localStorage.getItem("tess:onboarded")'), '1');
+      assert.ok(await page.run('!!localStorage.getItem("tess:seen-release")'), 'a new user is not shown What\'s New next');
+    }),
+    it('every demonstration answers the pointer, and none of it reaches the account', 'welcome', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      const before = await page.run(ACCOUNT), { box, drag, click } = hands(page), title = 'document.querySelector("#tess-welcome h1").textContent';
+      const ready = 'document.getElementById("tess-welcome").classList.contains("ready")';
+      assert.equal(await page.run(ready), false);
+      await wait(500);
+      // let go short of the record: the arm goes back and nothing is lit
+      const head = await box('#tess-welcome .tn-arm', 0.5, 0.9);
+      await drag(head, [head[0] - 12, head[1]]);
+      assert.ok(await page.run('document.getElementById("tess-welcome").classList.contains("dark")'), 'a needle let go in the air lands nowhere');
+      await wait(1000);
+      await drag(head, await box('#tess-welcome .ob-obj', 0.72, 0.68));
+      assert.ok(await page.until(ready), 'the needle lights the room');
+      assert.equal(await page.run(title), 'Welcome to Tess.');
+      await page.run(nextScreen);
+      const was = await page.run('document.querySelector("#tess-welcome .ob-choices [aria-checked=true]").dataset.v');
+      await wait(1100);
+      const [x, y] = await box('#tess-welcome .ob-turn');
+      await drag([x - 60, y], [x + 130, y]);
+      assert.ok(await page.until(`document.querySelector('#tess-welcome .ob-choices [aria-checked=true]').dataset.v !== '${was}'`), 'a drag flips to the next look');
+      assert.ok(await page.run(ready));
+      await page.run(nextScreen);
+      await wait(700);
+      await click('#tess-welcome [data-line="2"]');
+      assert.ok(await page.until(ready));
+      assert.ok(await page.until(`+getComputedStyle(document.querySelectorAll('#tess-welcome .ob-lyrics button')[2].firstElementChild).opacity > .9`, 3000), 'the clicked line lights');
+      assert.ok(await page.run(`+getComputedStyle(document.querySelectorAll('#tess-welcome .ob-lyrics button')[3].lastElementChild).opacity < .5`), 'the next one waits');
+      await page.run(nextScreen);
+      await wait(900);
+      const front = 'document.querySelector("#tess-welcome .ob-ring").getAttribute("aria-valuenow")', first = await page.run(front);
+      const ring = await box('#tess-welcome .ob-ring', 0.6, 0.4);
+      await drag(ring, [ring[0] - 260, ring[1]]);
+      assert.notEqual(await page.run(front), first, 'the Dial turns');
+      assert.ok(await page.run(ready));
+      await page.run(nextScreen);
+      await wait(700);
+      await drag(await box('#tess-welcome .ob-strip', 0.3, 0.8), await box('#tess-welcome .ob-strip', 0.6, 0.8));
+      assert.ok(+await page.run('document.querySelector("#tess-welcome .ob-strip").getAttribute("aria-valuenow")') > 20, 'the playlist follows the finger');
+      assert.ok(await page.run(ready));
+      await page.run(nextScreen);
+      const said = 'document.querySelector("#tess-welcome .ob-djbar p").textContent';
+      await click('#tess-welcome .ob-dj-skip');
+      assert.equal(await page.run(ready), false, 'one skip is not two');
+      await wait(700);
+      await click('#tess-welcome .ob-dj-skip');
+      assert.equal(await page.run(said), 'Two skips, so it changes direction');
+      assert.ok(await page.run('document.querySelector("#tess-welcome .ob-under").textContent.includes("Still in development.")'));
+      await page.run('document.querySelector("#tess-welcome [data-dj=spotify]").click()');
+      assert.ok(await page.run('document.querySelector("#tess-welcome .ob-dj-skip").disabled'));
+      await page.run(nextScreen);
+      await wait(900);
+      const from = await box('#tess-welcome .ob-mini');
+      await drag(from, [from[0] - 160, from[1] - 90]);
+      await wait(600);
+      const to = await box('#tess-welcome .ob-mini');
+      assert.ok(from[0] - to[0] > 120 && from[1] - to[1] > 60, 'the little player stays where it is put');
+      assert.ok(await page.run(ready));
+      await drag(to, [-300, -300]);
+      await wait(600);
+      assert.ok((await box('#tess-welcome .ob-mini', 0, 0)).every((v) => v >= 0), 'and cannot be thrown out of the window');
+      assert.equal(await page.run(ACCOUNT), before, 'nothing was played, paused, sought or saved');
+    }),
+    it('the tour saves what is chosen in it, works by keys alone and leaves nothing running', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      await page.press('ArrowRight');
+      await page.press('ArrowRight');
+      assert.equal(await page.run(onScreen), 'look');
+      await page.run('document.querySelector("#tess-welcome [data-v=vinyl]").click()');
+      assert.ok(await page.until('document.querySelector("#tess-welcome .ob-obj").dataset.look === "vinyl"'));
+      await page.run('document.querySelector("#tess-welcome [data-v=vinyl]").focus()');
+      await page.press('ArrowLeft');
+      assert.equal(await page.run('document.activeElement.dataset.v'), 'canvas', 'arrows choose between the looks');
+      assert.equal(await page.run(onScreen), 'look', 'and do not leave the screen');
+      await page.run('document.querySelector("#tess-welcome [data-v=vinyl]").click()');
+      for (const [name, control, key] of [['dial', '.ob-ring', 'ArrowRight'], ['run', '.ob-strip', 'ArrowLeft'], ['mini', '.ob-mini', 'ArrowUp']]) {
+        for (let n = 0; n < 8 && await page.run(onScreen) !== name; n++) await page.run(nextScreen);
+        await page.run(`document.querySelector('#tess-welcome ${control}').focus()`);
+        await page.press(key);
+        assert.equal(await page.run(onScreen), name);
+        assert.ok(await page.run('document.getElementById("tess-welcome").classList.contains("ready")'), `${name} answers the arrows`);
+      }
+      await page.run(nextScreen);
+      await page.run('document.querySelector("#tess-welcome [data-key=circadian]").click()');
+      await page.run(nextScreen);
+      await page.run(nextScreen);
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
+      const saved = await page.run('JSON.parse(localStorage.getItem("tess:settings"))');
+      assert.equal(saved.npStyle, 'vinyl');
+      assert.equal(saved.circadian, false);
+      assert.ok(await page.run('document.getElementById("tess-np").classList.contains("vinyl")'), 'the player took it');
+      // the keys are Spotify's again
+      assert.ok(await page.run('document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }))'));
+      assert.equal(await page.run('document.getAnimations().filter((a) => a.effect?.target?.closest?.("#tess-welcome")).length'), 0);
+    }),
+    it('the tour comes to rest on every screen', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      const endless = `document.getAnimations().filter((a) => a.effect.target?.closest?.('#tess-welcome') && a.effect.getComputedTiming().iterations === Infinity).length`;
+      await page.run(`(() => { window.__frames = 0; const real = window.requestAnimationFrame; window.requestAnimationFrame = (fn) => real((t) => { if (/chase|put/.test(fn.name)) __frames++; fn(t); }); })()`);
+      await page.run(nextScreen);
+      for (const name of [...SCREENS, 'done']) {
+        assert.equal(await page.run(onScreen), name);
+        assert.equal(await page.run(endless), 0, `${name} has nothing that moves for ever`);
+        if (name === 'dial') {
+          await page.run('document.querySelector("#tess-welcome .ob-ring").focus()');
+          await page.press('ArrowRight');
+          let last = -1;
+          assert.ok(await page.until('__frames > 3'), 'the Dial settles over some frames');
+          for (let n = 0; n < 30 && last !== await page.run('__frames'); n++) { last = await page.run('__frames'); await wait(300); }
+          assert.equal(await page.run('__frames'), last, 'then asks for no more');
+        }
+        if (name !== 'done') await page.run(nextScreen);
+      }
+    }),
+    ...[[900, 640], [640, 520]].map(([width, height]) => it(`the tour fits a ${width}x${height} window`, 'welcome', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      await page.run(nextScreen);
+      for (const name of [...SCREENS, 'done']) {
+        assert.equal(await page.run(onScreen), name);
+        await wait(1200);
+        const bad = await page.run(`(() => {
+          const sheet = document.getElementById('tess-welcome'), words = sheet.querySelector('.ob-words').getBoundingClientRect(), line = sheet.querySelector('.ob-line').getBoundingClientRect();
+          const shown = (n) => { const r = n.getBoundingClientRect(); return r.width && r.height && n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && r; };
+          const cut = [...sheet.querySelectorAll('.ob-words :is(h1, p, button, label), .ob-scene.on :is(button, .ob-cap b), .ob-skip')].filter((n) => { const r = shown(n); return r && (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight); });
+          const under = [...sheet.querySelectorAll('.ob-scene.on :is(button, .ob-ring, .ob-cap, .ob-strip, .ob-djbar, .ob-app), .ob-skip')].filter((n) => { const r = shown(n); return r && r.left < words.right && r.right > words.left && r.bottom > words.top + 1 && r.top < words.bottom; });
+          return [...cut.map((n) => 'cut ' + n.tagName + '.' + n.className), ...under.map((n) => 'under the words ' + n.tagName + '.' + n.className), ...(words.bottom > line.top ? ['words over the line'] : [])];
+        })()`);
+        assert.deepEqual(bad, [], `${name}: nothing covers the words or is cut off`);
+        if (name !== 'done') await page.run(nextScreen);
+      }
+    })),
+    it('the tour holds still when the Mac asks for less motion', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      const moving = `document.getAnimations().filter((a) => a.effect.target?.closest?.("#tess-welcome") && a.playState === "running").map((a) => a.effect.target.className + " " + (a.effect.pseudoElement || "") + " " + (a.animationName || a.transitionProperty))`;
+      await page.run(nextScreen);
+      assert.ok(await page.until('document.getElementById("tess-welcome").classList.contains("lit")'));
+      for (const name of SCREENS) {
+        assert.equal(await page.run(onScreen), name);
+        if (name === 'look') await page.run('document.querySelector("#tess-welcome [data-v=canvas]").click()');
+        if (name === 'dj') await page.run('document.querySelector("#tess-welcome .ob-dj-skip").click()');
+        assert.deepEqual(await page.run(moving), [], name);
+        await page.run(nextScreen);
+      }
+    }, { reduced: true }),
+    it('with nothing playing the tour still works', 'nothing-playing', async (page) => {
+      await page.run('__tess.debug.whatsNew()');
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      for (let n = 0; n < 9 && await page.run('!!document.getElementById("tess-welcome") && !document.querySelector("#tess-welcome.bye")'); n++) await page.run(nextScreen);
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
+    }),
+    it('the welcome leaves out a song whose cover will not load', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 14000));
+      await page.run(`(() => {
+        Spicetify.Player.data.nextItems = ['f', 'gone', 'h'].map((n) => ({ uri: 'spotify:track:' + n, metadata: { title: n, artist_name: 'x', image_url: location.origin + (n === 'gone' ? '/no-such-cover.jpg' : '/art/' + n + '.svg') } }));
+        for (const redraw of Spicetify.Player.eventListeners.songchange) redraw({ data: Spicetify.Player.data });
+      })()`);
+      assert.ok(await page.until(`document.querySelector('#tess-welcome .ob-cover img[src*="/art/h"]') && !document.querySelector('#tess-welcome img[src*="no-such-cover"]')`, 5000));
+      assert.deepEqual(await page.run(`[...document.querySelectorAll('#tess-welcome img[src]')].filter((i) => i.complete && !i.naturalWidth).map((i) => i.src)`), []);
+    }),
+    it('side B lights real controls, answers when they are tried and puts things back', 'normal', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await settle(page, 600);
+      const { box, drag, click } = hands(page);
+      await page.run('__fake.setPath("/playlist/pl1")');
+      const before = await page.run(ACCOUNT);
+      await page.run('__tess.debug.guide()');
+      const visited = [], tried = 'document.getElementById("tess-guide").classList.contains("tried")';
+      for (let n = 0; n < 18; n++) {
+        assert.ok(await page.until(`!document.getElementById("tess-guide") || ${stepReady}`, 9000), `after ${visited.at(-1)}`);
+        const id = await page.run(stepAt);
+        if (!id) break;
+        visited.push(id);
+        assert.ok(await page.run(`(() => { const r = document.querySelector('#tess-guide .tg-card').getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`), `the card for ${id} is inside the window`);
+        // a press anywhere on the lit control, which would play, pause or navigate if it got through
+        if (!['open', 'full'].includes(id)) { const [x, y] = await box('#tess-guide .tg-spot'); await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
+        if (id === 'dial') { const [x, y] = await box('#tess-dial .td-wheel', 0.6, 0.7); await drag([x, y], [x - 240, y]); assert.ok(await page.until(tried), 'turning the real Dial is noticed'); }
+        if (id === 'menu') {
+          const [x, y] = await box('#tess-guide .tg-spot');
+          for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
+          assert.ok(await page.until(tried), 'a right-click is noticed');
+          assert.ok(await page.run('!document.getElementById("tess-menu")?.checkVisibility()'), 'and opens nothing');
+        }
+        if (id === 'search') {
+          for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'k', code: 'KeyK', modifiers: 4 });
+          assert.ok(await page.until(tried), 'the shortcut is noticed');
+          assert.ok(await page.run('!document.querySelector("#tess-spot")?.checkVisibility()'), 'and opens nothing');
+        }
+        if (id === 'open') { await click('#tess-bar .tb-art'); assert.ok(await page.until(`${stepAt} === 'full'`), 'the real cover opens the real player'); continue; }
+        if (id === 'full') { await page.run('document.querySelector("#tess-guide .tg-show").click()'); assert.ok(await page.until(tried), 'Show me changes the look'); }
+        await page.press('ArrowRight');
+      }
+      for (const id of ['dial', 'dj', 'library', 'menu', 'search', 'bar', 'mini', 'open', 'full', 'lyrics', 'queue', 'end']) assert.ok(visited.includes(id), `${id} is shown (${visited})`);
+      assert.ok(await page.until('!document.getElementById("tess-guide")', 1500));
+      assert.equal(await page.run(ACCOUNT), before, 'nothing was played, paused or changed');
+      assert.ok(await page.run('!document.getElementById("tess-np").classList.contains("open")'), 'the player is closed again');
+      assert.equal(await page.run('__fake.state.path'), '/playlist/pl1', 'back where it started');
+      assert.equal(await page.run('document.querySelectorAll(".tg-peek").length'), 0);
+    }),
+    it('side B passes over what is not there, and Escape or Leave ends it', 'normal', async (page) => {
+      await settle(page, 600);
+      await page.run('document.getElementById("tess-timeline").remove()');
+      await page.run('__tess.debug.guide()');
+      const visited = [];
+      for (let n = 0; n < 16; n++) {
+        assert.ok(await page.until(`!document.getElementById("tess-guide") || ${stepReady}`, 9000));
+        const id = await page.run(stepAt);
+        if (!id || visited.includes(id)) break;
+        visited.push(id);
+        if (id === 'bar') break;
+        await page.run('document.querySelector("#tess-guide .tg-next").click()');
+      }
+      assert.ok(!visited.includes('library') && !visited.includes('menu') && visited.includes('bar'), `${visited}`);
+      await page.press('Escape');
+      assert.ok(await page.until('!document.getElementById("tess-guide")', 1500));
+      await page.run('__tess.debug.guide()');
+      assert.ok(await page.until(stepReady, 8000));
+      await page.run('document.querySelector("#tess-guide .tg-skip").click()');
+      assert.ok(await page.run('!document.getElementById("tess-guide")'));
+      assert.ok(await page.run('document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }))'), 'the keys are Spotify\'s again');
+    }),
+    it('side B: Back with nowhere to go never leaves the window dark', 'normal', async (page) => {
+      await settle(page, 600);
+      // while the first step is still being looked for
+      await page.run('__tess.debug.guide()');
+      assert.equal(await page.run(stepReady), false, 'the first step is not up yet');
+      await page.press('ArrowLeft');
+      assert.ok(await page.until(`${stepReady} && ${stepAt} === 'dial'`, 5000), 'the first step still arrives');
+      await page.press('ArrowRight');
+      assert.ok(await page.until(`${stepReady} && ${stepAt} !== 'dial'`, 9000));
+      const second = await page.run(stepAt);
+      // the only step before this one has gone from the page since
+      await page.run('document.getElementById("tess-dial").style.display = "none"');
+      await page.run('document.querySelector("#tess-guide .tg-back").click()');
+      assert.equal(await page.run(stepReady), false, 'it looks for the step before');
+      assert.ok(await page.until(`${stepReady} && ${stepAt} === '${second}'`, 5000), 'and comes back to where it was');
+      assert.ok(await page.run('document.querySelector("#tess-guide .tg-back").hidden'), 'Back is not offered again');
+      await page.press('ArrowLeft');
+      await settle(page, 200);
+      assert.ok(await page.run(stepReady), 'and the key changes nothing');
+    }),
+    it('unloading Tess while side A fades never starts side B', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 14000));
+      for (let n = 0; n < 12 && await page.run(onScreen) !== 'done'; n++) await page.run(nextScreen);
+      await page.run('document.querySelector("#tess-welcome .ob-flipside").click()');
+      assert.ok(await page.until('document.querySelector("#tess-welcome.bye")', 4000), 'the sheet is fading');
+      await page.run('__tess.dispose()');
+      assert.ok(await page.run('!document.getElementById("tess-welcome")'), 'the sheet goes with Tess');
+      await settle(page, 700);
+      assert.ok(await page.run('!document.getElementById("tess-guide")'), 'side B does not start');
+      assert.ok(await page.run('document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))'), 'and nothing holds the page');
+    }),
+    it('What\'s New is side A, shown once, and flips to side B', 'whatsnew-auto', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")?.dataset.kind === "update"'));
+      assert.equal(await page.run('document.querySelectorAll("#tess-welcome .ob-line i").length'), 8);
+      await page.press('Enter');
+      assert.ok(await page.until('document.querySelector("#tess-welcome h1").textContent === "Tess, redesigned."'));
+      for (let n = 0; n < 7; n++) await page.press('ArrowRight');
+      assert.equal(await page.run(onScreen), 'done');
+      await page.run('document.querySelector("#tess-welcome .ob-flipside").click()');
+      assert.ok(await page.until(stepReady, 9000), 'the record turns over to side B');
+      assert.ok(await page.run('!document.getElementById("tess-welcome")'));
+      await page.press('Escape');
+      const again = page.loaded();
+      await page.send('Page.navigate', { url: await page.run('location.href + "&keep=1"') });
+      await again;
+      assert.ok(await page.until('window.__tessReady', 14000));
+      await wait(500);
+      assert.ok(await page.run('!document.getElementById("tess-welcome")'), 'closed once, it does not come back');
+    }),
+    it('both sides are found again by searching for tess', 'normal', async (page) => {
+      const pick = async (name) => {
+        await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))');
+        assert.ok(await page.until('document.querySelector("#tess-spot input")'));
+        await page.run('(() => { const i = document.querySelector("#tess-spot input"); i.value = "tess"; i.dispatchEvent(new Event("input", { bubbles: true })); })()');
+        const row = `[...document.querySelectorAll('#tess-spot .ts-results *')].find((n) => n.childElementCount === 0 && n.textContent === ${JSON.stringify(name)})`;
+        assert.ok(await page.until(row, 3000), `${name} is offered`);
+        await page.run(`${row}.click()`);
+      };
+      await pick('Show me around Tess');
+      assert.ok(await page.until(stepReady, 9000));
+      await page.press('Escape');
+      await pick('Play with Tess');
+      assert.ok(await page.until('document.getElementById("tess-welcome")'));
+      await page.press('Escape');
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
     }),
 
     it('unloading Tess ends its wait for the account name', 'no-userapi', async (page) => {
