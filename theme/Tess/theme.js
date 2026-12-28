@@ -6720,14 +6720,21 @@ Object.defineProperty(window, 'TessTour', {
   // Capture what is on screen *before* cancelling the last move. Changing
   // modes halfway through a move starts at that exact position. No snapshots
   // cover the controls, and only the two endpoints require layout.
-  const controls = q(np, '.tn-controls');
+  const controls = q(np, '.tn-controls'), npBody = q(np, '.tn-body');
   const travel = { duration: 520, easing: 'cubic-bezier(.22,.8,.24,1)' };
   const moves = new Map();
   let origin, openingFrame = 0, flowSleep = 0;
-  function travelTo(node, from, destination) {
-    if (!from?.width || reduced.matches) return;
+  function cancelMove(node) {
     moves.get(node)?.cancel();
     moves.delete(node);
+  }
+  const discRect = () => (moves.has(npBody) ? npBody : npDisc).getBoundingClientRect();
+  function travelTo(node, from, destination) {
+    if (!from?.width || reduced.matches) return;
+    cancelMove(node);
+    // Keep parent and child FLIP moves mutually exclusive so scaling .tn-disc never multiplies an in-flight .tn-body translate.
+    if (node === npDisc) cancelMove(npBody);
+    else if (node === npBody) cancelMove(npDisc);
     const box = node.getBoundingClientRect();
     if (!box.width) return;
     const still = !destination && ['left', 'top', 'width', 'height'].every(k => Math.abs(from[k] - box[k]) < .5);
@@ -6743,7 +6750,7 @@ Object.defineProperty(window, 'TessTour', {
   }
   function changeStage(change) {
     if (!npOpen || openingFrame || reduced.matches) return change();
-    const media = npDisc.getBoundingClientRect(), buttons = controls.getBoundingClientRect();
+    const media = discRect(), buttons = controls.getBoundingClientRect();
     change();
     travelTo(npDisc, media);
     travelTo(controls, buttons);
@@ -6756,8 +6763,8 @@ Object.defineProperty(window, 'TessTour', {
     origin = source;
     // The record flies in from the bar and lands beside the arm, which never leaves the deck. Reopening
     // halfway through closing turns the whole deck round instead, from exactly where it had got to.
-    const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
-    const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
+    const flying = asleep ? npBody : npDisc;
+    const from = asleep ? origin.getBoundingClientRect() : discRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
     html.classList.add('tess-np-open');
     ambientSuppressed = true;
@@ -6788,7 +6795,7 @@ Object.defineProperty(window, 'TessTour', {
     npArm.cancelDrag();
     levelCover();
     const target = (origin?.isConnected ? origin : q(bar, '.tb-art')).getBoundingClientRect();
-    let from = npDisc.getBoundingClientRect();
+    let from = discRect();
     if (flowShown()) {
       const now = cards[playingIndex];
       const shown = !!now && visibleCards.has(now) && Math.abs(playingIndex - focusIndex) < 1;
@@ -6797,6 +6804,7 @@ Object.defineProperty(window, 'TessTour', {
       np.classList.toggle('nowhere', !shown);
     } else np.classList.toggle('nowhere', !target.width);
     if (target.width) travelTo(npDisc, from, target);
+    else cancelMove(npBody);
     npOpen = false;
     html.classList.remove('tess-np-open');
     ambientSuppressed = false;
@@ -6855,7 +6863,7 @@ Object.defineProperty(window, 'TessTour', {
     clearTimeout(flowSleep);
     const queue = m === 'queue';
     if (!queue && cards.length) flowSleep = later(550, clearFlow);
-    const old = npOpen && !openingFrame && queue && !reduced.matches && npDisc.getBoundingClientRect();
+    const old = npOpen && !openingFrame && queue && !reduced.matches && discRect();
     // The row hangs off the player's column. While that column moves away, the covers fade where they are; and in the
     // Artwork look the playing cover is not swapped for its double, it simply goes on as the big one.
     const parting = npOpen && !queue && np.classList.contains('mode-queue') && cards.length;
