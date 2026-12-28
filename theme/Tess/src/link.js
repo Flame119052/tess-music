@@ -1,6 +1,9 @@
 // Tess Music — single link between Tess and Spotify (#247).
 // Every call to Spotify goes through window.TessLink so missing, late, or changed Spotify
 // services never throw into Tess and turn off at most one feature.
+// Windows has no traffic lights, has its window buttons top right, and says Ctrl and PC. Every Windows difference asks this.
+window.__tessWin = /^Win/.test(window.navigator?.platform || '');
+if (window.__tessWin) window.document?.documentElement?.classList.add('tess-win');
 (function tessLink() {
   window.TessLink?.dispose?.();
 
