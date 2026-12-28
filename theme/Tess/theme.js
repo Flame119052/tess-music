@@ -4238,9 +4238,10 @@ Object.defineProperty(window, 'TessTour', {
     const seen = (c, floor) => { const hi = Math.max(...c, 1), up = Math.max(1, Math.min(floor / hi, 5)); return c.map((v) => Math.round(v * up)); };
 
     // Up to twelve songs to build the demonstrations from: what is playing, what surrounds it, then what Home shows.
+    const lost = new Set(); // covers that would not load: a song without its picture teaches nothing here
     function songsNearby() {
       const out = [], seen = new Set();
-      const add = (art, name, by) => { if (art && !seen.has(art) && out.length < 12) { seen.add(art); out.push({ art, name: name || '', by: by || '' }); } };
+      const add = (art, name, by) => { if (art && !lost.has(art) && !seen.has(art) && out.length < 12) { seen.add(art); out.push({ art, name: name || '', by: by || '' }); } };
       const from = (song) => add(imageUrl(song?.metadata?.image_url || song?.metadata?.image_large_url || song?.album?.images?.[0]?.url),
         song?.metadata?.title || song?.name, song?.metadata?.artist_name || song?.artists?.[0]?.name);
       if (item()) add(artUrl(), meta().title || item().name, meta().artist_name);
@@ -4311,7 +4312,7 @@ Object.defineProperty(window, 'TessTour', {
       const ring = one('.ob-ring'), strip = one('.ob-strip'), lift = one('.ob-lift'), crate = one('.ob-crate'), mini = one('.ob-mini');
       const done = new Set(), timers = new Set();
       const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
-      let step = 0, closing = false, dropped = false, songs = [], unit = 1;
+      let step = 0, closing = false, dropped = false, stale = false, songs = [], unit = 1;
       const page = () => names[step];
       const measure = () => { unit = obj.offsetWidth || 1; };
 
@@ -4773,6 +4774,7 @@ Object.defineProperty(window, 'TessTour', {
 
       // ---- the covers, whenever the song changes
       function paint() {
+        stale = false;
         songs = songsNearby();
         const lead = songs[0]?.art || '';
         for (const img of all('.ob-art')) setArt(img, lead);
@@ -4793,8 +4795,14 @@ Object.defineProperty(window, 'TessTour', {
         deck = all('.ob-crate img');
         deck.forEach((img, i) => { delete img.dataset.n; setArt(img, songs[i % songs.length].art); });
         skips = 0;
+        const dealt = songs;
         Promise.all(songs.map((song) => loadArt(song.art))).then((images) => {
-          if (closing) return;
+          if (closing || songs !== dealt) return;
+          songs.forEach((song, i) => { if (song.art && !images[i]) lost.add(song.art); });
+          if (songs.some((song) => lost.has(song.art))) {
+            // not under a hand that is turning them: then the next screen does it
+            if (['dial', 'run', 'dj'].includes(page())) stale = true; else return paint();
+          }
           images.forEach((img, i) => { const [, h] = paletteOf(img).accent.match(/hsl\((\d+)/) || []; if (h) hue.set(songs[i].art, +h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
           bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
         });
@@ -4865,6 +4873,7 @@ Object.defineProperty(window, 'TessTour', {
         measure();
         ringWidth = ring.offsetWidth || 1;
         buttons();
+        if (stale) paint();
         enter(false);
       }
       const forward = () => { if (page() === 'needle' && !dropped) return drop(); if (step < names.length - 1) show(step + 1); else finish(); };

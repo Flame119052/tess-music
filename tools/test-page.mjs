@@ -4063,6 +4063,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (let n = 0; n < 9 && await page.run('!!document.getElementById("tess-welcome") && !document.querySelector("#tess-welcome.bye")'); n++) await page.run(nextScreen);
       assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
     }),
+    it('the welcome leaves out a song whose cover will not load', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 14000));
+      await page.run(`(() => {
+        Spicetify.Player.data.nextItems = ['f', 'gone', 'h'].map((n) => ({ uri: 'spotify:track:' + n, metadata: { title: n, artist_name: 'x', image_url: location.origin + (n === 'gone' ? '/no-such-cover.jpg' : '/art/' + n + '.svg') } }));
+        for (const redraw of Spicetify.Player.eventListeners.songchange) redraw({ data: Spicetify.Player.data });
+      })()`);
+      assert.ok(await page.until(`document.querySelector('#tess-welcome .ob-cover img[src*="/art/h"]') && !document.querySelector('#tess-welcome img[src*="no-such-cover"]')`, 5000));
+      assert.deepEqual(await page.run(`[...document.querySelectorAll('#tess-welcome img[src]')].filter((i) => i.complete && !i.naturalWidth).map((i) => i.src)`), []);
+    }),
     it('side B lights real controls, answers when they are tried and puts things back', 'normal', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
       await settle(page, 600);
