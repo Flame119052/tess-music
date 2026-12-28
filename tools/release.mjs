@@ -19,7 +19,8 @@ if (version === 'auto') {
   const tags = execFileSync('git', ['ls-remote', '--tags', 'origin'], { encoding: 'utf8' }).match(/refs\/tags\/v(\d+)\.(\d+)\.(\d+)$/gm) || [];
   const [a, b, c] = tags.map((t) => t.match(/(\d+)\.(\d+)\.(\d+)/).slice(1).map(Number))
     .sort((x, y) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2])[0] || [0, 2, 0];
-  version = `${a}.${b}.${c + 1}`;
+  // Tess 3 starts at 3.0.0; after that, patches count up from the newest tag as before
+  version = a < 3 ? '3.0.0' : `${a}.${b}.${c + 1}`;
 }
 if (!/^\d+\.\d+\.\d+$/.test(version || '')) { console.error('usage: node tools/release.mjs X.Y.Z [stable|beta|dev]'); process.exit(1); }
 if (!['stable', 'beta', 'dev'].includes(channel)) { console.error('channel must be stable, beta or dev'); process.exit(1); }
