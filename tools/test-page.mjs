@@ -4133,6 +4133,37 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.run('!document.getElementById("tess-guide")'));
       assert.ok(await page.run('document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }))'), 'the keys are Spotify\'s again');
     }),
+    it('side B: Back with nowhere to go never leaves the window dark', 'normal', async (page) => {
+      await settle(page, 600);
+      // while the first step is still being looked for
+      await page.run('__tess.debug.guide()');
+      assert.equal(await page.run(stepReady), false, 'the first step is not up yet');
+      await page.press('ArrowLeft');
+      assert.ok(await page.until(`${stepReady} && ${stepAt} === 'dial'`, 5000), 'the first step still arrives');
+      await page.press('ArrowRight');
+      assert.ok(await page.until(`${stepReady} && ${stepAt} !== 'dial'`, 9000));
+      const second = await page.run(stepAt);
+      // the only step before this one has gone from the page since
+      await page.run('document.getElementById("tess-dial").style.display = "none"');
+      await page.run('document.querySelector("#tess-guide .tg-back").click()');
+      assert.equal(await page.run(stepReady), false, 'it looks for the step before');
+      assert.ok(await page.until(`${stepReady} && ${stepAt} === '${second}'`, 5000), 'and comes back to where it was');
+      assert.ok(await page.run('document.querySelector("#tess-guide .tg-back").hidden'), 'Back is not offered again');
+      await page.press('ArrowLeft');
+      await settle(page, 200);
+      assert.ok(await page.run(stepReady), 'and the key changes nothing');
+    }),
+    it('unloading Tess while side A fades never starts side B', 'welcome', async (page) => {
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 14000));
+      for (let n = 0; n < 12 && await page.run(onScreen) !== 'done'; n++) await page.run(nextScreen);
+      await page.run('document.querySelector("#tess-welcome .ob-flipside").click()');
+      assert.ok(await page.until('document.querySelector("#tess-welcome.bye")', 4000), 'the sheet is fading');
+      await page.run('__tess.dispose()');
+      assert.ok(await page.run('!document.getElementById("tess-welcome")'), 'the sheet goes with Tess');
+      await settle(page, 700);
+      assert.ok(await page.run('!document.getElementById("tess-guide")'), 'side B does not start');
+      assert.ok(await page.run('document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true }))'), 'and nothing holds the page');
+    }),
     it('What\'s New is side A, shown once, and flips to side B', 'whatsnew-auto', async (page) => {
       assert.ok(await page.until('document.getElementById("tess-welcome")?.dataset.kind === "update"'));
       assert.equal(await page.run('document.querySelectorAll("#tess-welcome .ob-line i").length'), 8);
