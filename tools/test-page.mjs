@@ -1858,10 +1858,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector("#tess-np .tn-platter.pressed")', 6000), 'the record is drawn');
       const hide = (on) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
       const busy = async (expectSpin = false) => {
-        // Wait for the vinyl platter's coast-up / coast-down ramp to reach steady state instead of a fixed sleep.
+        // Wait for the vinyl platter's coast-up / coast-down ramp (including the side panel record when closed) to reach steady state.
         const spinReady = expectSpin
           ? `document.querySelector('#tess-np .tn-rotor')?.getAnimations()[0]?.playbackRate === 1`
-          : `document.hidden || !document.getElementById('tess-np').classList.contains('open') || document.querySelector('#tess-np .tn-rotor')?.getAnimations().every((a) => a.playState !== 'running')`;
+          : `(() => {
+              if (document.hidden) return true;
+              if (document.getElementById('tess-np').classList.contains('open')) {
+                return document.querySelector('#tess-np .tn-rotor')?.getAnimations().every((a) => a.playState !== 'running');
+              }
+              const side = document.querySelector('.tess-cover-wrap .tess-disc')?.getAnimations({ subtree: true }).filter((a) => a.animationName === 'tn-spin' || a.animationName === 'tn-sheen') || [];
+              return !side.length || side.every((a) => a.playState !== 'running' || a.playbackRate === 1);
+            })()`;
         await page.until(spinReady, 3000);
         await settle(page, 150);
         return page.run(`(async () => {
