@@ -981,6 +981,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const text = 'document.querySelector(".tw-tracks b")?.textContent';
       assert.ok(await page.until(`(() => { const c = ${button}.querySelector('canvas'); return c.width > 30 && c.getContext('2d').getImageData(c.width/2,c.height/3,1,1).data[3] > 0; })()`));
       const sample = () => page.run(`${button}.querySelector('canvas').toDataURL()`);
+      // a day's rows are named from the library: have it listed before pointing at the record
+      assert.ok(await page.until(`[...document.querySelectorAll('#tess-timeline .tt-item')].some((n) => n.textContent.includes('Test Playlist'))`), 'the library is listed');
       await settle(page, 600);
       const resting = await sample();
       const [x,y] = await page.run(`(() => { const r = ${button}.getBoundingClientRect();return [r.left + r.width*.91, r.top + r.height*.5]; })()`);
@@ -991,7 +993,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 300);
       assert.notEqual(await sample() === resting, true, 'the other grooves dim');
       await clickAt(page,x,y);
-      assert.ok(await page.until(`${text} === 'Test Playlist'`), 'a click opens that day');
+      const opened = await page.until(`${text} === 'Test Playlist'`);
+      // failed once on GitHub's Mac and never here: say what was on screen instead
+      const seen = opened ? '' : JSON.stringify(await page.run(`({ pressed: ${button}.getAttribute('aria-pressed'), label: ${button}.getAttribute('aria-label'), rows: [...document.querySelectorAll('.tw-tracks b')].map((n) => n.textContent), heading: document.querySelector('.tw-detail h3')?.textContent })`));
+      assert.ok(opened, `a click opens that day ${seen}`);
       assert.deepEqual(await page.run(`[...document.querySelectorAll('.tw-tracks b')].map(n => n.textContent)`), ['Test Playlist', 'Loose song'], 'songs from one playlist are one sitting');
       assert.ok(await page.until(`document.querySelector('.tw-tracks small').textContent.includes(' · ')`));
       await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', x:680,y:400 });
@@ -1007,7 +1012,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(still === await sample(), true, 'reduced motion has no spin');
       const slides = await page.run(`[...document.querySelectorAll('.tt-list .tt-disc:not([hidden])')].map(n => parseFloat(n.style.transform.slice(11)))`);
       assert.ok(slides.length === 2 && slides[0] > slides[1] && slides[1] > 0);
-    }, { reduced: true, first: `window.Worker=undefined;
+    // The test writes plays on this week's Monday and Tuesday, which early on a Monday have not happened yet. Its page
+    // gets a clock that starts on a fixed Friday noon, so both days are always behind it.
+    }, { reduced: true, first: `{ const Real = Date, ahead = new Real(2027, 0, 8, 12).getTime() - Real.now();
+      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + ahead); } static now() { return Real.now() + ahead; } }; }
+      window.Worker=undefined;
       const context=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(kind,...args) {return kind.startsWith('webgl') ? null : context.call(this,kind,...args)};` }),
 
@@ -1450,6 +1459,54 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${lyricLines} === 2`, 3000));
       const full = await litAt('#tess-np');
       assert.ok(full > 19700 && full < 19870, `full screen: lit at ${Math.round(full)} ms for a line sung at 20000`);
+    }),
+    it('the side card fills the sung word gradually, one at a time, and rests when out of sight', 'lyrics-gap', async (page) => {
+      const card = 'document.querySelector(".tess-side-lyrics")';
+      const words = `[...${card}.querySelectorAll('.tn-line.on .tn-word')]`;
+      const fills = () => page.run(`${words}.map((w) => Math.round(100 - parseFloat(getComputedStyle(w).backgroundPositionX)))`);
+      const running = () => page.run(`${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word') && a.playState === 'running').length`);
+      assert.ok(await page.until(`${card}.querySelectorAll('.tn-line').length === 2`, 4000), 'the side card has the words');
+      await page.run('Spicetify.Player.seek(400); Spicetify.Player.pause()');
+      assert.ok(await page.until(`${words}[0]?.getAnimations().length === 1`, 4000));
+      const early = await fills();
+      assert.ok(early[0] > 0 && early[0] < 100 && early[3] === 0, 'the first word is part way filled: ' + early);
+      assert.equal(await page.run(`getComputedStyle(${words}[0]).color`), 'rgba(0, 0, 0, 0)', 'the gradient is what shows, also once the word counts as sung');
+      await page.run('Spicetify.Player.seek(100); Spicetify.Player.play()');
+      assert.ok(await page.until(`${words}[2].getAnimations()[0]?.playState === 'running'`, 8000), 'later words start by themselves');
+      assert.equal(await running(), 1, 'only the word being sung moves');
+      // out of sight: nothing is left animating
+      await page.run(`Spicetify.Player.seek(100); ${card}.style.display = 'none'`);
+      assert.ok(await page.until(`${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word')).length === 0`, 4000), 'hidden, the fill is dropped');
+      await page.run(`${card}.style.display = ''`);
+      assert.ok(await page.until(`${words}[0].getAnimations().length === 1`, 4000), 'back again');
+      // paused in full screen and closed: the card shows how far the line got, though no clock is ticking
+      await openPlayer(page);
+      await page.run('Spicetify.Player.seek(5000); Spicetify.Player.pause()');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      assert.ok(await page.until(`!document.documentElement.classList.contains('tess-np-open') && ${words}[3].getAnimations().length === 1`, 4000));
+      assert.deepEqual(await fills(), [100, 100, 100, 100]);
+    }),
+    it('the side card in the floating panel drops its fill when closed and redraws it on reopen or docking', 'layout', async (page) => {
+      await size(page, 800);
+      const card = 'document.querySelector(".tess-side-lyrics")';
+      const fills = `${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word')).length`;
+      const first = `Math.round(100 - parseFloat(getComputedStyle(${card}.querySelector('.tn-line.on .tn-word')).backgroundPositionX))`;
+      const toggle = () => page.run('document.querySelector("#tess-bar .tb-queue").click()');
+      const sheet = (state) => page.until(`document.documentElement.dataset.tessSheet === ${state}`, 4000);
+      // this page's panel holds only the queue: give it Spotify's lyrics preview, which Tess puts its card in place of
+      await page.run(`document.querySelector('.Root__right-sidebar-peek aside').insertAdjacentHTML('beforeend', '<div data-testid="lyrics-npv-section"></div>')`);
+      assert.ok(await page.until(`${card}?.querySelectorAll('.tn-line').length === 4`, 6000), 'the side card has the words');
+      await page.run('Spicetify.Player.pause(); Spicetify.Player.seek(5000)');
+      await toggle();
+      assert.ok(await sheet('"open"') && await page.until(`${fills} > 0 && ${first} === 100`, 4000), 'open: the first word is sung');
+      for (const back of ['reopen', 'dock']) {
+        await page.press('Escape');
+        assert.ok(await sheet('"closed"') && await page.until(`${fills} === 0`, 4000), 'closed: no fill is left');
+        await page.run('Spicetify.Player.seek(150)');
+        if (back === 'reopen') await toggle(); else await size(page, 1440);
+        assert.ok(await page.until(`${fills} > 0 && ${first} > 0 && ${first} < 100`, 4000), `${back}: the first word is part way filled`);
+        if (back === 'reopen') await page.run('Spicetify.Player.seek(5000); __tess.debug.npTick()');
+      }
     }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
@@ -3332,14 +3389,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const light = `document.querySelector('#tess-ambient canvas.on').toDataURL()`;
       const before = await page.run(light);
       const glowing = `document.querySelector('#tess-dial .td-glow').classList.contains('on')`;
-      // The ring's order follows the ranking, so the next cover can be the DJ (its picture cannot be read) or the playlist
-      // already playing. Neither takes a tint: turn on to the first cover that does.
+      // The ring's order changes with the date, and the DJ's card never tints (its picture cannot be read): step past it.
       await page.run(`(() => {
-        for (let i = 0; i < 3; i++) {
-          document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }));
-          const uri = document.querySelector('#tess-dial .td-cover.on').dataset.uri;
-          if (uri !== 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq' && uri !== Spicetify.Player.data.context?.uri) return;
-        }
+        const right = () => document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }));
+        right();
+        if (/DJ-/.test(document.querySelector('#tess-dial .td-cover.on img').src)) right();
       })()`);
       assert.ok(await page.until(glowing, 3000), 'the Dial takes a tint of the chosen cover');
       await settle(page, 900);

@@ -1663,6 +1663,8 @@
     ambientSuppressed = false;
     runClock();
     views.forEach(stopFill);
+    // the side card takes the words back, also while paused, when no clock tick would
+    soon(() => updateLyrics(progress()));
     refreshRecords();
     np.classList.remove('open');
     syncFilms();
@@ -2903,7 +2905,10 @@
     if (!floating()) return;
     html.dataset.tessSheet = open ? 'open' : 'closed';
     q(bar, '.tb-queue').setAttribute('aria-pressed', String(open));
+    sheetChanged();
   }
+  // The sheet hides with visibility, which the card's IntersectionObserver does not see: drop or redraw the word fill.
+  const sheetChanged = () => soon(() => updateLyrics(progress()));
   let sideWas;
   const columnWatch = new ResizeObserver(() => fitLayout());
   // a capped library keeps its size when Spotify asks for another width, so the request itself is watched too
@@ -2962,7 +2967,7 @@
     if (float !== floating()) {
       html.dataset.tessLayout = float ? 'float' : 'dock';
       if (float) setSheet(false);
-      else { delete html.dataset.tessSheet; q(bar, '.tb-queue').removeAttribute('aria-pressed'); }
+      else { delete html.dataset.tessSheet; q(bar, '.tb-queue').removeAttribute('aria-pressed'); sheetChanged(); }
       sideWas = sideShown();
     }
     // something asked for the panel: show the sheet
@@ -3603,7 +3608,8 @@
     const vis = entries.at(-1).isIntersecting;
     if (vis === sideSeen) return;
     sideSeen = vis;
-    if (vis && !npOpen && !document.hidden) updateLyrics(progress());
+    if (!vis) stopFill(views[1]);
+    else if (!npOpen && !document.hidden) updateLyrics(progress());
   });
   sideObs.observe(side);
   onDispose(() => sideObs.disconnect());
@@ -3655,8 +3661,8 @@
     }) };
   }
 
-  // Full screen, each word fills from left to right over the time it is sung. The browser runs the fill itself, so it
-  // is smooth between the player's clock ticks; the clock only puts it right after a seek, a pause or a stall.
+  // Full screen and in the side card, each word fills from left to right over the time it is sung. The browser runs
+  // the fill itself, so it is smooth between clock ticks; the clock only puts it right after a seek, pause or stall.
   let fillTimer = 0;
   const stopFillTimer = () => { clearTimeout(fillTimer); fillTimer = 0; };
   onDispose(stopFillTimer);
@@ -3978,7 +3984,7 @@
         }
       }
       if (i < 0) stopFill(v);
-      else if (v === views[0]) fillWords(v, nodes[i], t, isPlaying());
+      else fillWords(v, nodes[i], t, isPlaying());
       if (i >= 0) {
         const node = nodes[i];
         const starts = node?._starts;
@@ -3986,7 +3992,7 @@
           // highlight each word/syllable as its time passes; only touch the spans that changed
           let k = 0;
           while (k < starts.length && starts[k] <= t) k++;
-          // Full screen uses WAAPI fillWords + 250 ms clock; only the side card needs per-word timer wakes.
+          // Full screen has its own 250 ms clock and fill timer; the side card wakes here to start each word's fill.
           if (v !== views[0] && starts[k] > t) due = Math.min(due, starts[k] - t);
           if (v.wordLine !== i || v.wordK !== k) {
             const ws = node._words;

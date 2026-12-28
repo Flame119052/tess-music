@@ -942,9 +942,10 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-line.on .tn-word.sung {
   color: var(--tess-lit);
 }
-/* full screen: each word fills from left to right while it is sung (core.js runs the fill) */
+/* full screen and the side card: each word fills from left to right while it is sung (core.js runs the fill) */
 @media (prefers-reduced-motion: no-preference) {
-  #tess-np .tn-line.on .tn-word {
+  #tess-np .tn-line.on .tn-word,
+  .tess-side-lyrics .tn-line.on .tn-word {
     color: transparent;
     background: linear-gradient(90deg, var(--tess-lit) 40%, rgba(255, 255, 255, 0.4) 60%) 100% 0 / 250% 100% no-repeat;
     -webkit-background-clip: text;

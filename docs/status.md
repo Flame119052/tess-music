@@ -20,7 +20,7 @@ Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share 
 
 After Krish's MacBook pass: the app takes its colour from the playing cover again, the bar begins at the cover, the
 full-screen controls are larger, lyrics are timed to the singing and fill word by word, and the queue goes back to the
-start of the list (D-224 to D-226). Checked on the stand-in page only. Still to judge in real Spotify: whether the two
+start of the list (D-224 to D-226). The side panel's lyrics card now fills the same way (D-243). Checked on the stand-in page only. Still to judge in real Spotify: whether the two
 late songs are now in time, how the queue reaches back on a real playlist or album, and the cost of the drifting light.
 
 ## Five layout fixes, 27 Dec 2026

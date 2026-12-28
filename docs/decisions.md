@@ -1701,7 +1701,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   treats two quick clicks as a double click only when both landed on the same cover, and the Previous and Next
   drawings are centred by their outlines, not nudged by eye. Considered: a filled circle for "on"; an optical nudge
   for the two triangles.
-- **D-243 · 28 Dec 2026 · Agent** — Startup stays all-or-nothing: the things that stopped it half way (saved records of
+- **D-243 · 27 Dec 2026 · Agent** — The side card's current line fills gradually like full screen, through the same
+  `fillWords`: only the sung word moves, its own word wake starts it (no extra clock), and the fill is dropped when the
+  card is scrolled away or hidden. Considered: giving the line its own layer as in full screen (no measurable saving on
+  the small card); a fill updated once a second (visibly steps).
+- **D-245 · 28 Dec 2026 · Agent** — Startup stays all-or-nothing: the things that stopped it half way (saved records of
   the wrong shape, Spicetify's menu throwing) are fixed where they happen, and `tools/test-break.mjs` breaks the
   stand-in Spotify on purpose to find more. Unloading a release now takes Home and the playlist page with it.
   Considered: wrapping every startup step in try/catch, which would report a broken release as healthy and stop the
