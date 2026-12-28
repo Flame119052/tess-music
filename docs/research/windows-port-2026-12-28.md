@@ -1,7 +1,8 @@
 # Porting Tess to Windows (28 December 2026)
 
-Status: plan. "Checked" below means read in this repo's code or on a public page; anything that needs a real Windows PC
-is marked **unproven**.
+Status: built (draft #346), not released. Facts about Windows come from this repo's code and public pages; anything that
+needs a real Windows PC is marked **unproven**. `tools/test-windows.mjs` proves the scripts on GitHub's Windows Server
+machines against a fake Spotify.
 
 ## Where Spotify lives
 
@@ -41,6 +42,14 @@ signed parts list, downloads only changed parts, and touches Spotify only when S
 dependable "is music playing" answer for a window hidden in the tray, so the background task never closes it). It runs
 through `conhost.exe --headless` so no console window flashes (**unproven** on real desktops).
 
+Found while testing, and fixed: PowerShell 5.1 started from a chain that includes PowerShell 7 loses basic commands
+until its module path is reset; and Windows can spell one folder two ways (`RUNNER~1`), which made the first version
+delete its own new safety copy.
+
+Spotify's updater: the background task waits while Spotify is open, until the newly updated Spotify has been opened once
+(the patcher reads the version from `prefs`), and until Spotify's files have been still for two minutes. The theme
+itself keeps updating through the loader, as on the Mac.
+
 One lock for installer, updater and uninstaller: a named mutex, which Windows releases if the owner dies.
 
 ## Signatures without macOS tools
@@ -76,3 +85,25 @@ Windows gets `tess status | update | repair | uninstall`.
 
 `tools/release.mjs` also cross-builds the Windows patcher and checker, signs `install-windows.ps1` and
 `components-windows.txt`, and publishes them beside the Mac files. `declare` and `promote` already copy `dist/` whole.
+
+The pinned `installer/verify/<sha>` for Windows rebuilds bit for bit on Linux with Go 1.26.0, but not on the macOS or
+Windows runners (cause unknown). CI checks the property that matters instead: it accepts a genuine release signature and
+refuses a changed file.
+
+## What still needs a real PC
+
+In an ordinary (not administrator) PowerShell window:
+
+1. Look, without changing anything:
+   ```powershell
+   $s = "$env:APPDATA\Spotify"; (Get-Item "$s\Spotify.exe").VersionInfo.FileVersion; Get-ChildItem "$s\Apps"
+   Get-AppxPackage *SpotifyMusic* | Select-Object Version
+   ```
+2. Test on a copy (needs Git, Node and Go; only reads the real Spotify): check out `port/windows`, then
+   `node tools\test-windows.mjs --copy "$env:APPDATA\Spotify"`.
+3. After the merge puts a build on `dev`, with the owner's word:
+   `$env:TESS_CHANNEL='dev'; irm https://raw.githubusercontent.com/Flame119052/tess-music/main/installer/install.ps1 | iex`
+   Undo: `& "$env:LOCALAPPDATA\Tess\tess.cmd" uninstall`
+4. By eye: every page and the full-screen player (window buttons top right), fonts, Ctrl+K, the miniplayer, blur
+   smoothness. Then quit Spotify and check `tess.cmd status`, let Spotify update itself, restart the PC, and confirm no
+   console window flashes when the task runs.
