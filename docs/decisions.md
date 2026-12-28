@@ -1701,3 +1701,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   treats two quick clicks as a double click only when both landed on the same cover, and the Previous and Next
   drawings are centred by their outlines, not nudged by eye. Considered: a filled circle for "on"; an optical nudge
   for the two triangles.
+- **D-243 · 28 Dec 2026 · Agent** — Startup stays all-or-nothing: the things that stopped it half way (saved records of
+  the wrong shape, Spicetify's menu throwing) are fixed where they happen, and `tools/test-break.mjs` breaks the
+  stand-in Spotify on purpose to find more. Unloading a release now takes Home and the playlist page with it.
+  Considered: wrapping every startup step in try/catch, which would report a broken release as healthy and stop the
+  loader going back to the last good one.
