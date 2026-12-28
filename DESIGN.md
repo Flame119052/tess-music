@@ -43,20 +43,28 @@ generous between groups, more space above a heading than below it.
 One palette per cover (`paletteOf` in `core.js`, worked out once per song), and **one hue in it**: the colour a person
 would name the cover by. It is measured in OKLCH, so hue and strength are what the eye sees: a lavender cover gives
 lavender, a dusty one stays dusty. Area, vividness and the ground at the edges count; skin, hair and wood give way to
-any other colour. Everything else is that hue, darker or lighter; a second hue is never added, in the window or in
-full screen (D-262).
+any other colour. Everything else is that hue, darker or lighter; a second hue is never added (D-262). Only
+the full-screen room shows more of the cover, and then where the picture has it.
 
 The window takes its light from one cover: the page you are on (playlist, album, artist), otherwise the playing song;
-the full-screen player's room takes it from the song. Browsing Home's Dial tints only the Dial's own patch, which fades
+the full-screen player's room is the song's cover. Browsing Home's Dial tints only the Dial's own patch, which fades
 four seconds after the last turn, and only when its hue is close to the window's. With no song at all, the chosen Dial
 cover lights the window. The Tess DJ card under the Dial is lit by its current cover only while a set runs. Spotify's own
 tiles (Liked Songs, Daily Mix) light nothing. The light is painted once into a tiny picture and stretched, so only the
 compositor moves it, and in the window it falls off into `--tess-floor`.
 
-In the window the light is held to the lightest value at which white at 60% still reads at 4.5:1; the full-screen room
-may be lighter, held to white at 74%, its quietest words. A dark cover gives a darker room than a bright one. Dark yellow leans to amber (kept
-at its hue it looks olive), dark violet leans away from blue. A cover without colour gives graphite and a white accent;
-one with only a trace gives a hint; no colour is invented. Glass, menus and panels stay neutral and let the light
+**The full-screen room is the cover itself** (D-263), a little zoomed and far out of focus, so each colour stands where it
+stands in the picture. Then it is lit like a stage: a light behind the artwork, which goes along when the artwork moves
+to the middle, a dim one toward the words, and shadow in the corners. It is worked out once per song on a 48x27 canvas
+while nothing else goes on, never with a CSS blur, and stands still; a new song crossfades. Blurs turn muddy, so skin and
+hair on a cover of another colour take that colour on, greys give only their light, shades near the cover's colour are
+drawn together, and strength lost by blending is partly given back.
+
+In the window the light is held to the lightest value at which white at 60% still reads at 4.5:1; the room may be
+lighter, held to white at 74%, its quietest words. Waiting lyrics are white with a third of the accent, at least 3:1. A
+dark cover gives a darker room than a bright one. Dark yellow leans to amber (kept at its hue it looks olive), dark
+violet leans away from blue. A cover without colour gives graphite and a white accent; one with only a trace gives a
+hint; no colour is invented. Glass, menus and panels stay neutral and let the light
 through. Spotify's green is gone.
 
 **A still cover is shown as the original picture** (the owner's word): no gloss, tint, gradient, filter or recolouring
@@ -138,8 +146,8 @@ taken from that day's most played cover and darkened like dyed vinyl.
   about a third of a CPU core). So: records spin for 12 s after a song starts or play is pressed and on hover (the
   library's record, which is drawn afresh for every frame, for 3 s on a new song), then rest, and stop when out of view; the bar subtitle scrolls once per song and on hover; the progress line moves a
   pixel at a time. The window's light drifts for 20 s after a new song or a press of play, then holds. The full-screen
-  player is the one place continuous motion is allowed (it's what you're watching): its light drifts while music plays,
-  and each lyric word fills as it is sung.
+  player is the one place continuous motion is allowed (it's what you're watching): each lyric word fills as it is sung.
+  Its room stands still.
 - **Physical things have weight.** The record takes 0.9 s to reach speed and 1.1 s to run down; the light on it stays
   put and only rocks with the record; dust turns with it; a jump along the song spins it there. A dragged line follows
   the pointer with no easing, gives a little past its ends and springs into place when let go; the needle drops with a

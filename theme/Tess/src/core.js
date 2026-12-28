@@ -70,6 +70,7 @@
   // CosmosAsync) can be absent for a long time, and the wrapper's getters throw instead of answering (#200).
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   const later = (ms, fn) => setTimeout(() => { if (!disposed) fn(); }, ms);
+  const idle = (fn) => requestIdleCallback(() => { if (!disposed) fn(); }, { timeout: 2000 });
   // Some of Spotify's services can accept a question and never answer it.
   const within = (ms, answer) => {
     let timer;
@@ -382,30 +383,41 @@
   }
   // ---------------- the song's colours ----------------
   // Everything that takes its colour from the artwork reads it from here: one accent (--tess-accent), and one deep
-  // colour in a few strengths for the light behind the window and in the full-screen player. Worked out once per cover.
+  // colour in a few strengths for the light behind the window. The full-screen room is the picture itself (roomOf).
   // It is done in OKLCH, where lightness, strength and hue are what the eye sees: darkening a lavender in HSL, as
   // before, turned it royal blue and a yellow olive (D-262).
   const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   const luminance = (rgb) => rgb.reduce((t, v, i) => t + linear(v / 255) * [0.2126, 0.7152, 0.0722][i], 0);
   const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
   const ramp = (v, from, to) => Math.min(1, Math.max(0, (v - from) / (to - from)));
-  function toOklch(...rgb) {
-    const [r, g, b] = rgb.map((v) => linear(v / 255));
+  // both directions between a stored value and real light, looked up: thousands of powers are felt on a slow laptop
+  const LIGHT = Float64Array.from({ length: 256 }, (_, v) => linear(v / 255));
+  const STORED = Uint8ClampedArray.from({ length: 1025 }, (_, n) => { const v = (n / 1024) ** 2; return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)); });
+  const byte = (v) => STORED[v <= 0 ? 0 : v >= 1 ? 1024 : (Math.sqrt(v) * 1024 + 0.5) | 0];
+  function toOklab(red, green, blue) {
+    const r = LIGHT[red], g = LIGHT[green], b = LIGHT[blue];
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
     const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-    const x = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, y = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, Math.hypot(x, y), (Math.atan2(y, x) * 180 / Math.PI + 360) % 360];
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
   }
-  // A colour the screen cannot show loses strength until it can; its hue and lightness stay.
+  const hueOf = (x, y) => (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  const toOklch = (...rgb) => { const [L, x, y] = toOklab(...rgb); return [L, Math.hypot(x, y), hueOf(x, y)]; };
+  function linearFrom(L, x, y) {
+    const l = (L + 0.3963377774 * x + 0.2158037573 * y) ** 3, m = (L - 0.1055613458 * x - 0.0638541728 * y) ** 3, s = (L - 0.0894841775 * x - 1.291485548 * y) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  }
+  // A colour the screen cannot show loses just enough strength until it can; its hue and lightness stay. Taking off a
+  // fixed share each time left a visible ring where one share more was needed.
   function fromOklch(L, C, h) {
-    for (const turn = h * Math.PI / 180; ; C = C < 0.004 ? 0 : C * 0.94) {
-      const x = C * Math.cos(turn), y = C * Math.sin(turn);
-      const l = (L + 0.3963377774 * x + 0.2158037573 * y) ** 3, m = (L - 0.1055613458 * x - 0.0638541728 * y) ** 3, s = (L - 0.0894841775 * x - 1.291485548 * y) ** 3;
-      const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-      if (C && rgb.some((v) => v < -0.0005 || v > 1.0005)) continue;
-      return rgb.map((v) => { v = Math.min(1, Math.max(0, v)); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)); });
+    const turn = h * Math.PI / 180, linearAt = (c) => linearFrom(L, c * Math.cos(turn), c * Math.sin(turn));
+    const shows = (c) => linearAt(c).every((v) => v > -0.0005 && v < 1.0005);
+    if (!shows(C)) {
+      let low = 0, high = C;
+      for (let n = 0; n < 8; n++) { const c = (low + high) / 2; if (shows(c)) low = c; else high = c; }
+      C = low;
     }
+    return linearAt(C).map(byte);
   }
   // The one colour a person would name the cover by: the strongest family of near hues, with the hue and strength it
   // really has there. How much of the cover it holds and how vivid it is both count, and the ground round the edges
@@ -446,23 +458,20 @@
   }
   // white at 60%, the quietest words, on a card that adds 5.5% white, at 4.6 to 1
   const carriesWords = (rgb) => { const under = rgb.map((v) => v * 0.945 + 14); return (luminance(under.map((v) => v * 0.4 + 153)) + 0.05) / (luminance(under) + 0.05) >= 4.6; };
-  // The full-screen player's quietest words are white at 74% and stand on no card, so its room may be lighter.
-  const carriesPlayer = (rgb) => luminance(rgb) <= 0.085;
+  // The eye reads a dark yellow as olive and a dark violet as blue, so each leans a little the other way.
+  const lean = (h) => 7 * (1 - ramp(apart(h, 285), 0, 25)) - 26 * (1 - ramp(apart(h, 95), 0, 35));
   function makePalette({ hue, chroma, light, share, presence }) {
     const h = hue || 0;
     const about = (centre, inner, outer) => 1 - ramp(apart(h, centre), inner, outer);
-    // The eye reads a dark yellow as olive and a dark violet as blue, so each leans a little the other way.
-    const deepHue = h - 26 * about(95, 0, 35) + 7 * about(285, 0, 25);
+    const deepHue = h + lean(h);
     // A cover that hardly has a colour, or is mostly black with a little red, only hints at it; violet and gold are kept softer than the rest, and red a little richer.
     const much = ramp(share, 0, 0.35);
-    const deep = Math.min(chroma * 0.92, 0.125 - 0.03 * about(295, 15, 50) - 0.035 * about(85, 20, 45) + 0.03 * about(22, 10, 40)) * presence * (0.6 + 0.4 * much);
+    const cap = 0.125 - 0.03 * about(295, 15, 50) - 0.035 * about(85, 20, 45) + 0.03 * about(22, 10, 40);
+    const deep = Math.min(chroma * 0.92, cap) * presence * (0.6 + 0.4 * much);
     // a dark cover gives a darker room than a bright one, and one with little or no colour gives graphite, not grey
     const mood = (0.68 + 0.32 * ramp(light, 0.18, 0.5)) * (0.8 + 0.2 * much);
     // one hue at every strength: never a gradient between hues
-    const field = (passes, floor, steps) => {
-      const L = lightest(deep, deepHue, passes) * mood, at = (k) => fromOklch(Math.max(0.17, L * k), deep * k ** 0.6, deepHue); // never under --tess-floor
-      return { base: at(floor), lights: steps.map(at) };
-    };
+    const L = lightest(deep, deepHue, carriesWords) * mood, at = (k) => fromOklch(Math.max(0.17, L * k), deep * k ** 0.6, deepHue); // never under --tess-floor
     // The accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough: a pale
     // colour nearly to white, or cream turns khaki.
     const strength = Math.min(0.15, Math.max(Math.min(0.07, chroma * 2), chroma)) * presence;
@@ -470,10 +479,9 @@
     let lift = 0.7;
     while (lift < 0.97 && luminance(fromOklch(lift, strength, accentHue)) < bright) lift += 0.01;
     return {
-      hue,
+      hue, mood, full: presence * much, strength: chroma * presence * (0.6 + 0.4 * much),
       accent: hue !== null ? `rgb(${fromOklch(lift, strength, accentHue).join(', ')})` : '#fff',
-      window: field(carriesWords, 0.5, [1, 0.94, 0.86]),
-      room: field(carriesPlayer, 0.62, [1, 0.9, 0.8]),
+      window: { base: at(0.5), lights: [1, 0.94, 0.86].map(at) },
     };
   }
   const palettes = new WeakMap();
@@ -500,6 +508,107 @@
       ctx.fillStyle = light;
       ctx.fillRect(0, 0, w, h);
     });
+  }
+  // The full-screen room is the cover itself, zoomed in and far out of focus, so its colours stand where they stand in the
+  // picture. Worked out once per song in plain numbers on a tiny canvas that the GPU stretches: no blur on the page.
+  // zoom: how close; soft: how far out of focus, as a share of the cover; shade: how much light is left in the corners.
+  const SIDE = 24, GRID_X = 16, GRID_Y = 10;
+  const ROOM = { zoom: 1.15, soft: 0.1, shade: 0.5, wide: 48, tall: 27 };
+  const rooms = new WeakMap();
+  // the cover's colours on a coarse grid over the window
+  function roomOf(img) {
+    const known = rooms.get(img);
+    if (known) return known;
+    const { hue, mood, full, strength: main } = paletteOf(img), mainTurn = (hue || 0) * Math.PI / 180;
+    let d;
+    try { d = pixels(img, SIDE); } catch {} // shown but not readable, or no cover: graphite
+    // light, the two sides of colour, its strength, and how much it counts: five numbers a point, in plain arrays and loops,
+    // because on a skip this runs while the player is open
+    const spots = new Float64Array(SIDE * SIDE * 5);
+    for (let i = 0; i < SIDE * SIDE; i++) {
+      let [L, x, y] = d ? toOklab(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) : [0.5, 0, 0];
+      const C = Math.hypot(x, y), own = hueOf(x, y);
+      // A blur mixes all it covers: skin and hair, once dark, turn half the room brown, and greys wash the colour out. So on
+      // a cover that has a colour, greys give only their light, and skin on another colour weighs little and takes that on.
+      let weight = 0.5 - 0.46 * full + 5 * Math.min(C, 0.2) * ramp(C, 0.01, 0.05);
+      if (hue !== null && own > 20 && own < 85 && C < 0.14 && L < 0.86 && apart(hue, 52) > 40) {
+        weight *= 0.12;
+        x = 0.35 * x + 0.65 * C * Math.cos(hue * Math.PI / 180); y = 0.35 * y + 0.65 * C * Math.sin(hue * Math.PI / 180);
+      }
+      spots[i * 5] = L; spots[i * 5 + 1] = x * weight; spots[i * 5 + 2] = y * weight; spots[i * 5 + 3] = C * weight; spots[i * 5 + 4] = weight;
+    }
+    // The blur, one direction and then the other, straight onto a coarse grid over the window. The cover's whole height goes in: out of focus nobody sees it squeezed, and cropped it would lose its sky
+    const reach = (n) => Array.from({ length: n }, (_, i) => {
+      const taps = new Float64Array(SIDE), at = 0.5 + (i / (n - 1) - 0.5) / ROOM.zoom;
+      let all = 0;
+      for (let k = 0; k < SIDE; k++) all += taps[k] = Math.exp(-((((k + 0.5) / SIDE - at) / ROOM.soft) ** 2) / 2);
+      return taps.map((v) => v / all);
+    });
+    const wide = reach(GRID_X), tall = reach(GRID_Y), rows = new Float64Array(SIDE * GRID_X * 5), grid = [];
+    for (let k = 0; k < SIDE; k++) for (let i = 0; i < GRID_X; i++) for (let n = 0; n < SIDE; n++) {
+      const tap = wide[i][n], from = (k * SIDE + n) * 5, to = (k * GRID_X + i) * 5;
+      if (tap > 0.001) for (let c = 0; c < 5; c++) rows[to + c] += tap * spots[from + c];
+    }
+    for (let j = 0; j < GRID_Y; j++) for (let i = 0; i < GRID_X; i++) {
+      const sum = [0, 0, 0, 0, 0];
+      for (let k = 0; k < SIDE; k++) for (let c = 0; c < 5; c++) sum[c] += tall[j][k] * rows[(k * GRID_X + i) * 5 + c];
+      const [L, x, y, strength] = [sum[0], sum[1] / sum[4], sum[2] / sum[4], sum[3] / sum[4]];
+      // where the picture has little colour of its own (dark hair, a white shirt) the cover's colour reaches in, or it is a grey hole
+      const lent = main ? 0.12 / (0.12 + sum[4]) : 0;
+      grid.push([L, x + (main * Math.cos(mainTurn) - x) * lent, y + (main * Math.sin(mainTurn) - y) * lent, strength + (main - strength) * lent]);
+    }
+    const brightest = Math.max(...grid.map((p) => p[0]));
+    const lit = Float64Array.from(grid.flatMap(([L, x, y, strength]) => {
+      let own = hueOf(x, y);
+      // shades close to the cover's colour are drawn closer still: lavender must not split into blue on one side and plum on the other
+      const off = hue === null ? 0 : (own - hue + 540) % 360 - 180;
+      if (hue !== null) own = (hue + off * (0.2 + 0.8 * ramp(Math.abs(off), 20, 75)) + 360) % 360;
+      const about = (at, inner, outer) => 1 - ramp(apart(own, at), inner, outer), turn = (own + lean(own) + 3 * about(285, 0, 30)) * Math.PI / 180;
+      // The picture gets darker and keeps its strength. Pink beside blue blurs to grey, though the eye sees two strong colours,
+      // so some of what went in is given back: all of it would paint blue beside sand green, which is on no cover. A colour
+      // far from the cover's own is held quieter, and nothing goes past what still looks printed.
+      const guest = hue === null ? 1 : 1 - 0.25 * ramp(Math.abs(off), 40, 100);
+      const C = guest * Math.min(2.6 * (0.6 * Math.hypot(x, y) + 0.4 * strength), 0.29 - 0.03 * about(295, 15, 50) - 0.08 * about(85, 20, 45) + 0.06 * about(22, 10, 40));
+      const one = [1, C * Math.cos(turn), C * Math.sin(turn)], [r, g, b] = linearFrom(...one).map((v) => Math.max(0, v));
+      // Scaling all three dims a colour as real light does. White at 74%, the quietest words, reads at 4.6 to 1 on the brightest.
+      const most = Math.cbrt(0.1 / (0.2126 * r + 0.7152 * g + 0.0722 * b));
+      return one.map((v) => v * most * mood * Math.max(0.55, L / brightest) ** 0.45);
+    }));
+    if (img) rooms.set(img, lit);
+    return lit;
+  }
+  // The picture of the room with the light behind an artwork standing at `centre`; the last two are kept (with the words and without).
+  let pictures = [];
+  function roomPicture(img, centre) {
+    const known = pictures.find((p) => p.img === img && p.centre === centre);
+    if (known) return known.pic;
+    const lit = roomOf(img), w = ROOM.wide, h = ROOM.tall;
+    // a light stands behind the artwork, a dim one reaches the words, and the rest falls into shadow
+    const falloff = (n, at, far) => Float32Array.from({ length: n }, (_, i) => Math.exp(-(((i + 0.5) / n - at) ** 2) / (2 * far * far)));
+    const lights = [[0.88, centre, 0.43, 0.26, 0.4], [0.32, centre, 0.4, 0.55, 0.7], [0.3, 1 - centre * 0.5, 0.2, 0.32, 0.45]]
+      .map(([power, x, y, across, down]) => [power, falloff(w, x, across), falloff(h, y, down)]);
+    // between grid points the colours follow a smooth curve, or the grid would show as creases
+    const curve = (n, points) => Array.from({ length: n }, (_, i) => {
+      const at = (i + 0.5) / n * (points - 1), t = at % 1, from = Math.floor(at) - 1, near = (k) => Math.min(points - 1, Math.max(0, from + k));
+      return [near(0), near(1), near(2), near(3), (1 - t) ** 3 / 6, (3 * t ** 3 - 6 * t * t + 4) / 6, (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6, t ** 3 / 6];
+    });
+    const across = curve(w, GRID_X), down = curve(h, GRID_Y), pic = new ImageData(w, h), out = pic.data, line = new Float64Array(GRID_X * 3);
+    for (let y = 0, i = 0; y < h; y++) {
+      const v = down[y];
+      for (let n = 0; n < GRID_X; n++) for (let c = 0; c < 3; c++) {
+        const at = (row) => lit[(row * GRID_X + n) * 3 + c];
+        line[n * 3 + c] = v[4] * at(v[0]) + v[5] * at(v[1]) + v[6] * at(v[2]) + v[7] * at(v[3]);
+      }
+      for (let x = 0; x < w; x++, i += 4) {
+        let dark = 1;
+        for (let n = 0; n < lights.length; n++) dark *= 1 - lights[n][0] * lights[n][1][x] * lights[n][2][y];
+        const light = ROOM.shade + (1 - ROOM.shade) * (1 - dark), u = across[x], a = u[0] * 3, b = u[1] * 3, c = u[2] * 3, e = u[3] * 3;
+        const rgb = linearFrom(light * (u[4] * line[a] + u[5] * line[b] + u[6] * line[c] + u[7] * line[e]), light * (u[4] * line[a + 1] + u[5] * line[b + 1] + u[6] * line[c + 1] + u[7] * line[e + 1]), light * (u[4] * line[a + 2] + u[5] * line[b + 2] + u[6] * line[c + 2] + u[7] * line[e + 2]));
+        out[i] = byte(rgb[0]); out[i + 1] = byte(rgb[1]); out[i + 2] = byte(rgb[2]); out[i + 3] = 255;
+      }
+    }
+    pictures = [{ img, centre, pic }, ...pictures.slice(0, 1)];
+    return pic;
   }
   let sampleCanvas = null, sampleCtx = null;
   function pixels(img, size) {
@@ -1892,11 +2001,16 @@
     animation.onfinish = () => { if (moves.get(node) === animation) moves.delete(node); };
   }
   function changeStage(change) {
-    if (!npOpen || openingFrame || reduced.matches) return change();
+    if (!npOpen || openingFrame || reduced.matches) {
+      change();
+      if (npOpen && glow.width) setBackdrop(npArt, false);
+      return;
+    }
     const media = discRect(), buttons = controls.getBoundingClientRect();
     change();
     travelTo(npDisc, media);
     travelTo(controls, buttons);
+    if (glow.width) setBackdrop(npArt, true);
   }
   function openNP(mode, source = q(bar, '.tb-art')) {
     if (stale()) return;
@@ -4901,6 +5015,9 @@
       html.style.setProperty('--tess-accent', paletteOf(img).accent);
       relight();
       if (npOpen) setBackdrop(img, true);
+      // ready before the player is opened, in two short steps while nothing else goes on: worked out as it opens, the first
+      // one drops frames on a slow laptop
+      else idle(() => { if (npArt !== img) return; roomOf(img); idle(() => { if (npArt === img) roomPicture(img, artCentre(true)); }); });
     });
     const video = q(np, '.tn-cover video');
     const uri = item()?.uri;
@@ -5198,22 +5315,25 @@
   listen(document, 'visibilitychange', runClock);
   onDispose(() => { clearTimeout(clockTimer); clearTimeout(npSleep); });
 
-  let npArt = null, paintedArt, fade;
+  let npArt = null, paintedArt, paintedCentre = 0, fade;
   const glow = q(np, '.tn-glow'), previousGlow = glow.cloneNode();
   previousGlow.className = 'tn-previous';
   previousGlow.hidden = true;
   glow.after(previousGlow);
+  // where the artwork stands: beside the words, or in the middle without them. The light behind it goes along.
+  const artCentre = (opening) => ((opening || np.classList.contains('mode-lyrics')) && !np.classList.contains('no-lyrics') ? 0.26 : 0.5);
   function setBackdrop(img, blend) {
-    if (img === paintedArt && glow.width > 0) return;
+    const centre = artCentre(), moved = img === paintedArt;
+    if (moved && centre === paintedCentre && glow.width > 0) return;
     if (blend && paintedArt && glow.width > 0 && !reduced.matches && !document.hidden) {
       // On another skip, start at the colour on screen, even halfway through a fade.
-      previousGlow.width = 128; previousGlow.height = 72;
+      previousGlow.width = ROOM.wide; previousGlow.height = ROOM.tall;
       const ctx = previousGlow.getContext('2d');
       ctx.globalAlpha = fade ? 1 - Number(getComputedStyle(previousGlow).opacity) : 1;
       ctx.drawImage(glow, 0, 0);
       fade?.cancel();
       previousGlow.hidden = false;
-      fade = previousGlow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2400, easing: 'cubic-bezier(.3,0,.2,1)' });
+      fade = previousGlow.animate([{ opacity: 1 }, { opacity: 0 }], { duration: moved ? 700 : 2400, easing: 'cubic-bezier(.3,0,.2,1)' });
       fade.onfinish = () => { previousGlow.hidden = true; previousGlow.width = previousGlow.height = 0; fade = null; };
     } else {
       fade?.cancel();
@@ -5222,8 +5342,9 @@
       fade = null;
     }
     paintedArt = img;
-    if (glow.width !== 128 || glow.height !== 72) { glow.width = 128; glow.height = 72; }
-    paintField(glow, paletteOf(img).room, [[0.3, 0.3, 0.55], [0.74, 0.36, 0.5], [0.52, 0.76, 0.46]]);
+    paintedCentre = centre;
+    if (glow.width !== ROOM.wide) { glow.width = ROOM.wide; glow.height = ROOM.tall; }
+    glow.getContext('2d').putImageData(roomPicture(img, centre), 0, 0);
   }
 
   // Spotify briefly clears the player between songs. Confirm an empty player once,

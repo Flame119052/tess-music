@@ -1509,7 +1509,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(two('#1f9a4a', '#177a3a'))})`), '', 'no green patch on an orange window');
       assert.match(await page.run(`__tess.tintOf(${JSON.stringify(two('#d8501a', '#b04010'))})`), /^rgb/, 'one of the same hue is welcome');
     }),
-    it('a lavender cover with skin and dark hair gives lavender everywhere, never royal blue or brown', 'normal', async (page) => {
+    it('a lavender cover with skin and dark hair gives lavender everywhere, never royal blue or brown, and a cover of several colours keeps them in full screen', 'normal', async (page) => {
       // the shares of a portrait on a coloured ground: what the owner saw go blue and brown in full screen, and black elsewhere
       const portrait = (ground) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${ground}"/><ellipse cx="150" cy="130" rx="55" ry="85" fill="#2b211f"/><ellipse cx="150" cy="120" rx="30" ry="42" fill="#d9a88a"/><rect x="85" y="200" width="130" height="100" fill="#cf9c7c"/><rect x="110" y="280" width="80" height="20" fill="#4c9aa8"/></svg>`)}`;
       // hue and strength as the eye sees them (OKLCH), and how the quietest words of each place read
@@ -1541,7 +1541,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       }
       const accent = (await page.run(`document.documentElement.style.getPropertyValue('--tess-accent')`)).match(/\d+/g).map(Number);
       assert.ok(accent[2] > accent[0] && accent[0] >= accent[1] - 2 && accent[2] - accent[1] > 40, `what is on is lavender too: ${accent}`);
-      // every other kind of cover: the room's words read, and the light is one hue
+      // every other kind of cover: the room's words read on it
       for (const [n, ground] of ['#e9e4f7', '#d8b98a', '#e01525', '#0a0a0c', '#fbfbfb', '#ffe000', '#00d0ff'].entries()) {
         await play(portrait(ground), n + 1);
         await settle(page, 60);
@@ -1549,6 +1549,39 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const f = await field('#tess-np .tn-glow', 0.74);
         assert.ok(f.worst >= 4.5, `${ground}: ${f.worst.toFixed(1)}:1`);
       }
+      // the room is the picture: blue sky above red sand stays blue above and red below, with no hue of its own between
+      await play(`data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="150" fill="#3f8fd0"/><rect y="150" width="300" height="150" fill="#c8452f"/></svg>')}`, 20);
+      await settle(page, 60);
+      const [above, below] = await page.run(`(() => { const x = document.querySelector('#tess-np .tn-glow').getContext('2d'); return [[7, 2], [7, 25]].map(([u, v]) => [...x.getImageData(u, v, 1, 1).data].slice(0, 3)); })()`);
+      assert.ok(above[2] > above[0] + 25, `blue above: ${above}`);
+      assert.ok(below[0] > below[2] + 25, `red below: ${below}`);
+    }),
+    it('the full-screen room is lit from behind the artwork, falls into shadow, stands still, and the light goes where the artwork goes', 'normal', async (page) => {
+      const url = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#8c7fc4"/></svg>')}`;
+      await page.run(`(() => { const t = __fake.tracks.t1, url = ${JSON.stringify(url)}; __fake.setTrack({ ...t, uri: 'spotify:track:lit', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
+      await settle(page, 300);
+      await openPlayer(page);
+      await settle(page, 1200);
+      // where the brightest point is across the window, and how much light is left in the corner furthest from it
+      const room = () => page.run(`(() => {
+        const c = document.querySelector('#tess-np .tn-glow'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const light = (x, y) => { const i = (y * c.width + x) * 4; return d[i] + d[i + 1] + d[i + 2]; };
+        let most = 0, sum = 0, n = 0;
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) most = Math.max(most, light(x, y));
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (light(x, y) >= most - 2) { sum += x; n++; }
+        return { at: (sum / n + 0.5) / c.width, corner: light(c.width - 1, c.height - 1) / most };
+      })()`);
+      const art = () => page.run(`(() => { const r = document.querySelector('#tess-np .tn-cover').getBoundingClientRect(); return (r.left + r.width / 2) / innerWidth; })()`);
+      const beside = await room();
+      assert.ok(Math.abs(beside.at - await art()) < 0.06, `the light stands behind the artwork: ${beside.at.toFixed(2)} and ${(await art()).toFixed(2)}`);
+      assert.ok(beside.corner > 0.4 && beside.corner < 0.75, `the far corner is in shadow, not black: ${beside.corner.toFixed(2)}`);
+      await page.run('document.querySelector("#tess-np .tn-lyr").click()');
+      await settle(page, 1200);
+      const alone = await room();
+      assert.ok(Math.abs(alone.at - 0.5) < 0.04 && Math.abs(await art() - 0.5) < 0.04, `without the words both stand in the middle: ${alone.at.toFixed(2)}`);
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-previous").hidden && document.querySelector("#tess-np .tn-previous").width === 0', 2000), 'the old light is let go');
+      assert.equal(await page.run('document.querySelector("#tess-np .tn-bg").getAnimations({ subtree: true }).length'), 0, 'once lit, nothing behind the words runs');
+      assert.equal(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-glow")).filter'), 'none', 'and nothing is blurred by the page');
     }),
     // ---- the things that should feel real ----
     it('the record has weight, catches the light, and turns under the hand on the progress line', 'long-queue', async (page) => {
