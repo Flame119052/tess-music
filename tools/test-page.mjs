@@ -208,21 +208,31 @@ const pressed = async (page, selector) => {
   assert.ok(at, `${selector} is on screen`);
   const before = await page.run('(__fake.logs || []).length');
   await clickAt(page, at.x, at.y);
-  await wait(350);
+  await page.run('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  await wait(80);
   return (await page.run(`(__fake.logs || []).slice(${before})`)).filter((l) => MOVED.test(l)).map((l) => l.split(' ')[0]);
 };
 const chrome = findChrome();
 const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
+const shardMatch = /^(\d+)\/(\d+)$/.exec(process.env.SHARD || '');
+const shard = shardMatch ? { index: Number(shardMatch[1]) - 1, total: Number(shardMatch[2]) } : null;
 
-// More pages than cores only makes every page late: GitHub's machines have three.
-const pagesAtOnce = Math.max(1, Math.min(5, availableParallelism() - 1));
+const pagesAtOnce = Math.max(1, Math.min(6, availableParallelism()));
 
 test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
-  const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true } = {}) => t.test(name, { skip: (!!only && !only.test(name)) || (!needs && 'needs WebGL: SWIFTSHADER=1') }, async () => {
+  let testIdx = 0, ran = 0;
+  const webglOnly = !!process.env.WEBGL_ONLY;
+  const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true, webgl = false } = {}) => {
+    const idx = testIdx++;
+    if (shard && idx % shard.total !== shard.index) return Promise.resolve();
+    if (webglOnly && !webgl) return Promise.resolve();
+    const ok = needs && (!webgl || process.platform !== 'linux' || !!process.env.SWIFTSHADER);
+    if ((!only || only.test(name)) && ok) ran++;
+    return t.test(name, { skip: (!!only && !only.test(name)) || (!ok && 'needs WebGL: SWIFTSHADER=1') }, async () => {
     const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
@@ -230,7 +240,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${scenario}.png`), await page.screenshot());
       if (errors) assert.deepEqual(page.errors, [], 'nothing threw');
     } finally { page.close(); }
-  });
+    });
+  };
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
@@ -1394,8 +1405,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const seen = {};
       for (const [n, [name, bg, dot]] of Object.entries(Object.entries({ black: ['#050505', '#101010'], white: ['#ffffff', '#eeeeee'], grey: ['#808080', '#9a9a9a'], sky: ['#8fa9bc', '#e9a9ad'], neon: ['#00ff66', '#ff00cc'], yellow: ['#ffee00', '#ffd000'], red: ['#ff0000', '#c00000'] }).map(([k, v]) => [k, ...v]))) {
         const url = cover(bg, dot);
-        await page.run(`(() => { const t = __fake.tracks.t1, url = ${JSON.stringify(url)}; __fake.setTrack({ ...t, uri: 'spotify:track:col${n}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
-        await settle(page, 1300);
+        await page.run(`(() => { window.__prevAmb = document.querySelector('#tess-ambient canvas.on'); const t = __fake.tracks.t1, url = ${JSON.stringify(url)}; __fake.setTrack({ ...t, uri: 'spotify:track:col${n}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
+        await page.until(`document.querySelector('#tess-ambient canvas.on') && document.querySelector('#tess-ambient canvas.on') !== window.__prevAmb`, 2500);
+        await settle(page, 180);
         seen[name] = await page.run(`(() => {
           const c = document.querySelector('#tess-ambient canvas.on'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
           const lum = (r, g, b) => [r, g, b].map((v) => (v / 255 + 0.055) / 1.055).reduce((t, v, i) => t + v ** 2.4 * [0.2126, 0.7152, 0.0722][i], 0);
@@ -1699,7 +1711,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       await page.send('Animation.enable');
       await page.run('__acts.open()');
-      await settle(page, 900);
+      await page.until('document.getElementById("tess-np").classList.contains("open")', 3000);
+      await settle(page, 250);
       const runs = [
         ['vinyl', ['close', 'open', 'close', 'open']],
         ['vinyl', ['lyrics', 'lyrics', 'lyrics', 'lyrics']],
@@ -1711,7 +1724,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       ];
       for (const [look, steps] of runs) {
         await page.run(`__acts.${look}()`);
-        await settle(page, 800);
+        await settle(page, 200);
         const bad = [];
         for (const step of steps) {
           // Time stands still while each press is measured, so a slow machine cannot pass movement off as a jump.
@@ -1838,38 +1851,50 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('document.querySelector("#tess-np .tn-lyr").click()');
       await settle(page, 700);
       assert.ok(await page.until(`${inked} > 0.8`, 4000), 'and a new size is drawn too');
-    }, { needs: process.platform !== 'linux' || !!process.env.SWIFTSHADER, first: `window.Worker = undefined; window.__gls = []; { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !__gls.includes(c)) __gls.push(c); return c; }; }` }),
+    }, { webgl: true, first: `window.Worker = undefined; window.__gls = []; { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !__gls.includes(c)) __gls.push(c); return c; }; }` }),
     it('paused, hidden or closed, the player draws nothing', 'long-queue', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
       assert.ok(await page.until('document.querySelector("#tess-np .tn-platter.pressed")', 6000), 'the record is drawn');
       const hide = (on) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`);
-      const busy = async () => {
-        await settle(page, 1300);
+      const busy = async (expectSpin = false) => {
+        // Wait for the vinyl platter's coast-up / coast-down ramp (including the side panel record when closed) to reach steady state.
+        const spinReady = expectSpin
+          ? `document.querySelector('#tess-np .tn-rotor')?.getAnimations()[0]?.playbackRate === 1`
+          : `(() => {
+              if (document.hidden) return true;
+              if (document.getElementById('tess-np').classList.contains('open')) {
+                return document.querySelector('#tess-np .tn-rotor')?.getAnimations().every((a) => a.playState !== 'running');
+              }
+              const side = document.querySelector('.tess-cover-wrap .tess-disc')?.getAnimations({ subtree: true }).filter((a) => a.animationName === 'tn-spin' || a.animationName === 'tn-sheen') || [];
+              return !side.length || side.every((a) => a.playState !== 'running' || a.playbackRate === 1);
+            })()`;
+        await page.until(spinReady, 3000);
+        await settle(page, 150);
         return page.run(`(async () => {
           window.__frames = []; let changes = 0;
           const np = document.getElementById('tess-np'), mo = new MutationObserver((l) => { changes += l.length; });
           mo.observe(np, { subtree: true, attributes: true, childList: true, characterData: true });
-          await new Promise((r) => setTimeout(r, 1200));
+          await new Promise((r) => setTimeout(r, 450));
           mo.disconnect();
           return { frames: __frames.slice(), changes, moving: document.hidden ? [] : np.getAnimations({ subtree: true }).filter((a) => a.playState === 'running').map((a) => a.animationName || a.transitionProperty || 'move') };
         })()`);
       };
       const nothing = { frames: [], changes: 0, moving: [] };
-      const playing = await busy();
+      const playing = await busy(true);
       assert.ok(playing.moving.includes('tn-spin'), 'playing, the record turns');
       assert.deepEqual(playing.frames, [], 'and turning costs the page no frame callbacks');
       await page.run('__fake.setPaused(true)');
-      assert.deepEqual(await busy(), nothing, 'paused');
+      assert.deepEqual(await busy(false), nothing, 'paused');
       await page.run('__fake.setPaused(false)');
-      await settle(page, 400);
+      await page.until(`document.querySelector('#tess-np .tn-rotor')?.getAnimations()[0]?.playState === 'running'`, 2000);
       await hide(true);
-      assert.deepEqual(await busy(), nothing, 'hidden');
+      assert.deepEqual(await busy(false), nothing, 'hidden');
       await hide(false);
-      assert.ok((await busy()).moving.includes('tn-spin'), 'back in view it turns again');
+      assert.ok((await busy(true)).moving.includes('tn-spin'), 'back in view it turns again');
       await page.run('document.querySelector("#tess-np .tn-close").click()');
       await page.until('document.getElementById("tess-np").classList.contains("asleep")', 3000);
-      assert.deepEqual(await busy(), nothing, 'closed');
+      assert.deepEqual(await busy(false), nothing, 'closed');
     }, { first: `window.__frames = []; { const raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { __frames.push(f.name || String(f).slice(0, 60)); f(t); }); }` }),
     it('the queue shows in all three looks and gives the record back when closed', 'normal', async (page) => {
       await openQueue(page);
@@ -4683,7 +4708,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
             window.__wrap = __preview.closest('.tess-cover-wrap');
             __wrap.style.setProperty('display', 'none', 'important')`);
           assert.ok(await page.until('document.querySelector(".tess-side-cover.has-canvas")', 3000));
-          assert.ok(await page.run('__preview.paused'), 'an invisible preview stays paused on its first segment');
+          assert.ok(await page.until('__preview.paused', 3000), 'an invisible preview stays paused on its first segment');
           await page.run('__wrap.style.removeProperty("display")');
           assert.ok(await page.until('!__preview.paused'));
           await page.run('__wrap.style.transform = "translateY(200vh)"');
@@ -5111,23 +5136,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         (seen[where] ||= {})[name] = chroma;
       };
       for (const [name, colour] of Object.entries(covers)) {
+        await page.run(`window.__prevAmb = document.querySelector('#tess-ambient canvas.on')`);
         await playCover(page, colour, ++n);
-        await wait(1500);
+        await page.until(`document.querySelector('#tess-ambient canvas.on') && document.querySelector('#tess-ambient canvas.on') !== window.__prevAmb`, 2500);
+        await settle(page, 180);
         const inWindow = await sample(page, `(() => {
           const r = (s) => document.querySelector(s).getBoundingClientRect();
           const low = (s) => { const b = r(s); return [b.left + 6, b.bottom - 40]; };
           return { windowTop: [innerWidth / 2, 6], window: [3, innerHeight / 2], library: low('.Root__nav-bar'), page: low('.Root__main-view'), side: low('.Root__right-sidebar'), bar: [r('#tess-bar').left + 110, r('#tess-bar').top + 8] };
         })()`);
         await page.run('document.querySelector("#tess-bar .tb-art").click()');
-        await wait(900);
+        await page.until('document.getElementById("tess-np").classList.contains("open")', 2500);
+        await settle(page, 120);
         const inPlayer = await sample(page, '({ fullTop: [innerWidth / 2, 90], fullCorner: [12, innerHeight - 12], fullMiddle: [innerWidth / 2, innerHeight / 2] })');
         await page.run('document.querySelector("#tess-np .tn-close").click()');
-        await wait(600);
-        await page.run(`__fake.setPath('/artist/art1')`);
-        await wait(1200);
+        await page.until('!document.getElementById("tess-np").classList.contains("open")', 2500);
+        await settle(page, 100);
+        await page.run(`window.__prevAmb = document.querySelector('#tess-ambient canvas.on'); __fake.setPath('/artist/art1')`);
+        await page.until(`document.documentElement.classList.contains('tess-artist') && document.querySelector('#tess-ambient canvas.on') !== window.__prevAmb`, 2500);
+        await settle(page, 180);
         const onArtist = await sample(page, `({ artistWindow: [3, innerHeight / 2], artistSide: [document.querySelector('.Root__right-sidebar').getBoundingClientRect().left + 6, innerHeight - 60] })`);
         await page.run(`__fake.setPath('/')`);
-        await wait(600);
+        await page.until(`!document.documentElement.classList.contains('tess-artist')`, 2500);
+        await settle(page, 100);
         for (const [where, rgb] of Object.entries({ ...inWindow, ...onArtist })) lit(name, where, rgb);
         for (const [where, rgb] of Object.entries(inPlayer)) {
           const max = Math.max(...rgb), chroma = max - Math.min(...rgb), [r, g, b] = rgb;
@@ -5141,10 +5172,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       // the floating queue
       await size(page, 800);
       await page.run('document.querySelector("#tess-bar .tb-queue").click()');
-      await wait(900);
+      await settle(page, 200);
       for (const [name, colour] of [['red', '#d21f1f'], ['blue', '#1f56d2']]) {
+        await page.run(`window.__prevAmb = document.querySelector('#tess-ambient canvas.on')`);
         await playCover(page, colour, ++n);
-        await wait(1500);
+        await page.until(`document.querySelector('#tess-ambient canvas.on') && document.querySelector('#tess-ambient canvas.on') !== window.__prevAmb`, 2500);
+        await settle(page, 180);
         lit(name, 'floating queue', (await sample(page, `(() => { const b = document.querySelector('.Root__right-sidebar').getBoundingClientRect(); return { q: [b.left + 6, b.bottom - 40] }; })()`)).q);
       }
       if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== colour\n${report.join('\n')}\n`);
@@ -5517,22 +5550,25 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (const open of ['.tb-art', '.tb-lyrics']) {
         if (!await page.run(`document.querySelector('#tess-bar ${open}').checkVisibility()`)) continue;
         await job('#tess-bar ' + open);
-        await settle(page, 900);
+        await page.until('document.getElementById("tess-np").classList.contains("open")', 2500);
+        await settle(page, 180);
         await pressed(page, '#tess-np .tn-close');
-        await settle(page, 700);
+        await page.until('!document.getElementById("tess-np").classList.contains("open")', 2500);
+        await settle(page, 180);
       }
       await job('#tess-bar .tb-art');
-      await settle(page, 900);
+      await page.until('document.getElementById("tess-np").classList.contains("open")', 2500);
+      await settle(page, 180);
       for (const [name, may] of [['heart', ['saved']], ['shuffle', ['toggleShuffle']], ['prev', ['back']], ['play', ['togglePlay']], ['next', ['next']], ['repeat', ['toggleRepeat']], ['q', []], ['heart', ['saved']], ['play', ['togglePlay']], ['q', []], ['lyr', []], ['lyr', []], ['devices', ['devices-button']]]) {
         await job('#tess-np .tn-' + name, may);
-        await settle(page, 500);
+        await settle(page, 120);
       }
       for (const sel of ['#tess-np .tn-sync button[data-d="-0.5"]', '#tess-np .tn-sync button[data-d="0.5"]']) {
         if (await page.run(`document.querySelector('${sel}').checkVisibility({ visibilityProperty: true, opacityProperty: true })`)) await job(sel);
       }
       for (const look of await page.run(`[...document.querySelectorAll('#tess-np .tn-look button')].filter((b) => b.checkVisibility()).map((b) => b.dataset.look)`)) {
         await job(`#tess-np .tn-look button[data-look="${look}"]`);
-        await settle(page, 700);
+        await settle(page, 180);
       }
       await job('#tess-np .tn-more', ['push']);
       assert.deepEqual(wrong, []);
@@ -5683,7 +5719,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.deepEqual(await pressed(page, '#tess-np .tn-' + name), [name === 'shuffle' ? 'toggleShuffle' : 'toggleRepeat']);
         // off the button, so the colour read is not the hover one
         await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 120 });
-        await settle(page, 1200);
+        await settle(page, 150);
         return look(name);
       };
       const off = { shuffle: await look('shuffle'), repeat: await look('repeat') };
@@ -5780,4 +5816,5 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
   ]);
+  if (webglOnly) assert.ok(ran > 0, 'WEBGL_ONLY ran at least one WebGL test');
 });

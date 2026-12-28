@@ -4,7 +4,6 @@
     "installer/",
     "inbox/",
     "patcher/",
-    "support/",
     "mini/",
     ".github/",
     "tools/release.mjs",

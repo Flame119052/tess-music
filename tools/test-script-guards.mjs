@@ -23,7 +23,6 @@ const scripts = [
   { name: 'doctor.sh', shell: 'zsh', folder: 'installer' },
   { name: 'rescue.sh', shell: 'zsh', folder: 'installer' },
   { name: 'wake.sh', shell: 'zsh', folder: 'installer' },
-  { name: 'install.sh', shell: 'sh', folder: 'support/mac' },
 ];
 
 // A checkout (.git folder), a worktree (.git file) and an installed-style folder with no repository above it.
@@ -35,8 +34,6 @@ mkdirSync(worktreeDir, { recursive: true });
 mkdirSync(installedDir, { recursive: true });
 for (const dir of [checkoutDir, worktreeDir, installedDir]) {
   cpSync(join(root, 'installer'), join(dir, 'installer'), { recursive: true });
-  mkdirSync(join(dir, 'support', 'mac'), { recursive: true });
-  cpSync(join(root, 'support/mac/install.sh'), join(dir, 'support/mac/install.sh'));
 }
 writeFileSync(join(worktreeDir, '.git'), 'gitdir: /somewhere/.git/worktrees/wt\n');
 
@@ -173,8 +170,6 @@ try {
   for (const { name, shell, folder } of scripts) {
     const body = readFileSync(join(checkoutDir, folder, name), 'utf8');
     for (const flag of ['TESS_TEST', 'TESS_REAL_INSTALL']) {
-      // TESS_REAL_INSTALL=1 would let support/mac/install.sh continue into a real Applications folder.
-      if (folder === 'support/mac' && flag === 'TESS_REAL_INSTALL') continue;
       const allowed = run(shell, ['-c', body], { env: env({ [flag]: '1', TESS_HOME: '', TESS_CONFIG: '', TESS_SPOTIFY: '' }) });
       assert.doesNotMatch(allowed.out, /was handed to a shell to run/, `${name} handed to ${shell} -c with ${flag}=1: not refused`);
     }
@@ -212,18 +207,6 @@ try {
   const piped = run('sh', [], { cwd: checkoutDir, input: readFileSync(join(checkoutDir, 'installer', 'install.sh'), 'utf8') });
   assert.doesNotMatch(piped.out, /was sourced|is inside a git checkout|was handed to a shell/, 'a piped install line is not refused');
   assert.match(piped.out, /Couldn't download Tess's signature checker/, 'a piped install line starts its own work');
-  // The support install is the same shape. No TESS_TEST, so this is the guard a real pipe hits.
-  // uname reports Linux, and the script stops before it asks for a folder or touches a Mac.
-  resetToolLog();
-  const supportPiped = run('sh', [], {
-    cwd: checkoutDir,
-    input: readFileSync(join(checkoutDir, 'support/mac/install.sh'), 'utf8'),
-    env: env({ PATH: `${fakeBinLinux}:${fakeBin}:${process.env.PATH}` }),
-  });
-  assert.doesNotMatch(supportPiped.out, /was sourced|is inside a git checkout|was handed to a shell/, 'a piped support install is not refused by the guard');
-  assert.match(supportPiped.out, /Tess Support installs on a Mac/, 'a piped support install gets past the guard');
-  untouched('a piped support install');
-  noToolRan('a piped support install');
   // The old README uninstall line is the same shape as the install line, but it must not run: that file is whatever
   // is on main. Removal is the signed script already on the Mac.
   const pipedUninstall = run('sh', [], { cwd: checkoutDir, input: readFileSync(join(checkoutDir, 'installer', 'uninstall.sh'), 'utf8') });
@@ -240,17 +223,6 @@ try {
   // 7. A sandbox (TESS_TEST=1) and the documented escape (TESS_REAL_INSTALL=1) both get past the guard.
   for (const { name, shell, folder } of scripts) {
     for (const flag of ['TESS_TEST', 'TESS_REAL_INSTALL']) {
-      // TESS_REAL_INSTALL=1 lets the checkout copy past the guard. uname reports Linux, so it stops
-      // before Applications, the Dock, or the home folder.
-      if (folder === 'support/mac' && flag === 'TESS_REAL_INSTALL') {
-        const stopped = run(shell, [join(checkoutDir, folder, name)], {
-          cwd: box,
-          env: env({ TESS_REAL_INSTALL: '1', PATH: `${fakeBinLinux}:${fakeBin}:${process.env.PATH}` }),
-        });
-        assert.doesNotMatch(stopped.out, /was sourced|is inside a git checkout/, `${name} with TESS_REAL_INSTALL=1: not refused by the guard`);
-        assert.match(stopped.out, /Tess Support installs on a Mac/, `${name} with TESS_REAL_INSTALL=1: stops because this is not a Mac`);
-        continue;
-      }
       const r = run(shell, [join(checkoutDir, folder, name)], { cwd: box, env: env({ [flag]: '1' }) });
       assert.doesNotMatch(r.out, /was sourced|is inside a git checkout/, `${name} with ${flag}=1: not refused`);
     }
@@ -298,7 +270,7 @@ try {
   assert.equal(dotfilesOut.status, 0, dotfilesOut.out);
   assert.match(dotfilesOut.out, /music\.tess\.wake/, 'an install under a home folder that is a repository still runs');
 
-  console.log('script guard tests passed (9 scripts: sourcing does nothing; a body handed to sh -c or eval is refused; '
+  console.log('script guard tests passed (8 scripts: sourcing does nothing; a body handed to sh -c or eval is refused; '
     + 'a checkout or worktree copy refuses, so do TESS_REAL_INSTALL=0/false; the piped install line, TESS_TEST=1, '
     + 'TESS_REAL_INSTALL=1 and installed copies run)');
 } finally {

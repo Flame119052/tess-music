@@ -4,7 +4,7 @@
 // expired orders, replays and orders for other Macs do nothing; an order's time limit stops the action and every
 // process it started, and a running order records its process group for `tess rescue off` (--slow adds the 60 s
 // end-to-end run).
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -134,60 +134,61 @@ exit 0
   assert.ok(!cut.body.includes('Quill'), 'no piece of a long home folder name is left at the cut');
   assert.match(cut.body, /~\/Music/, 'the rest of that line is still reported');
 
-  // 12b. the limit stops the action AND what the action started, in seconds rather than sixty: the runner is lifted out
-  // of rescue.sh and driven on its own (the same way test-install lifts the doctor's settings writer). The action here
-  // starts a long child and then sleeps itself, which is the shape of check, update and repair.
+  // 12b-12d. Run the three independent bounded-runner timeout tests concurrently to save wall time without changing any timeout check.
   const runner = readFileSync(join(root, 'installer/rescue.sh'), 'utf8').match(/^run_bounded\(\) \{[\s\S]*?^\}$/m);
   assert.ok(runner, 'rescue.sh still has the bounded runner');
-  const held = join(box, 'held.pid'), boundedRc = join(box, 'bounded.rc'), boundedStop = join(box, 'bounded.stop'), boundedLog = join(box, 'bounded.log');
-  const driver = join(box, 'bounded.zsh');
-  writeFileSync(driver, `#!/bin/zsh
-${runner[0]}
-run_bounded 3 "$1" "$2" "$3" /bin/zsh -c 'sleep 300 & echo $! > "$1"; sleep 300' _ ${JSON.stringify(held)} 2>/dev/null
-`);
-  const t0 = Date.now();
-  execFileSync('/bin/zsh', [driver, boundedLog, boundedRc, boundedStop], { encoding: 'utf8' });
-  const short = (Date.now() - t0) / 1000;
-  const heldPid = Number(readFileSync(held, 'utf8').trim());
-  assert.ok(short >= 3 && short < 30, `the runner stopped the group at its limit (took ${Math.round(short)}s)`);
-  assert.equal(readFileSync(boundedStop, 'utf8').trim(), 'term', 'the group went away on TERM');
-  assert.equal(readFileSync(boundedRc, 'utf8').trim(), '143', 'the action is reported as stopped, not as a success');
-  assert.equal(alive(heldPid), false, `the child the action started is gone when the runner returns (pid ${heldPid})`);
-  // 12c. an action that ignores TERM is still stopped: the grace period ends in KILL, and the log can say which happened
-  const stubborn = join(box, 'stubborn.pid'), stubbornStop = join(box, 'stubborn.stop');
-  writeFileSync(driver, `#!/bin/zsh
-${runner[0]}
-run_bounded 2 "$1" "$2" "$3" /bin/zsh -c 'trap "" TERM; echo $$ > "$1"; while :; do sleep 1; done' _ ${JSON.stringify(stubborn)} 2>/dev/null
-`);
-  const t1 = Date.now();
-  execFileSync('/bin/zsh', [driver, boundedLog, boundedRc, stubbornStop], { encoding: 'utf8' });
-  const held2 = Number(readFileSync(stubborn, 'utf8').trim());
-  assert.ok((Date.now() - t1) / 1000 < 40, 'TERM, the grace period and KILL all finished');
-  assert.equal(readFileSync(stubbornStop, 'utf8').trim(), 'kill', 'a process that ignores TERM is killed outright');
-  assert.equal(alive(held2), false, `the process that ignored TERM is gone (pid ${held2})`);
-  // 12d. while an action runs, the runner writes its process group to order.pid, which is what `tess rescue off` reads to
-  // stop an order that has already started (#91). The number is the group's leader, and it goes away when the limit stops
-  // the action, so a person who turns the line off later is never handed a number that has moved on.
-  const groupPidFile = join(R, 'order.pid'), groupLog = join(box, 'group.log'), groupRc = join(box, 'group.rc'), groupStopFile = join(box, 'group.stop');
-  writeFileSync(driver, `#!/bin/zsh
-${runner[0]}
-RUN_PIDFILE=${JSON.stringify(groupPidFile)}
-run_bounded 2 "$1" "$2" "$3" /bin/zsh -c 'sleep 60' _ 2>/dev/null
-`);
-  const runnerJob = spawn('/bin/zsh', [driver, groupLog, groupRc, groupStopFile], { stdio: 'ignore' });
+  const runZsh = (script, args) => new Promise((resolve, reject) => {
+    execFile('/bin/zsh', [script, ...args], { encoding: 'utf8' }, (err, stdout, stderr) => (err ? reject(err) : resolve(stdout + stderr)));
+  });
   const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  for (let i = 0; i < 60 && !existsSync(groupPidFile); i++) pause(50);
-  assert.ok(existsSync(groupPidFile), 'a running order writes its process group down for `tess rescue off`');
-  const groupLines = readFileSync(groupPidFile, 'utf8').split('\n');
-  const groupPid = Number(groupLines[0]);
-  const groupStart = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(groupPid)], { encoding: 'utf8' }).trim();
-  assert.equal(groupLines[1], groupStart, 'order.pid records the pid and the start time');
-  assert.equal(execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(groupPid)], { encoding: 'utf8' }).trim(), String(groupPid), 'the number written is the group leader');
-  for (let i = 0; i < 100 && existsSync(groupPidFile); i++) pause(50);
-  assert.ok(!existsSync(groupPidFile), 'a stopped order leaves no number behind');
-  assert.equal(readFileSync(groupStopFile, 'utf8').trim(), 'term', 'the action was stopped by the limit, not left running');
-  assert.equal(alive(groupPid), false, `the action's group is gone (pid ${groupPid})`);
-  runnerJob.kill('SIGKILL');
+  const sleepAsync = (ms) => new Promise((r) => setTimeout(r, ms));
+  await Promise.all([
+    (async () => {
+      const held = join(box, 'held.pid'), boundedRc = join(box, 'bounded.rc'), boundedStop = join(box, 'bounded.stop'), boundedLog = join(box, 'bounded.log');
+      const driver = join(box, 'bounded-12b.zsh');
+      writeFileSync(driver, `#!/bin/zsh\n${runner[0]}\nrun_bounded 3 "$1" "$2" "$3" /bin/zsh -c 'sleep 300 & echo $! > "$1"; sleep 300' _ ${JSON.stringify(held)} 2>/dev/null\n`);
+      const t0 = Date.now();
+      await runZsh(driver, [boundedLog, boundedRc, boundedStop]);
+      const short = (Date.now() - t0) / 1000;
+      const heldPid = Number(readFileSync(held, 'utf8').trim());
+      assert.ok(short >= 3 && short < 30, `the runner stopped the group at its limit (took ${Math.round(short)}s)`);
+      assert.equal(readFileSync(boundedStop, 'utf8').trim(), 'term', 'the group went away on TERM');
+      assert.equal(readFileSync(boundedRc, 'utf8').trim(), '143', 'the action is reported as stopped, not as a success');
+      assert.equal(alive(heldPid), false, `the child the action started is gone when the runner returns (pid ${heldPid})`);
+    })(),
+    (async () => {
+      const stubborn = join(box, 'stubborn.pid'), stubbornStop = join(box, 'stubborn.stop'), boundedRc = join(box, 'stubborn.rc'), boundedLog = join(box, 'stubborn.log');
+      const driver = join(box, 'bounded-12c.zsh');
+      writeFileSync(driver, `#!/bin/zsh\n${runner[0]}\nrun_bounded 2 "$1" "$2" "$3" /bin/zsh -c 'trap "" TERM; echo $$ > "$1"; while :; do sleep 1; done' _ ${JSON.stringify(stubborn)} 2>/dev/null\n`);
+      const t1 = Date.now();
+      await runZsh(driver, [boundedLog, boundedRc, stubbornStop]);
+      const held2 = Number(readFileSync(stubborn, 'utf8').trim());
+      assert.ok((Date.now() - t1) / 1000 < 40, 'TERM, the grace period and KILL all finished');
+      assert.equal(readFileSync(stubbornStop, 'utf8').trim(), 'kill', 'a process that ignores TERM is killed outright');
+      assert.equal(alive(held2), false, `the process that ignored TERM is gone (pid ${held2})`);
+    })(),
+    (async () => {
+      const groupPidFile = join(R, 'order.pid'), groupLog = join(box, 'group.log'), groupRc = join(box, 'group.rc'), groupStopFile = join(box, 'group.stop');
+      const driver = join(box, 'bounded-12d.zsh');
+      writeFileSync(driver, `#!/bin/zsh\n${runner[0]}\nRUN_PIDFILE=${JSON.stringify(groupPidFile)}\nrun_bounded 2 "$1" "$2" "$3" /bin/zsh -c 'sleep 60' _ 2>/dev/null\n`);
+      const runnerJob = spawn('/bin/zsh', [driver, groupLog, groupRc, groupStopFile], { stdio: 'ignore' });
+      try {
+        for (let i = 0; i < 60 && !existsSync(groupPidFile); i++) await sleepAsync(50);
+        assert.ok(existsSync(groupPidFile), 'a running order writes its process group down for `tess rescue off`');
+        const groupLines = readFileSync(groupPidFile, 'utf8').split('\n');
+        const groupPid = Number(groupLines[0]);
+        const groupStart = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(groupPid)], { encoding: 'utf8' }).trim();
+        assert.equal(groupLines[1], groupStart, 'order.pid records the pid and the start time');
+        assert.equal(execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(groupPid)], { encoding: 'utf8' }).trim(), String(groupPid), 'the number written is the group leader');
+        for (let i = 0; i < 100 && existsSync(groupPidFile); i++) await sleepAsync(50);
+        assert.ok(!existsSync(groupPidFile), 'a stopped order leaves no number behind');
+        assert.equal(readFileSync(groupStopFile, 'utf8').trim(), 'term', 'the action was stopped by the limit, not left running');
+        assert.equal(alive(groupPid), false, `the action's group is gone (pid ${groupPid})`);
+      } finally {
+        runnerJob.kill('SIGKILL');
+      }
+    })(),
+  ]);
   if (process.argv.includes('--slow')) {
     // 13. an action that outlives its limit is stopped, with everything it started, and the log says which limit it
     // passed (60 s of real waiting). The child is the shape that matters: `check`, `update` and `repair` run the
@@ -271,6 +272,7 @@ sleep 600
 while :; do sleep 1; done
 `);
     chmodSync(lingerAction, 0o755);
+    const driver = join(box, 'bounded-12f.zsh');
     writeFileSync(driver, `#!/bin/zsh
 ${runner[0]}
 RUN_PIDFILE=${JSON.stringify(lingerPid)}

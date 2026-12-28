@@ -13,7 +13,15 @@ export function findChrome() {
   const cache = join(homedir(), 'Library/Caches/ms-playwright');
   const downloaded = existsSync(cache) ? readdirSync(cache).filter((d) => d.startsWith('chromium-')).sort().reverse()
     .flatMap((d) => ['arm64', 'x64'].map((cpu) => join(cache, d, `chrome-mac-${cpu}`, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'))) : [];
-  return [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ...downloaded].find((p) => p && existsSync(p));
+  return [
+    process.env.CHROME,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    ...downloaded,
+  ].find((p) => p && existsSync(p));
 }
 
 const PAGE_HEAD = `<!doctype html><html><head><meta charset="utf-8"><link class="userCSS" rel="stylesheet" href="/user.css"><style>
