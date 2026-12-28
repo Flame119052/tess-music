@@ -64,14 +64,13 @@ Owner: Krish (GitHub `Flame119052`). Real users run it on their own Macs; treat 
 Iterate **locally first** using `tools/dev.mjs` until a change works end-to-end on Krish's Mac, then run `node tools/dev.mjs check` and push **once** to GitHub `dev` as the final packaging/updater rehearsal before `beta`.
 
 ```sh
-node tools/dev.mjs                      # show branch, Spotify DevTools, Mini, and Support state
+node tools/dev.mjs                      # show branch, Spotify DevTools, and Mini state
 node tools/dev.mjs theme --launch       # restart Spotify with DevTools :9222 and hot-load the theme
 node tools/dev.mjs theme --watch        # auto-build & hot-load theme/Tess/src/* on save (~1s)
-node tools/dev.mjs support              # instantly sync local SOUL.md, tess-visit.ts & skills into Tess/support/current
 node tools/dev.mjs mini                 # compile local Tess Mini (.build/dev-mini/) and restart it (~3s)
 node tools/dev.mjs restore              # switch back to the signed ~/Applications/Tess Mini.app
-node tools/dev.mjs worker               # run Worker chat & inbox tests locally (~2s; --dev for wrangler dev)
-node tools/dev.mjs all                  # hot-load theme + sync support + restart local Mini in one pass
+node tools/dev.mjs worker               # run Worker inbox tests locally (~2s; --dev for wrangler dev)
+node tools/dev.mjs all                  # hot-load theme + restart local Mini in one pass
 node tools/dev.mjs check                # full local pre-push gate (build, tests, check-safety.sh)
 node tools/cdp.mjs eval '<js>'          # run JS in Spotify's page
 node tools/cdp.mjs shot out.png         # screenshot (works with the window hidden)
@@ -139,12 +138,9 @@ nothing; Krish using the Mac adds noise, so alternate with/without and repeat (t
   approval gate — nothing ever reaches real users without his say.** Keep each PR focused on one issue or a tight slice
   rather than bundling a dozen unrelated issues onto one branch.
 - **Respect sensitive-tier review gates:** before writing code for any sensitive path (`installer/`, `inbox/`,
-  `patcher/`, `support/`, `.github/`, `tools/release.mjs`, `tools/promote.mjs`, `tools/rescue.mjs`,
+  `patcher/`, `.github/`, `tools/release.mjs`, `tools/promote.mjs`, `tools/rescue.mjs`,
   `tools/check-safety.sh`, signing, rescue, or release-shipped `mini/` helpers), post an approach comment and get
   `@tess-review approach` approved first, then get `@tess-review pr` approved before merge.
-- **Re-pin `support/mac/install.sh` (`PROFILE_COMMIT`) to `main` after merge (D-105):** when changing files under
-  `support/mac/`, an unmerged branch SHA in `PROFILE_COMMIT` is temporary for PR checks only; follow up right after
-  merge so `PROFILE_COMMIT` points to a real commit on `main`.
 - Tag `@tess-review
   approach` or `@tess-review pr` to call a reviewer agent; the tier (docs / normal / sensitive) decides which reviews a
   change needs. Name the reviewer you chose in the tag — `provider=… model=… effort=… author=…` plus one line saying why —
