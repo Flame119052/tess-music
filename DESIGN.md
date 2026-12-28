@@ -45,7 +45,10 @@ One palette per cover (`paletteOf` in `core.js`, worked out once per song): the 
 The window takes its light from one cover: the page you are on (playlist, album, artist), otherwise the playing song;
 the full-screen player's room takes it from the song. Browsing Home's Dial tints only the Dial's own patch, which fades
 four seconds after the last turn. With no song at all, the chosen Dial cover lights the window. The Tess DJ card under
-the Dial is lit by its current cover only while a set runs. The three colours are painted once
+the Dial is lit by its current cover only while a set runs. The window's light has
+one hue, the cover's strongest, never a gradient between hues; a violet cover, or one running from blue to pink, gives
+a dim greyed tone and a white accent, and Spotify's own tiles (Liked Songs, Daily Mix) light nothing (D-253). Only the
+full-screen room shows all three. They are painted once
 into a tiny picture and stretched, so only the compositor moves it. Each colour is held to the lightest value at which
 white at 60% still reads at 4.5:1 on it, so a yellow and a blue both stay legible. A cover without colour gives
 graphite and a white accent; no colour is invented for it. Glass, menus and panels stay neutral and let the light
