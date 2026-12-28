@@ -2369,6 +2369,19 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
 .tess-cover-wrap .tess-side-mini:active { transform: scale(0.94); }
 .tess-cover-wrap .tess-side-mini:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tess-cover-wrap .tess-side-mini[hidden] { display: none; }
+/* The two Spotify actions reach 64px in from the right. On narrow panels they
+   cover the Vinyl switch, so give the switch its own row below the actions. */
+html.tess-win .tess-cover-wrap { container: tess-cover / inline-size; }
+@container tess-cover (width < 328px) {
+  .tess-cover-wrap .tess-side-look { top: 40px; }
+  .tess-cover-wrap .tess-disc { margin-top: 24px; }
+  .tess-cover-wrap .tess-side-mini { top: 96px; }
+}
+/* Keep the native fade, but let a quick click reach the buttons while the
+   header is still expanding from zero width. */
+html.tess-win [data-npv-root] .main-nowPlayingView-headerButtonWrapperWrapper {
+  overflow: visible !important;
+}
 
 /* Settings: the bar steps aside so it never covers a row */
 #tess-bar {
@@ -3693,7 +3706,8 @@ html.tess :is(#tess-bar .tb-ctl button, #tess-bar .tb-tools button, #tess-bar .t
   transform: scale(0.96);
 }
 /* the parts nobody draws still carry the design: selection, caret, keyboard focus */
-html.tess ::selection {
+/* Selection colours inherit. Matching every descendant makes scrolling restyle each card\002019s text. */
+html.tess::selection {
   background: color-mix(in srgb, var(--tess-accent, #1ed760) 38%, transparent);
   color: #fff;
 }
@@ -3768,15 +3782,24 @@ html.tess #global-nav-bar .main-globalNav-link-icon {
   margin: 0 !important;
 }
 /* What's new, friends and you: one evenly spaced group, on the side panel's margin */
-html.tess #global-nav-bar .main-globalNav-contentRight,
-html.tess #global-nav-bar .main-topBar-topbarContentRight,
-html.tess #global-nav-bar .main-actionButtons {
+html.tess:where(:not(.tess-win)) #global-nav-bar .main-globalNav-contentRight,
+html.tess:where(:not(.tess-win)) #global-nav-bar .main-topBar-topbarContentRight,
+html.tess:where(:not(.tess-win)) #global-nav-bar .main-actionButtons {
   gap: 8px;
   padding: 0;
   margin: 0;
 }
-html.tess #global-nav-bar .main-globalNav-contentRight {
+html.tess:where(:not(.tess-win)) #global-nav-bar .main-globalNav-contentRight {
   padding-right: calc(var(--tess-side-margin) - 2px);
+}
+/* Spotify reserves its own caption space on Windows. Keep the gaps between icons
+   without resetting the padding or margins around the group. */
+html.tess.tess-win #global-nav-bar :is(.main-globalNav-contentRight, .main-topBar-topbarContentRight, .main-actionButtons) {
+  gap: 8px;
+}
+html.tess.tess-win #global-nav-bar :is(button, a, input, [role="button"], form[role="search"]),
+html.tess.tess-win #tess-np .tn-pill {
+  -webkit-app-region: no-drag !important;
 }
 html.tess #global-nav-bar form[role="search"] button {
   width: 32px;
