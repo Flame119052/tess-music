@@ -12,6 +12,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { writeThemePart } from './theme-part.mjs';
+import { partLines, prevLine, previousParts } from './parts.mjs';
+import { writeWindowsPackage } from './windows-package.mjs';
 
 let [version, channel = 'stable'] = process.argv.slice(2);
 if (version === 'auto') {
@@ -156,6 +158,13 @@ cpSync(`${root}patcher/LICENSE`, `${pdir}pkg/LICENSE`);
 cpSync(`${root}patcher/NOTICE.md`, `${pdir}pkg/NOTICE.md`);
 for (const d of ['Themes', 'Extensions', 'CustomApps']) mkdirSync(`${pdir}pkg/${d}`, { recursive: true });
 run('tar', ['-C', `${pdir}pkg`, '-czf', `${build}tess-patcher-macos-universal.tar.gz`, '.']);
+// Windows: the same patcher and checker built for it, and the one script that installs, updates and removes Tess.
+// Their list is a second signed file, so Macs read exactly what they read before.
+writeWindowsPackage({ root, build });
+const windowsScript = readFileSync(`${root}installer/windows/tess.ps1`, 'utf8');
+writeFileSync(`${out}dist/tess-windows.ps1`, windowsScript);
+writeFileSync(`${out}dist/tess-windows.sig`, sig(windowsScript) + '\n');
+writeFileSync(`${build}tess-windows.ps1`, windowsScript);
 // The signed list of Tess's other parts, which the updater on each Mac installs. A part whose source did not change
 // keeps pointing at the release that first shipped it, so Macs only download (and restart) what actually changed.
 cpSync(`${root}installer/updater.sh`, `${build}tess-updater.sh`);
@@ -180,16 +189,21 @@ const parts = {
   invite: { file: `${build}tess-invite`, src: hashFiles([`${root}mini/TessInvite.swift`]).slice(0, 56) + 'sig1' },
   theme,
 };
-const prev = {};
-try { for (const l of readFileSync(`${out}dist/components.txt`, 'utf8').split('\n')) { const [n, sha, url, src] = l.split(' '); if (src) prev[n] = { sha, url, src }; } } catch {}
-const lines = Object.entries(parts).map(([n, p]) => {
-  if (prev[n]?.src === p.src) return `${n} ${prev[n].sha} ${prev[n].url} ${p.src}`;
-  const sha = createHash('sha256').update(readFileSync(p.file)).digest('hex');
-  return `${n} ${sha} https://github.com/Flame119052/tess-music/releases/download/v${version}/${p.file.split('/').pop()} ${p.src}`;
-});
+const lines = partLines(parts, previousParts(`${out}dist/components.txt`), version).split('\n');
 const components = lines.join('\n') + `\nversion ${version}\nrev ${rev}\n`;
 writeFileSync(`${out}dist/components.txt`, components);
 writeFileSync(`${out}dist/components.sig`, sig(components));
+const windowsParts = {
+  patcher: { file: `${build}tess-patcher-windows.tar.gz`, src: gitTree('patcher') },
+  theme,
+  script: { file: `${build}tess-windows.ps1`, src: hashFiles([`${root}installer/windows/tess.ps1`]) },
+};
+const windowsPrev = previousParts(`${out}dist/components-windows.txt`);
+// The theme is the very file the Mac list names, so it is uploaded and referenced once.
+windowsPrev.theme = prevLine(lines.find((l) => l.startsWith('theme ')));
+const windowsList = partLines(windowsParts, windowsPrev, version) + `\nversion ${version}\nrev ${rev}\n`;
+writeFileSync(`${out}dist/components-windows.txt`, windowsList);
+writeFileSync(`${out}dist/components-windows.sig`, sig(windowsList));
 run('git', ['-C', out, 'add', '-A']);
 try { run('git', ['-C', out, 'commit', '-q', '-m', `Tess ${version} (${channel})`]); } catch {}
 run('git', ['-C', out, 'push', '-q', '-u', 'origin', channel]);
@@ -221,7 +235,7 @@ if (channel === 'stable') {
     console.log(`beta moved up to ${version}`);
   }
 }
-const assets = [`${build}tess-theme.tar.gz`, `${build}tess-mini.zip`, `${build}tess-invite`, `${build}tess-patcher-macos-universal.tar.gz`, `${build}tess-updater.sh`, `${build}tess-doctor.sh`, `${build}tess-installer.sh`, `${build}tess-uninstall.sh`, `${build}tess-wake.sh`, `${build}tess-command.sh`];
+const assets = [`${build}tess-theme.tar.gz`, `${build}tess-mini.zip`, `${build}tess-invite`, `${build}tess-patcher-macos-universal.tar.gz`, `${build}tess-updater.sh`, `${build}tess-doctor.sh`, `${build}tess-installer.sh`, `${build}tess-uninstall.sh`, `${build}tess-wake.sh`, `${build}tess-command.sh`, `${build}tess-patcher-windows.tar.gz`, `${build}tess-windows.ps1`];
 try {
   run('gh', ['release', 'create', `v${version}`, ...assets, '-R', 'Flame119052/tess-music', '--target', channel, '-t', `Tess ${version}`, '-n', `Tess ${version}. Install: curl -fsSL https://raw.githubusercontent.com/Flame119052/tess-music/main/installer/install.sh | sh`, ...(channel === 'stable' ? ['--latest'] : ['--prerelease'])]);
 } catch {

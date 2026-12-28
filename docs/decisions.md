@@ -1776,3 +1776,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   beside the real Spotify app could do is written down in `docs/research/phone-remote-2026-12-28.md` (#8 stays open).
   *Why:* it was never published, predated today's look, and Spotify limits such an app to five named users.
   Considered: keeping the prototype in the tree (rots unused), a full player on the phone, a native iPhone app.
+- **D-260 · 28 Dec 2026 · Agent** — Tess on Windows (#34). Only Spotify's own installer is supported; the Microsoft
+  Store build is refused. Spotify's `Apps` folder is switched with two renames and recovery, because NTFS has no folder
+  exchange (*considered:* a junction that is retargeted; it changes Spotify's layout under its own updater). One
+  signed PowerShell script does install, update, repair, uninstall and status, with a per-user scheduled task. The
+  background updater never closes Spotify (*considered:* guessing from the window title whether music plays). The
+  checker for signatures is the Mac's Go program built for Windows. Left out: Tess Mini, rescue, health reports, doctor.
+  *Open for Krish:* the two-rename gap is weaker than the Mac's promise.

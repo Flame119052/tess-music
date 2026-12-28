@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -21,6 +22,10 @@ func CanWrite(args []string) int {
 			return 3
 		}
 		if errors.Is(err, syscall.EACCES) {
+			return 4
+		}
+		// Windows says "access denied" with its own number; on macOS the two cases above already cover this.
+		if errors.Is(err, fs.ErrPermission) {
 			return 4
 		}
 		return 1

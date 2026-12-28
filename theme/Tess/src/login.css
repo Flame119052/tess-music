@@ -3,7 +3,7 @@
    sign-in is built differently gets none of it. It only restyles. Nothing Spotify shows is removed, moved or covered;
    the one thing that gives way is the blurred picture of Spotify's player behind the sign-in, where the record lies. */
 .App[data-testid="login-app"] {
-  --tess-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  --tess-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI Variable Text", "Segoe UI", sans-serif;
   --tess-ease-out: cubic-bezier(.23, 1, .32, 1);
   --tess-floor: #0f0f11;
   --tess-sheet: #202023;

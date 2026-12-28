@@ -2,6 +2,9 @@
 // Tess Music \u2014 single link between Tess and Spotify (#247).
 // Every call to Spotify goes through window.TessLink so missing, late, or changed Spotify
 // services never throw into Tess and turn off at most one feature.
+// Windows has no traffic lights, has its window buttons top right, and says Ctrl and PC. Every Windows difference asks this.
+window.__tessWin = /^Win/.test(window.navigator?.platform || '');
+if (window.__tessWin) window.document?.documentElement?.classList.add('tess-win');
 (function tessLink() {
   window.TessLink?.dispose?.();
 
@@ -3150,7 +3153,7 @@ window.TessSidebar = (() => {
     const action = el('<button class="tess-set-link tw-erase">Erase my listening record</button>');
     const confirm = el(`<dialog class="tw-confirm" aria-labelledby="tw-question">
       <h3 id="tw-question">Erase my listening record?</h3>
-      <p>This permanently removes all weeks for this account on this Mac. New listening will start a fresh record.</p>
+      <p>This permanently removes all weeks for this account on this ${window.__tessWin ? 'PC' : 'Mac'}. New listening will start a fresh record.</p>
       <form method="dialog"><button autofocus>Cancel</button><button value="erase">Erase</button></form>
     </dialog>`);
     const status = el('<span class="tw-status" role="status"></span>');
@@ -3610,7 +3613,7 @@ window.TessSidebar = (() => {
       const ms = day ? day.ms : music || spoken;
       const label = day ? dayName(day.start) : selected ? range(current) : 'this week';
       const text = ms ? duration(ms) : '';
-      const hint = !loaded ? 'Loading your listening record\u2026' : 'Play a song to start your record on this Mac.';
+      const hint = !loaded ? 'Loading your listening record\u2026' : `Play a song to start your record on this ${window.__tessWin ? 'PC' : 'Mac'}.`;
       const sub = ms ? (!music ? 'Podcasts \u00b7 ' : '') + label : hint;
       q(line, 'b').textContent = text;
       q(line, 'span').textContent = sub;
@@ -4262,7 +4265,7 @@ Object.defineProperty(window, 'TessTour', {
         run: { title: 'Run a finger along it.', text: 'A playlist, every song in order, as wide as it is long.', done: ['Let go, and it plays from there.', 'You\u2019ll find this at the top of your playlists.'] },
         dj: { title: 'Tess DJ isn\u2019t Spotify\u2019s DJ.', text: 'Skip twice. Watch it change its mind.',
           under: `<div class="ob-versus" role="radiogroup" aria-label="Compare the two DJs">
-            <button type="button" role="radio" data-dj="tess"><b>Tess DJ</b><span>Never talks</span><span>Starts from your likes and your listening</span><span>In this app, on this Mac</span></button>
+            <button type="button" role="radio" data-dj="tess"><b>Tess DJ</b><span>Never talks</span><span>Starts from your likes and your listening</span><span>In this app, on this ${window.__tessWin ? 'PC' : 'Mac'}</span></button>
             <button type="button" role="radio" data-dj="spotify"><b>Spotify\u2019s DJ</b><span>Talks between songs</span><span>Spotify\u2019s own picks</span><span>On your phone too</span></button>
           </div><p class="ob-note"><b>Still in development.</b> Some picks will miss. Spotify\u2019s DJ stays right where it was.</p>` },
         mini: { title: 'Take it with you.', text: 'Pick up the little player and put it anywhere.', done: ['It stays on top.', `Open it from the bar: ${I.mini}`] },
@@ -4270,7 +4273,7 @@ Object.defineProperty(window, 'TessTour', {
           [['circadian', 'Dimmer after 8 pm'], ['artistVideo', 'Moving artist pages'], ['sideLyrics', 'Lyrics beside the music']]
             .map(([key, name]) => `<label><span>${name}</span><input type="checkbox" role="switch" data-key="${key}"></label>`).join('')}</div>` },
         done: { title: 'That\u2019s side A.', text: 'Side B walks you round the real thing: Home, your library, the player. About a minute, and you can leave any time.',
-          under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>\u2318</kbd> <kbd>K</kbd> and type \u201ctess\u201d.</p>` },
+          under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>${window.__tessWin ? 'Ctrl' : '\u2318'}</kbd> <kbd>K</kbd> and type \u201ctess\u201d.</p>` },
       };
       const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done'];
       const ART = '<img class="ob-art" alt="" draggable="false">';
@@ -4950,9 +4953,9 @@ Object.defineProperty(window, 'TessTour', {
         { id: 'otd', go: home, at: '#tess-otd', title: 'On this day', text: 'Songs you saved around today\u2019s date, in earlier years.' },
         { id: 'hide', go: home, at: () => { const b = hideButton(), row = b?.closest('[data-encore-id="listRow"]') || b?.parentElement; return row?.querySelector('h2') || row; }, peek: () => hideButton(), title: 'Not for you?', text: 'Point at any row on Home and press Hide. Show hidden, at the top, brings it back.' },
         { id: 'library', at: '#tess-timeline', title: 'Your library, by time', text: 'What you played last comes first. Search it, or press Show to choose what\u2019s in it.' },
-        { id: 'week', at: '#tess-timeline .tw-week', title: 'Your week, on a record', text: 'What you listened to on this Mac. Click it to go through it day by day.' },
+        { id: 'week', at: '#tess-timeline .tw-week', title: 'Your week, on a record', text: `What you listened to on this ${window.__tessWin ? 'PC' : 'Mac'}. Click it to go through it day by day.` },
         { id: 'menu', at: '#tess-timeline .tt-item', title: 'Right-click anything', text: 'Try it here.', live: '#tess-timeline .tt-item', catch: 'contextmenu', yes: 'That opens its menu: play, queue, save, share. It works on the Dial and in search too.' },
-        { id: 'search', at: '#global-nav-bar form[role="search"]', title: 'Search from anywhere', text: 'Press <kbd>\u2318</kbd> <kbd>K</kbd>. Go on.', key: 'k', yes: 'It works on every page.' },
+        { id: 'search', at: '#global-nav-bar form[role="search"]', title: 'Search from anywhere', text: `Press <kbd>${window.__tessWin ? 'Ctrl' : '\u2318'}</kbd> <kbd>K</kbd>. Go on.`, key: 'k', yes: 'It works on every page.' },
         { id: 'bar', at: '#tess-bar', title: 'The bar', text: 'Everything about the song. Drag its top edge to move through it.' },
         { id: 'mini', at: '#tess-bar .tb-mini, #tess-bar .tb-more', title: 'The little player', text: 'It floats over your other apps. It opens from here.' },
         { id: 'open', at: '#tess-bar .tb-art', title: 'Now the good part', text: 'Click the cover.', live: '#tess-bar .tb-art', let: ['click'], show: () => { opened = true; openNP('none'); }, seen: () => !!document.querySelector('#tess-np.open'), on: true },
@@ -4960,7 +4963,7 @@ Object.defineProperty(window, 'TessTour', {
           seen: () => npLook(), show: () => { const all = [...document.querySelectorAll('#tess-np .tn-look button')]; all[(all.findIndex((b) => b.dataset.look === npLook()) + 1) % all.length]?.click(); }, yes: 'It stays the way you leave it.' },
         { id: 'lyrics', full: 'lyrics', at: '#tess-np .tn-lyrics', title: 'Lyrics', text: 'They follow the song. Click a line to jump to it.' },
         { id: 'queue', full: 'queue', at: '#tess-np .tn-flow', title: 'What\u2019s next', text: 'The queue, as covers. Scroll back to see what has played.', live: '#tess-np .tn-flow', let: ['wheel'] },
-        { id: 'end', go: home, at: '#global-nav-bar form[role="search"]', title: 'That\u2019s the whole record', text: 'Forgot something? Press <kbd>\u2318</kbd> <kbd>K</kbd> and type \u201ctess\u201d. Both sides are there.' },
+        { id: 'end', go: home, at: '#global-nav-bar form[role="search"]', title: 'That\u2019s the whole record', text: `Forgot something? Press <kbd>${window.__tessWin ? 'Ctrl' : '\u2318'}</kbd> <kbd>K</kbd> and type \u201ctess\u201d. Both sides are there.` },
       ];
       const layer = mount(el(`
         <div id="tess-guide" role="dialog" aria-modal="true" aria-labelledby="tg-title" aria-describedby="tg-text">
@@ -6472,7 +6475,7 @@ Object.defineProperty(window, 'TessTour', {
     ['Playback', 'play', '#ff9f0a', ['Audio output', 'Audio quality', 'Playback', 'Shuffle', 'Crossfade', 'Volume controls', 'Listening controls', 'Track transitions']],
     ['Library & display', 'stack', '#0a84ff', ['Display preferences', 'Library preferences', 'Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Video and Canvas', 'Zoom level']],
     ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Listening visibility', 'Profile visibility', 'Social', 'Privacy']],
-    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
+    [window.__tessWin ? 'PC & storage' : 'Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
   ];
   let setNav = null;
   function buildSettingsNav() {
@@ -8620,7 +8623,7 @@ Object.defineProperty(window, 'TessTour', {
   const npWatch = new ResizeObserver(() => {
     const left = q(np, '.tn-player').offsetLeft;
     // only in the two-column looks: a centred player would drag the pill into the one on the right
-    if (left) np.style.setProperty('--np-left', Math.max(92, left < np.offsetWidth / 4 ? left : 0) + 'px');
+    if (left) np.style.setProperty('--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
   });
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));
@@ -8842,6 +8845,7 @@ Object.defineProperty(window, 'TessTour', {
   let miniKey = '';
   // Mini mints a token at launch. Only Spotify's page can read it; every later call sends it back.
   async function miniReady(refresh = false) {
+    if (window.__tessWin) return false; // Tess Mini is a Mac app: the in-app miniplayer is used
     if (miniKey && !refresh) return true;
     try {
       const res = await fetch(MINI + '/token', { mode: 'cors' });
@@ -8861,6 +8865,7 @@ Object.defineProperty(window, 'TessTour', {
     if (runningKey) fetch(`${MINI}/running?k=${encodeURIComponent(runningKey)}`, { method: 'POST', body: version, mode: 'no-cors', keepalive: true }).catch(() => {});
   }
   async function reportRunning() {
+    if (window.__tessWin) return;
     try {
       runningKey = (await (await fetch(MINI + '/token', { mode: 'cors' })).json()).k || '';
       if (!stale() && window.__tessReady) sayRunning(String(window.__tessVersion || ''));
@@ -8987,8 +8992,8 @@ Object.defineProperty(window, 'TessTour', {
 
   const MINI_CSS = `
     *{box-sizing:border-box;margin:0}
-    html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
-    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",sans-serif;overflow:hidden;user-select:none}
+    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",sans-serif;overflow:hidden;user-select:none}
     [hidden]{display:none!important}
     button:hover{opacity:.82}
     button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:999px}
@@ -11325,7 +11330,7 @@ Object.defineProperty(window, 'TessTour', {
       <div class="ts-panel" role="dialog" aria-label="Search">
         <label class="ts-field"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input placeholder="Search songs, artists, albums, playlists" aria-label="Search"><kbd>esc</kbd></label>
         <div class="ts-results" role="listbox"></div>
-        <div class="ts-foot"><span><kbd>\u2191</kbd><kbd>\u2193</kbd> move</span><span><kbd>\u21b5</kbd> play song / open</span><span><kbd>\u2318</kbd><kbd>\u21b5</kbd> play</span></div>
+        <div class="ts-foot"><span><kbd>\u2191</kbd><kbd>\u2193</kbd> move</span><span><kbd>\u21b5</kbd> play song / open</span><span><kbd>${window.__tessWin ? 'Ctrl' : '\u2318'}</kbd><kbd>\u21b5</kbd> play</span></div>
       </div>
     </div>`));
   const spotInput = q(spot, 'input');

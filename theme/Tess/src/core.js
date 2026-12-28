@@ -1336,7 +1336,7 @@
     ['Playback', 'play', '#ff9f0a', ['Audio output', 'Audio quality', 'Playback', 'Shuffle', 'Crossfade', 'Volume controls', 'Listening controls', 'Track transitions']],
     ['Library & display', 'stack', '#0a84ff', ['Display preferences', 'Library preferences', 'Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Video and Canvas', 'Zoom level']],
     ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Listening visibility', 'Profile visibility', 'Social', 'Privacy']],
-    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
+    [window.__tessWin ? 'PC & storage' : 'Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
   ];
   let setNav = null;
   function buildSettingsNav() {
@@ -3484,7 +3484,7 @@
   const npWatch = new ResizeObserver(() => {
     const left = q(np, '.tn-player').offsetLeft;
     // only in the two-column looks: a centred player would drag the pill into the one on the right
-    if (left) np.style.setProperty('--np-left', Math.max(92, left < np.offsetWidth / 4 ? left : 0) + 'px');
+    if (left) np.style.setProperty('--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
   });
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));
@@ -3706,6 +3706,7 @@
   let miniKey = '';
   // Mini mints a token at launch. Only Spotify's page can read it; every later call sends it back.
   async function miniReady(refresh = false) {
+    if (window.__tessWin) return false; // Tess Mini is a Mac app: the in-app miniplayer is used
     if (miniKey && !refresh) return true;
     try {
       const res = await fetch(MINI + '/token', { mode: 'cors' });
@@ -3725,6 +3726,7 @@
     if (runningKey) fetch(`${MINI}/running?k=${encodeURIComponent(runningKey)}`, { method: 'POST', body: version, mode: 'no-cors', keepalive: true }).catch(() => {});
   }
   async function reportRunning() {
+    if (window.__tessWin) return;
     try {
       runningKey = (await (await fetch(MINI + '/token', { mode: 'cors' })).json()).k || '';
       if (!stale() && window.__tessReady) sayRunning(String(window.__tessVersion || ''));
@@ -3851,8 +3853,8 @@
 
   const MINI_CSS = `
     *{box-sizing:border-box;margin:0}
-    html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
-    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",sans-serif;overflow:hidden;user-select:none}
+    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",sans-serif;overflow:hidden;user-select:none}
     [hidden]{display:none!important}
     button:hover{opacity:.82}
     button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:999px}
@@ -6189,7 +6191,7 @@
       <div class="ts-panel" role="dialog" aria-label="Search">
         <label class="ts-field"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input placeholder="Search songs, artists, albums, playlists" aria-label="Search"><kbd>esc</kbd></label>
         <div class="ts-results" role="listbox"></div>
-        <div class="ts-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> play song / open</span><span><kbd>⌘</kbd><kbd>↵</kbd> play</span></div>
+        <div class="ts-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> play song / open</span><span><kbd>${window.__tessWin ? 'Ctrl' : '⌘'}</kbd><kbd>↵</kbd> play</span></div>
       </div>
     </div>`));
   const spotInput = q(spot, 'input');

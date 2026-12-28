@@ -182,3 +182,11 @@ stores nothing, because the stored per-IP keys would otherwise be a plain hash o
 text field is stored with its C0 and C1 controls, bidi overrides and marks, zero-width characters and byte-order mark
 removed: a report is read in a terminal, and those characters can reorder a line so an honest path reads as another one.
 `tools/reports.mjs` drops them again on the way out, because rows stored before this rule are still in the database.
+
+## Windows
+
+Same theme, same release key, same channels; a different shell. `installer/install.ps1` (the public line) checks the
+pinned `tess-verify.exe`, verifies `dist/tess-windows.ps1` and runs it. That one script lives on in
+`%LOCALAPPDATA%\Tess` and does install, update (scheduled task "Tess Music updater"), uninstall and status. Its parts
+list is `dist/components-windows.txt`. The patcher switches `%APPDATA%\Spotify\Apps` in `swap-folder.go`: two renames
+with `recover-apps` for a cut-off switch. Limits and reasons: [the research note](research/windows-port-2026-12-28.md).
