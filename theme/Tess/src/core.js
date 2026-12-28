@@ -392,7 +392,7 @@
       settings.channel = settings.channel === 'beta' || settings.channel === 'dev' ? 'stable' : 'beta'; saveSettings();
       ch.textContent = settings.channel === 'beta' ? 'Beta updates from the next Spotify start' : 'Stable updates from the next Spotify start';
       ch.disabled = true;
-      Spicetify.showNotification?.('Quit and reopen Spotify to switch update channel.');
+      window.TessLink?.ui.notify('Quit and reopen Spotify to switch update channel.');
     };
     const again = el('<button class="tess-set-link">Show welcome</button>');
     again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} onboarding(); };
@@ -410,7 +410,7 @@
     }).catch(() => {});
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
-      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); Spicetify.showNotification?.('Copied. Paste it in Terminal and press Return.'); };
+      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); window.TessLink?.ui.notify('Copied. Paste it in Terminal and press Return.'); };
       meta.append(fix);
     }
     section.querySelector('h2').after(meta);
@@ -424,7 +424,7 @@
   const oldInstall = !!window.__tessVersion && window.__tessVersion !== 'dev' && window.__tessLoader !== 2;
   if (oldInstall && !localStorage.getItem('tess:oldInstallNoted')) {
     try { localStorage.setItem('tess:oldInstallNoted', '1'); } catch {}
-    later(8000, () => Spicetify.showNotification?.('Tess: run the install line once more to finish updating (Settings → Tess).'));
+    later(8000, () => window.TessLink?.ui.notify('Tess: run the install line once more to finish updating (Settings → Tess).'));
   }
   let pendingThemeScroll = false;
   function openSettings() {
@@ -2146,18 +2146,17 @@
   // ---------------- queue ----------------
   function renderQueue() {
     const list = q(np, '.tn-qlist');
-    const next = (Spicetify.Queue?.nextTracks || []).filter((t) => t?.contextTrack?.metadata?.title).slice(0, 30);
+    const next = (window.TessLink?.queue.nextTracks() || []).filter((t) => t.title).slice(0, 30);
     list.innerHTML = '';
     if (!next.length) {
       list.appendChild(el('<p class="tn-qempty">Nothing queued. Spotify Autoplay picks what comes next.</p>'));
       return;
     }
     for (const t of next) {
-      const m = t.contextTrack.metadata;
       const row = el('<div class="tn-qrow"><img alt=""><div><b></b><span></span></div></div>');
-      row.querySelector('img').src = imageUrl(m.image_url || m.image_small_url);
-      row.querySelector('b').textContent = m.title;
-      row.querySelector('span').textContent = m.artist_name || '';
+      row.querySelector('img').src = imageUrl(t.image);
+      row.querySelector('b').textContent = t.title;
+      row.querySelector('span').textContent = t.artist;
       list.appendChild(row);
     }
   }
@@ -2647,6 +2646,13 @@
       if (!stale() && /^\/artist\//.test(route())) onRoute();
     });
   };
+  let unsubQueue = null;
+  const followQueue = () => {
+    if (unsubQueue) return;
+    unsubQueue = window.TessLink?.queue.on(() => { if (npOpen) { renderQueue(); renderFlow(); } }) || null;
+    if (unsubQueue) onDispose(() => { unsubQueue(); unsubQueue = null; });
+  };
+  followQueue();
   let absent = [
     { ready: () => Spicetify.CosmosAsync, again: () => {
       if (!lyrics.lines.length) {
@@ -2656,7 +2662,7 @@
       syncTrack();
       retryArtist();
     } },
-    { ready: () => safe(() => Spicetify.GraphQL?.Request && Spicetify.GraphQL.Definitions?.canvas), again: () => {
+    { ready: () => window.TessLink?.graphql.has('canvas'), again: () => {
       syncTrack();
       for (const [uri, url] of libCoverCache) if (!url) libCoverCache.delete(uri);
       resolveMissingCovers();
@@ -2668,8 +2674,8 @@
       window.dispatchEvent(new Event('tess:library'));
     } },
     { ready: () => safe(() => Spicetify.Platform?.PlaybackAPI), again: () => syncState() },
-    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
-    { ready: () => safe(() => Spicetify.Queue), again: () => { if (npOpen) { renderQueue(); renderFlow(); } } },
+    { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { followQueue(); syncState(); if (npOpen) { renderFlow(); renderQueue(); } } },
+    { ready: () => window.TessLink?.has('queue'), again: () => { followQueue(); if (npOpen) { renderQueue(); renderFlow(); } } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
     { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
   ].filter((service) => !safe(service.ready));
@@ -2954,14 +2960,12 @@
   };
   async function resolveLibCover(it) {
     if (libCoverCache.has(it.uri)) return libCoverCache.get(it.uri);
-    const def = COVER_DEF[it.uri?.split(':')[1]] && Spicetify.GraphQL?.Definitions?.[COVER_DEF[it.uri.split(':')[1]]];
+    const defName = COVER_DEF[it.uri?.split(':')[1]];
     let url = '';
-    if (def) {
-      try {
-        const r = await Spicetify.GraphQL.Request(def, { uri: it.uri });
-        const ent = r?.data && Object.values(r.data)[0];
-        url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
-      } catch {}
+    if (defName && window.TessLink?.graphql.has(defName)) {
+      const r = await window.TessLink.graphql.request(defName, { uri: it.uri });
+      const ent = r?.data && Object.values(r.data)[0];
+      url = ent?.images?.items?.[0]?.sources?.find((s) => s?.url?.startsWith('http'))?.url || coverUrlIn(r);
     }
     libCoverCache.set(it.uri, url);
     return url;
@@ -3443,7 +3447,7 @@
       } catch { spotItems = []; }
     } else {
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.searchModalResults, { searchTerm: term, offset: 0, limit: 10, numberOfTopResults: 10, includeAudiobooks: true, includeArtistHasConcertsField: false, includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false });
+        const r = await window.TessLink?.graphql.request('searchModalResults', { searchTerm: term, offset: 0, limit: 10, numberOfTopResults: 10, includeAudiobooks: true, includeArtistHasConcertsField: false, includePreReleases: false, includeLocalConcertsField: false, includeAuthors: false });
         if (seq !== spotSeq) return;
         spotItems = (r?.data?.searchV2?.topResultsV2?.itemsV2 || []).map((x) => {
           const d = x.item?.data || {};
@@ -3544,7 +3548,7 @@
     const path = (() => { try { return Spicetify.URI.fromString(it.uri).toURLPath(true); } catch { return ''; } })();
     const entries = [
       ['Play', () => Spicetify.Player.playUri(it.uri)],
-      isTrack && ['Add to queue', () => Spicetify.addToQueue([{ uri: it.uri }])],
+      isTrack && ['Add to queue', () => window.TessLink?.queue.add([{ uri: it.uri }])],
       path && ['Open', () => Spicetify.Platform.History.push(path)],
       ['Save to Your Library', () => Spicetify.Platform.LibraryAPI.add({ uris: [it.uri] })],
       ['Copy link', () => navigator.clipboard.writeText('https://open.spotify.com' + (path || ''))],
@@ -3623,9 +3627,9 @@
     if (!trackUri) return '';
     const m = item()?.uri === trackUri ? meta() : {};
     if (m['canvas.fileId'] && String(m['canvas.type'] || '').startsWith('VIDEO')) return m['canvas.fileId'];
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.canvas)) return '';
+    if (!window.TessLink?.graphql.has('canvas')) return '';
     if (!trackCanvasCache.has(trackUri)) {
-      const p = Promise.resolve().then(() => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri }))
+      const p = Promise.resolve().then(() => window.TessLink.graphql.request('canvas', { trackUri }))
         .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
         .catch(() => '');
       trackCanvasCache.set(trackUri, p);
@@ -3643,7 +3647,7 @@
   }, true);
   async function artistCanvas(artistUri) {
     if (!artistUri) return '';
-    if (!safe(() => Spicetify.GraphQL.Request && Spicetify.GraphQL.Definitions.queryArtistOverview)) return '';
+    if (!window.TessLink?.graphql.has('queryArtistOverview')) return '';
     const cached = canvasCache.get(artistUri);
     if (cached) {
       canvasCache.delete(artistUri);
@@ -3653,12 +3657,12 @@
     const p = (async () => {
       let fileId = '';
       try {
-        const r = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, {
+        const r = await window.TessLink.graphql.request('queryArtistOverview', {
           uri: artistUri, locale: '', includePrerelease: false,
         });
         const tracks = r?.data?.artistUnion?.discography?.topTracks?.items || [];
         // ask about all six at once; take the first in chart order that has a video
-        const found = await Promise.all(tracks.slice(0, 6).map((t) => Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.canvas, { trackUri: t.track.uri })
+        const found = await Promise.all(tracks.slice(0, 6).map((t) => window.TessLink.graphql.request('canvas', { trackUri: t.track.uri })
           .then((c) => { const cv = c?.data?.trackUnion?.canvas; return cv?.fileId && String(cv.type).startsWith('VIDEO') ? cv.fileId : ''; })
           .catch(() => '')));
         fileId = found.find(Boolean) || '';
@@ -3667,7 +3671,7 @@
           // Spotify's "related music videos" row reads) lists a wider set of tracks with the video attached
           const feedUri = r?.data?.artistUnion?.watchFeedEntrypoint?.entrypointUri;
           if (feedUri) {
-            const feed = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.watchFeedEntity, { watchFeedUri: feedUri }).catch(() => null);
+            const feed = await window.TessLink.graphql.request('watchFeedEntity', { watchFeedUri: feedUri }).catch(() => null);
             const item = feed?.data?.getWatchFeedForEntity?.items?.find((it) => it?.data?.canvas?.fileId && String(it.data.canvas.type).startsWith('VIDEO'));
             fileId = item?.data?.canvas?.fileId || '';
           }

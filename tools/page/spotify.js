@@ -396,11 +396,48 @@
       return { items: all.slice(offset, offset + limit), totalLength: all.length };
     },
   };
+  const playerEvents = new Map();
+  const spotifyQueue = {
+    queued: [
+      {
+        type: 'track', uri: 'spotify:track:q1', uid: 'q-uid-1', name: 'Queued Song', mediaType: 'audio',
+        duration: { milliseconds: 195000 },
+        album: { uri: 'spotify:album:alb2', name: 'Second Album', images: [{ url: art('2') }] },
+        artists: [{ name: 'Queue Artist', uri: 'spotify:artist:qa1' }],
+        isLocal: false, isExplicit: false, provider: 'queue', metadata: {}, images: [{ url: art('2') }],
+      },
+    ],
+    nextUp: [
+      {
+        type: 'track', uri: 'spotify:track:q2', uid: 'q-uid-2', name: 'Another Queued', mediaType: 'audio',
+        duration: { milliseconds: 210000 },
+        album: { uri: 'spotify:album:alb3', name: 'Third Album', images: [{ url: art('3') }] },
+        artists: [{ name: 'Other Artist', uri: 'spotify:artist:qa2' }],
+        isLocal: false, isExplicit: false, provider: 'context', metadata: {}, images: [{ url: art('3') }],
+      },
+    ],
+  };
+  const emitPlayerEvent = (name, data) => (playerEvents.get(name) || []).slice().forEach((fn) => fn({ type: name, data }));
+  window.__fake.setQueue = ({ queued, nextUp } = {}) => {
+    if (Array.isArray(queued)) spotifyQueue.queued = queued;
+    if (Array.isArray(nextUp)) spotifyQueue.nextUp = nextUp;
+    emitPlayerEvent('queue_update', { current: state.item, queued: spotifyQueue.queued, nextUp: spotifyQueue.nextUp });
+  };
   const PlayerAPI = {
     getState() {
       return {
         previousItems: [{ uri: 'spotify:track:t0', name: 'Previous Song', artists: [{ name: 'Prev Artist' }], images: [{ url: art('4') }] }],
         nextItems: [{ uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], images: [{ url: art('2') }] }],
+      };
+    },
+    getQueue() {
+      return { current: state.item, queued: spotifyQueue.queued.slice(), nextUp: spotifyQueue.nextUp.slice() };
+    },
+    addToQueue(u) { log('PlayerAPI.addToQueue', JSON.stringify(u)); log('addToQueue', JSON.stringify(u)); return Promise.resolve(); },
+    getEvents() {
+      return {
+        addListener(name, fn) { if (!playerEvents.has(name)) playerEvents.set(name, []); playerEvents.get(name).push(fn); },
+        removeListener(name, fn) { const a = playerEvents.get(name); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
       };
     },
     async play(args, ctx, opts) { log('PlayerAPI.play', JSON.stringify(args), JSON.stringify(opts)); },
@@ -489,45 +526,47 @@
     fetchExtractedColorAndImageForEpisodeEntity: { name: 'fetchExtractedColorAndImageForEpisodeEntity' },
     fetchExtractedColorAndImageForTrackEntity: { name: 'fetchExtractedColorAndImageForTrackEntity' },
   };
-  const GraphQL = {
-    Definitions,
-    Request(def, vars) {
-      log('GraphQL.Request', def?.name || '?', JSON.stringify(vars));
-      maybeFail('GraphQL');
-      if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
-      switch (def?.name) {
-        case 'canvas':
-          if (window.__fake.holdCanvasFor && vars?.trackUri === window.__fake.holdCanvasFor) {
-            return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
-          }
-          if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
-          if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
-          return Promise.resolve({ data: { trackUnion: { canvas: null } } });
-        case 'queryArtistOverview':
-          if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
-          if (scenario === 'late-graphql') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
-          if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t2' } }] } } } } });
-          return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
-        case 'watchFeedEntity':
-          return Promise.resolve({ data: { getWatchFeedForEntity: { items: [] } } });
-        case 'searchModalResults': {
-          const term = (vars?.searchTerm || '').toLowerCase();
-          const items = [
-            { item: { data: { __typename: 'Track', uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: { items: [{ profile: { name: 'The Testers' } }] }, albumOfTrack: { coverArt: { sources: [{ url: art('1') }] } } } } },
-            { item: { data: { __typename: 'Album', uri: 'spotify:album:alb1', name: 'Test Album One', artists: { items: [{ profile: { name: 'The Testers' } }] }, coverArt: { sources: [{ url: art('alb1') }] } } } },
-            { item: { data: { __typename: 'Artist', uri: 'spotify:artist:art1', name: 'The Testers', visuals: { avatarImage: { sources: [{ url: art('artist1') }] } } } } },
-          ].filter((x) => x.item.data.name.toLowerCase().includes(term) || term === '');
-          return Promise.resolve({ data: { searchV2: { topResultsV2: { itemsV2: items } } } });
+  function runGraphQL(source, def, vars) {
+    log('GraphQL.Request', def?.name || '?', JSON.stringify(vars));
+    log('GraphQL.source', source, def?.name || '?');
+    maybeFail('GraphQL');
+    if (scenario === 'graphql-slow') return new Promise((r) => setTimeout(() => r({ data: {} }), 5000));
+    switch (def?.name) {
+      case 'canvas':
+        if (window.__fake.holdCanvasFor && vars?.trackUri === window.__fake.holdCanvasFor) {
+          return hold({ data: { trackUnion: { canvas: { fileId: 'vid1', type: 'VIDEO_MP4' } } } });
         }
-        case 'fetchExtractedColorAndImageForPlaylistEntity':
-          return Promise.resolve({ data: { playlistV2: { images: { items: [{ sources: [{ url: art('pl1') }] }] } } } });
-        case 'fetchExtractedColorAndImageForAlbumEntity':
-          return Promise.resolve({ data: { albumUnion: { images: { items: [{ sources: [{ url: location.origin + art('alb1') }] }] } } } });
-        default:
-          return Promise.resolve({ data: {} });
+        if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { trackUnion: { canvas: vars?.trackUri === 'spotify:track:t2' ? { fileId: 'vid1', type: 'VIDEO_MP4' } : null } } });
+        if (scenario === 'canvas' || scenario === 'artist-video' || scenario === 'late-graphql' || scenario === 'late-three' || scenario === 'late-cosmos' || scenario === 'late-cosmos-lyrics') return Promise.resolve({ data: { trackUnion: { canvas: { fileId: window.__fake.canvasFiles[vars?.trackUri] || 'vid1', type: 'VIDEO_MP4' } } } });
+        return Promise.resolve({ data: { trackUnion: { canvas: null } } });
+      case 'queryArtistOverview':
+        if (scenario === 'artist-video') return hold({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
+        if (scenario === 'late-graphql' || scenario === 'late-three') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t1' } }] } } } } });
+        if (scenario === 'late-cosmos-artist') return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [{ track: { uri: 'spotify:track:t2' } }] } } } } });
+        return Promise.resolve({ data: { artistUnion: { discography: { topTracks: { items: [] } }, watchFeedEntrypoint: { entrypointUri: 'spotify:watch-feed:1' } } } });
+      case 'watchFeedEntity':
+        return Promise.resolve({ data: { getWatchFeedForEntity: { items: [] } } });
+      case 'searchModalResults': {
+        const term = (vars?.searchTerm || '').toLowerCase();
+        const items = [
+          { item: { data: { __typename: 'Track', uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: { items: [{ profile: { name: 'The Testers' } }] }, albumOfTrack: { coverArt: { sources: [{ url: art('1') }] } } } } },
+          { item: { data: { __typename: 'Album', uri: 'spotify:album:alb1', name: 'Test Album One', artists: { items: [{ profile: { name: 'The Testers' } }] }, coverArt: { sources: [{ url: art('alb1') }] } } } },
+          { item: { data: { __typename: 'Artist', uri: 'spotify:artist:art1', name: 'The Testers', visuals: { avatarImage: { sources: [{ url: art('artist1') }] } } } } },
+        ].filter((x) => x.item.data.name.toLowerCase().includes(term) || term === '');
+        return Promise.resolve({ data: { searchV2: { topResultsV2: { itemsV2: items } } } });
       }
-    },
-  };
+      case 'fetchExtractedColorAndImageForPlaylistEntity':
+        return Promise.resolve({ data: { playlistV2: { images: { items: [{ sources: [{ url: art('pl1') }] }] } } } });
+      case 'fetchExtractedColorAndImageForAlbumEntity':
+        return Promise.resolve({ data: { albumUnion: { images: { items: [{ sources: [{ url: location.origin + art('alb1') }] }] } } } });
+      default:
+        return Promise.resolve({ data: {} });
+    }
+  }
+  Platform.GraphQLLoader = (def, vars) => runGraphQL('spotify', def, vars);
+  const legacyGraphQLRequest = (def, vars) => runGraphQL('spicetify', def, vars);
+  // Default fake matches real Spotify 1.3.14 (#259): Definitions exist, GraphQL.Request does not.
+  const GraphQL = { Definitions };
 
   // ---------- other Spicetify ----------
   const URI = {
@@ -536,27 +575,32 @@
       return { toURLPath() { return `/${parts[1]}/${parts[2]}`; } };
     },
   };
-  const Queue = {
+  const legacyQueue = {
     nextTracks: [
       { contextTrack: { metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: art('2') } } },
       { contextTrack: { metadata: { title: 'Another Queued', artist_name: 'Other Artist', image_url: art('3') } } },
     ],
+  };
+  const legacyShowNotification = (m) => log('notification', m);
+  const legacyAddToQueue = (u) => { log('Spicetify.addToQueue', JSON.stringify(u)); log('addToQueue', JSON.stringify(u)); };
+  const Snackbar = {
+    enqueueSnackbar: (m, opts) => { log('snackbar', m, JSON.stringify(opts || {})); log('notification', m); },
   };
   class MenuItem {
     constructor(label, isEnabled, onClick) { this.label = label; this.isEnabled = isEnabled; this.onClick = onClick; }
     register() { (Spicetify.__menuItems ||= []).push(this); log('menu.register', this.label); }
     deregister() { const a = Spicetify.__menuItems || []; const i = a.indexOf(this); if (i >= 0) a.splice(i, 1); log('menu.deregister', this.label); }
   }
+  // Default fake matches real Spotify 1.3.14 (#259): Queue, GraphQL.Request, showNotification, and
+  // addToQueue are absent; Spotify's PlayerAPI.getQueue, Platform.GraphQLLoader, and Snackbar are present.
   const Spicetify = {
     Player,
     Platform,
     CosmosAsync,
     GraphQL,
     URI,
-    Queue,
+    Snackbar,
     Menu: { Item: MenuItem },
-    showNotification: (m) => log('notification', m),
-    addToQueue: (u) => log('addToQueue', JSON.stringify(u)),
     SVGIcons: {},
     LocalStorage: {},
   };
@@ -954,14 +998,15 @@
     expose();
     setTimeout(() => { Spicetify.Platform.History = saved; }, 1500);
   } else if (scenario === 'late-services') {
-    const names = ['LibraryAPI', 'UserAPI', 'PlayerAPI', 'PlaybackAPI'];
+    const names = ['LibraryAPI', 'UserAPI', 'PlayerAPI', 'PlaybackAPI', 'GraphQLLoader'];
     const saved = Object.fromEntries(names.map((n) => [n, Platform[n]]));
-    const { CosmosAsync: lateCosmos, GraphQL: lateGraphQL } = Spicetify;
+    const { CosmosAsync: lateCosmos, GraphQL: lateGraphQL, Snackbar: lateSnackbar } = Spicetify;
     for (const n of names) delete Platform[n];
     delete Spicetify.CosmosAsync;
+    delete Spicetify.Snackbar;
     Spicetify.GraphQL = { Definitions: {} };
     expose();
-    window.__fake.arrive = () => { Object.assign(Platform, saved); Object.assign(Spicetify, { CosmosAsync: lateCosmos, GraphQL: lateGraphQL }); };
+    window.__fake.arrive = () => { Object.assign(Platform, saved); Object.assign(Spicetify, { CosmosAsync: lateCosmos, GraphQL: lateGraphQL, Snackbar: lateSnackbar }); };
   } else if (scenario === 'late-cosmos') {
     const saved = Spicetify.CosmosAsync; delete Spicetify.CosmosAsync; expose();
     window.__fake.arrive = () => { Spicetify.CosmosAsync = saved; };
@@ -969,8 +1014,12 @@
     const saved = Spicetify.CosmosAsync; delete Spicetify.CosmosAsync; expose();
     window.__fake.arrive = () => { Spicetify.CosmosAsync = saved; };
   } else if (scenario === 'late-graphql') {
-    const saved = Spicetify.GraphQL; Spicetify.GraphQL = { Definitions: {} }; expose();
-    window.__fake.arrive = () => { Spicetify.GraphQL = saved; };
+    const saved = Spicetify.GraphQL;
+    const savedLoader = Platform.GraphQLLoader;
+    delete Platform.GraphQLLoader;
+    Spicetify.GraphQL = { Definitions: {} };
+    expose();
+    window.__fake.arrive = () => { Platform.GraphQLLoader = savedLoader; Spicetify.GraphQL = saved; };
   } else if (scenario === 'late-libraryapi') {
     const saved = Platform.LibraryAPI; delete Platform.LibraryAPI; expose();
     window.__fake.arrive = () => { Platform.LibraryAPI = saved; };
@@ -987,8 +1036,53 @@
     const saved = Platform.PlayerAPI; delete Platform.PlayerAPI; expose();
     window.__fake.arrive = () => { Platform.PlayerAPI = saved; };
   } else if (scenario === 'late-queue') {
-    const saved = Spicetify.Queue; delete Spicetify.Queue; expose();
-    window.__fake.arrive = () => { Spicetify.Queue = saved; };
+    const savedGetQueue = PlayerAPI.getQueue;
+    const savedAddToQueue = PlayerAPI.addToQueue;
+    delete PlayerAPI.getQueue;
+    delete PlayerAPI.addToQueue;
+    expose();
+    window.__fake.arrive = () => {
+      PlayerAPI.getQueue = savedGetQueue;
+      PlayerAPI.addToQueue = savedAddToQueue;
+      emitPlayerEvent('queue_update', { current: state.item, queued: spotifyQueue.queued, nextUp: spotifyQueue.nextUp });
+    };
+  } else if (scenario === 'spicetify-only-three') {
+    delete PlayerAPI.getQueue;
+    delete PlayerAPI.addToQueue;
+    delete Platform.GraphQLLoader;
+    delete Spicetify.Snackbar;
+    Spicetify.Queue = legacyQueue;
+    Spicetify.addToQueue = legacyAddToQueue;
+    Spicetify.GraphQL = { Definitions, Request: legacyGraphQLRequest };
+    Spicetify.showNotification = legacyShowNotification;
+    expose();
+  } else if (scenario === 'no-three') {
+    delete PlayerAPI.getQueue;
+    delete PlayerAPI.addToQueue;
+    delete Platform.GraphQLLoader;
+    delete Spicetify.GraphQL;
+    delete Spicetify.Snackbar;
+    expose();
+  } else if (scenario === 'late-three') {
+    const savedGetQueue = PlayerAPI.getQueue;
+    const savedAddToQueue = PlayerAPI.addToQueue;
+    const savedLoader = Platform.GraphQLLoader;
+    const savedGraphQL = Spicetify.GraphQL;
+    const savedSnackbar = Spicetify.Snackbar;
+    delete PlayerAPI.getQueue;
+    delete PlayerAPI.addToQueue;
+    delete Platform.GraphQLLoader;
+    Spicetify.GraphQL = { Definitions: {} };
+    delete Spicetify.Snackbar;
+    expose();
+    window.__fake.arrive = () => {
+      PlayerAPI.getQueue = savedGetQueue;
+      PlayerAPI.addToQueue = savedAddToQueue;
+      Platform.GraphQLLoader = savedLoader;
+      Spicetify.GraphQL = savedGraphQL;
+      Spicetify.Snackbar = savedSnackbar;
+      emitPlayerEvent('queue_update', { current: state.item, queued: spotifyQueue.queued, nextUp: spotifyQueue.nextUp });
+    };
   } else if (scenario === 'late-playbackapi') {
     const saved = Platform.PlaybackAPI; delete Platform.PlaybackAPI; expose();
     window.__fake.arrive = () => { Platform.PlaybackAPI = saved; };
@@ -1001,6 +1095,7 @@
     expose();
     setTimeout(() => { document.querySelector('.Root')?.appendChild(bar); }, scenario === 'late-bar' ? 1500 : 9000);
   } else if (scenario === 'no-graphql') {
+    delete Platform.GraphQLLoader;
     delete Spicetify.GraphQL;
     expose();
   } else if (scenario === 'no-cosmos') {
@@ -1010,7 +1105,10 @@
     delete Spicetify.Platform.PlaybackAPI;
     expose();
   } else if (scenario === 'no-queue') {
+    delete PlayerAPI.getQueue;
+    delete PlayerAPI.addToQueue;
     delete Spicetify.Queue;
+    delete Spicetify.addToQueue;
     expose();
   } else if (scenario === 'no-userapi') {
     delete Spicetify.Platform.UserAPI;
