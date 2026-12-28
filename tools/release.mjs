@@ -108,15 +108,8 @@ writeFileSync(`${mini}Info.plist`, readFileSync(`${root}mini/Info.plist`, 'utf8'
 codesign(`${build}Tess Mini.app`);
 run('ditto', ['-c', '-k', '--keepParent', `${build}Tess Mini.app`, `${build}tess-mini.zip`]);
 
-// tess-record: the window-only capture helper the support profile installs (#128)
-for (const arch of ['arm64', 'x86_64']) {
-  run('swiftc', ['-O', '-target', `${arch}-apple-macos13.0`, `${root}mini/TessRecord.swift`, '-o', `${build}tess-record-${arch}`, '-framework', 'AppKit']);
-}
-run('lipo', ['-create', `${build}tess-record-arm64`, `${build}tess-record-x86_64`, '-output', `${build}tess-record`]);
-codesign(`${build}tess-record`, 'music.tess.record');
-
-// tess-invite: the Liquid Glass card for the Tess Support invite, progress and result (#148). The updater installs it
-// to Tess/bin/tess-invite as the signed `invite` part. It takes no token and no install id; it only reports an exit code.
+// tess-invite: the Liquid Glass card for the macOS App Management permission prompt (#28). The updater installs it
+// to Tess/bin/tess-invite as the signed `invite` part.
 for (const arch of ['arm64', 'x86_64']) {
   run('swiftc', ['-O', '-target', `${arch}-apple-macos13.0`, `${root}mini/TessInvite.swift`, '-o', `${build}tess-invite-${arch}`, '-framework', 'AppKit', '-framework', 'SwiftUI']);
 }
@@ -130,31 +123,8 @@ const uninstallText = readFileSync(`${root}installer/uninstall.sh`, 'utf8');
 writeFileSync(`${out}dist/install.sh`, installText);
 writeFileSync(`${out}dist/uninstall.sh`, uninstallText);
 writeFileSync(`${out}dist/install.sig`, sig(installText) + '\n');
-// Tess Support's installer travels as a signed copy of support/pi/install.sh (Pi standalone binary, ~46 MB), so an
-// invited Mac verifies the script with tess-verify before running anything (#137). Its SHA-256 is pinned as a non-part
-// line in components.txt so a stale mirror cannot replay an older signed copy, while uninvited Macs download nothing.
-// No token, no invite and no identity is ever in this file or its signature.
-const supportInstallText = readFileSync(`${root}support/pi/install.sh`, 'utf8');
-const supportInstallSha = createHash('sha256').update(supportInstallText).digest('hex');
-writeFileSync(`${out}dist/support-install.sh`, supportInstallText);
-writeFileSync(`${out}dist/support-install.sig`, sig(supportInstallText) + '\n');
-// Pack Tess Support's skills, SOUL.md, stripped Pi extension, and shared privacy/triage scripts (~15 KB) as a signed
-// release part (`support-kit`). Uninvited Macs skip it via updater.sh's part allowlist; invited Macs verify its SHA-256
-// from components.txt before unpacking.
-const kdir = `${build}support-kit/`;
-rmSync(kdir, { recursive: true, force: true });
-mkdirSync(`${kdir}extensions`, { recursive: true });
-mkdirSync(`${kdir}scripts`, { recursive: true });
-mkdirSync(`${kdir}skills`, { recursive: true });
-cpSync(`${root}support/pi/SOUL.md`, `${kdir}SOUL.md`);
-cpSync(`${root}support/pi/tess-visit.ts`, `${kdir}extensions/tess-visit.ts`);
-cpSync(`${root}support/bot/skills/tess-support/scripts/privacy.mjs`, `${kdir}scripts/privacy.mjs`);
-cpSync(`${root}support/bot/skills/tess-support/scripts/triage.mjs`, `${kdir}scripts/triage.mjs`);
-for (const sk of ['tess-support', 'tess-gather', 'tess-evidence', 'tess-handoff']) {
-  mkdirSync(`${kdir}skills/${sk}`, { recursive: true });
-  cpSync(`${root}support/mac/skills/${sk}/SKILL.md`, `${kdir}skills/${sk}/SKILL.md`);
-}
-run('tar', ['-C', kdir, '-czf', `${build}tess-support-kit.tar.gz`, '.']);
+rmSync(`${out}dist/support-install.sh`, { force: true });
+rmSync(`${out}dist/support-install.sig`, { force: true });
 writeFileSync(`${out}README.md`, `Release channel \`${channel}\` of Tess Music. Source and install: https://github.com/Flame119052/tess-music\n`);
 // the patcher, built from patcher/ (fork of Spicetify CLI) plus Spicetify's compiled helper scripts
 const pdir = `${build}patcher/`;
@@ -204,20 +174,6 @@ const parts = {
   uninstall: { file: `${build}tess-uninstall.sh`, src: hashFiles([`${root}installer/uninstall.sh`]) },
   command: { file: `${build}tess-command.sh`, src: hashFiles([`${root}installer/tess-command.sh`]) },
   mini: { file: `${build}tess-mini.zip`, src: hashFiles([`${root}mini/MiniGate.swift`, `${root}mini/TessMini.swift`, `${root}mini/Info.plist`]).slice(0, 56) + 'sig1' },
-  record: { file: `${build}tess-record`, src: hashFiles([`${root}mini/TessRecord.swift`]).slice(0, 56) + 'sig1' },
-  'support-kit': {
-    file: `${build}tess-support-kit.tar.gz`,
-    src: hashFiles([
-      `${root}support/pi/SOUL.md`,
-      `${root}support/pi/tess-visit.ts`,
-      `${root}support/bot/skills/tess-support/scripts/privacy.mjs`,
-      `${root}support/bot/skills/tess-support/scripts/triage.mjs`,
-      `${root}support/mac/skills/tess-support/SKILL.md`,
-      `${root}support/mac/skills/tess-gather/SKILL.md`,
-      `${root}support/mac/skills/tess-evidence/SKILL.md`,
-      `${root}support/mac/skills/tess-handoff/SKILL.md`,
-    ]).slice(0, 56) + 'kit1',
-  },
   invite: { file: `${build}tess-invite`, src: hashFiles([`${root}mini/TessInvite.swift`]).slice(0, 56) + 'sig1' },
   theme,
 };
@@ -228,7 +184,7 @@ const lines = Object.entries(parts).map(([n, p]) => {
   const sha = createHash('sha256').update(readFileSync(p.file)).digest('hex');
   return `${n} ${sha} https://github.com/Flame119052/tess-music/releases/download/v${version}/${p.file.split('/').pop()} ${p.src}`;
 });
-const components = lines.join('\n') + `\nversion ${version}\nrev ${rev}\nsupport-install ${supportInstallSha}\n`;
+const components = lines.join('\n') + `\nversion ${version}\nrev ${rev}\n`;
 writeFileSync(`${out}dist/components.txt`, components);
 writeFileSync(`${out}dist/components.sig`, sig(components));
 run('git', ['-C', out, 'add', '-A']);
@@ -262,7 +218,7 @@ if (channel === 'stable') {
     console.log(`beta moved up to ${version}`);
   }
 }
-const assets = [`${build}tess-theme.tar.gz`, `${build}tess-mini.zip`, `${build}tess-record`, `${build}tess-invite`, `${build}tess-support-kit.tar.gz`, `${build}tess-patcher-macos-universal.tar.gz`, `${build}tess-updater.sh`, `${build}tess-doctor.sh`, `${build}tess-installer.sh`, `${build}tess-uninstall.sh`, `${build}tess-wake.sh`, `${build}tess-command.sh`];
+const assets = [`${build}tess-theme.tar.gz`, `${build}tess-mini.zip`, `${build}tess-invite`, `${build}tess-patcher-macos-universal.tar.gz`, `${build}tess-updater.sh`, `${build}tess-doctor.sh`, `${build}tess-installer.sh`, `${build}tess-uninstall.sh`, `${build}tess-wake.sh`, `${build}tess-command.sh`];
 try {
   run('gh', ['release', 'create', `v${version}`, ...assets, '-R', 'Flame119052/tess-music', '--target', channel, '-t', `Tess ${version}`, '-n', `Tess ${version}. Install: curl -fsSL https://raw.githubusercontent.com/Flame119052/tess-music/main/installer/install.sh | sh`, ...(channel === 'stable' ? ['--latest'] : ['--prerelease'])]);
 } catch {

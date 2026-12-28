@@ -3,25 +3,21 @@
 // then push to GitHub once everything works end-to-end on your Mac.
 //
 // Usage:
-//   node tools/dev.mjs [status]          Show local dev state (branch, Spotify CDP, Mini, Support)
+//   node tools/dev.mjs [status]          Show local dev state (branch, Spotify CDP, Mini)
 //   node tools/dev.mjs theme [--watch]   Build theme/Tess/src/* and hot-load into running Spotify
-//   node tools/dev.mjs support [--sandbox]
-//                                        Sync local SOUL.md, tess-visit.ts, skills, scripts into installed Support
-//                                        (or --sandbox to run a full isolated support/pi/install.sh test)
 //   node tools/dev.mjs mini              Compile local Tess Mini (.build/dev-mini/) and restart it
 //   node tools/dev.mjs restore           Switch back from local dev Mini to ~/Applications/Tess Mini.app
 //   node tools/dev.mjs worker [--dev]    Run local Worker tests (or --dev for wrangler dev)
-//   node tools/dev.mjs all               Run theme + support + mini in one pass
+//   node tools/dev.mjs all               Run theme + mini in one pass
 //   node tools/dev.mjs check             Run full pre-push verification gate locally
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TESS_HOME = join(homedir(), 'Library', 'Application Support', 'Tess');
-const SUPPORT_CUR = join(TESS_HOME, 'support', 'current');
 const DEV_MINI_APP = join(ROOT, '.build', 'dev-mini', 'Tess Mini.app');
 const INSTALLED_MINI_APP = join(homedir(), 'Applications', 'Tess Mini.app');
 
@@ -58,26 +54,6 @@ async function miniRunning() {
   return { line, isDev };
 }
 
-async function resetMiniPi() {
-  try {
-    const tokRes = await fetch('http://127.0.0.1:38411/token', {
-      headers: { Origin: 'https://xpui.app.spotify.com' },
-      signal: AbortSignal.timeout(1000),
-    });
-    if (!tokRes.ok) return false;
-    const { k } = await tokRes.json();
-    if (!k) return false;
-    const resetRes = await fetch(`http://127.0.0.1:38411/support/reset?k=${encodeURIComponent(k)}`, {
-      method: 'POST',
-      headers: { Origin: 'https://xpui.app.spotify.com' },
-      signal: AbortSignal.timeout(1000),
-    });
-    return resetRes.ok;
-  } catch {
-    return false;
-  }
-}
-
 async function showStatus() {
   const branch = capture('git', ['rev-parse', '--abbrev-ref', 'HEAD']) || 'unknown';
   const sha = capture('git', ['rev-parse', '--short', 'HEAD']) || 'unknown';
@@ -87,14 +63,12 @@ async function showStatus() {
   const installedVer = existsSync(join(TESS_HOME, 'state', 'version'))
     ? readFileSync(join(TESS_HOME, 'state', 'version'), 'utf8').trim()
     : 'not installed';
-  const hasSupport = existsSync(join(SUPPORT_CUR, 'bin', 'pi'));
 
   console.log(`Tess local dev (${ROOT.replace(/\/$/, '')})`);
   console.log(`  git:      ${branch} @ ${sha}${dirty ? ` (${dirty.split('\n').length} modified)` : ' (clean)'}`);
   console.log(`  installed:${installedVer}`);
   console.log(`  Spotify:  ${cdp ? 'DevTools ready on :9222' : 'DevTools not open (run: node tools/dev.mjs theme --launch)'}`);
   console.log(`  Mini:     ${mini ? (mini.isDev ? 'local dev build' : 'installed app') : 'not running'}`);
-  console.log(`  Support:  ${hasSupport ? 'Pi installed in Tess/support/current' : 'not installed yet'}`);
 }
 
 async function doTheme() {
@@ -129,51 +103,6 @@ async function doTheme() {
       }, 150);
     });
   }
-}
-
-async function doSupport() {
-  if (flags.has('--sandbox')) {
-    console.log('Running local support/pi/install.sh sandbox suite…');
-    run('node', [join(ROOT, 'tools', 'test-pi-support.mjs')]);
-    if (flags.has('--live-dev')) {
-      const sb = mkdtempSync(join(tmpdir(), 'tess-dev-pi-sb-'));
-      try {
-        mkdirSync(join(sb, 'bin', 'patcher'), { recursive: true });
-        mkdirSync(join(sb, 'state'), { recursive: true });
-        cpSync(join(TESS_HOME, 'bin', 'patcher', 'tess-verify'), join(sb, 'bin', 'patcher', 'tess-verify'));
-        writeFileSync(join(sb, 'updater.env'), "TESS_PARTS_CHANNEL='dev'\n");
-        run('/bin/sh', [join(ROOT, 'support', 'pi', 'install.sh')], {
-          env: {
-            ...process.env,
-            TESS_TEST: '1',
-            TESS_HOME: sb,
-            TESS_SUPPORT_TOKEN: 'tess_0123456789abcdef0123456789abcdef',
-            TESS_SUPPORT_PROGRESS_FILE: join(sb, 'state', '.support-invite-status'),
-          },
-        });
-      } finally {
-        rmSync(sb, { recursive: true, force: true });
-      }
-    }
-    return;
-  }
-  if (!existsSync(join(SUPPORT_CUR, 'bin', 'pi'))) {
-    console.error('Tess Support is not installed yet at ~/Library/Application Support/Tess/support/current.');
-    console.error('Run `node tools/dev.mjs support --sandbox` to test the installer in a sandbox.');
-    process.exit(1);
-  }
-  mkdirSync(join(SUPPORT_CUR, 'extensions'), { recursive: true });
-  mkdirSync(join(SUPPORT_CUR, 'scripts'), { recursive: true });
-  cpSync(join(ROOT, 'support', 'pi', 'SOUL.md'), join(SUPPORT_CUR, 'SOUL.md'));
-  cpSync(join(ROOT, 'support', 'pi', 'tess-visit.ts'), join(SUPPORT_CUR, 'extensions', 'tess-visit.ts'));
-  cpSync(join(ROOT, 'support', 'bot', 'skills', 'tess-support', 'scripts', 'privacy.mjs'), join(SUPPORT_CUR, 'scripts', 'privacy.mjs'));
-  cpSync(join(ROOT, 'support', 'bot', 'skills', 'tess-support', 'scripts', 'triage.mjs'), join(SUPPORT_CUR, 'scripts', 'triage.mjs'));
-  for (const sk of ['tess-support', 'tess-gather', 'tess-evidence', 'tess-handoff']) {
-    mkdirSync(join(SUPPORT_CUR, 'skills', sk), { recursive: true });
-    cpSync(join(ROOT, 'support', 'mac', 'skills', sk, 'SKILL.md'), join(SUPPORT_CUR, 'skills', sk, 'SKILL.md'));
-  }
-  const reset = await resetMiniPi();
-  console.log(`Synced local support kit (SOUL.md, tess-visit.ts, 4 skills, scripts) into Tess/support/current.${reset ? ' Pi session reset.' : ''}`);
 }
 
 async function doMini() {
@@ -227,7 +156,6 @@ async function doCheck() {
   run('node', [join(ROOT, 'tools', 'build.mjs')], { env: cleanEnv });
   run('node', ['--check', join(ROOT, 'theme', 'Tess', 'theme.js')], { env: cleanEnv });
   run('node', ['--check', join(ROOT, 'inbox', 'worker.js')], { env: cleanEnv });
-  run('node', [join(ROOT, 'tools', 'test-pi-support.mjs')], { env: cleanEnv });
   run('node', [join(ROOT, 'tools', 'test-inbox-support.mjs')], { env: cleanEnv });
   run('node', [join(ROOT, 'tools', 'test-inbox.mjs')], { env: cleanEnv });
   run('node', [join(ROOT, 'tools', 'test-updater.mjs')], { env: cleanEnv });
@@ -243,9 +171,6 @@ switch (cmd) {
   case 'hot':
     await doTheme();
     break;
-  case 'support':
-    await doSupport();
-    break;
   case 'mini':
     await doMini();
     break;
@@ -257,13 +182,12 @@ switch (cmd) {
     break;
   case 'all':
     await doTheme();
-    await doSupport();
     await doMini();
     break;
   case 'check':
     await doCheck();
     break;
   default:
-    console.error(`Unknown command: ${cmd}\nRun: node tools/dev.mjs [status|theme|support|mini|worker|all|check|restore]`);
+    console.error(`Unknown command: ${cmd}\nRun: node tools/dev.mjs [status|theme|mini|worker|all|check|restore]`);
     process.exit(1);
 }
