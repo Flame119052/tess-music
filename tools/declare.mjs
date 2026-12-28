@@ -33,6 +33,17 @@ if (devManifest.version !== version) {
   process.exit(1);
 }
 
+// The update card shows these lines to everyone: the last release's lines again would tell them nothing.
+const notesOf = (ref) => {
+  try {
+    return /^window\.__tessNotes = (\[.*\]);$/m.exec(execFileSync('git', ['-C', root, 'show', `${ref}:dist/theme.js`], { encoding: 'utf8', maxBuffer: 8e6 }))?.[1];
+  } catch { return undefined; }
+};
+if (notesOf('origin/dev') && notesOf('origin/dev') === notesOf('origin/beta')) {
+  console.error('theme/notes.json still has the last release\'s lines; write this release\'s (AGENTS.md, Update notes); nothing declared');
+  process.exit(1);
+}
+
 const sourceCommit = git('rev-parse', 'origin/main');
 let previousSource = '';
 try {

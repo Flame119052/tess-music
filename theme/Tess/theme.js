@@ -5646,12 +5646,8 @@ Object.defineProperty(window, 'TessTour', {
     also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
 
-  // The changelog on the update card (see updateCard below): up to three plain lines about this release.
-  const UPDATE_NOTES = [
-    'A calmer layout that fits every window size',
-    'Library, playlist and artist pages redrawn',
-    'Lyrics fill in as they are sung, in the side panel too',
-  ];
+  // A real release carries its own lines, from theme/notes.json; this is only for a build that has none.
+  const UPDATE_NOTES = ['Fixes and improvements'];
 
   // ---------------- settings ----------------
   // What an earlier start saved, or {} when it is unreadable or not an object. A `null` or a `{}` where a list
