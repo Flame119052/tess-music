@@ -177,6 +177,7 @@ function themed() {
   const s = themed();
   s.at(T0, { TESS_PLAYING: '1', TESS_TEST_SPOTIFY_RUNNING: '1' });
   assert.equal(s.shown(), 1, 'a blocked theme update asks, even while music plays');
+  assert.doesNotMatch(read(join(s.box, 'curl.log')), /test:\/\/theme\.tgz/, 'but nothing is fetched or staged under it');
   assert.equal(read(s.live), 'TESS_BASELINE\n', 'Spotify is untouched');
   s.at(T0 + 60);
   assert.equal(s.shown(), 1);

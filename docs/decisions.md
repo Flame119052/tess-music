@@ -1712,6 +1712,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   `fillWords`: only the sung word moves, its own word wake starts it (no extra clock), and the fill is dropped when the
   card is scrolled away or hidden. Considered: giving the line its own layer as in full screen (no measurable saving on
   the small card); a fill updated once a second (visibly steps).
+
+- **D-251 · 28 Dec 2026 · Agent** — A Spotify left open looks for a new look every five minutes and offers only a
+  copy it has verified and stored (#323). Swapping it in under the music stays behind a test switch
+  (`tess:live-apply`) until a Mac shows playback carries on. While music plays the helper no longer fetches or stages
+  the theme. Considered: a push server (not needed); keeping downloaded parts for later (more to re-verify).
+
 - **D-244 · 27 Dec 2026 · Agent (Krish approved the design "for now", 28 Dec)** — The welcome and What's New are a record with two sides
   (`src/tour.js`, read only when first opened). Side A is one record that stays on screen from the first moment to the
   last and turns into each thing being taught: you drop its needle and the song's colours run round its first grooves, flip it

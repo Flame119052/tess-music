@@ -823,6 +823,17 @@ esac
   }
 
   {
+    // #323: while music plays a new theme is neither fetched nor staged; the next quiet run takes it.
+    const s = sandbox();
+    writeFileSync(join(s.fixtures, 'components.txt'), `theme ${'0'.repeat(64)} test://installer source\n`);
+    const fetched = () => readFileSync(join(s.box, 'curl.log'), 'utf8').split('\n').filter((line) => line.includes('test://installer')).length;
+    s.run({ TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '1' });
+    assert.equal(fetched(), 0, 'nothing is fetched under music');
+    s.run({ TESS_FORCE: '1', TESS_TEST_SPOTIFY_RUNNING: '1', TESS_PLAYING: '0' });
+    assert.equal(fetched(), 1, 'fetched once it is quiet');
+  }
+
+  {
     // #293: a theme whose install cannot be recorded is not switched in, or it would be switched in again every run.
     const s = sandbox();
     const theme = join(s.fixtures, 'Tess');
