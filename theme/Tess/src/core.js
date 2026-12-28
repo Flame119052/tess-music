@@ -1271,7 +1271,9 @@
   // Spotify's own tiles (Liked Songs, Daily Mix, the DJ) are no artwork: they come from servers of their own, not the ones
   // that hold covers, and their stock blue and purple must never light anything.
   const artwork = (url) => (/^https?:\/\/(?!i\.|mosaic\.|image-cdn)[\w-]+\.(scdn\.co|spotifycdn\.com)\/|\/liked-songs/.test(url) ? '' : url || '');
-  self.light = (url = '') => { url = artwork(url); if (url !== pageLight) { pageLight = url; relight(); } };
+  // Leaving a page takes its light with it at once: faded out over the next page it reads as a colour left behind.
+  let ambientCut = false;
+  self.light = (url = '') => { url = artwork(url); if (url !== pageLight) { ambientCut = !url; pageLight = url; relight(); } };
   // A cover's strongest deep colour, for Home's own patches of light. None beside a window of another hue, or the two
   // together are the gradient the window itself may not have.
   self.tintOf = async (url) => {
@@ -1303,7 +1305,10 @@
   }
   onDispose(() => { clearTimeout(ambientRest); clearTimeout(ambientHide); });
   function paintAmbient(url, img) {
+    const cut = ambientCut;
+    ambientCut = false;
     if (stale() || ambientArt === url) return;
+    ambient.classList.toggle('cut', cut);
     ambientArt = url;
     const [shown, spare] = ambient.classList.contains('second') ? [1, 0] : [0, 1];
     const first = !ambient.querySelector('canvas.on');
@@ -1599,8 +1604,8 @@
           </div>
         </div>
         <div class="tn-lyrics"><div class="tn-lines"></div><div class="tn-note"></div>
-          <div class="tn-sync" aria-label="Lyrics timing"><button data-d="-0.5" aria-label="Lyrics earlier">−</button><button class="tn-sync-now" aria-label="Lyrics follow the song">In sync</button><button data-d="0.5" aria-label="Lyrics later">+</button></div>
         </div>
+        <div class="tn-sync" aria-label="Lyrics timing"><button data-d="-0.5" aria-label="Lyrics earlier">−</button><button class="tn-sync-now" aria-label="Lyrics follow the song">In sync</button><button data-d="0.5" aria-label="Lyrics later">+</button></div>
       </div>
       <div class="tn-pill bl tn-nolyr" hidden>${I.lyrics}<span>No lyrics for this song</span></div>
       <div class="tn-pill br">
