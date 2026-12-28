@@ -2907,6 +2907,8 @@
     const redress = () => (card.isConnected ? dress(false) : P.removeEventListener('songchange', redress));
     P.addEventListener('songchange', redress);
     onDispose(() => P.removeEventListener('songchange', redress));
+    // every way the card goes ends here; a paused player may not change song for hours
+    card.remove = () => { P.removeEventListener('songchange', redress); cancelAnimationFrame(winding); Element.prototype.remove.call(card); };
     if (offer) needle(false); else requestAnimationFrame(() => needle(true, true));
     if (offer) card.dataset.offer = version;
     mark(version);
