@@ -71,7 +71,7 @@ The goal: Apple-level finish everywhere, with performance coexisting with visual
 
 | Issue | Priority | What |
 | --- | --- | --- |
-| #8 | `P2` | Phone companion (PWA in `companion/`), its own thread |
+| #8 | `P2` | Phone remote, put off (`docs/research/phone-remote-2026-12-28.md`) |
 | #34 | `P3` | Windows (*paused by Krish*): one install address for both systems |
 
 ## How a phase moves

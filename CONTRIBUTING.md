@@ -9,7 +9,7 @@ Thanks for wanting to help with Tess Music. Before writing code or opening an is
 ## Reporting bugs or suggesting changes
 
 - **Security vulnerabilities:** do **not** open a public issue. Use [GitHub Security Advisories](https://github.com/Flame119052/tess-music/security/advisories/new) (see [`SECURITY.md`](SECURITY.md)).
-- **Bugs & feature ideas:** use the [issue forms](https://github.com/Flame119052/tess-music/issues/new/choose) and pick the right area (`theme`, `patcher`, `installer`, `mini`, `companion`, `release-ci`, `docs`).
+- **Bugs & feature ideas:** use the [issue forms](https://github.com/Flame119052/tess-music/issues/new/choose) and pick the right area (`theme`, `patcher`, `installer`, `mini`, `release-ci`, `docs`).
 
 ## Local checks before sending changes
 
