@@ -1717,6 +1717,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   copy it has verified and stored (#323). Swapping it in under the music stays behind a test switch
   (`tess:live-apply`) until a Mac shows playback carries on. While music plays the helper no longer fetches or stages
   the theme. Considered: a push server (not needed); keeping downloaded parts for later (more to re-verify).
+- **D-250 · 28 Dec 2026 · Owner and Agent** — Every release gets one small card (#323): Skip this time and Never show
+  again hide it, and updates still install. It takes no focus, stays quiet over the welcome and What's New, and offers
+  Update now only when the loader says a live swap is safe. Considered: a modal sheet (interrupts the music); a native
+  macOS dialog (cannot share the opt-out, and three buttons at most). It is the welcome's record, small (D-244): dark
+  with its needle off while an update waits, wound with the song's cover once the update is on. The first choice is the
+  white button. It starts as a strip with the first change on it and opens on a click (Krish: less intrusive); one that
+  only says what changed leaves after 20 seconds. Considered: open from the start; the pop-up glass with an accent button (looked like the old onboarding); words alone.
 
 - **D-244 · 27 Dec 2026 · Agent (Krish approved the design "for now", 28 Dec)** — The welcome and What's New are a record with two sides
   (`src/tour.js`, read only when first opened). Side A is one record that stays on screen from the first moment to the
