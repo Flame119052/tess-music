@@ -1350,6 +1350,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.equal(await page.run('__tessHome.debug.reads().dialReads'), before);
     }),
+    it('the Dial stands there from the first moment with the covers from last time', 'lists-hang', async (page) => {
+      assert.ok(await page.until('window.__tessListening?.account', 6000));
+      await page.run(`localStorage.setItem('tess:dialRing:' + __tessListening.account, JSON.stringify([{ uri: 'spotify:playlist:kept', title: 'Kept From Last Time', img: 'https://i.scdn.co/image/kept', kind: 'playlist' }]))`);
+      // the next launch, with Spotify's own lists not answering yet
+      const again = page.loaded();
+      await page.send('Page.navigate', { url: await page.run('(() => { const u = new URL(location.href); u.searchParams.set("keep", "1"); u.searchParams.set("n", Date.now()); return u.href; })()') });
+      await again;
+      assert.ok(await page.until('window.__tessReady && document.querySelector("#tess-dial .td-title")?.textContent === "Kept From Last Time"', 5000), 'shown before any list has answered');
+    }),
     it('a Spotify list that is asked and never answers does not keep the dial empty', 'recents-hang', async (page) => {
       assert.ok(await page.until('document.querySelectorAll("#tess-dial img").length > 0', 12000), 'the dial fills from what did answer');
       assert.equal(await page.run('__tessHome.debug.reads().dial'), 'incomplete');
@@ -5811,6 +5820,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await reload();
       assert.equal(await page.run(card), null, 'shown once');
 
+      // an offer nobody answered is still owed after a restart; only an answer puts it away
+      await offer({ version: '9.0.2', notes: ['one'] });
+      assert.ok(await page.until(`${card}?.dataset.offer === '9.0.2'`, 3000));
+      await reload();
       await offer({ version: '9.0.2', notes: ['<b>one</b>', 'two', 'three', 'four'] });
       assert.match(await page.run(text), /A new Tess is ready.*9\.0\.2.*next time Spotify starts.*On next restart/);
       assert.equal(await page.run(`${card}.querySelectorAll('li').length`), 3);

@@ -37,7 +37,7 @@ const theme = `
   ${optional('const songKey = ', '  function syncTrack() {')}
   ${between('let lyrics = ', 'let lastLine')}
   let lastLine = -2;
-  ${between('async function loadLyrics(', '  // The same synced lines drive two views')}
+  ${between(core.includes('const lyricAnswers') ? 'const lyricAnswers' : 'async function loadLyrics(', '  // The same synced lines drive two views')}
   ${between('async function songVideo(', '  // Spotify keeps decoding its own Canvas')}
   function renderLyrics() { shownLyrics.push(lyrics.lines.map((l) => l.text).join('/')); }
   function syncTrack() {
