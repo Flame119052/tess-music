@@ -86,7 +86,7 @@
   const placers = [];
   const OBS_ATTRS = ['aria-label'];
   const WATCH_SEL = '#Desktop_LeftSidebar_Id, .before-scroll-node, .Root__right-sidebar-peek, #global-nav-bar, .main-entityHeader-backgroundColor';
-  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-settings, #tess-glass-defs';
+  const TESS_OWNED = '#tess-bar, #tess-more, #tess-np, #tess-timeline, #tess-menu, #tess-spot, #tess-welcome, #tess-guide, #tess-settings, #tess-glass-defs';
   const IGNORE = TESS_OWNED + ', .tess-side-lyrics, .tess-cover-wrap, #tess-dial, #tess-dj, #tess-otd, #tess-dna, .tess-marquee, [data-tess-ico]';
   const MAX_PENDING = 512;
   const fullChange = () => ({ full: true });
@@ -480,23 +480,14 @@
   const spotifyButton = (sel) => document.querySelector(`[data-testid="now-playing-bar"] ${sel}`);
   const route = () => Spicetify.Platform.History.location?.pathname || '';
 
-  // The release note shown once after an update (see whatNew below). A new release edits only this object: change
-  // `id` and the text and every existing user sees the sheet once. Text between `backticks` is shown as code.
+  // The words for the tour shown once after an update (tour.js). A new release edits this object: change `id`
+  // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
+  // a build is pushed, and declaring a release copies that build unchanged.
   const WHATS_NEW = {
-    id: '0.2.43',
-    eyebrow: "What\u2019s New in Tess 0.2.43",
-    title: 'Safer, smoother, all yours',
-    subtitle: 'A major under-the-hood upgrade \u2014 faster recovery, verified updates, and refined polish throughout.',
-    highlights: [
-      { tint: 'green', title: 'Safe background updates', text: 'Updates now swap atomically in the background without interrupting playback or ever leaving Spotify blank.',
-        icon: '<path d="M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5"/>' },
-      { tint: 'blue', title: 'Signed & verified', text: "Every release and cached theme is checked with Tess's signature before it runs.",
-        icon: '<path d="M12 3 20 6v5c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/><path d="m8.5 12 2.3 2.3 4.7-5"/>' },
-      { tint: 'violet', title: 'Automatic Spotify recovery', text: 'When Spotify updates itself, Tess puts your look back automatically. Run `tess status` or `tess rescue off` anytime in Terminal for full control.',
-        icon: '<path d="M20 12a8 8 0 1 1-3-6.2M20 3v5h-5"/><path d="M12 8v4l2.5 2"/>' },
-      { tint: 'pink', title: 'Liquid Glass & Tess Mini', text: 'Tighter security, smoother defaults, and quick controls for Vinyl, Video, Synced Lyrics, and more in Settings \u2192 Theme.',
-        icon: '<rect x="4" y="5" width="16" height="14" rx="4.5"/><circle cx="10" cy="12" r="2.8"/><path d="M16 10.2h.01M16 13.8h.01"/>' },
-    ],
+    id: 'redesign-2026-12',
+    title: 'Tess, redesigned.',
+    subtitle: 'The whole window now takes its light from the song.',
+    also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
 
   // ---------------- settings ----------------
@@ -544,7 +535,7 @@
     openNP: (mode) => earlyClicks.push(() => hooks.openNP(mode)),
     openMini: () => earlyClicks.push(() => hooks.openMini()),
     closeNP: () => {}, applyNpStyle: () => {},
-    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, fitMarqueeBox: () => {},
+    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, guide: () => {}, fitMarqueeBox: () => {},
   };
   const settingChanged = () => { saveSettings(); applySettings(); hooks.applyNpStyle(); hooks.syncTrack(); hooks.onRoute(); window.dispatchEvent(new Event('tess:settings')); };
   function buildThemeSection() {
@@ -593,7 +584,9 @@
     again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); };
     const news = el('<button class="tess-set-link">What\u2019s new</button>');
     news.onclick = () => hooks.whatsNew(true);
-    meta.append(ch, again, news);
+    const around = el('<button class="tess-set-link">Show me around</button>');
+    around.onclick = () => hooks.guide();
+    meta.append(ch, again, news, around);
     window.TessSidebar.settings(meta, el);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
@@ -1173,7 +1166,10 @@
   const addMenuItem = () => {
     const menuItem = new Spicetify.Menu.Item('Tess Music settings', false, openSettings);
     menuItem.register();
-    onDispose(() => menuItem.deregister());
+    // Tess's section in Spotify's Settings does not show up everywhere, so the walk has its own way back
+    const walk = new Spicetify.Menu.Item('Show me around Tess', false, () => hooks.guide());
+    walk.register();
+    onDispose(() => { menuItem.deregister(); walk.deregister(); });
   };
 
   // small glyphs for Settings and the account menu, same family as the player's icons
@@ -2730,151 +2726,34 @@
   });
   listen(window, 'resize', fitMarquees);
 
-  // ---------------- first-run welcome ----------------
-  // A single glass sheet on first launch to pick the defaults; everything here is also in Settings → Theme.
+  // ---------------- the welcome, What's New and the walk round Tess (tour.js) ----------------
+  // Compiled and wired the first time one is opened, which for most starts is never.
+  let tours = null;
+  const tour = () => (tours ||= window.TessTour.create({
+    el, mount, P, I, item, meta, duration, settings, imageUrl, artUrl, loadArt, setArt, pixels, paletteOf,
+    songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, news: WHATS_NEW,
+    go: (path) => Spicetify.Platform.History.push(path),
+    setLook(look) {
+      settings.npStyle = look === 'vinyl' ? 'vinyl' : 'cover';
+      if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
+    },
+    saved() { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); },
+  }));
+  const guide = () => tour().sideB();
+  // first launch
   function onboarding() {
     let done = false;
     try { done = !!localStorage.getItem('tess:onboarded'); } catch {}
-    if (done) return;
-    const sheet = mount(el(`
-      <div id="tess-welcome" role="dialog" aria-modal="true" aria-label="Welcome to Tess">
-        <div class="tw-card" tabindex="-1">
-          <div class="tw-step on" data-step="0">
-            <div class="tw-mark"></div>
-            <h1>Welcome to Tess</h1>
-            <p>Spotify, redesigned. Everything Spotify has is still here; it just looks and feels new. Pick a few things and you're set.</p>
-          </div>
-          <div class="tw-step" data-step="1">
-            <h2>Full-screen player</h2>
-            <p>What fills the left side when you open a song full screen.</p>
-            <div class="tw-choices" data-key="look">
-              <button data-v="cover"><i class="tw-ill tw-cover"></i>Artwork</button>
-              <button data-v="canvas"><i class="tw-ill tw-video"></i>Video</button>
-              <button data-v="vinyl"><i class="tw-ill tw-vinyl"></i>Vinyl</button>
-            </div>
-          </div>
-          <div class="tw-step" data-step="2">
-            <h2>The window</h2>
-            <div class="tw-toggles">
-              <label><span><b>Dimmer at night</b><small>The window gets a little darker after 8 pm.</small></span><input type="checkbox" data-key="circadian"></label>
-              <label><span><b>Moving artist pages</b><small>Artist pages open on a looping video when there is one.</small></span><input type="checkbox" data-key="artistVideo"></label>
-              <label><span><b>Live lyrics beside the music</b><small>Synced lyrics in the Now Playing panel.</small></span><input type="checkbox" data-key="sideLyrics"></label>
-            </div>
-          </div>
-          <div class="tw-step" data-step="3">
-            <h2>You're all set</h2>
-            <p>Press <kbd>⌘</kbd><kbd>K</kbd> to search anything, drag the record arm in Vinyl mode, and use the miniplayer button in the bar for a player that floats over every app. Settings → Theme has everything else.</p>
-          </div>
-          <footer><span class="tw-dots"><i></i><i></i><i></i><i></i></span><button class="tw-skip">Skip</button><button class="tw-next">Continue</button></footer>
-        </div>
-      </div>`));
-    let step = 0;
-    const steps = sheet.querySelectorAll('.tw-step');
-    const show = () => {
-      steps.forEach((s, i) => s.classList.toggle('on', i === step));
-      sheet.querySelectorAll('.tw-dots i').forEach((d, i) => d.classList.toggle('on', i === step));
-      sheet.querySelector('.tw-next').textContent = step === steps.length - 1 ? 'Start listening' : 'Continue';
-    };
-    const look = () => (settings.npStyle === 'vinyl' ? 'vinyl' : settings.coverVideo ? 'canvas' : 'cover');
-    sheet.querySelectorAll('[data-key="look"] button').forEach((b) => {
-      b.setAttribute('aria-checked', String(b.dataset.v === look()));
-      b.onclick = () => {
-        settings.npStyle = b.dataset.v === 'vinyl' ? 'vinyl' : 'cover';
-        if (b.dataset.v !== 'vinyl') settings.coverVideo = b.dataset.v === 'canvas';
-        sheet.querySelectorAll('[data-key="look"] button').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
-      };
-    });
-    sheet.querySelectorAll('input[data-key]').forEach((i) => { i.checked = !!settings[i.dataset.key]; i.onchange = () => { settings[i.dataset.key] = i.checked; }; });
-    const onKey = (e) => {
-      if (e.key !== 'Escape' && e.key !== 'Tab') return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === 'Escape') return finish();
-      const order = [...sheet.querySelectorAll('.tw-step.on button, .tw-step.on input, footer button')];
-      const i = order.indexOf(document.activeElement);
-      order[i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
-    };
-    listen(document, 'keydown', onKey, true);
-    const previous = document.activeElement;
-    const finish = () => {
-      document.removeEventListener('keydown', onKey, true);
-      saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute();
-      // a brand-new user has just seen everything; don't greet them with this release's note straight after
-      try { localStorage.setItem('tess:onboarded', '1'); localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
-      sheet.classList.add('bye');
-      setTimeout(() => sheet.remove(), 400);
-      if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
-    };
-    sheet.querySelector('.tw-next').onclick = () => { if (step < steps.length - 1) { step++; show(); } else finish(); };
-    sheet.querySelector('.tw-skip').onclick = finish;
-    show();
-    sheet.querySelector('.tw-card').focus({ preventScroll: true });
+    if (!done) tour().sideA('new');
   }
-
-  // ---------------- what's new (once per release) ----------------
-  // Shown on launch for people who finished the welcome in an earlier release, until they close it once. Closing by
-  // any route (Continue, Open Settings, Escape, Enter, the backdrop) records the release id so it does not return.
-  const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const richText = (t) => escapeHtml(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+  // once per release, for people who finished the welcome in an earlier one, until they close it by any route
   function whatsNew(force = false) {
-    if (document.getElementById('tess-whatsnew') || document.getElementById('tess-welcome')) return;
     if (!force) {
       try {
         if (localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
-    const previous = document.activeElement;
-    const sheet = mount(el(`
-      <div id="tess-whatsnew" role="dialog" aria-modal="true" aria-labelledby="twn-title" aria-describedby="twn-sub">
-        <div class="twn-card" tabindex="-1">
-          <header class="twn-head">
-            <i class="twn-emblem" aria-hidden="true"></i>
-            <span class="twn-pill">${richText(WHATS_NEW.eyebrow)}</span>
-            <h1 id="twn-title">${richText(WHATS_NEW.title)}</h1>
-            <p id="twn-sub">${richText(WHATS_NEW.subtitle)}</p>
-          </header>
-          <ul class="twn-list" tabindex="0" aria-label="What's new highlights">${WHATS_NEW.highlights.map((h) => `
-            <li class="twn-row" data-tint="${escapeHtml(h.tint)}">
-              <span class="twn-well"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${h.icon}</svg></span>
-              <div><h2>${richText(h.title)}</h2><p>${richText(h.text)}</p></div>
-            </li>`).join('')}
-          </ul>
-          <footer class="twn-foot"><button class="twn-secondary" type="button">Open Settings</button><button class="twn-primary" type="button">Continue</button></footer>
-        </div>
-      </div>`));
-    const card = sheet.querySelector('.twn-card');
-    const list = sheet.querySelector('.twn-list');
-    const [settingsBtn, continueBtn] = sheet.querySelectorAll('footer button');
-    let closing = false;
-    const close = (toSettings = false) => {
-      if (closing) return;
-      closing = true;
-      try { localStorage.setItem('tess:seen-release', WHATS_NEW.id); } catch {}
-      document.removeEventListener('keydown', onKey, true);
-      sheet.classList.add('bye');
-      setTimeout(() => sheet.remove(), 400);
-      if (toSettings) openSettings();
-      else if (previous?.isConnected && previous !== document.body) { try { previous.focus({ preventScroll: true }); } catch {} }
-    };
-    // captured on the document so Escape/Enter work wherever focus is, and Spotify's own shortcuts don't also fire
-    function onKey(e) {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(document.activeElement === settingsBtn); }
-      else if (e.key === 'Tab') {
-        // keep focus inside the sheet (including the scrollable highlights list on short windows)
-        const order = [list, settingsBtn, continueBtn].filter(Boolean);
-        const i = order.indexOf(document.activeElement);
-        e.preventDefault();
-        const next = i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length;
-        order[next].focus();
-      }
-    }
-    document.addEventListener('keydown', onKey, true);
-    onDispose(() => document.removeEventListener('keydown', onKey, true));
-    sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
-    settingsBtn.onclick = () => close(true);
-    continueBtn.onclick = () => close();
-    card.focus({ preventScroll: true });
+    tour().sideA('update');
   }
 
   // ---------------- layout by available room (#268) ----------------
@@ -5800,6 +5679,10 @@
         }).filter((i) => i.uri && i.name);
       } catch { spotItems = []; }
     }
+    // Tess answers to its own name. This is the way back that needs nothing of Spotify's to be there.
+    if (/^(tess|tour|welcome|help|side [ab]|what.?s new)/i.test(term.trim())) spotItems.unshift(
+      { uri: '', name: 'Show me around Tess', sub: 'Side B: a walk round the real controls', kind: 'Tess', img: '', act: guide },
+      { uri: '', name: 'Play with Tess', sub: 'Side A: the welcome, again', kind: 'Tess', img: '', act: () => whatsNew(true) });
     // last row: Spotify's full search page for everything else (songs lists, podcasts, profiles, genres)
     if (term.trim()) spotItems.push({ uri: '', name: `See all results for “${term.trim()}”`, sub: 'Opens Spotify search', kind: '', img: '', all: term.trim() });
     spotSel = 0;
@@ -5808,6 +5691,7 @@
   function actSpot(it, playNow) {
     if (!it) return;
     closeSpot();
+    if (it.act) { it.act(); return; }
     if (it.all) { Spicetify.Platform.History.push('/search/' + encodeURIComponent(it.all)); return; }
     if (it.isTrack || playNow) Spicetify.Player.playUri(it.uri);
     else Spicetify.Platform.History.push(Spicetify.URI.fromString(it.uri).toURLPath(true));
@@ -6292,9 +6176,9 @@
       onRoute();
     });
   });
-  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, fitMarqueeBox });
+  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, guide, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
-  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
+  self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), guide: () => guide(), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
   // Split initial placement across short turns after first paint so no single Tess task exceeds 10 ms (#200).
   // Start the DOM MutationObserver after initial placement so startup writes do not trigger a duplicate flushPlacers.

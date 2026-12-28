@@ -7,6 +7,13 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
 three versions. It passes sandbox tests only. The real App Management prompt, list entry and card still need a Mac.
 
+## Welcome and What's New, 27 Dec 2026
+
+Both are now a record with two sides: side A teaches by doing, side B walks round the real controls (D-244). The room
+is near black, the controls are white, and the only colour is the covers' own pixels. Krish
+approved the design for now (#319). Checked on the stand-in page only. Still to check in real Spotify: the
+window's own buttons over side A, side B on the real pages, a real song's video, and CPU on a Mac.
+
 ## Tess DJ card and Home's light, 27 Dec 2026
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
