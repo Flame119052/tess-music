@@ -158,7 +158,7 @@
 .ob-note { margin: 14px 0 0; font: 13px/1.45 var(--tess-font); color: rgba(255, 255, 255, 0.72); text-wrap: pretty; }
 .ob-note b { font-weight: 650; color: #fff; }
 #tess-welcome .ob-skip { position: absolute; right: 20px; top: 20px; z-index: 201; height: 32px; padding: 0 14px; border-radius: 999px; font: 600 13px/32px var(--tess-font); color: rgba(255, 255, 255, 0.8); }
-#tess-welcome .ob-never { position: absolute; right: 92px; top: 20px; z-index: 201; height: 32px; padding: 0 14px; border-radius: 999px; font: 400 12px/32px var(--tess-font); color: rgba(255, 255, 255, 0.6); }
+#tess-welcome .ob-never { position: absolute; right: 20px; bottom: 18px; z-index: 201; height: 32px; padding: 0 14px; border-radius: 999px; font: 600 13px/32px var(--tess-font); color: rgba(255, 255, 255, 0.6); }
 .ob-line { position: absolute; left: var(--edge); bottom: 34px; z-index: 200; display: flex; gap: 5px; }
 .ob-line i { width: 22px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.22); transition: background-color 0.4s; }
 .ob-line i.past { background: rgba(255, 255, 255, 0.6); }

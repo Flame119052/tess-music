@@ -5626,15 +5626,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       };
       const offer = (o) => page.run(`window.__applied = []; window.__tessUpdate = { offer: ${JSON.stringify(o)}, apply: async (v) => { __applied.push(v); return ${o.ok !== false}; } }; window.dispatchEvent(new Event('tess:update'))`);
       assert.ok(await page.until(`${card}?.checkVisibility()`, 4000), 'the first run of a release says what changed');
-      assert.match(await page.run(text), /updated to 9\.0\.1.*Skip this time.*Never show again/);
+      assert.match(await page.run(text), /Tess, updated\..*9\.0\.1.*Skip this time.*Never show again/);
       assert.equal(await page.run(`${card}.querySelector('.tu-now, .tu-later, p')`), null, 'nothing to apply');
       assert.ok(await page.run(`!${card}.contains(document.activeElement)`), 'takes no focus');
+      assert.ok(await page.until(`${card}.querySelector('.tu-record.on canvas').width > 0`, 3000), 'its record is wound');
+      assert.ok(await page.run(`${card}.offsetHeight < 64 && !${card}.querySelector('ul').checkVisibility()`), 'a strip until it is opened');
+      for (const [width, height, open] of [[1440, 900], [900, 640], [900, 640, true], [1440, 900, true]]) {
+        if (open) await page.run(`${card}.querySelector('.tu-open').click()`);
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await settle(page, 900);
+        assert.deepEqual(await page.run(`(() => { const c = ${card}.getBoundingClientRect(); return [...document.querySelectorAll('#tess-bar button, #tess-bar input, #tess-dial button, .tn-look button')].filter((n) => n.checkVisibility()).filter((n) => { const r = n.getBoundingClientRect(); return r.width && r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top; }).map((n) => n.className + n.textContent); })()`), [], `covers no music control at ${width}${open ? ', open' : ''}`);
+      }
+      assert.ok(await page.run(`${card}.querySelector('ul').checkVisibility() && ${card}.querySelector('.tu-skip').checkVisibility()`), 'opened, it says the rest');
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'update-landed.png'), await page.screenshot());
       await reload();
       assert.equal(await page.run(card), null, 'shown once');
 
       await offer({ version: '9.0.2', notes: ['<b>one</b>', 'two', 'three', 'four'] });
-      assert.match(await page.run(text), /9\.0\.2 is ready.*next time Spotify starts.*On next restart/);
+      assert.match(await page.run(text), /A new Tess is ready.*9\.0\.2.*next time Spotify starts.*On next restart/);
       assert.equal(await page.run(`${card}.querySelectorAll('li').length`), 3);
       assert.equal(await page.run(`${card}.querySelector('li b, .tu-now')`), null, 'notes are text, and no live swap unless the loader says so');
       await offer({ version: '9.0.3', notes: ['newer'], live: true, seconds: 3.2 });
@@ -5681,7 +5690,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`window.__tessUpdate = { offer: { version: '9.0.2', notes: ['x'] } }; window.dispatchEvent(new Event('tess:update'))`);
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
       await page.run('document.getElementById("tess-welcome").remove()');
-      assert.ok(await page.until('document.getElementById("tess-update")?.textContent.includes("9.0.2 is ready")', 2000), 'shown when the welcome goes');
+      assert.ok(await page.until('document.getElementById("tess-update")?.textContent.includes("Tess 9.0.2")', 2000), 'shown when the welcome goes');
       // and one the loader withdraws takes its card with it
       await page.run(`window.__tessUpdate = { offer: null }; window.dispatchEvent(new Event('tess:update'))`);
       assert.equal(await page.run('document.getElementById("tess-update")'), null);

@@ -28,7 +28,7 @@
 
   function create(kit) {
     const { el, mount, P, I, item, meta, duration, settings, imageUrl, artUrl, loadArt, setArt, pixels, paletteOf,
-      songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, go, saved, setLook, news, never } = kit;
+      songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, go, saved, setLook, news, never, WAND, GROOVES, gridOf, windGrooves } = kit;
 
     // ---------------------------------------------------------------- side A
     let endA = null, endB = null;
@@ -36,9 +36,7 @@
 
     // The arm of the full-screen player with the same proportions, drawn plain: at this size steel is a pretend material.
     const ARM = `<svg class="tn-arm" viewBox="0 0 60 250" role="button" tabindex="0" aria-label="Drop the needle on the record">
-      <defs><g id="ob-wand"><path d="M30 3V188Q30 198 26 206" stroke="#f5f4f2" stroke-width="5" stroke-linecap="round" fill="none"/>
-        <circle cx="30" cy="25" r="12" fill="#f5f4f2"/><circle cx="30" cy="25" r="3.2" fill="#0a0909"/>
-        <g transform="rotate(-16 30 233)"><path d="M30 224V233" stroke="#f5f4f2" stroke-width="1.6"/><rect x="22.5" y="199" width="15" height="28" rx="4.5" fill="#f5f4f2"/><path d="M30 206V213" stroke="#0a0909" stroke-width="2.4" stroke-linecap="round"/></g></g></defs>
+      <defs>${WAND}</defs>
       <circle cx="30" cy="25" r="19.5" fill="#0a0909" stroke="#fff" stroke-opacity=".2"/>
       <use class="tn-shade" href="#ob-wand"/><use class="tn-wand" href="#ob-wand"/><path d="M30 12V225" stroke="transparent" stroke-width="54"/></svg>`;
 
@@ -146,25 +144,7 @@
       // ---- grooves: the cover's pixels wound round the record. A ring is one row of the picture, there and back, so it
       // has no seam. Screens already reached are lit from the outside in. Drawn when the song or the screen changes, on
       // the canvas that is not showing, and faded over by the compositor.
-      const RINGS = 72, STOPS = RINGS, OUT = 0.4335, IN = 0.186;
-      // The picture on a coarse grid. Each square keeps the one real pixel that stands out most from its neighbours: an
-      // average would dissolve a thin line, and would mix colours the cover does not have.
-      const grids = new WeakMap();
-      function gridOf(img) {
-        if (!img) return null;
-        if (grids.has(img)) return grids.get(img);
-        const fine = STOPS * 3, d = safe(() => pixels(img, fine), null), grid = d && [];
-        for (let row = 0; d && row < STOPS; row++) for (let col = 0; col < STOPS; col++) {
-          const cell = [];
-          for (let j = 0; j < 9; j++) { const at = ((row * 3 + (j / 3 | 0)) * fine + col * 3 + j % 3) * 4; cell.push([d[at], d[at + 1], d[at + 2]]); }
-          const mean = [0, 1, 2].map((k) => cell.reduce((sum, c) => sum + c[k], 0) / 9), off = (c) => Math.abs(c[0] - mean[0]) + Math.abs(c[1] - mean[1]) + Math.abs(c[2] - mean[2]);
-          const c = cell.reduce((best, one) => (off(one) > off(best) ? one : best));
-          // black stays black on the record: that groove only catches a little light
-          grid.push(Math.max(...c) < 44 ? 'rgb(33 32 32)' : `rgb(${c.join(' ')})`);
-        }
-        grids.set(img, grid);
-        return grid;
-      }
+      const { RINGS } = GROOVES, STOPS = RINGS;
       const vividest = (cells) => {
         const spread = (c) => { const v = c.match(/\d+/g).map(Number); return Math.max(...v) - Math.min(...v) + Math.max(...v) / 4; };
         return cells.reduce((best, c) => (spread(c) > spread(best) ? c : best));
@@ -173,22 +153,7 @@
       const gaps = () => (page() === 'dj' ? 1.04 : 0.8);
       const grooves = all('.ob-grooves');
       let lit = null, reached = 0, facing = 0, grooveTimer = 0, sweeping = 0, wound = '';
-      function wind(canvas, img, rings, from = 0, turn = 1) {
-        const size = Math.min(1400, Math.round(unit * Math.min(2, devicePixelRatio))), ctx = canvas.getContext('2d');
-        if (canvas.width !== size) canvas.width = canvas.height = size; else ctx.clearRect(0, 0, size, size);
-        const grid = gridOf(img);
-        ctx.lineWidth = size * (OUT - IN) / RINGS * gaps();
-        for (let i = 0; i < rings; i++) {
-          const row = i, paint = ctx.createConicGradient(0, size / 2, size / 2), n = STOPS * 2 - 1;
-          for (let k = 0; k <= n; k++) {
-            paint.addColorStop(k / n, grid ? grid[row * STOPS + (k < STOPS ? k : n - k)] : 'rgb(33 32 32)');
-          }
-          ctx.strokeStyle = paint;
-          ctx.beginPath();
-          ctx.arc(size / 2, size / 2, size * (OUT - (OUT - IN) * (i + 0.5) / RINGS), from, from - Math.PI * 2 * turn, true);
-          ctx.stroke();
-        }
-      }
+      const wind = (canvas, img, rings, from, turn) => windGrooves(canvas, img, { size: Math.min(1400, Math.round(unit * Math.min(2, devicePixelRatio))), rings, gap: gaps(), from, turn });
       const ringsLit = () => Math.round(RINGS * Math.min(1, reached / (names.length - 1)));
       function light(url, wait = 0) {
         lit = url;
@@ -663,7 +628,7 @@
         one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? (fresh ? 'Start listening' : 'Done') : 'Continue';
         one('.ob-back').hidden = step === 0;
         one('.ob-skip').hidden = end;
-        if (quiet) one('.ob-never').hidden = end;
+        if (quiet) one('.ob-never').hidden = step > 0; // asked once: later it would lie on the lit record
       }
       // what a screen needs when it comes on, and again when the song changes under it
       function enter(repaint) {
