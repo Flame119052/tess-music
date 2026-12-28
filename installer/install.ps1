@@ -58,6 +58,8 @@
       }
     }
     $ErrorActionPreference = 'Continue'
+    # A program Windows refuses to start must not inherit an earlier success.
+    $global:LASTEXITCODE = -1
     & $verify $installer ([IO.File]::ReadAllText($sig)).Trim()
     $ok = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
@@ -66,6 +68,7 @@
     if ((Get-Content -LiteralPath $installer -TotalCount 1) -cne '# tess-role: windows') { throw 'That is not the Windows installer, so nothing was run.' }
     $env:TESS_VERIFY = $verify
     $env:TESS_CHANNEL = $channel
+    $global:LASTEXITCODE = -1
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer install
     if ($LASTEXITCODE -ne 0) { Write-Host 'Tess was not installed.' }
   } catch {

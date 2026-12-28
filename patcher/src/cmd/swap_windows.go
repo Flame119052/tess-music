@@ -38,7 +38,25 @@ func lockedSwap(parent string, fill func(string) error) error {
 		return err
 	}
 	defer unlock()
+	beforeSwitch = func() error { return sameSpotify(parent) }
 	return swapFolder(parent, fill)
+}
+
+// TESS_SPOTIFY_STAMP is "<size>|<modified, in 100 ns since 1970>" of Spotify.exe as the caller saw it. Spotify updating
+// itself while the new interface is being built must not get the old build's files switched into the new one.
+func sameSpotify(parent string) error {
+	want := os.Getenv("TESS_SPOTIFY_STAMP")
+	if want == "" {
+		return nil
+	}
+	exe, err := os.Stat(filepath.Join(parent, "Spotify.exe"))
+	if err != nil {
+		return err
+	}
+	if got := fmt.Sprintf("%d|%d", exe.Size(), exe.ModTime().UnixNano()/100); got != want {
+		return errors.New("Spotify changed while Tess was working; nothing was switched")
+	}
+	return nil
 }
 
 // checkSpotifyApps answers "is this really Spotify's own interface folder?": an Apps folder beside Spotify.exe, neither
@@ -78,7 +96,9 @@ func swapApps(fill func(string) error) error {
 	return lockedSwap(filepath.Dir(appDestPath), fill)
 }
 
-func copyTreeAt(_ int, src string, stepped func()) error { return copyFolder(src, windowsStage, stepped) }
+func copyTreeAt(_ int, src string, stepped func()) error {
+	return copyFolder(src, windowsStage, stepped)
+}
 
 func verifyCopyAt(_ int, src string) error {
 	want, err := listFolder(src, false)

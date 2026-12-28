@@ -86,6 +86,20 @@ Windows gets `tess status | update | repair | uninstall`.
 `tools/release.mjs` also cross-builds the Windows patcher and checker, signs `install-windows.ps1` and
 `components-windows.txt`, and publishes them beside the Mac files. `declare` and `promote` already copy `dist/` whole.
 
+## The advisor's review of the finished code (GPT-6.3 Astra, 28 Dec)
+
+It found seven faults; all were fixed before the draft left.
+
+| Fault | Fix |
+| --- | --- |
+| A power cut in the very first install left no task to repair Spotify | The task is registered before the first switch; a repair run puts the folder back before it needs the network |
+| An empty `Apps` recreated by Spotify hid, and then lost, the good copy | Recovery requires a player in `Apps`, otherwise the set-aside copy goes back |
+| Tess ran the user's own `spicetify restore`, outside the checked switch | Removed. A Spotify changed by another tool is refused, untouched |
+| Versions were compared on three numbers | All four must match |
+| Spotify could update itself during a successful apply | The patcher checks `Spotify.exe` again just before the switch |
+| A program Windows would not start inherited the last success | The exit code is reset before each call |
+| A cut-off self-update could stop updates for good | The old folder is put back; the script is replaced in one step |
+
 The pinned `installer/verify/<sha>` for Windows rebuilds bit for bit on Linux with Go 1.26.0, but not on the macOS or
 Windows runners (cause unknown). CI checks the property that matters instead: it accepts a genuine release signature and
 refuses a changed file.
