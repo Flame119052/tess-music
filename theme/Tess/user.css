@@ -2709,8 +2709,9 @@ html.tess [data-testid="playlist-page"] > div:not(.main-entityHeader-container) 
 }
 /* Spotify's fade mask on the panel's song title and artist resolves fully clear under Tess; give it real stops */
 html.tess .Root__right-sidebar-peek [data-tess-mask] {
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%) !important;
-  mask-image: linear-gradient(90deg, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%) !important;
+  /* 6px at each end, the same as the padding: any more eats the last letter of a name that fits */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 6px, #000 calc(100% - 6px), transparent 100%) !important;
+  mask-image: linear-gradient(90deg, transparent 0, #000 6px, #000 calc(100% - 6px), transparent 100%) !important;
 }
 
 /* ================= full-screen player: Cover Flow + Vinyl, liquid glass ================= */
