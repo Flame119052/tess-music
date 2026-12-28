@@ -614,6 +614,20 @@ console.log('loader mirror tests passed (12 cases)');
   assert.deepEqual([stored(on, 'tess:bad'), stored(on, 'tess:good').version, floor(on.saved), stored(on, 'tess:starting')], ['5.0', '4.0', 4, null]);
   assert.equal(on.window.__tessUpdate.offer, null, 'and is not offered again');
 
+  // B cannot be saved as last-good: the floor stays, so A is still runnable offline after C fails
+  await publish(a);
+  const unsaved = await runLoader({ served, store: { 'tess:live-apply': 1 }, full: (k, v) => k === 'tess:good' && v.includes('4.0 notes') });
+  await settle();
+  await publish(b);
+  await poll(unsaved);
+  assert.equal(await unsaved.window.__tessUpdate.apply('4.0'), true);
+  assert.deepEqual([floor(unsaved.saved), stored(unsaved, 'tess:good').version], [3, '3.0']);
+  await publish(c);
+  await poll(unsaved);
+  assert.equal(await unsaved.window.__tessUpdate.apply('5.0'), false);
+  const offline = await runLoader({ served: { manifestText: null, files: {} }, store: toStore(unsaved.saved) });
+  assert.deepEqual(offline.ran, ['3.0'], 'offline, the saved release runs rather than the baseline');
+
   // full storage: nothing is offered that could not be stored, and the poll backs off
   await publish(a);
   const full = await runLoader({ served, full: (k, v) => k === 'tess:bundle' && v.includes('4.0 notes') });

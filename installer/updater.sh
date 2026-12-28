@@ -1085,10 +1085,15 @@ while read -r name sha url _src; do
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   # While macOS blocks Tess, a new theme waits for the schedule (or a grant) before anything is downloaded or swapped.
   if [ "$name" = theme ] && [ -d "$APPS/xpui" ]; then theme_pending=1; may_try || continue; fi
-  # The theme cannot be switched in under music, so while it plays nothing is fetched or staged for it every run. A
-  # Spotify that macOS will not let Tess change goes on below, so a person listening all evening still hears of it.
-  if [ "$name" = theme ] && [ -d "$APPS/xpui" ] && spotify_running && spotify_playing && usable_executable "$PATCHER" && perm_probe; then
-    perm_set_granted 1; continue
+  # The theme cannot be switched in under music, so while it plays nothing is fetched or staged for it, blocked or not.
+  # A block is still asked about: a person listening all evening has to hear of it.
+  if [ "$name" = theme ] && [ -d "$APPS/xpui" ] && spotify_running && spotify_playing && usable_executable "$PATCHER"; then
+    perm_probe; case $? in
+      0) perm_set_granted 1 ;;
+      3) perm_refused theme ;;
+      *) problem "theme: Spotify's folder cannot be changed; left as it was" ;;
+    esac
+    continue
   fi
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
