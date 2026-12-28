@@ -91,18 +91,116 @@ INBOX="https://tess-music-player.janus.ing"
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 step() { printf '  \033[32m●\033[0m %s\n' "$1"; }
-PAUSED=""; WAS_RUNNING=""
+PAUSED=""; WAS_RUNNING=""; lock_owner=""; STOPPED_JOBS=""; TMP=""; ASKING=""
+LOCK="$HOME_TESS/.installing"
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so an
+# install can never take over or delete a running update's lock, and an update never starts beside an install. The
+# start time tells a reused process number apart from the owner. An older Tess wrote an empty marker, or a line of
+# three fields (<kind>:<pid>:<nonce>): both are still respected while the run that wrote them could be alive.
+# Terminal and launchd can have different locales, and the time zone can change during sleep.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  _lo=${1#*:}; _lp=${_lo%%:*}; _lo=${_lo#*:}; _ls=${_lo%%:*}
+  kill -0 "$_lp" 2>/dev/null || return 1
+  [ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
+}
+marker_held() {  # <marker line>: 0 while the run that wrote it could still be going
+  case $1 in
+    *:*:*:*) lock_owner_alive "$1" && return 0 ;;
+    # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+    *:*:*) _mh=${1#*:}; _mh=${_mh%%:*}
+      kill -0 "$_mh" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && return 0 ;;
+    # an even older one wrote an empty marker, which names nobody: whether a run is still there is what the process
+    # check and the updater's kernel lock below are for, so an empty marker never blocks this run on its own
+  esac
+  return 1
+}
+# An updater keeps a kernel lock on .installing.guard for its whole run, so one that has only just started, or was
+# started by hand, is noticed even before it writes the marker. Only probed here: this script takes that lock for the
+# moment it takes the marker, never for the whole run.
+update_lock_held() {
+  [ -e "$LOCK.guard" ] || return 1
+  _uh=0
+  /bin/zsh -c 'zmodload zsh/system 2>/dev/null || exit 2; zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 0; exit 1' _ "$LOCK.guard" || _uh=$?
+  [ "$_uh" -eq 0 ]
+}
+# Anything of Tess's that can write to Spotify's folder, including a patcher that outlived the updater that started
+# it. Never this run and never whoever started it: the rescue line and `tess repair` run this script from a shell
+# whose own command line names it, and waiting on that would wait for ever.
+other_run_alive() {
+  ps -axww -o pid=,ppid=,command= 2>/dev/null | TESS_DIR="$HOME_TESS" TESS_SELF="$$ $PPID" LC_ALL=C awk '
+    BEGIN { n = split("/updater.sh /installer.sh /doctor.sh /uninstall.sh /bin/patcher/tess-patcher", name, " "); m = split(ENVIRON["TESS_SELF"], self, " ") }
+    { pid = $1; ppid = $2; skip = 0
+      for (i = 1; i <= m; i++) if (pid == self[i] || ppid == self[i]) skip = 1
+      if (skip) next
+      for (i = 1; i <= n; i++) if (index($0, ENVIRON["TESS_DIR"] name[i])) found = 1 }
+    END { exit !found }'
+}
+busy() {  # 0 while another run of Tess's could still be writing to Spotify
+  marker_held "$(cat "$LOCK" 2>/dev/null)" && return 0
+  update_lock_held && return 0
+  other_run_alive
+}
+# Take the marker in one step, under the updater's kernel lock, so two runs can never both decide they own it:
+# whoever holds the lock looks at the marker again and writes its own line. The lock is held for this moment only.
+#   $1 the marker line that was judged free. 0 taken; 1 it changed while we looked; 2 another run holds the updater's
+#   lock; 3 could not write
+claim_lock() {
+  : >> "$LOCK.guard" 2>/dev/null || return 3
+  _cl_rc=0
+  /bin/zsh -c '
+    zmodload zsh/system 2>/dev/null || exit 3
+    zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 2
+    [ -d "$2" ] && rm -rf "$2"
+    [ "$(cat "$2" 2>/dev/null)" = "$4" ] || exit 1
+    printf "%s\n" "$3" > "$2.new" && mv -f "$2.new" "$2" || exit 3
+  ' _ "$LOCK.guard" "$LOCK" "$lock_owner" "$1" || _cl_rc=$?
+  return "$_cl_rc"
+}
+# Stop the helpers so nothing new starts while this runs, and wait until they are gone: bootout can return before the
+# job is, and one that stays could update Tess in the middle of this.
+stop_helpers() {
+  real_launchctl && return 0
+  for _a in music.tess.guard music.tess.wake; do
+    launchctl print "gui/$(id -u)/$_a" >/dev/null 2>&1 || continue
+    STOPPED_JOBS="$STOPPED_JOBS $_a"
+    launchctl bootout "gui/$(id -u)/$_a" >/dev/null 2>&1 || true
+    _sh=0
+    while launchctl print "gui/$(id -u)/$_a" >/dev/null 2>&1; do
+      [ "$_sh" -ge "$LOCK_WAIT" ] && fail "One of Tess's background helpers would not stop. Restart your Mac, then run this again."
+      sleep 1; _sh=$((_sh + 1))
+    done
+  done
+  return 0
+}
+start_helpers() {  # the ones this run stopped, running again
+  real_launchctl && return 0
+  for _a in $STOPPED_JOBS; do
+    [ -f "$HOME/Library/LaunchAgents/$_a.plist" ] && launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$_a.plist" >/dev/null 2>&1
+  done
+  return 0
+}
+release_lock() {
+  [ -n "$lock_owner" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && rm -f "$LOCK"
+  return 0
+}
+cleanup() {
+  _status=$?
+  [ -z "$TMP" ] || rm -rf "$TMP" || true
+  release_lock
+  [ -z "$ASKING" ] || rm -f "$HOME_TESS/state/prompt-owner"
+  # A failed write can also exit through set -e, without ever calling fail.
+  if [ "$_status" -ne 0 ] && [ -n "$PAUSED" ]; then
+    start_helpers || true
+    if [ -z "$TESS_TEST" ] && [ -n "$WAS_RUNNING" ]; then open -a "$SPOTIFY" >/dev/null 2>&1 || true; fi
+  fi
+  return 0
+}
+trap cleanup EXIT
 fail() {
   printf '\n  \033[31m✕\033[0m %s\n\n' "$1"
   report_failure "$1"
-  if [ -n "$PAUSED" ]; then
-    # leave the Mac as it was found: helper running again, no lock, Spotify open if it was
-    rm -f "$HOME_TESS/.installing"
-    if [ -z "$TESS_TEST" ]; then
-      [ -f "$HOME/Library/LaunchAgents/music.tess.guard.plist" ] && launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.guard.plist" >/dev/null 2>&1
-      [ -n "$WAS_RUNNING" ] && open -a "$SPOTIFY" >/dev/null 2>&1
-    fi
-  fi
   exit 1
 }
 # When an install fails, a short anonymous report goes to the Tess inbox so the problem can be fixed (no names, no
@@ -117,7 +215,12 @@ tess_redact() {
   _ru=$(id -un 2>/dev/null || true)
   _rc=$(scutil --get ComputerName 2>/dev/null || true)
   _rl=$(scutil --get LocalHostName 2>/dev/null || true)
-  LC_ALL=C awk -v home="$_rh" -v acct="$_ru" -v host="$_rc" -v lhost="$_rl" '
+  # through the environment, because awk -v reads a backslash in a name as an escape
+  _TR_HOME="$_rh" _TR_ACCT="$_ru" _TR_HOST="$_rc" _TR_LHOST="$_rl" LC_ALL=C awk '
+    BEGIN {
+      home = ENVIRON["_TR_HOME"]; acct = ENVIRON["_TR_ACCT"]; host = ENVIRON["_TR_HOST"]; lhost = ENVIRON["_TR_LHOST"]
+      sub(/\/+$/, "", home)
+    }
     # Literal replacement. sed and gsub would read a path containing . or & as a pattern, or a & in the replacement.
     function lit(s, from, to,   out, p) {
       if (from == "") return s
@@ -138,11 +241,24 @@ tess_redact() {
       }
       return out s
     }
+    # What follows a home folder. A folder name may hold spaces, quotes and accents, so only a slash ends it; with no
+    # slash left, nothing shows where the name stops and the rest of the line is withheld.
+    function after(s,   p) {
+      p = index(s, "/")
+      return p ? "~" substr(s, p) : "~ (withheld)"
+    }
+    function own(s,   p, rest) {
+      if (home == "" || !(p = index(tolower(s), tolower(home)))) return s
+      rest = substr(s, p + length(home))
+      return substr(s, 1, p - 1) (rest == "" ? "~" : after(rest))
+    }
     {
       line = $0
-      # a home folder of any account on the Mac, including one whose name starts like this one
-      while (match(line, /\/Users\/[A-Za-z0-9._-]+/)) line = substr(line, 1, RSTART - 1) "~" substr(line, RSTART + RLENGTH)
-      line = lit(line, home, "~")
+      # this home first, in full, because it may be somewhere other than /Users or deeper than one folder. Either way
+      # capitals are ignored: /users/<name> is the same folder on a Mac
+      while ((next_line = own(line)) != line) line = next_line
+      # then a home folder of any account on the Mac, including one whose name starts like this one
+      while (match(line, /\/[Uu][Ss][Ee][Rr][Ss]\/+[^\/]/)) line = substr(line, 1, RSTART - 1) after(substr(line, RSTART + RLENGTH - 1))
       gsub(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, "(email)", line)
       line = lit(line, host, "this-mac")
       line = lit(line, lhost, "this-mac")
@@ -161,7 +277,7 @@ report_failure() {
     grep -h "^version" "$HOME/.config/tess-patcher/config-xpui.ini" "$HOME/.config/spicetify/config-xpui.ini" 2>/dev/null
     command -v spicetify >/dev/null 2>&1 && echo "spicetify is installed"
   } 2>&1 | tess_redact | tail -c 20000 | jstr)
-  st=$(printf '%s' "$1" | cut -c1-300 | jstr)
+  st=$(printf '%s' "$1" | tess_redact | cut -c1-300 | jstr)
   printf '{"install":"%s","kind":"install","spotify":"%s","macos":"%s","status":%s,"body":%s}' \
     "$(cat "$HOME_TESS/install-id")" "${SPV:-}" "${MACOS:-}" "$st" "$body" \
     | curl -fsS --max-time 20 -H "content-type: application/json" --data-binary @- "$INBOX/v1/report" >/dev/null 2>&1 || true
@@ -184,25 +300,102 @@ run_sudo() { if [ -n "$TESS_TEST" ]; then sudo "$@"; else sudo "$@" </dev/tty; f
 spotify_playing() {
   pids=" $(pgrep -f '/Spotify.app/Contents/' 2>/dev/null | tr '\n' ' ') "
   pmset -g assertions 2>/dev/null | LC_ALL=C awk -v pids="$pids" '
-    /Created for PID:/ { n = $0; gsub(/[^0-9]/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
+    /Created for PID:/ { n = $0; sub(/^.*Created for PID:[[:space:]]*/, "", n); sub(/[^0-9].*$/, "", n); if (n != "" && index(pids, " " n " ")) found = 1 }
     /\(Spotify/ && /[Aa]udio|[Pp]laying/ { found = 1 }
     END { exit !found }'
 }
 wait_for_idle() {
-  # Someone running the install line in Terminal wants it now; background repairs wait, but at most 12 minutes, which
-  # stays under a default rescue order's 30-minute limit so a repair order is not stopped half-way.
-  [ -t 1 ] && return 0
+  # A person in Terminal can pause immediately. A background repair may
+  # need to wait for the song to finish without anyone watching.
+  interval=15; tries=48
+  prompt="Waiting for the current song to stop before restarting Spotify…"
+  if [ -t 1 ]; then
+    interval=3; tries=60
+    prompt="Please pause Spotify. Tess will continue automatically when you pause, for up to three minutes."
+  fi
   waiting=""; i=0
-  while spotify_playing && [ $i -lt ${TESS_IDLE_WAIT_TRIES:-48} ]; do
+  while spotify_playing; do
+    [ "$i" -lt "${TESS_IDLE_WAIT_TRIES:-$tries}" ] || fail "Spotify is still playing. Pause it and run this again."
+    [ -n "$waiting" ] || { step "$prompt"; waiting=1; }
+    [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] || fail "Another Tess operation started. Run this again."
+    touch "$LOCK"
+    sleep "$interval"
     i=$((i+1))
-    [ -n "$waiting" ] || { step "Waiting for the current song to stop before restarting Spotify…"; waiting=1; }
-    [ -e "$HOME_TESS/.installing" ] && touch "$HOME_TESS/.installing"
-    sleep 15
   done
 }
 
 echo; bold "Tess Music"; echo
 
+# --- nothing else may write to Spotify while this runs --------------------------------------------------------------
+# The lock is taken before Spotify is opened, parts are downloaded or ownership is changed: an update that starts
+# meanwhile finds it held and leaves, and an install never takes over a running update.
+# Five minutes: long enough for a routine background check to finish, short enough to wait for.
+LOCK_WAIT=300
+if [ -n "$TESS_TEST" ]; then LOCK_WAIT="${TESS_WAIT:-2}"; fi
+mkdir -p "$HOME_TESS" 2>/dev/null || fail "Tess's own folder can't be created. Check that your disk is not full and that you own \"$(dirname "$HOME_TESS")\", then run this again."
+# A person who pastes the install line should not be turned away because a routine background check happens to
+# be running: it gets a fair time to finish. Then the helpers are stopped, so nothing new starts, and the marker is
+# taken. If something of Tess's is still running after that, this run stops here and nothing has been changed.
+# An updater that is only showing its permission prompt is still a running updater. It is told to close, so a repair is
+# never made to wait for a person; one that holds either lock may be writing and is left to finish (#28).
+close_prompt() {
+  _po=$(cat "$HOME_TESS/state/prompt-owner" 2>/dev/null) || return 0
+  case $_po in updater:*) ;; *) return 0 ;; esac
+  lock_owner_alive "$_po" || return 0
+  if marker_held "$(cat "$LOCK" 2>/dev/null)" || update_lock_held; then return 0; fi
+  _pp=${_po#*:}; kill -TERM "${_pp%%:*}" 2>/dev/null || true
+}
+close_prompt
+_i=0
+while busy; do
+  [ "$_i" -ge "$LOCK_WAIT" ] && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+  [ "$_i" -eq 0 ] && step "Waiting for Tess's current update to finish…"
+  sleep 1; _i=$((_i + 1))
+done
+PAUSED=1; stop_helpers
+_i=0
+while busy; do
+  [ "$_i" -ge "$LOCK_WAIT" ] && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+  sleep 1; _i=$((_i + 1))
+done
+lock_owner="installer:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+_i=0
+while :; do
+  # the line that is judged free is the very line the claim compares against, so a run that claims in between is seen
+  _seen=$(cat "$LOCK" 2>/dev/null) || true
+  marker_held "$_seen" && fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+  _rc=0; claim_lock "$_seen" || _rc=$?
+  [ "$_rc" -eq 0 ] && break
+  [ "$_rc" -eq 3 ] && fail "Tess's own folder can't be written to. Check that your disk is not full and that you own \"$HOME_TESS\", then run this again."
+  # the marker changed while we looked, or another run holds the updater's lock: look again; a live owner stops this
+  # run here, and nothing has been changed
+  _i=$((_i + 1)); [ "$_i" -lt 5 ] || fail "Tess is already updating or repairing itself. Wait a few minutes, then run this again."
+done
+
+# A truncated file can retain its executable bit. Check the installed tools
+# as well as downloaded replacements before trusting their exit status.
+usable_executable() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+usable_patcher() {
+  usable_executable "$1/tess-patcher" && usable_executable "$1/tess-verify"
+}
+# Tess-owned folders only. A kill between the two renames leaves the original
+# under .old. Recover it under the install lock, before even looking for the verifier.
+recover_folder() {
+  [ ! -L "$1" ] && [ ! -L "$1.old" ] || return 1
+  if [ ! -e "$1" ] && [ -d "$1.old" ]; then mv "$1.old" "$1" || return 1; fi
+  [ ! -e "$1" ] || [ -d "$1" ]
+}
+switch_folder() {
+  [ -d "$1.new" ] && [ ! -L "$1.new" ] && recover_folder "$1" || return 1
+  rm -rf "$1.old" || return 1
+  if [ -d "$1" ]; then mv "$1" "$1.old" || return 1; fi
+  if ! mv "$1.new" "$1"; then recover_folder "$1"; return 1; fi
+  rm -rf "$1.old" || true
+}
+copy_folder() {
+  rm -rf "$2.new" && ditto "$1" "$2.new" && switch_folder "$2"
+}
+recover_folder "$HOME_TESS/bin/patcher" && recover_folder "$CONF/Themes/Tess" || fail "Could not recover Tess's files. Check disk space and try again."
 # --- the Mac ---------------------------------------------------------------------------------------------------
 [ "$(uname -s)" = "Darwin" ] || fail "Tess Music runs on macOS."
 MACOS=$(sw_vers -productVersion)
@@ -228,7 +421,42 @@ case "$SPOTIFY" in /*) ;; *) fail "Tess needs Spotify's full path, and found \"$
   || fail "Spotify's folder name has a line break in it, which Tess can't save. Move Spotify somewhere else and run this again."
 [ -d "$SPOTIFY/Contents/MacOS" ] && [ -f "$SPOTIFY/Contents/Info.plist" ] \
   || fail "\"$SPOTIFY\" isn't a Spotify app, so nothing was changed."
-SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null || echo 0)
+# A copy a person dragged out of a downloaded DMG carries com.apple.quarantine. macOS re-checks that app's own
+# signature the next time it opens, and Tess's changed files fail it, so the app would stop opening for good. Stripping
+# the flag or re-signing would only hide that, so this stops before anything is read, opened or changed and sends the
+# person to Spotify's own installer (D-22, #51).
+# Resolve aliases before testing the location. A removable drive is fine, a mounted disk image is temporary.
+spotify_patchable() {
+  _physical=$(cd "$1" && pwd -P) || return 1
+  case "$_physical" in
+    */AppTranslocation/*) return 1 ;;
+    /Volumes/*)
+      _vol=${_physical#/Volumes/}
+      _disk=$(diskutil info -plist "/Volumes/${_vol%%/*}" 2>/dev/null) || return 1
+      _bus=$(printf '%s' "$_disk" | plutil -extract BusProtocol raw -o - - 2>/dev/null) || return 1
+      [ "$_bus" != "Disk Image" ] || return 1 ;;
+  esac
+  # A failed attribute read is not proof that the quarantine flag is absent.
+  _attributes=$(xattr "$_physical" 2>/dev/null) || return 1
+  ! printf '%s\n' "$_attributes" | grep -qx com.apple.quarantine
+}
+# Spotify can replace its bundle at the same path while a download, backup or sleep
+# is in progress. A rollback belongs only to the build that supplied its files.
+spotify_build() {
+  spotify_patchable "$SPOTIFY" || return 1
+  _resources=$(stat -L -f '%d:%i' "$SPOTIFY/Contents/Resources" 2>/dev/null) || return 1
+  _version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || return 1
+  [ -n "$_resources" ] && [ -n "$_version" ] && printf '%s:%s\n' "$_resources" "$_version"
+}
+player_id() { stat -L -f '%d:%i' "$APPS" 2>/dev/null; }
+if ! SPOTIFY_BUILD=$(spotify_build); then
+  fail "Tess can't safely patch this copy of Spotify. It may have been dragged out of a DMG or be running from a temporary location. Tess left it alone. Use Spotify's own installer (Install Spotify.app) from https://www.spotify.com/download/mac/, open Spotify once and sign in, then try again."
+fi
+SPV=${SPOTIFY_BUILD##*:}
+same_spotify() {
+  [ "$SPOTIFY_BUILD" = "$(spotify_build)" ] && { [ -z "$1" ] || [ "$1" = "$(player_id)" ]; } ||
+    fail "Spotify changed during installation. Wait for its update to finish and run this again."
+}
 if ! ver_ge "$SPV" "$MIN_SPOTIFY"; then
   open -a "$SPOTIFY" 2>/dev/null || true
   fail "Spotify $SPV is too old for Tess (needs $MIN_SPOTIFY or newer). In Spotify open the Spotify menu → About Spotify (or Check for Updates), update, then run this again."
@@ -259,18 +487,7 @@ spotify_is_spotifys_own() {
 has_control_chars() {
   ( LC_ALL=C; case "$1" in *[[:cntrl:]]*) exit 0 ;; esac; exit 1 )
 }
-if [ ! -w "$SPOTIFY/Contents/Resources" ]; then
-  # canonicalise first, so a link or a ".." chain cannot point the chown somewhere else
-  SPOTIFY=$(cd "$SPOTIFY" && pwd -P) || fail "Spotify's folder can't be read, so nothing was changed."
-  # The name Tess was given can be clean while the one it resolves to is not: `pwd -P` follows a link whose target's
-  # name carries the line break. Refused here, before the bundle id, the signature or spctl is read.
-  has_control_chars "$SPOTIFY" \
-    && fail "Spotify's folder has a line break or another control character in its path, which Tess can't save. Move Spotify somewhere else and run this again."
-  spotify_is_spotifys_own "$SPOTIFY" \
-    || fail "The Spotify at $SPOTIFY isn't Spotify's own signed app, so Tess left it alone. Install Spotify from https://www.spotify.com/download/mac/ and run this again."
-  step "Spotify belongs to another user; asking for your password to let Tess update it"
-  run_sudo chown -R "$(id -un)" "$SPOTIFY" || fail "Couldn't get permission to update Spotify."
-fi
+
 
 # Spotify's interface must be here (stock, or modified by an earlier Tess), or Tess's own safety copy of it
 A0="$SPOTIFY/Contents/Resources/Apps"
@@ -300,13 +517,14 @@ repair_source() {
     { grep -qE "^version *= *$SPV *$" "$c" 2>/dev/null || known_stock "$b"; } && { echo "$b"; return; }
   done
 }
+recover_folder "$HOME_TESS/original-$SPV" || fail "Could not recover the safety copy of Spotify."
 REPAIR=$(repair_source || true)
 [ -f "$A0/xpui.spa" ] || [ -d "$A0/xpui" ] || [ -n "$REPAIR" ] \
   || fail "Spotify's files at $SPOTIFY are missing and there's no copy of them for Spotify $SPV on this Mac, so nothing was changed. Only reinstalling Spotify (https://www.spotify.com/download/mac/) brings them back; your account, library and downloads are kept."
 
 # --- download --------------------------------------------------------------------------------------------------
 # The signed parts list says which file of each part is current; every download is checked against it.
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d) || fail "Could not create a temporary folder. Check disk space and try again."
 step "Downloading Tess"
 CH="${TESS_CHANNEL:-${TESS_PARTS_CHANNEL:-stable}}"   # dev = internal builds (only the owner's Mac)
 # The channel is stored in the settings file and read back by sed, so only these three words are allowed.
@@ -320,7 +538,7 @@ getlist() {
 getlist components.txt && getlist components.sig || fail "Download failed. Check your connection and try again."
 # Check the signed list before the patcher is fetched or unpacked. The checker has to be the one the install line
 # already pinned. The copy inside the download is not that checker: it would approve whatever it arrived with.
-[ -n "$VERIFY" ] && [ -x "$VERIFY" ] || fail "Tess's installer was started without the signature checker from the install line, so nothing was installed."
+usable_executable "$VERIFY" || fail "Tess's installer was started without the signature checker from the install line, so nothing was installed."
 "$VERIFY" "$TMP/components.txt" "$(tr -d '\n' < "$TMP/components.sig")" || fail "Tess's download didn't pass its signature check, so nothing was installed."
 part() { awk -v n="$1" '$1 == n { print $'"$2"' }' "$TMP/components.txt"; }
 # The same forward-only rule as the updater: a repair must not install an older release or reset the rev floor.
@@ -335,6 +553,77 @@ fi
 fetch() { curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 "$(part "$1" 3)" -o "$2" && [ "$(shasum -a 256 "$2" | cut -d' ' -f1)" = "$(part "$1" 2)" ]; }
 fetch patcher "$TMP/patcher.tgz" || fail "Download failed. Check your connection and try again."
 mkdir -p "$TMP/p" && tar -xzf "$TMP/patcher.tgz" -C "$TMP/p"
+usable_patcher "$TMP/p" || fail "The patcher download is incomplete. Spotify was left alone."
+same_spotify
+# The parent can be writable while Apps itself is protected. A missing Apps folder is repaired below.
+probe_spotify() {  # sets cw, and probe to the folder that was refused
+  cw=0
+  for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
+    [ -d "$probe" ] || continue
+    "$TMP/p/tess-patcher" can-write "$probe" >/dev/null 2>&1 || { cw=$?; break; }
+  done
+}
+# Only a person at a terminal is waited for. `tess repair` run by the rescue line has no terminal and fails at once.
+# The piped install line's stdin is the script itself, so the answer is read from the terminal, never from stdin.
+TERMINAL=/dev/tty
+[ -n "$TESS_TEST" ] && TERMINAL=${TESS_TEST_TTY:-}
+someone_here() {
+  [ -z "${TESS_PERMISSION_WAITED-}" ] && [ -f "$0" ] && [ -n "$TERMINAL" ] || return 1
+  if [ -z "$TESS_TEST" ]; then [ -t 1 ] && (: < "$TERMINAL") 2>/dev/null; fi
+}
+wait_for_permission() {
+  someone_here || fail "macOS blocked Tess from updating Spotify. $APP_MGMT Then run this again."
+  # nothing is held while a person is away, and the helper is told someone is already being asked
+  release_lock; lock_owner=""; start_helpers; PAUSED=""
+  mkdir -p "$HOME_TESS/state"; ASKING=1
+  printf 'installer:%s:%s:asking\n' "$$" "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :')" > "$HOME_TESS/state/prompt-owner"
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  [ -n "$TESS_TEST" ] || open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles" 2>/dev/null || true
+  step "macOS needs your OK. $APP_MGMT"
+  _end=$(($(date +%s) + ${TESS_TEST_PERMISSION_WAIT:-600}))
+  while :; do
+    step "Press Return to try again (Ctrl-C to stop)."
+    _left=$((_end - $(date +%s))); [ "$_left" -gt 0 ] || break
+    /bin/zsh -c 'read -r -t "$1" _answer' _ "$_left" < "$TERMINAL" || break
+    probe_spotify
+    if [ "$cw" -ne 3 ]; then
+      # every check is made again, from the start and under the lock
+      rm -f "$HOME_TESS/state/prompt-owner"; rm -rf "$TMP"
+      exec /usr/bin/env TESS_PERMISSION_WAITED=1 /bin/sh "$0"
+    fi
+    step "Still blocked."
+  done
+  fail "macOS is still blocking Tess. $APP_MGMT Then run this again."
+}
+# TERM_PROGRAM is only a hint at which app macOS is judging.
+case "${TERM_PROGRAM-}" in Apple_Terminal) _term=" (Terminal)" ;; iTerm.app) _term=" (iTerm)" ;; *) _term="" ;; esac
+APP_MGMT="Open System Settings > Privacy & Security > App Management. If your terminal app$_term, or the app named in macOS's notice, is listed, turn it on."
+# before macOS 13 there is no such setting
+ver_ge "$MACOS" "13.0" || APP_MGMT="Spotify's files are locked. Check their permissions in Finder."
+probe_spotify
+case "$cw" in
+  0) ;;
+  3) wait_for_permission ;;
+  4)
+  owner=$(stat -f %u "$probe" 2>/dev/null) || fail "Couldn't check who owns Spotify. Nothing was changed."
+  [ "$owner" != "$(id -u)" ] || fail "Spotify's files are not writable. Check their permissions in Finder and run this again."
+  # canonicalise first, so a link or a ".." chain cannot point the chown somewhere else
+  SPOTIFY=$(cd "$SPOTIFY" && pwd -P) || fail "Spotify's folder can't be read, so nothing was changed."
+  # The name Tess was given can be clean while the one it resolves to is not: `pwd -P` follows a link whose target's
+  # name carries the line break. Refused here, before the bundle id, the signature or spctl is read.
+  has_control_chars "$SPOTIFY" \
+    && fail "Spotify's folder has a line break or another control character in its path, which Tess can't save. Move Spotify somewhere else and run this again."
+  spotify_is_spotifys_own "$SPOTIFY" \
+    || fail "The Spotify at $SPOTIFY isn't Spotify's own signed app, so Tess left it alone. Install Spotify from https://www.spotify.com/download/mac/ and run this again."
+  step "Spotify belongs to another user; asking for your password to let Tess update it"
+  run_sudo chown -R "$(id -un)" "$SPOTIFY" || fail "Couldn't get permission to update Spotify."
+  for probe in "$SPOTIFY/Contents/Resources" "$A0"; do
+    [ -d "$probe" ] || continue
+    "$TMP/p/tess-patcher" can-write "$probe" >/dev/null 2>&1 || fail "Spotify is still blocked. Check App Management and file permissions."
+  done
+  ;;
+  *) fail "Couldn't check whether Tess may change Spotify (code $cw). Nothing was changed." ;;
+esac
 fetch theme "$TMP/theme.tgz" || fail "Download failed. Check your connection and try again."
 fetch updater "$TMP/updater.sh" || fail "Download failed. Check your connection and try again."
 fetch mini "$TMP/mini.zip" || rm -f "$TMP/mini.zip"
@@ -342,23 +631,26 @@ fetch doctor "$TMP/doctor.sh" || rm -f "$TMP/doctor.sh"
 for n in installer uninstall wake command; do
   fetch "$n" "$TMP/$n.sh" && zsh -n "$TMP/$n.sh" || rm -f "$TMP/$n.sh"
 done
-mkdir -p "$HOME_TESS/bin"
-rm -rf "$HOME_TESS/bin/patcher"; ditto "$TMP/p" "$HOME_TESS/bin/patcher"
+mkdir -p "$TMP/theme" && tar -xzf "$TMP/theme.tgz" -C "$TMP/theme" && [ -s "$TMP/theme/Tess/theme.js" ] || fail "The theme download is incomplete. Spotify was left alone."
+[ -s "$TMP/updater.sh" ] && zsh -n "$TMP/updater.sh" || fail "The updater download is incomplete. Spotify was left alone."
+mkdir -p "$HOME_TESS/bin" "$CONF/Themes"
+copy_folder "$TMP/p" "$HOME_TESS/bin/patcher" || fail "Could not save the patcher. Check disk space and try again."
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
 chmod +x "$PATCHER" "$HOME_TESS/bin/patcher/tess-verify"
 
-# --- pause the update helper while we work (it must never run at the same time) --------------------------------------
-real_launchctl || launchctl bootout "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 || true
-mkdir -p "$HOME_TESS"; touch "$HOME_TESS/.installing"; PAUSED=1
-
 # --- quit Spotify, undo any earlier patching ---------------------------------------------------------------------
-if [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; then
-  WAS_RUNNING=1; wait_for_idle; step "Closing Spotify"
+same_spotify
+if [ -n "$TESS_TEST" ]; then
+  if [ "$TESS_TEST_SPOTIFY_RUNNING" = 1 ]; then wait_for_idle; fi
+elif pgrep -x Spotify >/dev/null; then
+  wait_for_idle; same_spotify
+  WAS_RUNNING=1; step "Closing Spotify"
   pkill -TERM -x Spotify 2>/dev/null || true
   i=0; while pgrep -x Spotify >/dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
   pkill -KILL -x Spotify 2>/dev/null || true
 fi
 if [ -d "$SPOTIFY/Contents/Resources/Apps/xpui" ]; then
+  same_spotify
   # Spotify was already modified (an earlier Tess, or Spicetify): put it back to stock first
   if [ -f "$CONF/config-xpui.ini" ]; then "$PATCHER" config spotify_path "$SPOTIFY/Contents/Resources" >/dev/null 2>&1; "$PATCHER" restore --no-restart >/dev/null 2>&1 || true
   elif [ -z "$TESS_TEST" ] && command -v spicetify >/dev/null 2>&1 && spicetify -c 2>/dev/null | xargs grep -q "spotify_path *= *$SPOTIFY" 2>/dev/null; then step "Spicetify found: restoring stock Spotify first"; spicetify restore >/dev/null 2>&1 || true
@@ -369,7 +661,7 @@ fi
 # --- keep the original interface files, so nothing can be lost ------------------------------------------------------
 APPS="$SPOTIFY/Contents/Resources/Apps"
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
-# checked, then two renames swap them, and if anything fails the original stays. Never delete-then-copy: a block
+# checked, then exchanged with the original where the filesystem supports it. Never delete-then-copy: a block
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
 # tess-patcher, not in this script: macOS's App Management protection judges the program that asks, so the signed
 # patcher (which the user has already allowed) does it, exactly as it does for the theme itself.
@@ -381,26 +673,33 @@ swap_apps() {
 if [ ! -f "$APPS/xpui.spa" ] && [ -n "$REPAIR" ]; then
   # put back this exact Spotify version's own interface files from the copy found above
   step "Putting back Spotify's own files"
+  same_spotify
   swap_apps "$REPAIR" || fail "Couldn't put Spotify's files back; Spotify was left as it was."
 fi
 [ -f "$APPS/xpui.spa" ] || fail "Spotify's files look incomplete. Reinstall Spotify from https://www.spotify.com/download/mac/ and run this again."
+same_spotify
+ORIGINAL_PLAYER=$(player_id) || fail "Could not check Spotify's player."
 ORIG="$HOME_TESS/original-$SPV"
 # the new safety copy is complete before any older one is removed
 rm -rf "$ORIG.new"
 ditto "$APPS" "$ORIG.new" || { rm -rf "$ORIG.new"; fail "Couldn't make a safety copy of Spotify's files; nothing was changed."; }
-for o in "$HOME_TESS"/original-*; do [ "$o" = "$ORIG.new" ] || rm -rf "$o"; done
-mv "$ORIG.new" "$ORIG"
+same_spotify "$ORIGINAL_PLAYER"
+[ -s "$ORIG.new/xpui.spa" ] && cmp -s "$APPS/xpui.spa" "$ORIG.new/xpui.spa" && switch_folder "$ORIG" || fail "Could not save Spotify's original files."
+for o in "$HOME_TESS"/original-*; do [ "$o" = "$ORIG" ] || rm -rf "$o"; done
 put_back() {
-  swap_apps "$ORIG" || { rm -f "$HOME_TESS/.installing"; return 1; }
-  rm -f "$HOME_TESS/.installing"
+  same_spotify
+  if [ -s "$APPS/xpui.spa" ]; then
+    same_spotify "$ORIGINAL_PLAYER"
+    cmp -s "$APPS/xpui.spa" "$ORIG/xpui.spa"
+  else
+    swap_apps "$ORIG"
+  fi
 }
 
 # --- install the theme --------------------------------------------------------------------------------------------
 step "Installing Tess into Spotify"
 "$PATCHER" -c >/dev/null 2>&1 || true
-mkdir -p "$CONF/Themes"
-rm -rf "$CONF/Themes/Tess"
-tar -xzf "$TMP/theme.tgz" -C "$CONF/Themes"
+copy_folder "$TMP/theme/Tess" "$CONF/Themes/Tess" || fail "Could not save the theme. Check disk space and try again."
 "$PATCHER" config spotify_path "$SPOTIFY/Contents/Resources" >/dev/null
 "$PATCHER" config current_theme Tess >/dev/null
 "$PATCHER" config color_scheme base >/dev/null
@@ -408,10 +707,11 @@ tar -xzf "$TMP/theme.tgz" -C "$CONF/Themes"
 "$PATCHER" config check_spicetify_update 0 >/dev/null
 "$PATCHER" config home_config 0 >/dev/null
 rm -rf "$CONF/Backup" 2>/dev/null || true
+same_spotify "$ORIGINAL_PLAYER"
 if ! "$PATCHER" backup apply --no-restart >"$TMP/apply.log" 2>&1; then
   put_back || fail "Tess couldn't put Spotify's files back, so Spotify may not open. Run the install line again, or reinstall Spotify (https://www.spotify.com/download/mac/); your account, library and downloads are kept."
   if grep -q "operation not permitted" "$TMP/apply.log"; then
-    fail "macOS blocked Tess from updating Spotify. Open System Settings > Privacy & Security > App Management, turn on tess-patcher (and your terminal app), then run this again."
+    fail "macOS blocked Tess partway, so Spotify was left with its own look. $APP_MGMT Then run this again."
   fi
   tail -5 "$TMP/apply.log" 2>/dev/null || true
   fail "Couldn't apply Tess to Spotify $SPV. Spotify was put back exactly as it was."
@@ -428,17 +728,9 @@ put "$TMP/updater.sh" "$HOME_TESS/updater.sh"
 { env_line SPOTIFY "$SPOTIFY"
   if [ -n "$TESS_TEST" ]; then env_line TESS_CONFIG "$CONF"; fi
   if [ "$CH" != stable ]; then env_line TESS_PARTS_CHANNEL "$CH"; fi
-} > "$HOME_TESS/updater.env" || fail "Couldn't save Tess's settings; nothing else was changed."
+} > "$HOME_TESS/updater.env.new" && mv -f "$HOME_TESS/updater.env.new" "$HOME_TESS/updater.env" || fail "Couldn't save Tess's settings; nothing else was changed."
 mkdir -p "$HOME_TESS/state"
 OLD_MINI=$(cat "$HOME_TESS/state/mini" 2>/dev/null || true)
-for n in patcher theme updater mini doctor installer uninstall wake command; do
-  { [ "$n" = mini ] && [ ! -s "$TMP/mini.zip" ]; } || { [ "$n" = doctor ] && [ ! -s "$TMP/doctor.sh" ]; } && continue
-  [ -n "$(part "$n" 2)" ] || continue
-  case "$n" in installer|uninstall|wake|command) [ -s "$TMP/$n.sh" ] || continue ;; esac
-  part $n 2 > "$HOME_TESS/state/$n"
-done
-awk '$1 == "version" { print $2 }' "$TMP/components.txt" > "$HOME_TESS/state/version"
-if [ -n "$rev" ]; then echo "$rev" > "$HOME_TESS/state/rev-$CH"; fi
 [ -s "$TMP/doctor.sh" ] && put "$TMP/doctor.sh" "$HOME_TESS/doctor.sh"
 for n in installer uninstall wake; do
   if [ -s "$TMP/$n.sh" ]; then put "$TMP/$n.sh" "$HOME_TESS/$n.sh"; fi
@@ -531,27 +823,222 @@ case "$0" in
     fi
     ;;
 esac
+# A sandbox names every folder itself: a copied Tess folder still says where the real Spotify is.
+if [ -n "$TESS_TEST" ] && { [ -z "$TESS_HOME" ] || [ -z "$TESS_CONFIG" ] || [ -z "$TESS_SPOTIFY" ]; }; then
+  echo "TESS_TEST needs TESS_HOME, TESS_CONFIG and TESS_SPOTIFY"; exit 1
+fi
 HOME_TESS="${TESS_HOME:-$HOME/Library/Application Support/Tess}"
 [ -f "$HOME_TESS/updater.env" ] && . "$HOME_TESS/updater.env"
 CONF="${TESS_CONFIG:-$HOME/.config/tess-patcher}"
 [ -n "$TESS_CONFIG" ] && export SPICETIFY_CONFIG="$TESS_CONFIG"
 PATCHER="$HOME_TESS/bin/patcher/tess-patcher"
-echo; printf '\033[1m%s\033[0m\n\n' "Removing Tess Music"
-# A launchd label is per user. A sandbox must not call /bin/launchctl, which is the owner's real job.
-real_launchctl() { [ -n "$TESS_TEST" ] && [ "$(command -v launchctl)" = /bin/launchctl ]; }
-real_launchctl || launchctl enable "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
-if [ -z "$TESS_TEST" ]; then
-  for a in music.tess.guard music.tess.mini music.tess.rescue music.tess.wake; do
-    launchctl bootout "gui/$(id -u)/$a" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$a.plist"
-  done
-  if pgrep -x Spotify >/dev/null; then osascript -e 'tell application "Spotify" to quit' >/dev/null 2>&1; sleep 2; fi
+BACKUP="${SPICETIFY_STATE:-$HOME/.local/state/tess-patcher/Backup}"
+LA="$HOME/Library/LaunchAgents"
+WAIT=30
+if [ -n "$TESS_TEST" ]; then
+  BACKUP="${SPICETIFY_STATE:-$TESS_CONFIG/state}"; LA="${TESS_LAUNCH_AGENTS:-$TESS_HOME/LaunchAgents}"; WAIT="${TESS_WAIT:-2}"
 fi
-[ -x "$PATCHER" ] && "$PATCHER" restore --no-restart >/dev/null 2>&1 || true
+echo; printf '\033[1m%s\033[0m\n\n' "Removing Tess Music"
+# A launchd label is per user, and so is the running Spotify. A sandbox must reach neither: it may only use stand-ins.
+real() { [ -n "$TESS_TEST" ] && [ "$(command -v "$1")" = "$2" ]; }
+lctl() { real launchctl /bin/launchctl && return 1; launchctl "$@" >/dev/null 2>&1; }
+spotify_open() { real pgrep /usr/bin/pgrep && return 1; pgrep -x Spotify >/dev/null; }
+quit_spotify() { real osascript /usr/bin/osascript && return 1; osascript -e 'tell application "Spotify" to quit' >/dev/null 2>&1; }
+
+# Anything of Tess's that can write to Spotify's folder, including a patcher that outlived the updater that started it.
+busy() {
+  ps -axww -o command= 2>/dev/null | TESS_DIR="$HOME_TESS" LC_ALL=C awk '
+    BEGIN { n = split("/updater.sh /installer.sh /doctor.sh /bin/patcher/tess-patcher", name, " ") }
+    { for (i = 1; i <= n; i++) if (index($0, ENVIRON["TESS_DIR"] name[i])) found = 1 }
+    END { exit !found }' && return 0
+  # An updater keeps a kernel lock on .installing.guard for its whole run, so one started by hand, or one that has only
+  # just started, is noticed even before it writes the marker. Probed, never held: this script takes that lock only
+  # for the moment it takes the marker.
+  [ -e "$HOME_TESS/.installing.guard" ] || return 1
+  _bl=0
+  /bin/zsh -c 'zmodload zsh/system 2>/dev/null || exit 2; zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 0; exit 1' _ "$HOME_TESS/.installing.guard" || _bl=$?
+  [ "$_bl" -eq 0 ]
+}
+wait_until_idle() { _n=0; while busy; do [ "$_n" -ge "$WAIT" ] && return 1; sleep 1; _n=$((_n + 1)); done; }
+
+# Only what is in Spotify's folder says whether it is clean. The patcher can fail and leave it clean, or the reverse.
+stock() { [ -f "$1/xpui.spa" ] && [ -s "$1/xpui.spa" ] && [ ! -e "$1/xpui" ]; }
+# An archive that opens, passes its checksums, and holds its page and the scripts that page loads. A cut-off one would
+# leave Spotify a blank window. unzip is on every Mac.
+sound() {  # <.spa>
+  [ -f "$1" ] && unzip -tqq "$1" >/dev/null 2>&1 || return 1
+  # Read as one line, so a tag split across lines is still found.
+  _page=$(unzip -p "$1" index.html 2>/dev/null | LC_ALL=C tr '\n\r\t' '   ')
+  # Spotify's pages end with </html>. One that does not was cut off, however many scripts it had got through.
+  case ${_page%"${_page##*[![:space:]]}"} in *"</"[Hh][Tt][Mm][Ll]">") ;; *) return 1 ;; esac
+  _own=""
+  for _js in $(printf '%s\n' "$_page" | grep -o "<script[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"'][^\"']*[\"'][^>]*>" |
+    sed "s/.*[[:space:]]src[[:space:]]*=[[:space:]]*[\"']//; s/[\"'].*//; s/[?#].*//"); do
+    case $_js in *://*|//*|*xpui-modules.js) continue ;; esac
+    [ "$(unzip -p "$1" "${_js#/}" 2>/dev/null | wc -c)" -gt 0 ] || return 1
+    _own=1
+  done
+  [ -n "$_own" ]
+}
+# A copy that can restore this Spotify: a whole player, and a whole sign-in app when there is one to put back.
+whole() {
+  stock "$1" && sound "$1/xpui.spa" || return 1
+  [ -e "$1/login.spa" ] || [ -e "$APPS/login" ] || [ -e "$APPS/login.spa" ] || return 0
+  sound "$1/login.spa"
+}
+
+LOADED=""; lock_owner=""; STAGED=""
+LOCK="$HOME_TESS/.installing"
+# One lock rule for installing, updating and removing (#229). .installing holds one line naming the run that owns it,
+# <kind>:<pid>:<start>:<random>. A run takes it only when that owner is gone, and only the owner removes it, so a
+# removal can never take over or delete a running update's lock. The start time tells a reused process number apart
+# from the owner. An older Tess wrote an empty marker, or a line of three fields (<kind>:<pid>:<nonce>); an empty one
+# names nobody and is left alone, because the process check above already proved nothing runs.
+# Terminal and launchd can have different locales, and the time zone can change during sleep.
+lock_owner_alive() {  # <marker line>: 0 while the run that wrote it is still going
+  case $1 in *:*:*:*) ;; *) return 1 ;; esac
+  _lo=${1#*:}; _lp=${_lo%%:*}; _lo=${_lo#*:}; _ls=${_lo%%:*}
+  kill -0 "$_lp" 2>/dev/null || return 1
+  [ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$_lp" 2>/dev/null | tr -d ' :')" = "$_ls" ]
+}
+marker_held() {  # <marker line>: 0 while the run that wrote it could still be going
+  case $1 in
+    *:*:*:*) lock_owner_alive "$1" && return 0 ;;
+    # an older Tess: <kind>:<pid>:<nonce>, with no start time to tell a reused process number apart
+    *:*:*) _mh=${1#*:}; _mh=${_mh%%:*}
+      kill -0 "$_mh" 2>/dev/null && [ -z "$(find "$LOCK" -mmin +30 2>/dev/null)" ] && return 0 ;;
+  esac
+  return 1
+}
+# Take the marker in one step, under the updater's kernel lock, so two runs can never both decide they own it:
+# whoever holds the lock looks at the marker again and writes its own line. The lock is held for this moment only.
+#   $1 the marker line that was judged free. 0 taken; 1 it changed while we looked; 2 another run holds the lock;
+#   3 could not write
+claim_lock() {
+  : >> "$LOCK.guard" 2>/dev/null || return 3
+  _cl_rc=0
+  /bin/zsh -c '
+    zmodload zsh/system 2>/dev/null || exit 3
+    zsystem flock -t 0 -f fd "$1" 2>/dev/null || exit 2
+    [ -d "$2" ] && rm -rf "$2"
+    [ "$(cat "$2" 2>/dev/null)" = "$4" ] || exit 1
+    printf "%s\n" "$3" > "$2.new" && mv -f "$2.new" "$2" || exit 3
+  ' _ "$LOCK.guard" "$LOCK" "$lock_owner" "$1" || _cl_rc=$?
+  return "$_cl_rc"
+}
+release_lock() {
+  [ -n "$lock_owner" ] && [ "$(cat "$LOCK" 2>/dev/null)" = "$lock_owner" ] && rm -f "$LOCK"
+  return 0
+}
+stop() {  # what went wrong, then what to do about it
+  trap '' HUP INT TERM
+  [ -n "$STAGED" ] && rm -rf "$STAGED"
+  release_lock
+  _off=""
+  for a in $LOADED; do
+    # launchd can still be letting go of the old one for a moment
+    for _try in 1 2 3; do lctl bootstrap "gui/$(id -u)" "$LA/$a.plist" && break; sleep 1; done
+    lctl print "gui/$(id -u)/$a" && continue
+    case $a in *.guard) _what="automatic updates" ;; *.wake) _what="the quick update check" ;; *) _what="Tess Mini" ;; esac
+    _off="${_off:+$_off, }$_what"
+  done
+  echo "  Tess was not removed. $1"
+  echo "  $2"
+  [ -n "$_off" ] && echo "  Turned off for now: $_off. To turn that back on, run \"$HOME_TESS/tess\" doctor, or log out and in."
+  echo "  Everything Tess needs to repair Spotify is still on this Mac."
+  echo
+  exit 1
+}
+trap 'stop "It was interrupted." "Run it again to finish."' HUP INT TERM
+
+# --- which Spotify ---
+SPOTIFY="${TESS_SPOTIFY:-$SPOTIFY}"
+# The app itself, whatever state it is in: a swap that was cut off can leave its interface folder missing, and Tess's copy
+# is then the only way back. Only an app that is not there at all counts as deleted.
+is_app() { [ -n "$1" ] && [ -e "$1" ]; }
+if ! is_app "$SPOTIFY"; then
+  case "$SPOTIFY" in
+    /Volumes/*)
+      _drive=${SPOTIFY#/Volumes/}; _drive=${_drive%%/*}
+      [ -d "/Volumes/$_drive" ] || stop "Spotify is on the drive \"$_drive\", which is not connected." "Connect that drive, then run this again." ;;
+  esac
+  SPOTIFY=""
+  if [ -n "$TESS_TEST" ]; then set -- "$TESS_APPLICATIONS"; else set -- /Applications "$HOME/Applications"; fi
+  for d in "$@"; do [ -z "$SPOTIFY" ] && [ -n "$d" ] && is_app "$d/Spotify.app" && SPOTIFY="$d/Spotify.app"; done
+fi
+APPS="$SPOTIFY/Contents/Resources/Apps"
+
+# --- nothing else may write to Spotify from here on ---
+wait_until_idle || true
+# Rescue is not in this list: it may be what started this script, and a Mac that could not be cleaned still needs it.
+for a in music.tess.guard music.tess.wake music.tess.mini; do
+  lctl print "gui/$(id -u)/$a" || continue
+  LOADED="$LOADED $a"
+  lctl bootout "gui/$(id -u)/$a"
+  # bootout can return before the job is gone; one that stays could update Tess in the middle of this
+  _n=0
+  while lctl print "gui/$(id -u)/$a"; do
+    [ "$_n" -ge "$WAIT" ] && stop "One of Tess's background helpers would not stop." "Restart your Mac, then run this again."
+    sleep 1; _n=$((_n + 1))
+  done
+done
+wait_until_idle || stop "Tess is still updating or repairing itself." "Wait a few minutes, then run this again."
+# With nothing running, a lock is only what a run that died left behind — unless its owner is still alive.
+if [ -d "$HOME_TESS" ]; then
+  lock_line=$(cat "$LOCK" 2>/dev/null)
+  if marker_held "$lock_line"; then stop "Tess is still installing, updating or removing itself." "Wait a few minutes, then run this again."; fi
+  lock_owner="uninstaller:$$:$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$ 2>/dev/null | tr -d ' :'):$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+  _cl=0; claim_lock "$lock_line" || _cl=$?
+  case $_cl in
+    0) ;;
+    1|2) stop "Tess is still installing, updating or removing itself." "Wait a few minutes, then run this again." ;;
+    *) stop "Tess's own folder can't be written to." "Check that your disk is not full and that you own \"$HOME_TESS\", then run this again." ;;
+  esac
+fi
+
+# --- put Spotify back ---
+if [ -n "$SPOTIFY" ] && ! stock "$APPS"; then
+  if spotify_open; then
+    quit_spotify
+    _n=0; while spotify_open && [ "$_n" -lt "$((WAIT / 2 + 1))" ]; do sleep 1; _n=$((_n + 1)); done
+    spotify_open && stop "Spotify is still open." "Quit Spotify, then run this again."
+  fi
+  [ -x "$PATCHER" ] || stop "The part of Tess that changes Spotify is missing." "Run \"$HOME_TESS/tess\" repair, then run this again."
+  # Files from another version would leave Spotify unable to start, so only an exact match is ever used.
+  SPV=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$SPOTIFY/Contents/Info.plist" 2>/dev/null) || SPV=""
+  _from=""
+  if [ -n "$SPV" ] && whole "$HOME_TESS/original-$SPV"; then
+    _from="$HOME_TESS/original-$SPV"
+  elif [ -n "$SPV" ] && whole "$BACKUP" && [ "$(awk -F' *= *' '/^\[/ { in_backup = ($0 ~ /^\[Backup\]/) } in_backup && $1 == "version" { print $2; exit }' "$CONF/config-xpui.ini" 2>/dev/null)" = "$SPV" ]; then
+    STAGED=$(mktemp -d) && cp "$BACKUP"/*.spa "$STAGED/" && _from="$STAGED"
+  fi
+  [ -n "$_from" ] || stop "Tess has no copy of Spotify's own files for version ${SPV:-unknown}." "Reinstall Spotify from https://www.spotify.com/download/mac/ (or move it to the Trash if you no longer want it), then run this again."
+  _rc=0; "$PATCHER" swap-apps "$APPS" "$_from" >/dev/null 2>&1 || _rc=$?
+  if ! stock "$APPS"; then
+    case $_rc in
+      3) stop "macOS did not let Tess change Spotify." "Open System Settings > Privacy & Security > App Management, turn on tess-patcher, then run this again." ;;
+      4) stop "Spotify's files belong to another user of this Mac." "Run this from the account that installed Spotify, or reinstall Spotify." ;;
+      *) stop "Tess's changes are still in Spotify." "Run this again. If that does not help, reinstall Spotify from https://www.spotify.com/download/mac/, then run this again." ;;
+    esac
+  fi
+fi
+
+# --- Spotify is clean: remove Tess ---
+trap '' HUP INT TERM
+[ -n "$STAGED" ] && rm -rf "$STAGED"
 [ -z "$TESS_TEST" ] && rm -rf "$HOME/Applications/Tess Mini.app"
 rm -rf "$HOME_TESS" "$CONF"
-echo "  Spotify is back to normal. (Your Spotify account, library and downloads were never touched.)"
+if [ -n "$SPOTIFY" ]; then
+  echo "  Spotify is back to normal. (Your Spotify account, library and downloads were never touched.)"
+else
+  echo "  Tess is removed. Spotify isn't on this Mac, so there was nothing to put back."
+fi
 echo
+for a in music.tess.guard music.tess.wake music.tess.mini music.tess.rescue; do rm -f "$LA/$a.plist"; done
+# "tess rescue off" is remembered by launchd, so a later install would start with rescue off for no visible reason.
+lctl enable "gui/$(id -u)/music.tess.rescue"
+lctl bootout "gui/$(id -u)/music.tess.rescue"
+exit 0
 TESS_UNINSTALL
   chmod +x "$HOME_TESS/uninstall.sh"
 fi
@@ -567,7 +1054,6 @@ if [ -x "$RESCUE_SRC/tess-rescue-verify" ] && [ -f "$RESCUE_SRC/rescue.sh" ]; th
   [ -n "$RESCUE_FRESH" ] && TESS_HOME="$HOME_TESS" /bin/zsh "$HOME_TESS/rescue/rescue.sh" --adopt >/dev/null 2>&1 || true
 fi
 rm -f "$HOME_TESS/reapply.sh"
-rm -f "$HOME_TESS/.installing"
 
 # --- the tess command ----------------------------------------------------------------------------------------------
 if [ -s "$TMP/command.sh" ]; then
@@ -663,10 +1149,44 @@ order_group() {  # <rescue folder>
   [ -f "$_og" ] || return 0
   _op=$(sed -n '1p' "$_og" 2>/dev/null | tr -d '[:space:]')
   _started=$(sed -n '2p' "$_og" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-  case $_op in ''|*[!0-9]*) return 0 ;; esac
+  case $_op in ''|0*|*[!0-9]*) return 0 ;; esac
   [ -n "$_started" ] || return 0
+  _stat=$(ps -o stat= -p "$_op" 2>/dev/null | tr -d ' ')
+  case $_stat in
+    *Z*)
+      # The leader is a zombie: it can exit while a child (the patcher, ditto, curl) is still working, and the group
+      # outlives it. Its number cannot be reused while the zombie holds it, and its start time still reads true, so
+      # the record must match it; then a member naming Tess's own folder is the order's (#116).
+      [ "$(LC_ALL=C ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$_started" ] || return 0
+      ps -axo pgid=,stat=,command= 2>/dev/null | LC_ALL=C TESS_ORDER_PATH="$T" awk -v g="$_op" '
+        $1 == g {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +/, "", c)
+          if ($2 !~ /^Z/ && index(c, ENVIRON["TESS_ORDER_PATH"])) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+    '')
+      # A leaderless order cannot be identified by the group number alone. A member must have started
+      # during the recorded order, and the record itself must still be within the stop window.
+      _start_sec=$(LC_ALL=C date -j -f '%a %b %e %T %Y' "$_started" +%s 2>/dev/null) || return 0
+      _now_sec=$(date +%s) || return 0
+      case $_start_sec:$_now_sec in :*|*:|*[!0-9:]*) return 0 ;; esac
+      _age=$((_now_sec - _start_sec))
+      [ "$_age" -ge 0 ] && [ "$_age" -le 4500 ] || return 0
+      ps -axo pgid=,stat=,etime=,command= 2>/dev/null | LC_ALL=C TESS_ORDER_PATH="$T" awk -v g="$_op" -v age="$_age" '
+        $1 == g && $2 !~ /^Z/ && $3 ~ /^[0-9][0-9]:[0-5][0-9](:[0-5][0-9])?$/ {
+          c = $0
+          sub(/^ *[0-9]+ +[^ ]+ +[^ ]+ +/, "", c)
+          n = split($3, a, ":")
+          s = n == 3 ? a[1] * 3600 + a[2] * 60 + a[3] : a[1] * 60 + a[2]
+          if (s <= age && index(c, ENVIRON["TESS_ORDER_PATH"])) found = 1
+        }
+        END { exit !found }' && echo "$_op"
+      return 0 ;;
+  esac
   [ "$(ps -o pgid= -p "$_op" 2>/dev/null | tr -d ' ')" = "$_op" ] || return 0
-  _now=$(ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  _now=$(LC_ALL=C ps -o lstart= -p "$_op" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   [ "$_now" = "$_started" ] || return 0
   case "$(ps -o command= -p "$_op" 2>/dev/null)" in
     *"$T"*) echo "$_op" ;;
@@ -683,12 +1203,25 @@ stop_order() {  # <rescue folder> -> prints "stopped" when it stopped something
   kill -TERM -- "-$_sp" 2>/dev/null || true
   _n=0
   while kill -0 -- "-$_sp" 2>/dev/null && [ "$_n" -lt 10 ]; do sleep 1; _n=$((_n + 1)); done
-  kill -KILL -- "-$_sp" 2>/dev/null || true
+  if [ "$(order_group "$1")" = "$_sp" ]; then kill -KILL -- "-$_sp" 2>/dev/null || true; fi
   rm -f "$1/order.pid"
   echo stopped
 }
 case "$1" in
-  update) /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
+  update)
+    # While Tess is waiting for permission, the helper must do the looking: macOS judges a terminal separately.
+    if [ -f "$T/state/permission" ]; then
+      touch "$T/state/permission-retry"
+      if lctl kickstart "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1; then
+        echo "Tess is checking again in the background. A notification tells you the result."
+        exit 0
+      fi
+      # Looking from this terminal would answer for the terminal, not the helper. The request stays for the helper.
+      echo "Tess couldn't start its background helper, so it hasn't checked yet. Your request is saved."
+      echo "Log out and back in (or restart this Mac) to start it."
+      exit 1
+    fi
+    /usr/bin/env TESS_FORCE=1 /bin/zsh "$T/updater.sh" ;;
   repair) V="$T/bin/patcher/tess-verify"; [ -x "$V" ] || { echo "Tess's verifier is missing; run the install line to repair Tess."; exit 1; }; exec /usr/bin/env TESS_CHANNEL="$(channel)" TESS_VERIFY="$V" /bin/sh "$T/installer.sh" ;;
   uninstall) exec /bin/sh "$T/uninstall.sh" ;;
   doctor) /bin/zsh "$T/doctor.sh" ;;
@@ -712,7 +1245,16 @@ case "$1" in
         lctl disable "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         # Stop the order while rescue.sh (the job's main process) is still alive to log and report it; bootout TERMs it.
         STOPPED=$(stop_order "$T/rescue")
-        if [ -n "$STOPPED" ]; then _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done; fi
+        if [ -n "$STOPPED" ]; then
+          # Only a running rescue.sh can log the stop and clear the file. When it has already died the wait would run
+          # its whole 40 s for a file nobody will read; the next order clears it before it runs (#116).
+          if ps -axo stat=,command= 2>/dev/null | LC_ALL=C TESS_RESCUE_SCRIPT="$T/rescue/rescue.sh" awk '
+            $1 !~ /^Z/ && index($0, ENVIRON["TESS_RESCUE_SCRIPT"]) { found = 1 }
+            END { exit !found }'
+          then
+            _w=0; while [ -f "$T/rescue/order.stop" ] && [ "$_w" -lt 40 ]; do sleep 1; _w=$((_w + 1)); done
+          fi
+        fi
         lctl bootout "gui/$(id -u)/music.tess.rescue" >/dev/null 2>&1 || true
         rm -f "$LA/music.tess.rescue.plist"
         [ -n "$STOPPED" ] && echo "An order that had already started was stopped."
@@ -759,11 +1301,46 @@ case "$1" in
          else echo "The Tess rescue line is on. (tess rescue off)"; fi ;;
     esac ;;
   status)
+    # Three different things, never one number: the release list last accepted, the theme files in Spotify, and what
+    # Spotify is running right now. "unknown" whenever there is no fresh proof (#28).
     VERSION=$(cat "$T/state/version" 2>/dev/null || echo unknown)
-    echo "Tess $VERSION ($(channel))"
+    echo "Latest release seen:    $VERSION ($(channel))"
+    APPSDIR="$( . "$T/updater.env" >/dev/null 2>&1; printf '%s' "$SPOTIFY" )/Contents/Resources/Apps"
+    INSTALLED=unknown
+    if [ -f "$APPSDIR/xpui.spa" ] && [ ! -d "$APPSDIR/xpui" ]; then
+      INSTALLED="none (Spotify is stock)"
+    elif [ -f "$T/state/theme-valid" ] && [ -f "$APPSDIR/xpui/extensions/theme.js" ]; then
+      read -r TV TC TH < "$T/state/theme-valid" || true
+      if [ "$TC" = "$(channel)" ] && [ "$TH" = "$(shasum -a 256 "$APPSDIR/xpui/extensions/theme.js" | cut -d' ' -f1)" ]; then
+        INSTALLED="from $TV"
+      fi
+    fi
+    echo "Installed theme files:  $INSTALLED"
+    RUNNING=unknown
+    if { [ -n "$TESS_TEST" ] && [ "${TESS_TEST_SPOTIFY_RUNNING-}" = 1 ]; } || { [ -z "$TESS_TEST" ] && pgrep -x Spotify >/dev/null; }; then
+      if [ -f "$T/state/running" ]; then
+        read -r RV RT < "$T/state/running" || true
+        case $RT in ''|*[!0-9]*) RT=0 ;; esac
+        AGE=$(($(date +%s) - RT))
+        if [ "$AGE" -ge 0 ] && [ "$AGE" -lt 150 ]; then RUNNING="$RV (seen $AGE s ago)"; fi
+      fi
+    else
+      RUNNING="unknown (Spotify is not running)"
+    fi
+    echo "Running in Spotify:     $RUNNING"
+    if [ -f "$T/state/permission" ]; then
+      if grep -qx granted=1 "$T/state/permission"; then
+        echo "Waiting:                Tess is allowed; it finishes once music is paused"
+      else
+      USED=$(sed -n 's/^used=//p' "$T/state/permission")
+      echo "Waiting:                a Tess update needs your OK (asked $USED of 3)"
+      fi
+      echo "  Open System Settings > Privacy & Security > App Management. If tess-patcher, or the app named in macOS's notice,"
+      echo "  is listed, turn it on. Then run: \"$T/tess\" update"
+    fi
     lctl print "gui/$(id -u)/music.tess.guard" >/dev/null 2>&1 && echo "Updater: running" || echo "Updater: stopped"
     lctl print "gui/$(id -u)/music.tess.wake" >/dev/null 2>&1 && echo "Wake check: running" || echo "Wake check: stopped"
-    FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1)
+    FP=$(shasum -a 256 "$T/rescue/tess-rescue-verify" 2>/dev/null | cut -d' ' -f1 | tr -d '\\')
     [ -n "$FP" ] || FP=not-installed
     ORD=$(order_group "$T/rescue")
     # Status is how a person checks the line. "On" with no verifier describes a line that is not there.
@@ -789,7 +1366,9 @@ case "$1" in
     [ -f "$T/reports-off" ] && echo "Reports: off" || echo "Reports: on"
     # Pending means the update did not pop the notice up (a test, or the popup did not run). Print it once.
     # An older script is not limited to the five actions, so it gets the same words the installer uses.
-    if [ -f "$T/state/rescue-notice-pending" ]; then
+    # Only a line that is on and installed has anything to tell: after `rescue off`, or with no verifier, the text would
+    # be false, and marking it seen would mean a Mac was never told when the line came back (#116).
+    if [ -f "$T/state/rescue-notice-pending" ] && [ ! -f "$T/rescue-off" ] && [ -x "$T/rescue/tess-rescue-verify" ]; then
       rm -f "$T/state/rescue-notice-pending"
       touch "$T/state/rescue-notice-shown"
       if [ -f "$T/rescue/rescue.sh" ] && ! grep -q 'grep -qx "tess-rescue 2"' "$T/rescue/rescue.sh"; then
@@ -811,6 +1390,20 @@ esac
 TESS_COMMAND
 fi
 chmod +x "$HOME_TESS/tess.new" && mv -f "$HOME_TESS/tess.new" "$HOME_TESS/tess"
+
+# A killed installer must never convince the next updater that a missing script is current.
+for n in patcher theme updater doctor installer uninstall wake command; do
+  [ "$n" = doctor ] && [ ! -s "$TMP/doctor.sh" ] && continue
+  [ -n "$(part "$n" 2)" ] || continue
+  case "$n" in installer|uninstall|wake|command) [ -s "$TMP/$n.sh" ] || continue ;; esac
+  part "$n" 2 > "$HOME_TESS/state/$n.new" && mv -f "$HOME_TESS/state/$n.new" "$HOME_TESS/state/$n" || exit 1
+done
+awk '$1 == "version" { print $2 }' "$TMP/components.txt" > "$HOME_TESS/state/version"
+# which release put these files in Spotify, for `tess status`
+if [ -f "$APPS/xpui/extensions/theme.js" ]; then
+  printf '%s %s %s\n' "$(cat "$HOME_TESS/state/version" 2>/dev/null)" "$CH" "$(shasum -a 256 "$APPS/xpui/extensions/theme.js" | cut -d' ' -f1)" > "$HOME_TESS/state/theme-valid" || true
+fi
+if [ -n "$rev" ]; then echo "$rev" > "$HOME_TESS/state/rev-$CH.new" && mv -f "$HOME_TESS/state/rev-$CH.new" "$HOME_TESS/state/rev-$CH" || exit 1; fi
 
 rescue_notice() {
   if [ -f "$HOME_TESS/rescue-off" ]; then
@@ -892,9 +1485,9 @@ if [ -s "$TMP/mini.zip" ] && ver_ge "$MACOS" "13.0" && [ "$OLD_MINI" = "$(part m
 elif [ -s "$TMP/mini.zip" ] && ver_ge "$MACOS" "13.0"; then
   step "Installing Tess Mini"
   mkdir -p "$HOME/Applications"
+  mkdir -p "$TMP/mini"
+  ditto -x -k "$TMP/mini.zip" "$TMP/mini" && [ -x "$TMP/mini/Tess Mini.app/Contents/MacOS/TessMini" ] && copy_folder "$TMP/mini/Tess Mini.app" "$HOME/Applications/Tess Mini.app" || fail "Could not install Tess Mini. Check disk space and try again."
   launchctl bootout "gui/$(id -u)/music.tess.mini" >/dev/null 2>&1 || true
-  rm -rf "$HOME/Applications/Tess Mini.app"
-  ditto -x -k "$TMP/mini.zip" "$HOME/Applications"
   MINI_BIN=$(xml_esc "$HOME/Applications/Tess Mini.app/Contents/MacOS/TessMini")
   cat > "$HOME/Library/LaunchAgents/music.tess.mini.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -906,6 +1499,7 @@ elif [ -s "$TMP/mini.zip" ] && ver_ge "$MACOS" "13.0"; then
 <key>KeepAlive</key><true/>
 </dict></plist>
 EOF
+  part mini 2 > "$HOME_TESS/state/mini.new" && mv -f "$HOME_TESS/state/mini.new" "$HOME_TESS/state/mini" || exit 1
   sleep 1
   launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/music.tess.mini.plist" 2>/dev/null || true
 fi
