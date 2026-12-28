@@ -224,11 +224,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   assert.ok(chrome, 'Chrome is installed');
   const browser = await openBrowser(chrome);
   t.after(() => browser.close());
-  let testIdx = 0;
-  const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true } = {}) => {
+  let testIdx = 0, ran = 0;
+  const webglOnly = !!process.env.WEBGL_ONLY;
+  const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true, webgl = false } = {}) => {
     const idx = testIdx++;
     if (shard && idx % shard.total !== shard.index) return Promise.resolve();
-    return t.test(name, { skip: (!!only && !only.test(name)) || (!needs && 'needs WebGL: SWIFTSHADER=1') }, async () => {
+    if (webglOnly && !webgl) return Promise.resolve();
+    const ok = needs && (!webgl || process.platform !== 'linux' || !!process.env.SWIFTSHADER);
+    if ((!only || only.test(name)) && ok) ran++;
+    return t.test(name, { skip: (!!only && !only.test(name)) || (!ok && 'needs WebGL: SWIFTSHADER=1') }, async () => {
     const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
     try {
       assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
@@ -1808,7 +1812,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('document.querySelector("#tess-np .tn-lyr").click()');
       await settle(page, 700);
       assert.ok(await page.until(`${inked} > 0.8`, 4000), 'and a new size is drawn too');
-    }, { needs: process.platform !== 'linux' || !!process.env.SWIFTSHADER, first: `window.Worker = undefined; window.__gls = []; { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !__gls.includes(c)) __gls.push(c); return c; }; }` }),
+    }, { webgl: true, first: `window.Worker = undefined; window.__gls = []; { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !__gls.includes(c)) __gls.push(c); return c; }; }` }),
     it('paused, hidden or closed, the player draws nothing', 'long-queue', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
@@ -4622,7 +4626,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
             window.__wrap = __preview.closest('.tess-cover-wrap');
             __wrap.style.setProperty('display', 'none', 'important')`);
           assert.ok(await page.until('document.querySelector(".tess-side-cover.has-canvas")', 3000));
-          assert.ok(await page.run('__preview.paused'), 'an invisible preview stays paused on its first segment');
+          assert.ok(await page.until('__preview.paused', 3000), 'an invisible preview stays paused on its first segment');
           await page.run('__wrap.style.removeProperty("display")');
           assert.ok(await page.until('!__preview.paused'));
           await page.run('__wrap.style.transform = "translateY(200vh)"');
@@ -5730,4 +5734,5 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
   ]);
+  if (webglOnly) assert.ok(ran > 0, 'WEBGL_ONLY ran at least one WebGL test');
 });

@@ -272,6 +272,7 @@ sleep 600
 while :; do sleep 1; done
 `);
     chmodSync(lingerAction, 0o755);
+    const driver = join(box, 'bounded-12f.zsh');
     writeFileSync(driver, `#!/bin/zsh
 ${runner[0]}
 RUN_PIDFILE=${JSON.stringify(lingerPid)}
