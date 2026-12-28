@@ -2145,7 +2145,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
     it('layout bugs: the artist sheet keeps every figure inside its tile, all of one width', 'normal', async (page) => {
       await page.run('__fake.openArtistDetails()');
-      assert.ok(await page.until('document.querySelector("dialog[data-tess-sheet] [data-tess-sheet-figures]")', 4000));
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-artist-sheet] [data-tess-sheet-figures]")', 4000));
       await settle(page, 300);
       const tiles = await page.run(`[...document.querySelector('[data-tess-sheet-figures]').children].map((t) => {
         const r = t.getBoundingClientRect(), range = document.createRange(), out = [];
@@ -4995,7 +4995,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
     it('the artist details sheet shows the whole biography, with no grey bars beside the photo', 'normal', async (page) => {
       await page.run('__fake.openArtistDetails()');
-      assert.ok(await page.until('document.querySelector("dialog[data-tess-sheet]") && getComputedStyle(document.querySelector("dialog[data-tess-sheet]")).backgroundImage === "none"', 4000), 'the sheet stays neutral');
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-artist-sheet]") && getComputedStyle(document.querySelector("dialog[data-tess-artist-sheet]")).backgroundImage === "none"', 4000), 'the sheet stays neutral');
       const info = await page.run(`(() => {
         const d = document.querySelector('dialog'), story = d.querySelector('[data-tess-sheet-story] > [dir="auto"]'), scroll = d.querySelector('.stock-scroll');
         const slide = d.querySelector('[data-tess-sheet-slide]').getBoundingClientRect();
@@ -5013,7 +5013,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
     ...[1, 0].map((images) => it(`the details sheet keeps its design for an artist with no biography${images ? '' : ' and no photos'}`, 'normal', async (page) => {
       await page.run(`__fake.openArtistDetails({ images: ${images}, bio: false })`);
-      assert.ok(await page.until('document.querySelector("dialog[data-tess-sheet] [data-tess-sheet-card]") && document.querySelector("dialog [data-tess-sheet-figures]")', 3000));
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-artist-sheet] [data-tess-sheet-card]") && document.querySelector("dialog [data-tess-sheet-figures]")', 3000));
     })),
     it('the details sheet also works for an artist with no photos, and other dialogs are left alone', 'normal', async (page) => {
       await page.run('__fake.openArtistDetails({ images: 0 })');
@@ -5021,7 +5021,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`document.querySelector('dialog').remove();
         document.body.insertAdjacentHTML('beforeend', '<dialog aria-label="Edit details" open><div><div><input></div><div><div dir="auto">Name</div></div></div></dialog>')`);
       await settle(page, 300);
-      assert.equal(await page.run('document.querySelector("dialog").matches("[data-tess-sheet]") || !!document.querySelector("[data-tess-sheet-story]")'), false);
+      assert.equal(await page.run('document.querySelector("dialog").matches("[data-tess-artist-sheet]") || !!document.querySelector("[data-tess-sheet-story]")'), false);
     }),
     it('down a song list only the strip with the page name is pinned: the column names scroll away', 'tracklist', async (page) => {
       await page.run('__fake.setPath("/playlist/pl1")');
@@ -5121,6 +5121,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await check('full');
       assert.deepEqual(failed, []);
     })),
+    it('in a small window, with the side panel floating, a pop-up is still dressed', 'layout', async (page) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+      assert.ok(await page.until('document.documentElement.dataset.tessSheet', 4000), 'the panel floats');
+      await page.run(`document.body.insertAdjacentHTML('beforeend', '<div role="dialog" id="probe" style="position:fixed;left:100px;top:100px;width:320px;height:200px;background:#222"><h2>Probe</h2><button>OK</button></div>')`);
+      assert.ok(await page.until('document.querySelector("#probe[data-tess-pop], #probe [data-tess-pop]")', 4000));
+    }),
     it('side panels keep any width that leaves the page 640, and only the dragged one gives way', 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
       const widths = `[Math.round(document.querySelector('.Root__nav-bar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__right-sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__main-view').getBoundingClientRect().width)]`;
