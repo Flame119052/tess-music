@@ -348,11 +348,11 @@
 
 /* ---- side B: one real control lit, everything else dimmed and out of reach ---- */
 #tess-guide { position: fixed; inset: 0; z-index: 10002; pointer-events: none; font-family: var(--tess-font); color: #fff; -webkit-app-region: no-drag; }
-#tess-guide:not(.on) { pointer-events: auto; background: rgba(0, 0, 0, 0.66); }
+#tess-guide:not(.on) { pointer-events: auto; background: rgba(0, 0, 0, 0.84); }
 #tess-guide:not(.on) > * { visibility: hidden; }
 .tg-pane { position: fixed; pointer-events: auto; }
 #tess-guide.live .tg-pane:nth-of-type(6) { pointer-events: none; }
-.tg-spot { position: fixed; border-radius: 20px; pointer-events: none; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.66), 0 0 0 1px rgba(255, 255, 255, 0.5); }
+.tg-spot { position: fixed; border-radius: 20px; pointer-events: none; box-shadow: 0 0 0 200vmax rgba(6, 5, 5, 0.84), 0 0 0 1px rgba(255, 255, 255, 0.5); }
 /* a button that waits for the pointer shows itself while it is being talked about */
 .th-hide.tg-peek { opacity: 1; }
 /* the hole closes in on what it is about */
