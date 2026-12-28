@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## macOS permission guidance, 28 Dec 2026
+
+A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
+three versions. It passes sandbox tests only. The real App Management prompt, list entry and card still need a Mac.
+
 ## Tess DJ card and Home's light, 27 Dec 2026
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on

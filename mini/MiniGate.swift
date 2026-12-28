@@ -15,6 +15,8 @@ enum MiniEffect: Equatable {
   case hide
   case lyric(String)
   case lines(String)
+  // the release Spotify is running, or "" when it stops; `tess status` reads it
+  case running(String)
 }
 
 struct MiniReply: Equatable {
@@ -77,6 +79,10 @@ func miniHandle(raw: String, token: String) -> MiniReply {
   case "/hide": effect = .hide
   case "/lyric": effect = .lyric(body.trimmingCharacters(in: .whitespacesAndNewlines))
   case "/lines": effect = .lines(body)
+  case "/running":
+    let version = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    let plain = version.count <= 32 && version.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
+    effect = plain ? .running(version) : .none
   default: effect = .none
   }
   if effect == .none {

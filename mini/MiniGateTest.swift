@@ -54,6 +54,13 @@ struct MiniGateTestMain {
       expect(removed.status == 404 && removed.effect == .none, "\(path) has no Mini action")
     }
 
+    let running = miniHandle(raw: "POST /running?k=\(token) HTTP/1.1\r\n\r\n0.2.67", token: token)
+    expect(running.effect == .running("0.2.67"), "the theme can say which release runs")
+    let odd = miniHandle(raw: "POST /running?k=\(token) HTTP/1.1\r\n\r\n0.2 ; rm", token: token)
+    expect(odd.effect == .none, "only a plain version is kept")
+    let unsigned = miniHandle(raw: "POST /running HTTP/1.1\r\n\r\n0.2.67", token: token)
+    expect(unsigned.effect == .none, "running needs the token")
+
     fputs("mini gate tests passed\n", stdout)
   }
 }
