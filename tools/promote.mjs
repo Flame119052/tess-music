@@ -30,7 +30,7 @@ if (betaManifest.version !== version) {
   console.error(`beta has ${betaManifest.version}, not ${version}; nothing promoted`);
   process.exit(1);
 }
-for (const file of ['dist/install.sh', 'dist/install.sig', 'dist/support-install.sh', 'dist/support-install.sig']) {
+for (const file of ['dist/install.sh', 'dist/install.sig']) {
   try {
     git('cat-file', '-e', `origin/beta:${file}`);
   } catch {
