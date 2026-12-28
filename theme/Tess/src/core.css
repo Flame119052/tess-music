@@ -130,7 +130,6 @@ html.tess body { overscroll-behavior-x: none; }
 html.tess .main-view-container__scroll-node,
 html.tess .main-view-container__scroll-node [data-overlayscrollbars-viewport] {
   overflow-x: hidden !important;
-  overscroll-behavior-x: none;
 }
 
 /* One piece of glass. The cover stands on it and reaches out above it; the song's progress runs along the top edge. */
