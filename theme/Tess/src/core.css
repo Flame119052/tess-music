@@ -3988,8 +3988,6 @@ html.tess dialog[data-tess-pop]::backdrop {
 }
 @keyframes tu-rise { from { opacity: 0; transform: translateY(12px); } }
 #tess-update.open { width: min(312px, calc(100vw - 32px)); padding: 16px 16px 12px; border-radius: 22px; }
-/* opened, it is tall enough to sit on the right panel's buttons and song name; high up it lies on the cover art instead */
-@media (min-height: 640px) { #tess-update.open { top: 150px; bottom: auto; right: 24px; } }
 #tess-update .tu-top { --d: 40px; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 11px; padding-right: 32px; }
 #tess-update.open .tu-top { --d: 108px; flex-direction: row; align-items: flex-end; justify-content: space-between; padding: 0; }
 #tess-update .tu-words { min-width: 0; }
