@@ -1,6 +1,8 @@
 // The real Windows installer, updater and uninstaller on a fake Spotify in a scratch folder, with the real patcher and
 // a throwaway signing key. Nothing here touches a real Spotify.
 // Run on Windows: node tools/test-windows.mjs
+// Against a copy of a real Spotify instead of a fake one (install, then uninstall back byte for byte). The real one is
+// only read: node tools/test-windows.mjs --copy "$env:APPDATA\Spotify"
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -108,6 +110,21 @@ async function hold(file) {
 
 try {
   publish(1, themes.one);
+  if (process.argv[2] === '--copy') {
+    const source = process.argv[3];
+    const s = sandbox();
+    rmSync(s.spotify, { recursive: true, force: true });
+    mkdirSync(s.apps, { recursive: true });
+    // Only the program and its interface: no account data, no caches. Of prefs, only the version line.
+    for (const name of readdirSync(source)) if (/^(spotify\.(exe|dll)|v8_context_snapshot.*\.bin)$/i.test(name)) cpSync(join(source, name), join(s.spotify, name));
+    for (const name of readdirSync(join(source, 'Apps'))) if (name.endsWith('.spa')) cpSync(join(source, 'Apps', name), join(s.apps, name));
+    const line = readFileSync(join(source, 'prefs'), 'utf8').split(/\r?\n/).find((l) => l.startsWith('app.last-launched-version='));
+    writeFileSync(join(s.spotify, 'prefs'), `${line}\n`);
+    s.files = Object.fromEntries(readdirSync(s.apps).map((n) => [n, readFileSync(join(s.apps, n))]));
+    await check(`copy of a real Spotify (${line}): install`, () => { s.ok('install'); assertTess(s, 'one'); });
+    await check('copy of a real Spotify: uninstall gives back its files byte for byte', () => { s.ok('uninstall'); assertStock(s, 'uninstall'); });
+    console.log(`test-windows: ${passed} checks passed on the copy`);
+  } else {
   const stub = readFileSync(join(root, 'installer/install.ps1'), 'utf8');
   const pin = /^ {2}\$pin = '([0-9a-f]{64})'/m.exec(stub)[1];
   // The install line as people run it: the script's text piped to iex.
@@ -257,6 +274,7 @@ try {
     } finally { ask(`Unregister-ScheduledTask -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue; 'done'`); }
   });
   console.log(`test-windows: ${passed} checks passed`);
+  }
 } finally {
   try { rmSync(box, { recursive: true, force: true }); } catch {}
 }
