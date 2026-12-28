@@ -4,10 +4,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { after, test } from 'node:test';
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
 
-afterEach(() => {
+after(() => {
   for (const box of boxes.splice(0)) rmSync(box, { recursive: true, force: true });
 });
 

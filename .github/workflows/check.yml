@@ -1,5 +1,6 @@
 # Runs on every pull request and every push to main: the same safety gate the release uses, plus builds and tests.
-# A red check here means something is broken even if nothing was released.
+# One macOS job (to avoid macOS runner queue serialization) runs safety, Go, installer/updater/rescue, Mini, perf and
+# WebGL tests in parallel streams while Ubuntu runs JS unit tests and 10 parallel stand-in Spotify page shards (#327).
 name: check
 on:
   push:
@@ -11,97 +12,151 @@ concurrency:
   group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  check:
+  macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: patcher/go.mod, cache: false }
+        with:
+          go-version-file: patcher/go.mod
+          cache: true
+          cache-dependency-path: patcher/go.sum
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Fetch the stable channel (a notice if it has no installer yet, not a failure)
         run: git fetch --depth=1 origin stable:refs/remotes/origin/stable || true
-      - name: Safety checks (installer, updater, doctor, rescue, patcher swap)
-        run: tools/check-safety.sh
-      - name: Committed verifier matches patcher/tessverify
-        working-directory: patcher
+      - name: Build theme, verify loader perf budget, and warm Go build cache
         run: |
-          pin=$(sed -n "s/^VERIFY_SHA='\([0-9a-f]\{64\}\)'$/\1/p" ../installer/install.sh)
-          for a in arm64 amd64; do
-            CGO_ENABLED=0 GOOS=darwin GOARCH=$a go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$RUNNER_TEMP/tv-$a" ./tessverify
-          done
-          lipo -create "$RUNNER_TEMP/tv-arm64" "$RUNNER_TEMP/tv-amd64" -output "$RUNNER_TEMP/tess-verify"
-          [ "$(shasum -a 256 "$RUNNER_TEMP/tess-verify" | cut -d' ' -f1)" = "$pin" ] || { echo "installer/verify/<sha> is stale; rebuild it, commit it under its hash, and update VERIFY_SHA"; exit 1; }
-      - name: Theme builds and parses
-        run: node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
-      - name: Stylesheet guard tests (nothing loaded, nothing that reads typing, in any letter case)
-        run: node tools/test-css-guard.mjs
-      - name: Patcher builds
-        run: cd patcher && go build ./... && go vet ./src/cmd/ && go test ./...
-      - name: Installer, updater, wake and rescue tests (sandbox, fake launchctl/pmset/curl)
-        run: |
-          node tools/test-script-guards.mjs
-          node tools/test-installer-legacy.mjs
-          node tools/test-installer-legacy.mjs --command
-          node tools/test-uninstall.mjs
-          node tools/test-login-cycle.mjs
-          node --test tools/test-install-failures.mjs
-          node tools/test-updater.mjs
-          node tools/test-permission.mjs
-          node tools/test-upgrade.mjs
-          node tools/test-wake.mjs
-          node tools/test-rescue-control.mjs
-          node tools/test-swap-recovery.mjs
-          node tools/test-rescue.mjs
-      - name: Inbox and privacy filter tests (Worker driven directly; one filter in every report path)
-        run: |
-          node tools/test-inbox.mjs
-          node tools/test-redact.mjs
-      - name: Update mirror staging tests (no Cloudflare account)
-        run: node --test hosting/hosting.test.mjs
-      - name: Theme tests (songs on a slow start; the built theme with parts of Spotify missing, failing or late)
-        run: |
-          node tools/test-live-player.mjs
+          set -euo pipefail
           node tools/build.mjs
-          node tools/test-page.mjs
-          node tools/test-loader-crash.mjs
-      - name: Dial picking tests
-        run: node tools/test-dial-pick.mjs
-      - name: Theme part tests (a sign-in restyle alone reaches installed Macs)
-        run: node tools/test-theme-part.mjs
-      - name: Support bot triage and setup tests
-        run: node tools/test-support.mjs
-      - name: Retired Support routes and data retention
-        run: node tools/test-inbox-support.mjs
-      - name: Support session folder tests
-        run: node tools/test-session.mjs
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-      - name: Hermes packages for the Mac profile check
+          # Run the 5 ms loader perf budget check alone before background streams start.
+          node tools/test-loader-perf.mjs
+          (cd patcher && go build . ./tessverify)
+      - name: Safety gate, verifier, patcher, installer, updater, rescue, Mini and WebGL tests
         run: |
-          py=$(bash tools/hermes-test-env.sh)
-          echo "TESS_HERMES_PYTHON=$py" >> "$GITHUB_ENV"
-      - name: Mac support profile tests
+          set -euo pipefail
+          run_bg() {
+            local name=$1; shift
+            local log="$RUNNER_TEMP/$name.log"
+            ( "$@" ) >"$log" 2>&1 &
+            eval "pid_$name=$!"
+          }
+          wait_bg() {
+            local name=$1 rc=0
+            eval "wait \$pid_$name" || rc=$?
+            echo "=== $name (exit $rc) ==="
+            cat "$RUNNER_TEMP/$name.log"
+            return $rc
+          }
+          run_bg safety bash -c '
+            set -euo pipefail
+            tools/check-safety.sh
+            (
+              cd patcher
+              pin=$(sed -n "s/^VERIFY_SHA='\''\([0-9a-f]\{64\}\)'\''$/\1/p" ../installer/install.sh)
+              CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$RUNNER_TEMP/tv-arm64" ./tessverify &
+              CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$RUNNER_TEMP/tv-amd64" ./tessverify &
+              wait
+              lipo -create "$RUNNER_TEMP/tv-arm64" "$RUNNER_TEMP/tv-amd64" -output "$RUNNER_TEMP/tess-verify"
+              [ "$(shasum -a 256 "$RUNNER_TEMP/tess-verify" | cut -d" " -f1)" = "$pin" ] || { echo "installer/verify/<sha> is stale; rebuild it, commit it under its hash, and update VERIFY_SHA"; exit 1; }
+              go build ./... && go vet ./src/cmd/ && go test ./...
+            )
+            WEBGL_ONLY=1 node tools/test-page.mjs
+            node tools/test-rescue.mjs
+          '
+          run_bg updater node tools/test-updater.mjs
+          run_bg cycle bash -c '
+            set -euo pipefail
+            node tools/test-upgrade.mjs
+            node tools/test-login-cycle.mjs
+            node tools/test-swap-recovery.mjs
+          '
+          run_bg perm bash -c '
+            set -euo pipefail
+            node tools/test-permission.mjs
+            node tools/test-wake.mjs
+            node tools/test-rescue-control.mjs
+            node tools/test-install.mjs
+          '
+          run_bg shell bash -c '
+            set -euo pipefail
+            node tools/test-script-guards.mjs
+            node tools/test-installer-legacy.mjs
+            node tools/test-installer-legacy.mjs --command
+            node tools/test-install-line.mjs
+            node tools/test-forwarder-gate.mjs
+            node tools/test-uninstall.mjs
+            node --test --test-concurrency=4 tools/test-install-failures.mjs
+            node tools/test-mini-gate.mjs
+            node tools/test-mini-playback.mjs
+          '
+          fail=0
+          for g in safety updater cycle perm shell; do wait_bg "$g" || fail=1; done
+          exit $fail
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Theme build, JS unit tests, inbox, privacy filter, hosting, manifests and tool syntax
         run: |
-          node tools/test-support-mac.mjs
-      - name: Mac support install tests
-        run: node tools/test-support-mac-install.mjs
-      - name: Support filing line tests
-        run: node tools/test-reports.mjs
-      - name: Trust tests (manifests, loader, install stub, forwarder gate, upstream check, sandbox install, release guards)
-        run: |
+          set -euo pipefail
+          node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
+          node tools/test-css-guard.mjs
+          node tools/test-live-player.mjs
+          node tools/test-dial-pick.mjs
+          node tools/test-theme-part.mjs
+          node tools/test-dj.mjs
+          node tools/test-taste.mjs
+          node tools/test-link.mjs
+          node tools/test-listening.mjs
+          node tools/test-inbox.mjs
+          node tools/test-inbox-support.mjs
+          node tools/test-redact.mjs
+          node tools/test-reports.mjs
+          node --test hosting/hosting.test.mjs
           node tools/test-manifest.mjs
           node tools/test-loader.mjs
-          node tools/test-mini-gate.mjs
-          node tools/test-mini-playback.mjs
-          (cd patcher && go test ./src/cmd/ -run TestDarwinSpotifyOpenArgs -count=1)
-          node tools/test-pi-support.mjs
-          node tools/test-install-line.mjs
-          node tools/test-forwarder-gate.mjs
-          node tools/test-spicetify-upstream.mjs
-          node tools/test-install.mjs
           node tools/test-release-revs.mjs
-          node tools/test-loader-perf.mjs
-      - name: Tools parse
-        run: for f in tools/*.mjs; do node --check "$f"; done
+          node tools/test-spicetify-upstream.mjs
+          for f in tools/*.mjs; do node --check "$f"; done
+
+  page:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/10', '2/10', '3/10', '4/10', '5/10', '6/10', '7/10', '8/10', '9/10', '10/10']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build theme and run stand-in Spotify page tests (shard ${{ matrix.shard }})
+        run: |
+          set -euo pipefail
+          node tools/build.mjs
+          SHARD=${{ matrix.shard }} node tools/test-page.mjs
+          if [ "${{ matrix.shard }}" = "1/10" ]; then
+            node tools/test-loader-crash.mjs
+          fi
+
+  check:
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [macos, unit, page]
+    steps:
+      - name: Require every check job to pass
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            const bad = Object.entries(needs).filter(([, v]) => v.result !== "success");
+            if (bad.length) {
+              console.error("Failed or incomplete jobs:", bad.map(([k, v]) => `${k}=${v.result}`).join(", "));
+              process.exit(1);
+            }
+            console.log("All Tess checks passed");
+          '

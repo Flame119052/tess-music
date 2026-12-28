@@ -106,7 +106,7 @@ try {
     mini: async () => { await wait(1200); await shot('mini'); const [x, y] = await box('#tess-welcome .ob-mini'); await drag([x, y], [x - width * 0.1, y - height * 0.16], 18); await wait(900); await shot('mini-moved'); },
     window: async () => { await wait(1100); for (const key of ['circadian', 'sideLyrics']) await page.run(`(() => { const i = document.querySelector('#tess-welcome [data-key=${key}]'); if (i.checked) i.click(); })()`); await wait(900); await shot('window-off'); for (const key of ['circadian', 'sideLyrics']) await click(`#tess-welcome [data-key="${key}"]`); await wait(1000); await shot('window-on'); },
     done: async () => { await wait(1500); await shot('done'); await click('#tess-welcome .ob-flipside'); await wait(780); await shot('side-b-turning'); } };
-    for (const name of part === 'new' ? ['look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done'] : ['look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'done']) { await next(); if (only && !only.includes(name)) continue; await wait(film ? 700 : 300); await go[name](); }
+    for (const name of ['look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done']) { await next(); if (only && !only.includes(name)) continue; await wait(film ? 700 : 300); await go[name](); }
   }
   if (part === 'b') {
     await wait(900);
