@@ -397,13 +397,27 @@
     }
     return low;
   }
-  function makePalette(hues, coloured) {
+  // One hue lights the window at a time: a dusk photo's blue, purple and brown in three corners read as an invented
+  // gradient (D-253). Violet looks invented even alone, and so does blue running to pink: such a cover gives one
+  // dim, greyed tone and a white accent. The full-screen player's room keeps all of a cover's colours.
+  const cold = ([h]) => h >= 200 && h <= 350;
+  const invented = (hues) => (hues[0][0] >= 240 && hues[0][0] <= 320) || (cold(hues[0]) && cold(hues[1] || [0]));
+  const near = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b)) < 45;
+  function windowLight(hues, calm) {
+    const [h, s] = hues[0], sat = calm ? 0.16 : s, dim = calm ? 0.6 : 1;
+    const shade = (hue, k) => hslRgb(hue, sat, deepest(hue, sat) * dim * k);
+    return { base: shade(h, 0.34), lights: [0, 8, 352].map((turn, i) => shade(calm ? h : (h + turn) % 360, [1, 0.94, 0.86][i])) };
+  }
+  function makePalette(hues, coloured, calm = false) {
     const [h, s] = hues[0];
     // the accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough
     let lift = 0.6;
     while (coloured && lift < 0.95 && luminance(hslRgb(h, Math.max(0.6, s), lift)) < 0.42) lift += 0.02;
     return {
-      accent: coloured ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
+      hue: coloured ? h : null,
+      calm,
+      window: windowLight(hues, calm),
+      accent: coloured && !calm ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
       base: hslRgb(h, s, deepest(h, s) * 0.34),
       lights: hues.map(([hue, sat], i) => hslRgb(hue, sat, deepest(hue, sat) * [1, 0.94, 0.86][i])),
     };
@@ -431,17 +445,17 @@
       if (total > 2) {
         const ranked = bins.map((bin, i) => ({ ...bin, score: bin.w + (bins[(i + 1) % 24].w + bins[(i + 23) % 24].w) / 2 }))
           .filter((bin) => bin.w > 0).sort((a, b) => b.score - a.score);
-        const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
         const hues = [];
         for (const bin of ranked) {
           const h = Math.round(bin.h / bin.w), s = Math.min(0.9, Math.max(0.65, bin.s / bin.w));
-          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => apart(other, h) < 45))) continue;
+          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => near(other, h)))) continue;
           hues.push([h, s]);
           if (hues.length === 3) break;
         }
+        const calm = invented(hues);
         // a cover of one colour gets no second one: only near shades of it
         for (const turn of [8, 352]) if (hues.length < 3) hues.push([(hues[0][0] + turn) % 360, hues[0][1]]);
-        found = makePalette(hues, true);
+        found = makePalette(hues, true, calm);
       }
     } catch {}
     palettes.set(img, found);
@@ -490,8 +504,9 @@
   // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
   // a build is pushed, and declaring a release copies that build unchanged.
   const WHATS_NEW = {
-    id: 'redesign-2026-12',
-    title: 'Tess, redesigned.',
+    id: 'tess-3',
+    everyone: true, // also those who pressed Never show again: only for a release that starts Tess afresh
+    title: 'Welcome to Tess 3.',
     subtitle: 'The whole window now takes its light from the song.',
     also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
@@ -1246,10 +1261,20 @@
   let pageLight = '', restLight = '';
   const lightNow = () => pageLight || artUrl() || restLight;
   const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
-  self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
-  // a cover's strongest deep colour, for Home's own patches of light
-  self.tintOf = (url) => loadArt(url).then((img) => img && `rgb(${paletteOf(img).lights[0]})`);
-  self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
+  // Spotify's own tiles (Liked Songs, Daily Mix, the DJ) are no artwork: they come from servers of their own, not the ones
+  // that hold covers, and their stock blue and purple must never light anything.
+  const artwork = (url) => (/^https?:\/\/(?!i\.|mosaic\.|image-cdn)[\w-]+\.(scdn\.co|spotifycdn\.com)\/|\/liked-songs/.test(url) ? '' : url || '');
+  self.light = (url = '') => { url = artwork(url); if (url !== pageLight) { pageLight = url; relight(); } };
+  // A cover's strongest deep colour, for Home's own patches of light. None beside a window of another hue, or the two
+  // together are the gradient the window itself may not have.
+  self.tintOf = async (url) => {
+    const [img, lit] = await Promise.all([loadArt(artwork(url)), loadArt(lightNow())]);
+    if (!img) return '';
+    const own = paletteOf(img), room = paletteOf(lit);
+    const clash = !own.calm && !room.calm && own.hue !== null && room.hue !== null && !near(own.hue, room.hue);
+    return clash ? '' : `rgb(${own.window.lights[0]})`;
+  };
+  self.restLight = (url = '') => { url = artwork(url); if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
   const ambient = el(`<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="0" height="0" hidden></canvas><i></i></div>`);
   const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];
   let ambientArt = null, ambientRest = 0, ambientHide = 0, ambientSuppressed = false;
@@ -1280,7 +1305,7 @@
     if (img) {
       if (canvas.width !== 96 || canvas.height !== 60) { canvas.width = 96; canvas.height = 60; }
       canvas.hidden = false;
-      paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
+      paintField(canvas, paletteOf(img).window, AMBIENT_SPOTS);
     }
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
@@ -2814,10 +2839,10 @@
   function whatsNew(force = false) {
     if (!force) {
       try {
-        if (!settings.updateNotes || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
+        if (!(settings.updateNotes || WHATS_NEW.everyone) || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
-    tour().sideA('update', !force);
+    tour().sideA('update', !force && settings.updateNotes);
   }
 
   // ---------------- update card (#323) ----------------
