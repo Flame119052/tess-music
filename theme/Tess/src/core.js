@@ -2728,7 +2728,7 @@
   // Compiled and wired the first time one is opened, which for most starts is never.
   let tours = null;
   const tour = () => (tours ||= window.TessTour.create({
-    el, mount, P, I, item, meta, duration, settings, armMarkup, imageUrl, artUrl, loadArt, setArt, paletteOf, paintField,
+    el, mount, P, I, item, meta, duration, settings, imageUrl, artUrl, loadArt, setArt, pixels, paletteOf,
     songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, news: WHATS_NEW,
     go: (path) => Spicetify.Platform.History.push(path),
     setLook(look) {

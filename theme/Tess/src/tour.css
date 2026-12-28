@@ -1,18 +1,19 @@
 /* Tess Music · side A (the welcome, What's New) and side B (the walk round the real controls). See tour.js.
    One composition for every screen of side A: the words stand at the lower left and never move; the record, and what it
-   turns into, fills the rest and runs off the edge. --u is the one size everything on the stage follows. */
+   turns into, fills the rest and runs off the edge. --u is the one size everything on the stage follows.
+   The room is one near black and the interface is white. Every colour on it is a pixel of a cover (tour.js). */
 #tess-welcome {
   --u: min(100vh, 62vw);
   --cx: 66%;
   --cy: 55%;
   --edge: clamp(28px, 5vw, 80px);
-  --ob-accent: #fff;
+  --room: #090808;
   position: fixed;
   inset: 0;
   z-index: 10002;
   overflow: hidden;
   color: #fff;
-  background: #08080a;
+  background: var(--room);
   font-family: var(--tess-font);
   user-select: none;
   animation: ts-fade 0.5s var(--tess-ease-out);
@@ -24,33 +25,7 @@
 #tess-welcome :is(button, input, [tabindex="0"]):focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 .ob-words:focus { outline: none; }
 #tess-welcome img { display: block; object-fit: cover; }
-#tess-welcome img:not([src]) { content: linear-gradient(140deg, #3a3a3f, #1d1d20); }
-
-/* the room: one cover's light, two pictures of it so that one can fade over the other */
-.ob-light, .ob-light canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.ob-light canvas { opacity: 0; transition: opacity 0.7s linear; }
-.ob-light canvas.on { opacity: 1; }
-/* before the needle lands: a dark whose hole grows from where it touches */
-.ob-dark {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 220vmax;
-  height: 220vmax;
-  margin: -110vmax;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, transparent 1.5%, #08080a 9%);
-}
-#tess-welcome.dark .ob-dark { background: #08080a; }
-.ob-flash {
-  position: absolute;
-  width: 46vmin;
-  height: 46vmin;
-  margin: -23vmin;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, #fff, color-mix(in srgb, var(--ob-accent) 70%, transparent) 14%, transparent);
-  pointer-events: none;
-}
+#tess-welcome img:not([src]) { background: #1b1919; }
 
 /* ---- the record, there from first to last ---- */
 .ob-stage { position: absolute; inset: 0; }
@@ -67,15 +42,21 @@
 .ob-turn, .ob-disc, .ob-still { position: absolute; inset: 0; }
 .ob-disc { border-radius: 50%; transition: transform 0.6s var(--tess-ease-out), opacity 0.2s; }
 #tess-welcome .ob-disc :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin, .tn-sheen, .tn-dust) { display: block; }
-#tess-welcome .tn-sheen { --glint: color-mix(in srgb, var(--ob-accent) 40%, #fff); }
+#tess-welcome .tn-sheen { --glint: #fff; }
+.ob-grooves { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.8s linear; }
+.ob-grooves.on { opacity: 0.92; }
+/* the sound leaving the record when the needle lands */
+.ob-wave { position: absolute; inset: 6%; box-sizing: border-box; border: 1.5px solid; border-radius: 50%; pointer-events: none; }
+/* a plain arm casts a plain shadow, and lies flat enough to need little of it */
+#tess-welcome .tn-arm .tn-shade { opacity: 0.5; }
 /* this large, the player's hairlines read as cracks */
 #tess-welcome .tn-dust { opacity: 0.16; }
 .ob-draft { opacity: 0; }
 /* the paper is unlit until the needle is down */
-.ob-hush { position: absolute; inset: 34%; border-radius: 50%; background: #08080a; opacity: 0; transition: opacity 1.2s 0.1s; }
+.ob-hush { position: absolute; inset: 34%; border-radius: 50%; background: var(--room); opacity: 0; transition: opacity 1.2s 0.1s; }
 .dark .ob-hush { opacity: 0.82; }
 .dark .ob-disc { opacity: 0.85; }
-.ob-b { position: absolute; inset: 34.8%; display: none; place-items: center; border-radius: 50%; background: var(--ob-accent); color: #101012; font: 800 calc(var(--u) * 0.13)/1 var(--tess-font); letter-spacing: -0.04em; }
+.ob-b { position: absolute; inset: 34.8%; display: none; place-items: center; border-radius: 50%; background: #fff; color: #0a0909; font: 800 calc(var(--u) * 0.13)/1 var(--tess-font); letter-spacing: -0.04em; }
 #tess-welcome .ob-obj > .tn-arm {
   position: absolute;
   display: block;
@@ -166,31 +147,31 @@
 #tess-welcome .ob-go .ob-next { min-width: 116px; text-align: center; background: rgba(255, 255, 255, 0.16); }
 #tess-welcome .ob-go .ob-next:hover { background: rgba(255, 255, 255, 0.24); }
 /* it fills once the thing on this screen has been done */
-#tess-welcome.ready .ob-go .ob-next { color: #101012; background: #fff; }
+#tess-welcome.ready .ob-go .ob-next { color: #0a0909; background: #fff; }
 #tess-welcome .ob-go .ob-back { color: rgba(255, 255, 255, 0.74); }
 #tess-welcome :is(.ob-back, .ob-skip):hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
 #tess-welcome button:active { transform: scale(0.96); }
-#tess-welcome .ob-flipside { background: var(--ob-accent); color: #101012; }
-#tess-welcome[data-page="done"] .ob-go .ob-next { color: #fff; background: rgba(255, 255, 255, 0.16); }
+#tess-welcome .ob-flipside { background: #fff; color: #0a0909; }
+#tess-welcome[data-page="done"] .ob-go .ob-next { color: #fff; background: rgba(255, 255, 255, 0.14); }
 .ob-note { margin: 14px 0 0; font: 13px/1.45 var(--tess-font); color: rgba(255, 255, 255, 0.72); text-wrap: pretty; }
 .ob-note b { font-weight: 650; color: #fff; }
 #tess-welcome .ob-skip { position: absolute; right: 20px; top: 20px; z-index: 201; height: 32px; padding: 0 14px; border-radius: 999px; font: 600 13px/32px var(--tess-font); color: rgba(255, 255, 255, 0.8); }
 .ob-line { position: absolute; left: var(--edge); bottom: 34px; z-index: 200; display: flex; gap: 5px; }
 .ob-line i { width: 22px; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.22); transition: background-color 0.4s; }
 .ob-line i.past { background: rgba(255, 255, 255, 0.6); }
-.ob-line i.on { background: var(--ob-accent); }
+.ob-line i.on { background: #fff; }
 .dark .ob-line { opacity: 0; }
 .ob-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ob-choices { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); }
 #tess-welcome .ob-choices button { height: 30px; padding: 0 14px; border-radius: 999px; font: 600 13px/30px var(--tess-font); color: rgba(255, 255, 255, 0.8); transition: background-color 0.2s, color 0.2s; }
-#tess-welcome .ob-choices button[aria-checked="true"] { background: var(--ob-accent); color: #101012; }
+#tess-welcome .ob-choices button[aria-checked="true"] { background: #fff; color: #0a0909; }
 
 /* ---- scenes ---- */
 .ob-scene { visibility: hidden; }
 .ob-scene.on { visibility: visible; }
 .ob-song { position: absolute; left: calc(var(--cx) - var(--u) * 0.34); width: calc(var(--u) * 0.68); bottom: 7vh; z-index: 60; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); opacity: 0; transition: opacity 0.3s; }
 .ob-song.on { opacity: 1; }
-.ob-song i { display: block; height: 100%; border-radius: 2px; background: var(--ob-accent); transform-origin: left; transform: scaleX(0.1); transition: transform 0.55s var(--tess-ease-out); }
+.ob-song i { display: block; height: 100%; border-radius: 2px; background: #fff; transform-origin: left; transform: scaleX(0.1); transition: transform 0.55s var(--tess-ease-out); }
 .seeking .ob-song i { transition: none; }
 .ob-song span { position: absolute; right: 0; bottom: 12px; font: 600 13px var(--tess-font); font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.86); }
 
@@ -216,14 +197,14 @@
 
 .ob-strip { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); right: -3vw; bottom: 15vh; z-index: 40; height: 40vh; display: flex; align-items: flex-end; gap: 3px; cursor: grab; touch-action: none; }
 .ob-strip:active { cursor: grabbing; }
-.ob-strip > i { flex: 1 1 0; min-width: 0; height: var(--h); border-radius: 4px 4px 2px 2px; background: #55555b; transform-origin: bottom; transition: filter 0.2s; }
-.ob-strip > i.on { filter: brightness(1.55); }
+.ob-strip > i { flex: 1 1 0; min-width: 0; height: var(--h); border-radius: 4px 4px 2px 2px; background: #2a2727; transform-origin: bottom; opacity: 0.3; transition: opacity 0.25s; }
+.ob-strip > i.on { opacity: 1; }
 .on > .ob-strip > i { animation: ob-grow 0.8s var(--tess-ease-out) both; }
 .on > .ob-strip > i:nth-child(n+10) { animation-delay: 0.06s; }
 .on > .ob-strip > i:nth-child(n+20) { animation-delay: 0.12s; }
 .on > .ob-strip > i:nth-child(n+30) { animation-delay: 0.18s; }
-@keyframes ob-grow { from { transform: scaleY(0.04); opacity: 0; } }
-.ob-at { position: absolute; left: -2px; top: -2vh; bottom: -14px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.28); }
+@keyframes ob-grow { from { transform: scaleY(0.04); } }
+.ob-at { position: absolute; left: -2px; top: -2vh; bottom: -14px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 3px var(--room); }
 .ob-lift { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); bottom: calc(57vh + 22px); z-index: 41; display: flex; align-items: center; gap: 18px; max-width: 460px; pointer-events: none; }
 .on > .ob-lift { animation: ts-fade 0.6s 0.3s both; }
 .ob-lift img { flex: none; width: calc(var(--u) * 0.2); height: calc(var(--u) * 0.2); border-radius: 12px; box-shadow: 0 30px 44px -18px rgba(0, 0, 0, 0.75); }
@@ -250,25 +231,30 @@
 .ob-voice i:nth-child(3n) { animation-delay: -0.55s !important; }
 @keyframes ob-talk { to { transform: scaleY(1); } }
 .ob-djbar { position: absolute; left: calc(var(--cx) - var(--u) * 0.36); top: calc(var(--cy) + var(--u) * 0.215); z-index: 60; width: calc(var(--u) * 0.8); display: flex; align-items: center; gap: 16px; }
-#tess-welcome .ob-dj-skip { flex: none; order: -1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 999px; font: 600 14px var(--tess-font); color: #101012; background: var(--ob-accent); transition: transform 0.14s var(--tess-ease-out), opacity 0.2s; }
+#tess-welcome .ob-dj-skip { flex: none; order: -1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 999px; font: 600 14px var(--tess-font); color: #0a0909; background: #fff; transition: transform 0.14s var(--tess-ease-out), opacity 0.2s; }
 #tess-welcome .ob-dj-skip:disabled { opacity: 0.3; cursor: default; }
 .ob-dj-skip svg { width: 18px; height: 18px; }
 .ob-djbar p { margin: 0; font: 600 clamp(15px, 1.4vw, 19px)/1.35 var(--tess-font); }
-.ob-versus { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-#tess-welcome .ob-versus button { display: flex; flex-direction: column; gap: 5px; padding: 12px 13px 13px; border-radius: 14px; background: rgba(255, 255, 255, 0.07); transition: background-color 0.25s, transform 0.14s var(--tess-ease-out); }
-#tess-welcome .ob-versus button[aria-checked="true"] { background: rgba(255, 255, 255, 0.17); }
+.ob-versus { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+/* columns under a rule, not boxes: the one being shown is white, the other waits */
+#tess-welcome .ob-versus button { display: flex; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 12px 0 4px; border-top: 2px solid rgba(255, 255, 255, 0.2); color: rgba(255, 255, 255, 0.62); transition: color 0.25s, border-color 0.25s; }
+#tess-welcome .ob-versus button:hover { color: #fff; }
+#tess-welcome .ob-versus button[aria-checked="true"] { border-color: #fff; color: #fff; }
 .ob-versus b { font: 650 14px/1.3 var(--tess-font); }
-.ob-versus span { font: 12.5px/1.35 var(--tess-font); color: rgba(255, 255, 255, 0.76); }
+.ob-versus span { font: 12.5px/1.35 var(--tess-font); }
 
-.ob-win { box-sizing: border-box; position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 14px; padding: 52px 28px 24px; border-radius: 14px; background: #1c1c1f; box-shadow: 0 50px 80px -40px #000, inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
-.ob-win::before { content: ""; position: absolute; left: 18px; top: 18px; width: 11px; height: 11px; border-radius: 50%; background: #5a5a60; box-shadow: 19px 0 #5a5a60, 38px 0 #5a5a60; }
+.ob-win { box-sizing: border-box; position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 14px; padding: 52px 28px 24px; border-radius: 14px; background: #131111; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.ob-win::before { content: ""; position: absolute; left: 18px; top: 18px; width: 11px; height: 11px; border-radius: 50%; background: rgba(255, 255, 255, 0.24); box-shadow: 19px 0 rgba(255, 255, 255, 0.24), 38px 0 rgba(255, 255, 255, 0.24); }
 .ob-win i { height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.09); }
 .ob-win i:nth-child(1) { width: 46%; height: 18px; }
 .ob-win i:nth-child(3) { width: 84%; }
 .ob-win i:nth-child(4) { width: 92%; }
 .ob-win i:nth-child(5) { width: 58%; }
 .ob-win:nth-of-type(1), .ob-scene > .ob-win:first-child { left: calc(var(--cx) - var(--u) * 0.42); top: 14vh; width: calc(var(--u) * 0.66); height: calc(var(--u) * 0.54); }
-.ob-win + .ob-win { left: calc(var(--cx) - var(--u) * 0.12); top: 34vh; width: calc(var(--u) * 0.62); height: calc(var(--u) * 0.44); background: #242428; }
+.ob-win + .ob-win { left: calc(var(--cx) - var(--u) * 0.12); top: 34vh; width: calc(var(--u) * 0.62); height: calc(var(--u) * 0.44); background: #fff; box-shadow: none; }
+.ob-win + .ob-win i { background: rgba(0, 0, 0, 0.12); }
+.ob-win + .ob-win i:nth-child(1) { background: #0a0909; }
+.ob-win + .ob-win::before { background: rgba(0, 0, 0, 0.2); box-shadow: 19px 0 rgba(0, 0, 0, 0.2), 38px 0 rgba(0, 0, 0, 0.2); }
 .on > .ob-win { animation: ob-settle 0.8s var(--tess-ease-out) both 0.05s; }
 .on > .ob-win + .ob-win { animation-delay: 0.12s; }
 @keyframes ob-settle { from { opacity: 0; transform: translateY(5vh) scale(1.06); } }
@@ -284,12 +270,15 @@
 .ob-keys { display: flex; justify-content: center; align-items: center; gap: 26px; }
 .ob-keys svg { width: 18px; height: 18px; }
 
-.ob-app { position: absolute; left: calc(var(--cx) - var(--u) * 0.44); top: calc(var(--cy) - var(--u) * 0.32); width: calc(var(--u) * 0.94); height: calc(var(--u) * 0.6); z-index: 20; display: grid; grid-template-columns: 1fr 3fr; gap: 14px; padding: 16px; box-sizing: border-box; border-radius: 16px; overflow: hidden; background: rgba(12, 12, 14, 0.5); box-shadow: 0 50px 90px -40px #000, inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.ob-app { position: absolute; left: calc(var(--cx) - var(--u) * 0.44); top: calc(var(--cy) - var(--u) * 0.32); width: calc(var(--u) * 0.94); height: calc(var(--u) * 0.6); z-index: 20; display: grid; grid-template-columns: 1fr 3fr; gap: 14px; padding: 16px; box-sizing: border-box; border-radius: 16px; overflow: hidden; background: #131111; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
 .on > .ob-app { animation: ob-settle 0.8s var(--tess-ease-out) both 0.05s; }
 .ob-app::after { content: ""; position: absolute; z-index: 3; inset: 0; background: rgba(0, 0, 0, 0.38); opacity: 0; transition: opacity 0.6s; }
 .ob-app[data-circadian]::after { opacity: 1; }
 .ob-lib { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
-.ob-lib i { height: 26px; border-radius: 7px; background: rgba(255, 255, 255, 0.09); }
+.ob-lib span { display: flex; align-items: center; gap: 9px; }
+#tess-welcome .ob-lib img { flex: none; width: calc(var(--u) * 0.042); height: calc(var(--u) * 0.042); border-radius: 5px; }
+.ob-lib i { flex: 1; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.16); }
+.ob-lib span:nth-child(2n) i { flex: 0.7; }
 .ob-page { position: relative; overflow: hidden; border-radius: 12px; display: flex; flex-direction: column; gap: 12px; transition: margin-right 0.6s var(--tess-ease-out); }
 .ob-app[data-sidelyrics] .ob-page { margin-right: 34.5%; }
 /* an artist page darkens the foot of its picture so the name reads on anything */
@@ -300,12 +289,12 @@
 @keyframes ob-pan { from { transform: translateY(-4%); } to { transform: translateY(-32%); } }
 .ob-page b { position: absolute; z-index: 1; left: 18px; right: 18px; top: 58%; font: 760 calc(var(--u) * 0.044)/1.1 var(--tess-font); letter-spacing: -0.03em; translate: 0 calc(-100% - 14px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ob-page i { height: 12px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); }
-.ob-panel { position: absolute; z-index: 2; right: 16px; top: 16px; bottom: 16px; width: 24%; display: flex; flex-direction: column; gap: 11px; padding: 12px; box-sizing: border-box; border-radius: 12px; background: rgba(24, 24, 27, 0.94); transform: translateX(112%); transition: transform 0.6s var(--tess-ease-out); }
+.ob-panel { position: absolute; z-index: 2; right: 16px; top: 16px; bottom: 16px; width: 24%; display: flex; flex-direction: column; gap: 11px; padding: 12px; box-sizing: border-box; border-radius: 12px; background: #0a0909; transform: translateX(112%); transition: transform 0.6s var(--tess-ease-out); }
 .ob-app[data-sidelyrics] .ob-panel { transform: none; }
 #tess-welcome .ob-panel img { width: 100%; aspect-ratio: 1; border-radius: 8px; }
 .ob-panel b { font: 720 calc(var(--u) * 0.0195)/1.2 var(--tess-font); letter-spacing: -0.02em; color: rgba(255, 255, 255, 0.4); }
 .ob-panel b:nth-of-type(2) { color: #fff; }
-.ob-app u { position: absolute; z-index: 2; left: 27%; right: 27%; bottom: 20px; height: 38px; display: flex; align-items: center; gap: 10px; border-radius: 999px; background: #2a2a2d; box-shadow: 0 12px 24px -8px rgba(0, 0, 0, 0.7); }
+.ob-app u { position: absolute; z-index: 2; left: 27%; right: 27%; bottom: 20px; height: 38px; display: flex; align-items: center; gap: 10px; border-radius: 999px; background: #252222; box-shadow: 0 12px 24px -8px rgba(0, 0, 0, 0.7); }
 #tess-welcome .ob-app u img { width: 38px; height: 38px; border-radius: 10px; }
 .ob-app u i { width: 44%; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.4); }
 .ob-toggles { display: flex; flex-direction: column; }
@@ -313,7 +302,7 @@
 .ob-toggles label + label { border-top: 1px solid rgba(255, 255, 255, 0.12); }
 #tess-welcome .ob-toggles input { -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 42px; height: 26px; margin: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.2); cursor: pointer; transition: background-color 0.2s; }
 .ob-toggles input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4); transition: transform 0.22s var(--tess-spring); }
-#tess-welcome .ob-toggles input:checked { background: var(--ob-accent); }
+#tess-welcome .ob-toggles input:checked { background: #fff; }
 .ob-toggles input:checked::after { transform: translateX(16px); background: #111; }
 
 /* a narrow window: the stage above, the words below */
@@ -364,13 +353,13 @@
 /* the hole closes in on what it is about */
 #tess-guide.on .tg-spot { animation: tg-find 0.5s var(--tess-ease-out); }
 @keyframes tg-find { from { transform: scale(1.12); } }
-.tg-card { position: fixed; pointer-events: auto; box-sizing: border-box; width: min(360px, calc(100vw - 24px)); padding: 20px 20px 16px; border-radius: 22px; background: #232327; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 24px 60px -12px #000; }
+.tg-card { position: fixed; pointer-events: auto; box-sizing: border-box; width: min(360px, calc(100vw - 24px)); padding: 20px 20px 16px; border-radius: 22px; background: #0a0909; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 24px 60px -12px #000; }
 #tess-guide.on .tg-card { animation: ob-rise 0.4s var(--tess-ease-out) both; }
 .tg-card h2 { margin: 0 0 6px; font: 720 21px/1.2 var(--tess-font); letter-spacing: -0.022em; }
 .tg-card p { margin: 0; min-height: 2.9em; font: 14.5px/1.45 var(--tess-font); color: rgba(255, 255, 255, 0.76); text-wrap: pretty; }
 .tg-card kbd { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); font: 600 12.5px var(--tess-font); color: #fff; }
 .tg-line { display: block; height: 2px; margin: 14px 0 12px; border-radius: 1px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
-.tg-line i { display: block; height: 100%; background: var(--tess-accent, #fff); transform-origin: left; transition: transform 0.4s var(--tess-ease-out); }
+.tg-line i { display: block; height: 100%; background: #fff; transform-origin: left; transition: transform 0.4s var(--tess-ease-out); }
 .tg-card footer { display: flex; gap: 4px; }
 #tess-guide button { all: unset; box-sizing: border-box; cursor: pointer; height: 32px; padding: 0 13px; border-radius: 999px; font: 600 13px/32px var(--tess-font); color: rgba(255, 255, 255, 0.76); transition: transform 0.14s var(--tess-ease-out), background-color 0.16s; }
 #tess-guide button:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
@@ -378,6 +367,6 @@
 #tess-guide button:active { transform: scale(0.96); }
 #tess-guide [hidden] { display: none; }
 #tess-guide .tg-skip { margin: 0 auto 0 -8px; }
-#tess-guide .tg-next { min-width: 68px; text-align: center; color: #101012; background: #fff; }
+#tess-guide .tg-next { min-width: 68px; text-align: center; color: #0a0909; background: #fff; }
 @media (prefers-reduced-motion: reduce) { #tess-guide, #tess-guide * { animation: none !important; transition: none !important; } }
 
