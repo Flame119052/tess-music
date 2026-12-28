@@ -3332,7 +3332,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const light = `document.querySelector('#tess-ambient canvas.on').toDataURL()`;
       const before = await page.run(light);
       const glowing = `document.querySelector('#tess-dial .td-glow').classList.contains('on')`;
-      await page.run(`document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))`);
+      // The ring's order follows the ranking, so the next cover can be the DJ (its picture cannot be read) or the playlist
+      // already playing. Neither takes a tint: turn on to the first cover that does.
+      await page.run(`(() => {
+        for (let i = 0; i < 3; i++) {
+          document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }));
+          const uri = document.querySelector('#tess-dial .td-cover.on').dataset.uri;
+          if (uri !== 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq' && uri !== Spicetify.Player.data.context?.uri) return;
+        }
+      })()`);
       assert.ok(await page.until(glowing, 3000), 'the Dial takes a tint of the chosen cover');
       await settle(page, 900);
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'dial-browsing.png'), await page.screenshot());

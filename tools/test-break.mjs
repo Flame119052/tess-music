@@ -60,6 +60,9 @@ const cases = [
   ['player events throw', 'normal', spicetify(`(S) => { S.Player.addEventListener = () => { throw new Error('no events'); }; }`)],
   ['service events throw', 'normal', spicetify(`(S) => { for (const s of Object.values(S.Platform)) if (s?.getEvents) s.getEvents = () => { throw new Error('no events'); }; }`)],
   ['Menu throws', 'normal', spicetify(`(S) => { S.Menu = { Item: class { constructor() { throw new Error('no menu'); } } }; }`)],
+  ['reading Menu throws', 'normal', spicetify(`(S) => { Object.defineProperty(S, 'Menu', { configurable: true, get() { throw new Error('no Menu'); } }); }`)],
+  ['reading Menu.Item throws', 'normal', spicetify(`(S) => { S.Menu = { get Item() { throw new Error('no Item'); } }; }`)],
+  ...['"2"', '{}'].map((v) => [`the saved lyric offset is ${v}`, 'normal', `localStorage.setItem('tess:lyricSync', JSON.stringify({ 'spotify:track:t1': ${v} }));`, 'keep=1']),
   // offline
   ['offline', 'normal', `Object.defineProperty(navigator, 'onLine', { get: () => false }); window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));`],
   // storage
@@ -176,8 +179,8 @@ test('a broken Spotify stays usable', async (t) => {
       assert.ok(!problems.length, problems.join('; '));
     } finally { page.close(); }
   });
-  const open = async (first = '') => {
-    const page = await browser.open('normal', { first });
+  const open = async (first = '', query) => {
+    const page = await browser.open('normal', { first, query });
     assert.ok(await page.until('window.__tessReady', 14000), `Tess starts: ${page.errors.join(' ')}`);
     return page;
   };
@@ -190,6 +193,19 @@ test('a broken Spotify stays usable', async (t) => {
         assert.equal((await use(page)).join('; '), '');
       } finally { page.close(); }
     }])),
+    'a bad lyric offset leaves the good ones': async () => {
+      const page = await open(`localStorage.setItem('tess:lyricSync', JSON.stringify({ 'spotify:track:t1': 1.5, 'spotify:track:t2': '2' }));`, 'keep=1');
+      try {
+        const label = () => page.run(`document.querySelector('#tess-np .tn-sync-now').textContent`);
+        await page.run(`document.querySelector('#tess-bar .tb-art').click()`);
+        await wait(900);
+        assert.equal(await label(), '+1.5s');
+        await page.run(`__fake.setTrack({ ...__fake.tracks.t2 })`);
+        await wait(900);
+        assert.equal(await label(), 'In sync');
+        assert.deepEqual(page.errors, []);
+      } finally { page.close(); }
+    },
     // what the loader does with a release that never reports ready, before running the last good one
     'unloading leaves Spotify’s own bar': async () => {
       const page = await open();
