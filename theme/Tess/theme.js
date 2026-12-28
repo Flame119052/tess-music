@@ -4202,7 +4202,7 @@ Object.defineProperty(window, 'TessTour', {
 
   function create(kit) {
     const { el, mount, P, I, item, meta, duration, settings, imageUrl, artUrl, loadArt, setArt, pixels, paletteOf,
-      songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, go, saved, setLook, news } = kit;
+      songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, go, saved, setLook, news, never, WAND, GROOVES, gridOf, windGrooves } = kit;
 
     // ---------------------------------------------------------------- side A
     let endA = null, endB = null;
@@ -4210,9 +4210,7 @@ Object.defineProperty(window, 'TessTour', {
 
     // The arm of the full-screen player with the same proportions, drawn plain: at this size steel is a pretend material.
     const ARM = `<svg class="tn-arm" viewBox="0 0 60 250" role="button" tabindex="0" aria-label="Drop the needle on the record">
-      <defs><g id="ob-wand"><path d="M30 3V188Q30 198 26 206" stroke="#f5f4f2" stroke-width="5" stroke-linecap="round" fill="none"/>
-        <circle cx="30" cy="25" r="12" fill="#f5f4f2"/><circle cx="30" cy="25" r="3.2" fill="#0a0909"/>
-        <g transform="rotate(-16 30 233)"><path d="M30 224V233" stroke="#f5f4f2" stroke-width="1.6"/><rect x="22.5" y="199" width="15" height="28" rx="4.5" fill="#f5f4f2"/><path d="M30 206V213" stroke="#0a0909" stroke-width="2.4" stroke-linecap="round"/></g></g></defs>
+      <defs>${WAND}</defs>
       <circle cx="30" cy="25" r="19.5" fill="#0a0909" stroke="#fff" stroke-opacity=".2"/>
       <use class="tn-shade" href="#ob-wand"/><use class="tn-wand" href="#ob-wand"/><path d="M30 12V225" stroke="transparent" stroke-width="54"/></svg>`;
 
@@ -4251,7 +4249,7 @@ Object.defineProperty(window, 'TessTour', {
       return out;
     }
 
-    function sideA(kind) {
+    function sideA(kind, quiet) {
       if (endA || endB || document.getElementById('tess-welcome')) return;
       const fresh = kind === 'new';
       const words = {
@@ -4305,6 +4303,7 @@ Object.defineProperty(window, 'TessTour', {
           </div>
           <span class="ob-line" aria-hidden="true">${'<i></i>'.repeat(names.length)}</span>
           <button type="button" class="ob-skip">Skip</button>
+          ${quiet ? '<button type="button" class="ob-never">Never show again</button>' : ''}
           <p class="ob-say" role="status"></p>
         </div>`));
       const one = (sel) => sheet.querySelector(sel), all = (sel) => [...sheet.querySelectorAll(sel)];
@@ -4319,25 +4318,7 @@ Object.defineProperty(window, 'TessTour', {
       // ---- grooves: the cover's pixels wound round the record. A ring is one row of the picture, there and back, so it
       // has no seam. Screens already reached are lit from the outside in. Drawn when the song or the screen changes, on
       // the canvas that is not showing, and faded over by the compositor.
-      const RINGS = 72, STOPS = RINGS, OUT = 0.4335, IN = 0.186;
-      // The picture on a coarse grid. Each square keeps the one real pixel that stands out most from its neighbours: an
-      // average would dissolve a thin line, and would mix colours the cover does not have.
-      const grids = new WeakMap();
-      function gridOf(img) {
-        if (!img) return null;
-        if (grids.has(img)) return grids.get(img);
-        const fine = STOPS * 3, d = safe(() => pixels(img, fine), null), grid = d && [];
-        for (let row = 0; d && row < STOPS; row++) for (let col = 0; col < STOPS; col++) {
-          const cell = [];
-          for (let j = 0; j < 9; j++) { const at = ((row * 3 + (j / 3 | 0)) * fine + col * 3 + j % 3) * 4; cell.push([d[at], d[at + 1], d[at + 2]]); }
-          const mean = [0, 1, 2].map((k) => cell.reduce((sum, c) => sum + c[k], 0) / 9), off = (c) => Math.abs(c[0] - mean[0]) + Math.abs(c[1] - mean[1]) + Math.abs(c[2] - mean[2]);
-          const c = cell.reduce((best, one) => (off(one) > off(best) ? one : best));
-          // black stays black on the record: that groove only catches a little light
-          grid.push(Math.max(...c) < 44 ? 'rgb(33 32 32)' : `rgb(${c.join(' ')})`);
-        }
-        grids.set(img, grid);
-        return grid;
-      }
+      const { RINGS } = GROOVES, STOPS = RINGS;
       const vividest = (cells) => {
         const spread = (c) => { const v = c.match(/\d+/g).map(Number); return Math.max(...v) - Math.min(...v) + Math.max(...v) / 4; };
         return cells.reduce((best, c) => (spread(c) > spread(best) ? c : best));
@@ -4346,22 +4327,7 @@ Object.defineProperty(window, 'TessTour', {
       const gaps = () => (page() === 'dj' ? 1.04 : 0.8);
       const grooves = all('.ob-grooves');
       let lit = null, reached = 0, facing = 0, grooveTimer = 0, sweeping = 0, wound = '';
-      function wind(canvas, img, rings, from = 0, turn = 1) {
-        const size = Math.min(1400, Math.round(unit * Math.min(2, devicePixelRatio))), ctx = canvas.getContext('2d');
-        if (canvas.width !== size) canvas.width = canvas.height = size; else ctx.clearRect(0, 0, size, size);
-        const grid = gridOf(img);
-        ctx.lineWidth = size * (OUT - IN) / RINGS * gaps();
-        for (let i = 0; i < rings; i++) {
-          const row = i, paint = ctx.createConicGradient(0, size / 2, size / 2), n = STOPS * 2 - 1;
-          for (let k = 0; k <= n; k++) {
-            paint.addColorStop(k / n, grid ? grid[row * STOPS + (k < STOPS ? k : n - k)] : 'rgb(33 32 32)');
-          }
-          ctx.strokeStyle = paint;
-          ctx.beginPath();
-          ctx.arc(size / 2, size / 2, size * (OUT - (OUT - IN) * (i + 0.5) / RINGS), from, from - Math.PI * 2 * turn, true);
-          ctx.stroke();
-        }
-      }
+      const wind = (canvas, img, rings, from, turn) => windGrooves(canvas, img, { size: Math.min(1400, Math.round(unit * Math.min(2, devicePixelRatio))), rings, gap: gaps(), from, turn });
       const ringsLit = () => Math.round(RINGS * Math.min(1, reached / (names.length - 1)));
       function light(url, wait = 0) {
         lit = url;
@@ -4836,6 +4802,7 @@ Object.defineProperty(window, 'TessTour', {
         one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? (fresh ? 'Start listening' : 'Done') : 'Continue';
         one('.ob-back').hidden = step === 0;
         one('.ob-skip').hidden = end;
+        if (quiet) one('.ob-never').hidden = step > 0; // asked once: later it would lie on the lit record
       }
       // what a screen needs when it comes on, and again when the song changes under it
       function enter(repaint) {
@@ -4956,6 +4923,7 @@ Object.defineProperty(window, 'TessTour', {
       one('.ob-next').onclick = forward;
       one('.ob-back').onclick = () => { show(step - 1); if (one('.ob-back').hidden) one('.ob-next').focus(); };
       one('.ob-skip').onclick = () => finish();
+      if (quiet) one('.ob-never').onclick = () => { never(); finish(); };
       sheet.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
 
       setArm(REST);
@@ -5663,6 +5631,13 @@ Object.defineProperty(window, 'TessTour', {
     also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
 
+  // The changelog on the update card (see updateCard below): up to three plain lines about this release.
+  const UPDATE_NOTES = [
+    'A calmer layout that fits every window size',
+    'Library, playlist and artist pages redrawn',
+    'Lyrics fill in as they are sung, in the side panel too',
+  ];
+
   // ---------------- settings ----------------
   // What an earlier start saved, or {} when it is unreadable or not an object. A `null` or a `{}` where a list
   // belongs once stopped Tess half way through starting, and the loader then threw the whole release away.
@@ -5672,7 +5647,7 @@ Object.defineProperty(window, 'TessTour', {
       return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     } catch { return {}; }
   };
-  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true };
+  const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true, updateNotes: true };
   const settings = (() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tess:settings') || '{}') }; } catch { return { ...DEFAULTS }; }
   })();
@@ -5708,6 +5683,7 @@ Object.defineProperty(window, 'TessTour', {
     ['sideLyrics', 'Live lyrics in the Now Playing panel', 'Synced lyrics that follow the song. Off shows Spotify\u2019s preview card.'],
     ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
     ['circadian', 'Dimmer at night', 'The window gets a little darker after 8 pm.'],
+    ['updateNotes', 'Show what changed after updates', 'A small card says what is new. Updates install either way.'],
   ];
   // Hooks bound by initRest() after the bar's first paint, allowing V8 to lazily pre-parse the ~3,000 lines
   // of post-paint UI until after Spotify's bar and Tess's bar have painted together (#200).
@@ -7907,6 +7883,45 @@ Object.defineProperty(window, 'TessTour', {
   });
   listen(window, 'resize', fitMarquees);
 
+  // ---------------- the record's grooves (the welcome and the update card) ----------------
+  // A cover's own pixels wound round a record: a groove is one row of the picture, there and back, so it has no seam.
+  const GROOVES = { RINGS: 72, OUT: 0.4335, IN: 0.186 };
+  const WAND = `<g id="ob-wand"><path d="M30 3V188Q30 198 26 206" stroke="#f5f4f2" stroke-width="5" stroke-linecap="round" fill="none"/>
+        <circle cx="30" cy="25" r="12" fill="#f5f4f2"/><circle cx="30" cy="25" r="3.2" fill="#0a0909"/>
+        <g transform="rotate(-16 30 233)"><path d="M30 224V233" stroke="#f5f4f2" stroke-width="1.6"/><rect x="22.5" y="199" width="15" height="28" rx="4.5" fill="#f5f4f2"/><path d="M30 206V213" stroke="#0a0909" stroke-width="2.4" stroke-linecap="round"/></g></g>`;
+  // The picture on a coarse grid. Each square keeps the one real pixel that stands out most from its neighbours: an
+  // average would dissolve a thin line, and would mix colours the cover does not have.
+  const grids = new WeakMap();
+  function gridOf(img) {
+    if (!img) return null;
+    if (grids.has(img)) return grids.get(img);
+    const n = GROOVES.RINGS, fine = n * 3, d = safe(() => pixels(img, fine), null), grid = d && [];
+    for (let row = 0; d && row < n; row++) for (let col = 0; col < n; col++) {
+      const cell = [];
+      for (let j = 0; j < 9; j++) { const at = ((row * 3 + (j / 3 | 0)) * fine + col * 3 + j % 3) * 4; cell.push([d[at], d[at + 1], d[at + 2]]); }
+      const mean = [0, 1, 2].map((k) => cell.reduce((sum, c) => sum + c[k], 0) / 9), off = (c) => Math.abs(c[0] - mean[0]) + Math.abs(c[1] - mean[1]) + Math.abs(c[2] - mean[2]);
+      const c = cell.reduce((best, one) => (off(one) > off(best) ? one : best));
+      // black stays black on the record: that groove only catches a little light
+      grid.push(Math.max(...c) < 44 ? 'rgb(33 32 32)' : `rgb(${c.join(' ')})`);
+    }
+    grids.set(img, grid);
+    return grid;
+  }
+  // `of` is how many grooves the whole record has: fewer on a small one, or they are finer than the screen's dots
+  function windGrooves(canvas, img, { size, rings, of = GROOVES.RINGS, gap = 0.8, from = 0, turn = 1 }) {
+    const ctx = canvas.getContext('2d'), { RINGS, OUT, IN } = GROOVES, grid = gridOf(img), n = RINGS * 2 - 1;
+    if (canvas.width !== size) canvas.width = canvas.height = size; else ctx.clearRect(0, 0, size, size);
+    ctx.lineWidth = size * (OUT - IN) / of * gap;
+    for (let i = 0; i < rings; i++) {
+      const row = Math.floor(i / of * RINGS), paint = ctx.createConicGradient(0, size / 2, size / 2);
+      for (let k = 0; k <= n; k++) paint.addColorStop(k / n, grid ? grid[row * RINGS + (k < RINGS ? k : n - k)] : 'rgb(33 32 32)');
+      ctx.strokeStyle = paint;
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, size * (OUT - (OUT - IN) * (i + 0.5) / of), from, from - Math.PI * 2 * turn, true);
+      ctx.stroke();
+    }
+  }
+
   // ---------------- the welcome, What's New and the walk round Tess (tour.js) ----------------
   // Compiled and wired the first time one is opened, which for most starts is never.
   let tours = null;
@@ -7919,6 +7934,9 @@ Object.defineProperty(window, 'TessTour', {
       if (look !== 'vinyl') settings.coverVideo = look === 'canvas';
     },
     saved() { saveSettings(); applySettings(); applyNpStyle(); syncTrack(); onRoute(); },
+    // "Never show again" on the What's New screen: the same switch the update card has
+    never() { settings.updateNotes = false; saveSettings(); },
+    WAND, GROOVES, gridOf, windGrooves,
   }));
   const guide = () => tour().sideB();
   // first launch
@@ -7931,10 +7949,133 @@ Object.defineProperty(window, 'TessTour', {
   function whatsNew(force = false) {
     if (!force) {
       try {
-        if (localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
+        if (!settings.updateNotes || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
-    tour().sideA('update');
+    tour().sideA('update', !force);
+  }
+
+  // ---------------- update card (#323) ----------------
+  // One small card per channel and release. It never blocks the page or takes focus, and nothing on it stops an update
+  // installing. Two cases: a loader that can stage a release publishes it as window.__tessUpdate.offer and announces
+  // it with a `tess:update` event; under today's loader the card says what changed the first time a new release runs.
+  // the welcome, What's New and the walk round Tess: the card never sits on top of one, it comes back when that one has gone
+  const SHEETS = '#tess-welcome, #tess-guide';
+  let sheetWatch = null;
+  onDispose(() => sheetWatch?.disconnect());
+  const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function updateCard() {
+    const update = window.__tessUpdate;
+    const offer = update?.offer;
+    const old = document.getElementById('tess-update');
+    // the loader withdrew what this card offers (another channel, or a newer copy replaced it)
+    if (old?.dataset.offer && old.dataset.offer !== String(offer?.version || '')) old.remove();
+    const version = String(offer?.version || window.__tessVersion || '');
+    if (!/^\d+(\.\d+)*$/.test(version)) return;
+    const channel = settings.channel || 'stable';
+    const key = `tess:update-seen:${channel}`;
+    const mark = (v) => { try { localStorage.setItem(`tess:update-seen:${channel}`, v); } catch {} };
+    if (document.querySelector(SHEETS)) {
+      if (sheetWatch) return;
+      // the sheet says what is new in this release, so only an offer is still owed once it has gone
+      const covered = String(window.__tessVersion || '');
+      sheetWatch = new MutationObserver(() => {
+        if (document.querySelector(SHEETS)) return;
+        sheetWatch.disconnect(); sheetWatch = null;
+        if (/^\d+(\.\d+)*$/.test(covered)) mark(covered);
+        updateCard();
+      });
+      sheetWatch.observe(document.body, { childList: true });
+      return;
+    }
+    try {
+      const last = localStorage.getItem(key);
+      if (last && version.localeCompare(last, undefined, { numeric: true }) <= 0) return;
+    } catch { return; }
+    // a release stamps its own signed lines on the theme; the list above covers a build that has none
+    const notes = (offer ? offer.notes || [] : window.__tessNotes || UPDATE_NOTES).slice(0, 3);
+    if (!settings.updateNotes || !notes.length) return;
+    document.getElementById('tess-update')?.remove(); // a newer release replaces an unanswered card
+    const live = !!offer?.live && typeof update.apply === 'function';
+    // only figures the loader measured on this Mac; without one the card gives none
+    const takes = live && offer.seconds > 0 ? `Takes about ${Math.ceil(offer.seconds)} seconds. ` : '';
+    // A strip first, with the first change on it; a click opens the rest. One that only says what changed leaves by itself.
+    // The welcome's record, small: dark with its needle off while an update waits, wound with the song's cover once it is on.
+    // The first choice is always the white button.
+    const card = mount(el(`
+      <section id="tess-update" aria-labelledby="tu-title">
+        <div class="tu-top">
+          <div class="tu-words"><h2 id="tu-title">${offer ? 'A new Tess is ready.' : 'Tess, updated.'}</h2><span class="tu-version">Tess ${version}</span><span class="tu-first">${escapeHtml(notes[0])}</span></div>
+          <div class="tu-record" aria-hidden="true"><canvas></canvas><img class="tu-label" alt=""><i></i>
+            <svg viewBox="0 0 60 250"><defs>${WAND}</defs><circle cx="30" cy="25" r="19.5" fill="#0a0909" stroke="#fff" stroke-opacity=".2"/><use href="#ob-wand"/></svg></div>
+        </div>
+        <button type="button" class="tu-open" aria-expanded="false" aria-label="See what changed"></button>
+        <button type="button" class="tu-close" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+        <ul>${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
+        ${offer ? `<p>${live ? `${takes}Music keeps playing.` : 'It applies the next time Spotify starts.'}</p>` : ''}
+        <div class="tu-actions">
+          ${live ? '<button type="button" class="tu-now">Update now</button>' : ''}
+          ${offer ? '<button type="button" class="tu-later">On next restart</button>' : ''}
+          <button type="button" class="tu-skip">Skip this time</button><button type="button" class="tu-never">Never show again</button>
+        </div>
+      </section>`));
+    const record = card.querySelector('.tu-record'), grooves = record.querySelector('canvas');
+    let on = false, winding = 0;
+    const cover = () => artUrl() || document.querySelector('#tess-dial .td-cover:not(.noart) img')?.getAttribute('src') || '';
+    async function dress(turning) {
+      const url = await waitFor(cover, 6000), img = await loadArt(url || '');
+      if (!card.isConnected || url && url !== cover()) return;
+      if (img) setArt(record.querySelector('.tu-label'), url);
+      cancelAnimationFrame(winding);
+      if (!on) return;
+      const began = performance.now(), size = Math.round(record.offsetWidth * Math.min(2, devicePixelRatio)), rings = Math.round(record.offsetWidth / 6.2), still = !turning || matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // it starts where the needle comes down, and stops for good when the cover is wound
+      const turn = (now) => {
+        if (!card.isConnected || !on) return;
+        const t = still ? 1 : Math.min(1, Math.max(0, (now - began - 500) / 1800));
+        if (t) windGrooves(grooves, img, { size, rings, of: rings, from: 0.75, turn: Math.max(0.002, t * t * (3 - 2 * t)) });
+        if (t < 1) winding = requestAnimationFrame(turn);
+      };
+      turn(began);
+    }
+    const needle = (down, turning) => { on = down; record.classList.toggle('on', down); if (!down) grooves.width = 0; dress(turning); };
+    const redress = () => (card.isConnected ? dress(false) : P.removeEventListener('songchange', redress));
+    P.addEventListener('songchange', redress);
+    onDispose(() => P.removeEventListener('songchange', redress));
+    if (offer) needle(false); else requestAnimationFrame(() => needle(true, true));
+    if (offer) card.dataset.offer = version;
+    mark(version);
+    const close = () => card.remove();
+    card.querySelector('.tu-skip').onclick = card.querySelector('.tu-close').onclick = close;
+    card.querySelector('.tu-open').onclick = () => {
+      card.classList.add('open');
+      dress(false); // a larger record holds more grooves
+      card.querySelector('.tu-actions button').focus({ preventScroll: true });
+    };
+    if (!offer) {
+      let left = 20;
+      const leaving = setInterval(() => {
+        if (!card.isConnected || card.classList.contains('open')) return clearInterval(leaving);
+        if (!document.hidden && !card.matches(':hover, :focus-within') && --left <= 0) close();
+      }, 1000);
+      onDispose(() => clearInterval(leaving));
+    }
+    card.querySelector('.tu-never').onclick = () => { settings.updateNotes = false; saveSettings(); close(); };
+    card.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    if (offer) card.querySelector('.tu-later').onclick = close;
+    if (live) card.querySelector('.tu-now').onclick = async (e) => {
+      const buttons = card.querySelectorAll('button');
+      buttons.forEach((b) => { b.disabled = true; });
+      e.target.textContent = 'Updating\u2026';
+      needle(true, true);
+      let applied = false;
+      try { applied = await window.__tessUpdate.apply(version); } catch {}
+      if (applied || stale()) return close();
+      needle(false);
+      card.querySelector('p').textContent = 'That didn\u2019t work. It applies the next time Spotify starts.';
+      card.querySelector('.tu-now').remove();
+      buttons.forEach((b) => { b.disabled = false; });
+    };
   }
 
   // ---------------- layout by available room (#268) ----------------
@@ -11404,6 +11545,8 @@ Object.defineProperty(window, 'TessTour', {
   onRoute();
   onboarding();
   whatsNew();
+  listen(window, 'tess:update', updateCard);
+  updateCard();
   // tells the loader this release started cleanly, so it can be kept as the last good copy
   window.__tessReady = true;
   reportRunning();
