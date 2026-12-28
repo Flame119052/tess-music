@@ -13,10 +13,14 @@ import (
 // migrated or Spotify is looked for, any of which would fail while Apps is missing. A file of its own keeps the macOS
 // build unchanged; Go initialises a package's files in name order, so this comes before spicetify.go.
 func init() {
-	if len(os.Args) != 3 || os.Args[1] != "recover-apps" {
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "--bypass-admin" {
+		args = args[1:]
+	}
+	if len(args) != 2 || args[0] != "recover-apps" {
 		return
 	}
-	if err := cmd.RecoverApps(os.Args[2]); err != nil {
+	if err := cmd.RecoverApps(args[1]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
