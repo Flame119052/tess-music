@@ -9,6 +9,12 @@ A draft ([#346](https://github.com/Flame119052/tess-music/pull/346)) installs, u
 is known yet about how it looks or whether the patcher handles Windows' own files. Not merged, not released. The test
 steps are in [the research note](research/windows-port-2026-12-28.md#what-still-needs-a-real-pc).
 
+[Draft #348](https://github.com/Flame119052/tess-music/pull/348) covers the Windows toolbar, Now Playing panel
+and resizing (#347). Tested the theme in a copy of Spotify 1.3.14 on Windows 11. More and Expand received the
+pointer at both 280 and 420 px. Across three alternating runs, median Home resize speed rose from 5 to 18 fps.
+Six warm Home scrolls per build went from 54.5 to 59.5 fps. Resizing still varied, and a startup error and
+occasional long pauses when opening pages remain open. No installer changes are part of this test.
+
 ## macOS permission guidance, 28 Dec 2026
 
 A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show

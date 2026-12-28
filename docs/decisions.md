@@ -1788,3 +1788,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   drag handles. During a resize, measure all shelves before changing their arrows, keep the artist header moving
   and let the final header check and word measurements wait for 100 ms of quiet. Keep the glass effects until
   measurements in Spotify show whether they contribute to lag.
+- **D-262 · 28 Dec 2026 · Keep resize work near the player (#347)** — Put each width and centre on the elements
+  that use it. Changing the page root made thousands of unrelated cards inherit new values. Both players keep the
+  same centre so Spotify's own menus still open in the right place. Let the selection colour inherit from the root
+  too. On Windows, follow the browser's column measurements during a drag and check shelf arrows after 100 ms of
+  quiet. Measuring them even once per resize forced layout. Scrolling a shelf still updates its arrows immediately.
+  Keep the glass and motion. In three alternating runs on Windows, median resize frame rate rose from 5 to 18 fps,
+  though one run still fell to 3 fps.
+- **D-263 · 28 Dec 2026 · Leave room for the Windows panel buttons (#347)** — Let More and Expand receive a
+  click as their row fades in. Spotify clips the row to zero width before hover. When the cover has less than
+  328 px of room, move the look switch and picture down 24 px together. Raising the header alone would leave
+  part of Vinyl under More. Wide panels keep the original spacing.
