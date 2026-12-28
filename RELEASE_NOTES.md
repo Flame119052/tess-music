@@ -1,8 +1,8 @@
-# Tess 3.0.5 beta
+# Tess 3.0.7 beta
 
-Source: [`5583031fc836`](https://github.com/Flame119052/tess-music/commit/5583031fc836a45de3ed0de8196716573a17183b)
+Source: [`4a38cde02b16`](https://github.com/Flame119052/tess-music/commit/4a38cde02b163fcea4919a40f73c3ef4d67dd4f3)
 
 ## Changes since the previous beta
 
-- [#339](https://github.com/Flame119052/tess-music/pull/339) Take the unused phone app out, and write down what a phone remote could do (@Flame119052)
-- [#340](https://github.com/Flame119052/tess-music/pull/340) Readable discography name, no colour left behind, lyrics never cut off (@Flame119052)
+- [#341](https://github.com/Flame119052/tess-music/pull/341) Show Home and lyrics at once, and stop losing update cards (@Flame119052)
+- [#342](https://github.com/Flame119052/tess-music/pull/342) Say what really changed on the update card (@Flame119052)
