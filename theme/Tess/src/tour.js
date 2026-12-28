@@ -88,7 +88,7 @@
         run: { title: 'Run a finger along it.', text: 'A playlist, every song in order, as wide as it is long.', done: ['Let go, and it plays from there.', 'You’ll find this at the top of your playlists.'] },
         dj: { title: 'Tess DJ isn’t Spotify’s DJ.', text: 'Skip twice. Watch it change its mind.',
           under: `<div class="ob-versus" role="radiogroup" aria-label="Compare the two DJs">
-            <button type="button" role="radio" data-dj="tess"><b>Tess DJ</b><span>Never talks</span><span>Starts from your likes and your listening</span><span>In this app, on this Mac</span></button>
+            <button type="button" role="radio" data-dj="tess"><b>Tess DJ</b><span>Never talks</span><span>Starts from your likes and your listening</span><span>In this app, on this ${window.__tessWin ? 'PC' : 'Mac'}</span></button>
             <button type="button" role="radio" data-dj="spotify"><b>Spotify’s DJ</b><span>Talks between songs</span><span>Spotify’s own picks</span><span>On your phone too</span></button>
           </div><p class="ob-note"><b>Still in development.</b> Some picks will miss. Spotify’s DJ stays right where it was.</p>` },
         mini: { title: 'Take it with you.', text: 'Pick up the little player and put it anywhere.', done: ['It stays on top.', `Open it from the bar: ${I.mini}`] },
@@ -96,7 +96,7 @@
           [['circadian', 'Dimmer after 8 pm'], ['artistVideo', 'Moving artist pages'], ['sideLyrics', 'Lyrics beside the music']]
             .map(([key, name]) => `<label><span>${name}</span><input type="checkbox" role="switch" data-key="${key}"></label>`).join('')}</div>` },
         done: { title: 'That’s side A.', text: 'Side B walks you round the real thing: Home, your library, the player. About a minute, and you can leave any time.',
-          under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>⌘</kbd> <kbd>K</kbd> and type “tess”.</p>` },
+          under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>${window.__tessWin ? 'Ctrl' : '⌘'}</kbd> <kbd>K</kbd> and type “tess”.</p>` },
       };
       const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done'];
       const ART = '<img class="ob-art" alt="" draggable="false">';
@@ -776,9 +776,9 @@
         { id: 'otd', go: home, at: '#tess-otd', title: 'On this day', text: 'Songs you saved around today’s date, in earlier years.' },
         { id: 'hide', go: home, at: () => { const b = hideButton(), row = b?.closest('[data-encore-id="listRow"]') || b?.parentElement; return row?.querySelector('h2') || row; }, peek: () => hideButton(), title: 'Not for you?', text: 'Point at any row on Home and press Hide. Show hidden, at the top, brings it back.' },
         { id: 'library', at: '#tess-timeline', title: 'Your library, by time', text: 'What you played last comes first. Search it, or press Show to choose what’s in it.' },
-        { id: 'week', at: '#tess-timeline .tw-week', title: 'Your week, on a record', text: 'What you listened to on this Mac. Click it to go through it day by day.' },
+        { id: 'week', at: '#tess-timeline .tw-week', title: 'Your week, on a record', text: `What you listened to on this ${window.__tessWin ? 'PC' : 'Mac'}. Click it to go through it day by day.` },
         { id: 'menu', at: '#tess-timeline .tt-item', title: 'Right-click anything', text: 'Try it here.', live: '#tess-timeline .tt-item', catch: 'contextmenu', yes: 'That opens its menu: play, queue, save, share. It works on the Dial and in search too.' },
-        { id: 'search', at: '#global-nav-bar form[role="search"]', title: 'Search from anywhere', text: 'Press <kbd>⌘</kbd> <kbd>K</kbd>. Go on.', key: 'k', yes: 'It works on every page.' },
+        { id: 'search', at: '#global-nav-bar form[role="search"]', title: 'Search from anywhere', text: `Press <kbd>${window.__tessWin ? 'Ctrl' : '⌘'}</kbd> <kbd>K</kbd>. Go on.`, key: 'k', yes: 'It works on every page.' },
         { id: 'bar', at: '#tess-bar', title: 'The bar', text: 'Everything about the song. Drag its top edge to move through it.' },
         { id: 'mini', at: '#tess-bar .tb-mini, #tess-bar .tb-more', title: 'The little player', text: 'It floats over your other apps. It opens from here.' },
         { id: 'open', at: '#tess-bar .tb-art', title: 'Now the good part', text: 'Click the cover.', live: '#tess-bar .tb-art', let: ['click'], show: () => { opened = true; openNP('none'); }, seen: () => !!document.querySelector('#tess-np.open'), on: true },
@@ -786,7 +786,7 @@
           seen: () => npLook(), show: () => { const all = [...document.querySelectorAll('#tess-np .tn-look button')]; all[(all.findIndex((b) => b.dataset.look === npLook()) + 1) % all.length]?.click(); }, yes: 'It stays the way you leave it.' },
         { id: 'lyrics', full: 'lyrics', at: '#tess-np .tn-lyrics', title: 'Lyrics', text: 'They follow the song. Click a line to jump to it.' },
         { id: 'queue', full: 'queue', at: '#tess-np .tn-flow', title: 'What’s next', text: 'The queue, as covers. Scroll back to see what has played.', live: '#tess-np .tn-flow', let: ['wheel'] },
-        { id: 'end', go: home, at: '#global-nav-bar form[role="search"]', title: 'That’s the whole record', text: 'Forgot something? Press <kbd>⌘</kbd> <kbd>K</kbd> and type “tess”. Both sides are there.' },
+        { id: 'end', go: home, at: '#global-nav-bar form[role="search"]', title: 'That’s the whole record', text: `Forgot something? Press <kbd>${window.__tessWin ? 'Ctrl' : '⌘'}</kbd> <kbd>K</kbd> and type “tess”. Both sides are there.` },
       ];
       const layer = mount(el(`
         <div id="tess-guide" role="dialog" aria-modal="true" aria-labelledby="tg-title" aria-describedby="tg-text">

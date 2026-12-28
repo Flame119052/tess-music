@@ -160,3 +160,36 @@ jobs:
             }
             console.log("All Tess checks passed");
           '
+
+  # The Windows installer, updater and uninstaller on a fake Spotify, plus the patcher's Windows folder switch.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: patcher/go.mod
+          cache: true
+          cache-dependency-path: patcher/go.sum
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Patcher folder switch
+        run: |
+          cd patcher
+          go test ./src/cmd/ -run "^Test(SwapFolder|RecoverRefuses)"
+      - name: Installer, updater, scheduled task and uninstaller
+        run: node tools/test-windows.mjs
+      # The committed checker must hold the real release key: it accepts what a release signed and nothing else.
+      - name: The pinned checker accepts a real release signature and refuses a changed file
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin=$(sed -n "s/^  \$pin = '\([0-9a-f]\{64\}\)'.*/\1/p" installer/install.ps1)
+          cp "installer/verify/$pin" "$RUNNER_TEMP/tess-verify.exe"
+          git fetch -q --depth=1 origin dev
+          git show FETCH_HEAD:dist/install.sh > "$RUNNER_TEMP/signed"
+          signature=$(git show FETCH_HEAD:dist/install.sig | tr -d '\r\n ')
+          "$RUNNER_TEMP/tess-verify.exe" "$RUNNER_TEMP/signed" "$signature"
+          echo changed >> "$RUNNER_TEMP/signed"
+          if "$RUNNER_TEMP/tess-verify.exe" "$RUNNER_TEMP/signed" "$signature"; then echo "accepted a changed file"; exit 1; fi

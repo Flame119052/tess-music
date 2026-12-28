@@ -226,6 +226,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   t.after(() => browser.close());
   let testIdx = 0, ran = 0;
   const webglOnly = !!process.env.WEBGL_ONLY;
+  const changes = (logs) => logs.filter((line) => !line.includes('/color-lyrics/'));
   const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true, webgl = false } = {}) => {
     const idx = testIdx++;
     if (shard && idx % shard.total !== shard.index) return Promise.resolve();
@@ -838,6 +839,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const m = await armInsidePanel(page, '.tess-cover-wrap .tn-arm');
       assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm ends up inside the widened panel (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
     }),
+    // the arm tests read logs through `changes`: the next song's words are fetched ahead (core.js lyricsAhead) at any moment
     it('the side arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
       const sel = '.tess-cover-wrap .tn-arm';
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
@@ -851,7 +853,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const s = await armState(page, sel);
         assert.equal(s.held, false, `${why}: the arm lets go`);
         assert.equal(s.paused, false, `${why}: playback stays playing`);
-        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.deepEqual(changes(s.logs), [], `${why}: playback was not changed`);
         assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
       };
       const reset = () => page.run('__fake.logs.length = 0');
@@ -880,7 +882,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await armUp(page, sel, 2);
       assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'another pointer cannot drop the held arm');
       assert.equal(await page.run('__fake.state.paused'), false);
-      assert.deepEqual(await page.run('__fake.logs'), []);
+      assert.deepEqual(changes(await page.run('__fake.logs')), []);
       await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
       await checkBack('ignored pointer then cancel');
       await reset();
@@ -904,7 +906,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.equal(afterUnload.held, false, 'unload lets go');
       assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
-      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.deepEqual(changes(afterUnload.logs), [], 'unload does not seek or pause');
       assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
     }),
     it('the full-screen arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
@@ -920,7 +922,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const s = await armState(page, sel);
         assert.equal(s.held, false, `${why}: the arm lets go`);
         assert.equal(s.paused, false, `${why}: playback stays playing`);
-        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.deepEqual(changes(s.logs), [], `${why}: playback was not changed`);
         assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
       };
       const reset = () => page.run('__fake.logs.length = 0');
@@ -953,7 +955,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.equal(afterUnload.held, false, 'unload lets go');
       assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
-      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.deepEqual(changes(afterUnload.logs), [], 'unload does not seek or pause');
       assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
     }),
     it('the full-screen arm still lifts to pause and drops to play', 'normal', async (page) => {
@@ -2031,13 +2033,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.arrive()');
       assert.ok(await page.until('document.getElementById("tess-shelf") && document.querySelector(".sh-stage")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
     }),
-    it('late player bar: Tess works once it arrives', 'late-bar', async (page) => {
-      assert.ok(await page.run('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")'), 'the bar is there when Tess starts');
+    it('late player bar: Tess shows its bar first and works once Spotify’s arrives', 'late-bar', async (page) => {
+      assert.equal(await page.run('__stockBarAtTess'), false, 'Tess did not wait for Spotify’s player bar');
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
       assert.equal(await page.run(title), 'Midnight City Lights');
       assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 4000), 'library and lyrics fill in');
-    }),
+    }, { first: `const seen = new MutationObserver(() => {
+        if (!document.getElementById('tess-bar')) return;
+        seen.disconnect();
+        window.__stockBarAtTess = !!document.querySelector('[data-testid="now-playing-bar"]');
+      });
+      seen.observe(document, { childList: true, subtree: true });` }),
     it('very late player bar: Tess starts without it and picks it up when it arrives', 'very-late-bar', async (page) => {
-      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 11000), 'the bar arrives');
       assert.equal(await page.run(title), 'Midnight City Lights');
       assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"] .dj-stock").style.transform', 3000), 'Spotify’s DJ button is moved behind Tess’s');
     }),
@@ -4976,40 +4984,39 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const accent = await page.run(`(() => { const i = document.createElement('i'); i.style.color = 'var(--tess-accent)'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; })()`);
       assert.deepEqual(s, [accent, 'rgb(17, 17, 17)']);
     }),
-    it('the About the artist card has a clean photo and the biography sits fully on it', 'about-card', async (page) => {
-      assert.ok(await page.until('document.querySelector("[data-tess-about-head]") && getComputedStyle(document.querySelector("[data-tess-about-head]"), "::after").backgroundImage.startsWith("url(")', 6000), 'the photo is shown without a gradient');
+    it('the About the artist card is its photo, a name and one line, with the biography left to the sheet', 'about-card', async (page) => {
+      const cover = 'getComputedStyle(document.querySelector("[data-tess-about-head]"), "::after").backgroundImage';
+      assert.ok(await page.until(`document.querySelector("[data-tess-about-head]") && ${cover}.includes("url(")`, 6000), 'the photo covers the card');
       const info = await page.run(`(() => {
         const card = document.querySelector('[data-tess-about]'), bio = card.querySelector('[data-tess-about-bio]');
-        const c = card.getBoundingClientRect(), b = bio.getBoundingClientRect(), s = getComputedStyle(bio);
-        return { lines: b.height / parseFloat(s.lineHeight), inside: b.bottom <= c.bottom - 12 && b.left >= c.left && b.right <= c.right, clamp: s.webkitLineClamp, painted: getComputedStyle(card).backgroundImage === 'none' && getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)', body: getComputedStyle(card.querySelector('[data-tess-about-body]')).backgroundColor, credits: document.querySelector('.stock-credits').closest('[data-tess-about]') };
+        const c = card.getBoundingClientRect(), b = card.querySelector('[data-tess-about-body]').getBoundingClientRect();
+        return { bio: getComputedStyle(bio).display, inside: b.bottom <= c.bottom + 1 && b.left >= c.left - 1 && b.right <= c.right + 1, painted: getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)', body: getComputedStyle(card.querySelector('[data-tess-about-body]')).backgroundColor, credits: document.querySelector('.stock-credits').closest('[data-tess-about]') };
       })()`);
-      assert.equal(info.lines, 6, 'six whole lines');
-      assert.equal(info.clamp, '6', 'ending in an ellipsis');
-      assert.ok(info.inside, 'all of them on the card');
+      assert.equal(info.bio, 'none', 'no biography on the card');
+      assert.ok(info.inside, 'the name stands on the photo');
       assert.ok(info.painted && info.body === 'rgba(0, 0, 0, 0)', 'one surface, no grey box under the photo');
       assert.equal(info.credits, null, 'the credits card is not taken for it');
       assert.equal(await page.run(`(() => { const c = document.querySelector('[data-tess-about]'); return [c, c.firstElementChild].map((n) => getComputedStyle(n).maskImage).join(); })()`), 'none,none', 'the card keeps its side edges');
-      // an artist without a picture does not inherit the last one's colour
-      await page.run(`(() => { const h = document.querySelector('[data-tess-about-head]'); h.style.backgroundImage = ''; h.appendChild(document.createElement('i')); })()`);
-      assert.ok(await page.until('getComputedStyle(document.querySelector("[data-tess-about-head]"), "::after").backgroundImage === "none"', 2000), 'no leftover colour');
     }),
-    it('the artist details sheet shows the whole biography, with no grey bars beside the photo', 'normal', async (page) => {
+    it('the artist sheet is one photo with a few lines on it, and the rest waits behind More and Details', 'normal', async (page) => {
       await page.run('__fake.openArtistDetails()');
-      assert.ok(await page.until('document.querySelector("dialog[data-tess-artist-sheet]") && getComputedStyle(document.querySelector("dialog[data-tess-artist-sheet]")).backgroundImage === "none"', 4000), 'the sheet stays neutral');
-      const info = await page.run(`(() => {
-        const d = document.querySelector('dialog'), story = d.querySelector('[data-tess-sheet-story] > [dir="auto"]'), scroll = d.querySelector('.stock-scroll');
-        const slide = d.querySelector('[data-tess-sheet-slide]').getBoundingClientRect();
-        story.scrollIntoView({ block: 'end' });
-        return { clipped: story.scrollHeight - story.clientHeight, wide: scroll.scrollWidth - scroll.clientWidth, endShown: story.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1,
-          figures: getComputedStyle(d.querySelector('[data-tess-sheet-figures] > *')).backgroundColor, card: getComputedStyle(d.querySelector('[data-tess-sheet-card]')).borderTopLeftRadius, slide: { x: slide.left, y: slide.top, w: slide.width, h: slide.height } };
+      assert.ok(await page.until('document.querySelector("dialog[data-tess-artist-sheet][open] .tess-s-head") && document.querySelector(".tess-s-more-details")', 4000), 'the sheet is built');
+      const read = () => page.run(`(() => {
+        const d = document.querySelector('dialog'), bio = d.querySelector('[data-tess-sheet-bio]'), scroll = d.querySelector('.stock-scroll');
+        return { shown: getComputedStyle(d).opacity, name: d.querySelector('.tess-s-head strong').textContent, lines: getComputedStyle(bio).webkitLineClamp, clipped: bio.scrollHeight - bio.clientHeight, wide: scroll.scrollWidth - scroll.clientWidth,
+          figures: getComputedStyle(d.querySelector('[data-tess-figure]')).display, card: getComputedStyle(d.querySelector('[data-tess-sheet-card]')).display, facts: d.querySelector('.tess-s-facts') && getComputedStyle(d.querySelector('.tess-s-facts')).display };
       })()`);
-      assert.ok(info.clipped <= 0 && info.wide <= 0 && info.endShown, `the biography is all there (${info.clipped}, ${info.wide})`);
-      assert.notEqual(info.figures, 'rgba(0, 0, 0, 0)', 'the figures are tiles');
-      assert.equal(info.card, '14px');
-      await page.run('document.querySelector("dialog .stock-scroll").scrollTop = 0');
-      await settle(page, 300);
-      const [r, g, b] = await colourAt(page, { x: info.slide.x + 10, y: info.slide.y + info.slide.h / 2, w: 20, h: 20 });
-      assert.ok(Math.max(r, g, b) - Math.min(r, g, b) > 30, `the photo's colours fill the sides (${r},${g},${b})`);
+      const closed = await read();
+      assert.equal(closed.shown, '1', 'the sheet is not left invisible behind its backdrop');
+      assert.equal(closed.name, 'The Testers');
+      assert.equal(closed.lines, '4', 'four lines of biography to start');
+      assert.ok(closed.wide <= 0, `nothing runs off the side (${closed.wide})`);
+      assert.equal(closed.card, 'none', 'Spotify’s facts wait behind Details');
+      await page.run('document.querySelector(".tess-s-more-story")?.click(); document.querySelector(".tess-s-more-details").click()');
+      const open = await read();
+      assert.ok(open.clipped <= 0, `More shows the whole biography (${open.clipped})`);
+      assert.equal(open.card, 'block');
+      assert.ok(open.facts !== 'none');
     }),
     ...[1, 0].map((images) => it(`the details sheet keeps its design for an artist with no biography${images ? '' : ' and no photos'}`, 'normal', async (page) => {
       await page.run(`__fake.openArtistDetails({ images: ${images}, bio: false })`);

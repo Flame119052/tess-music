@@ -22,8 +22,10 @@
   // CosmosAsync or GraphQL here only delayed the bar for no reason. The deadlines are a backstop: boot with
   // what Spotify has given us (the player bar's own buttons are all optional-chained) instead of never showing.
   const hasGlobals = () => !!(window.Spicetify?.Player && Spicetify.Platform?.History);
-  const ready = () => hasGlobals() && !!document.querySelector('[data-testid="now-playing-bar"]');
-  // Watch the DOM so Tess mounts its bar in the same microtask (and frame) as Spotify's bar instead of polling
+  // Spotify's top bar is enough to start: its player bar can come over a second later, and waiting for it showed stock
+  // Spotify for that long. Its buttons are looked up when used, and its marks are placed when it arrives.
+  const ready = () => hasGlobals() && !!document.querySelector('#global-nav-bar, [data-testid="now-playing-bar"]');
+  // Watch the DOM so Tess mounts its bar in the same microtask (and frame) as Spotify's own bars instead of polling
   // every 100 ms (#200). Keep a light fallback timer for Spicetify's JS globals and the 8 s / 38 s deadlines.
   const waitForBoot = () => {
     if (ready()) return Promise.resolve();
@@ -826,8 +828,30 @@
     const url = node.style.backgroundImage.match(/url\("(?:[^"\\]|\\.)*"\)/)?.[0] || 'none';
     if (node.style.getPropertyValue('--tess-photo') !== url) node.style.setProperty('--tess-photo', url);
   };
+  // The artist card and sheet stand on a dark taken from the artist's own picture.
+  const tintArtist = (node, url) => {
+    if (!url || node.tessTint === url) return;
+    node.tessTint = url;
+    loadArt(url).then((img) => {
+      if (!img || node.tessTint !== url) return;
+      // the window's own ground, so a violet or blue-to-pink picture stays a quiet grey here too (D-253)
+      node.style.setProperty('--tess-artist-base', `rgb(${paletteOf(img).window.base})`);
+    });
+  };
+  // "132,364,483" does not fit and is not read: figures are shown as 132.4M. Spotify's own text stays in the page
+  // (React owns it, and a screen reader still gets every digit); CSS draws the short one over it.
+  const compact = (() => {
+    const lang = safe(() => Spicetify.Locale.getLocale(), 'en') || 'en';
+    try { return new Intl.NumberFormat(lang.startsWith('en') ? 'en-US' : lang, { notation: 'compact', maximumFractionDigits: 1 }); } catch { return null; }
+  })();
+  const figureIn = (text) => text.match(/\d(?:[\d.,\u00a0\u202f ]*\d)?/)?.[0] || '';
+  const short = (text) => {
+    const figure = figureIn(text), n = Number(figure.replace(/\D/g, ''));
+    return compact && n >= 10000 ? text.replace(figure, compact.format(n)) : text;
+  };
   // Spotify's About the artist card (side panel) is its one card with a clickable layer laid over it and its title as a
   // button inside a heading. Its class names are hashed, so it is found by that shape.
+  const portraits = new WeakMap();
   const markAbout = (peek) => {
     for (const a of peek.querySelectorAll('a[href^="/artist/"]')) {
       let card = a.parentElement;
@@ -838,9 +862,181 @@
       mark(head, 'data-tess-about-head');
       mark(body, 'data-tess-about-body');
       if (body.lastElementChild !== a) mark(body.lastElementChild, 'data-tess-about-bio');
+      const row = a.nextElementSibling;
+      if (row?.querySelector('button')) {
+        mark(row, 'data-tess-about-row');
+        const line = row.firstElementChild, full = line.textContent;
+        if (short(full) !== full) { mark(line, 'data-tess-short', short(full)); mark(line, 'title', full); } else line.removeAttribute('data-tess-short');
+      }
       mark(card, 'data-tess-about');
-      markPhoto(head);
+      // Spotify gives this card a wide banner, often with nobody in it; the portrait the sheet opens on is its cover
+      const uri = 'spotify:artist:' + a.getAttribute('href').split('/')[2];
+      let cover = portraits.get(head);
+      if (cover?.uri !== uri) portraits.set(head, cover = { uri, photo: '', asking: false, tries: 0 });
+      // Spotify may not be ready to answer at launch: ask again on a later draw, a few times at most
+      if (!cover.photo && !cover.asking && cover.tries < 4) {
+        const mine = cover;
+        mine.asking = true;
+        mine.tries++;
+        artistOf(uri).then((artist) => {
+          mine.asking = false;
+          if (!artist?.photo || portraits.get(head) !== mine) return;
+          mine.photo = artist.photo;
+          head.style.setProperty('--tess-photo', `url("${artist.photo}")`);
+          tintArtist(card, artist.photo);
+        });
+      }
+      if (!cover.photo) {
+        markPhoto(head);
+        tintArtist(card, picture(head));
+      }
     }
+  };
+  // ---- the sheet is one photograph: it stays put and softens as the few words about them scroll over it ----
+  // The sheet's own query has no discography and its box no address, so the artist is found by name among
+  // what is on screen or playing; when none matches, the sheet simply does without them.
+  const artistsNamed = (name) => {
+    const found = [];
+    const link = [...document.querySelectorAll('[data-tess-about-body] > a[href^="/artist/"]')].find((a) => (a.firstElementChild || a).textContent.trim() === name);
+    if (link) found.push('spotify:artist:' + link.getAttribute('href').split('/')[2]);
+    const meta = safe(() => P.data.item.metadata, null) || {};
+    for (const key of Object.keys(meta)) {
+      if (key.startsWith('artist_name') && meta[key] === name) found.push(meta['artist_uri' + key.slice('artist_name'.length)]);
+    }
+    // the artist page it was opened from carries no name in its markup: the answer's own name settles it
+    const id = route().match(/^\/artist\/([A-Za-z0-9]+)/)?.[1];
+    if (id) found.push('spotify:artist:' + id);
+    return [...new Set(found.filter(Boolean))];
+  };
+  const pictureOf = (sources, at) => {
+    const list = [...(sources || [])].map((x) => ({ url: x.url, w: x.width || x.maxWidth || 0 })).sort((m, n) => m.w - n.w);
+    return (list.find((x) => x.w >= at) || list.at(-1))?.url || '';
+  };
+  const artistCache = new Map();
+  const artistOf = (uri) => {
+    if (!artistCache.has(uri)) {
+      const answer = Promise.resolve()
+        .then(() => window.TessLink.graphql.request('queryArtistOverview', { uri, locale: '', includePrerelease: false }))
+        .then((r) => {
+          const artist = r?.data?.artistUnion, d = artist?.discography;
+          const list = d?.popularReleasesAlbums?.items || (d?.albums?.items || []).map((i) => i.releases?.items?.[0]);
+          return {
+            name: artist?.profile?.name,
+            photo: pictureOf(artist?.visuals?.gallery?.items?.[0]?.sources, 640),
+            records: (list || []).filter((x) => x?.uri && x.name).slice(0, 6).map((x) => ({
+              uri: x.uri, name: x.name, year: x.date?.year || '', art: pictureOf(x.coverArt?.sources, 300),
+            })),
+          };
+        }).catch(() => null);
+      artistCache.set(uri, answer);
+      // nothing back (or asked before Spotify was ready) is asked again next time
+      answer.then((got) => { if (!got?.name) artistCache.delete(uri); });
+      if (artistCache.size > 12) artistCache.delete(artistCache.keys().next().value);
+    }
+    return artistCache.get(uri);
+  };
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  };
+  const toggle = (content, key, closed, open) => {
+    const button = make('button', `tess-s tess-s-more tess-s-more-${key}`, closed);
+    button.type = 'button';
+    button.setAttribute('aria-expanded', 'false');
+    button.onclick = () => {
+      const on = content.toggleAttribute(`data-tess-open-${key}`);
+      button.setAttribute('aria-expanded', String(on));
+      button.textContent = on ? open : closed;
+    };
+    return button;
+  };
+  // The soft copy that takes the photo's place under the words: painted tiny and stretched, darkened enough that the
+  // quietest line still reads on a white picture.
+  const paintVeil = (veil, url) => loadArt(url).then((img) => {
+    if (!img) return;
+    const ctx = veil.getContext('2d'), { width: w, height: h } = veil;
+    const k = Math.max(w / img.naturalWidth, h / img.naturalHeight), iw = img.naturalWidth * k, ih = img.naturalHeight * k;
+    ctx.filter = 'blur(3px)';
+    ctx.drawImage(img, (w - iw) / 2, (h - ih) * 0.25, iw, ih);
+    ctx.filter = 'none';
+    ctx.fillStyle = 'rgba(8, 8, 10, 0.7)';
+    ctx.fillRect(0, 0, w, h);
+  });
+  const addRecords = (dialog, content) => {
+    const name = dialog.getAttribute('aria-label');
+    const uris = artistsNamed(name);
+    if (!uris.length || !window.TessLink?.graphql.has('queryArtistOverview')) return;
+    Promise.all(uris.map(artistOf)).then((answers) => {
+      const artist = answers.find((a) => a?.name === name);
+      if (!artist?.records.length || !content.isConnected) return;
+      const row = make('div', 'tess-s tess-s-records');
+      for (const record of artist.records) {
+        const button = make('button');
+        button.type = 'button';
+        button.title = [record.name, record.year].filter(Boolean).join(' \u00b7 ');
+        const img = make('img');
+        img.alt = '';
+        setArt(img, imageUrl(record.art));
+        button.append(img, make('span', '', record.name));
+        // opens the record's page; it never starts playing
+        button.onclick = () => {
+          dialog.querySelector(':scope > button[aria-label]')?.click();
+          const path = window.TessLink.uri.toPath(record.uri);
+          if (path) Spicetify.Platform.History.push(path);
+        };
+        row.append(button);
+      }
+      content.append(row);
+    });
+  };
+  const buildSheet = (dialog, content, hero, figures, bio, cover) => {
+    if (content.tessBuilt && content.querySelector(':scope > .tess-s')) return;
+    content.tessBuilt = true;
+    const head = make('div', 'tess-s tess-s-head');
+    head.append(make('strong', '', dialog.getAttribute('aria-label')));
+    const line = [figures.rank, figures.listeners && `${figures.listeners} monthly listeners`].filter(Boolean).join(' \u00b7 ');
+    if (line) head.append(make('span', '', line));
+    const down = el('<button type="button" class="tess-s-down"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9.5 6 6 6-6"/></svg></button>');
+    down.setAttribute('aria-label', `More about ${dialog.getAttribute('aria-label')}`);
+    down.onclick = () => {
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      head.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+    };
+    head.append(down);
+    content.append(head);
+    if (hero) {
+      const veil = make('canvas', 'tess-s tess-veil');
+      veil.width = 48;
+      veil.height = 32;
+      hero.append(veil);
+      if (cover) paintVeil(veil, cover);
+    }
+    if (bio) {
+      // artists paste bare addresses into their biography; they wait with the rest of it
+      let more = false;
+      for (const p of bio.children) if (/^\s*https?:\/\/\S+\s*$/.test(p.textContent)) { mark(p, 'data-tess-address'); more = true; }
+      if (more || bio.scrollHeight > bio.clientHeight + 2) content.append(toggle(content, 'story', 'More', 'Less'));
+    }
+    const towns = figures.cities.map((x) => x.name.replace(/,\s*[A-Z]{2}$/, ''));
+    if (towns.length) content.append(make('p', 'tess-s tess-s-towns', `Heard most in ${new Intl.ListFormat('en').format(towns.slice(0, 3))}.`));
+    const facts = make('p', 'tess-s tess-s-facts');
+    facts.textContent = [figures.followers && `${figures.followers} followers`, ...figures.cities.map((x) => `${x.name} ${x.count}`)].filter(Boolean).join(' \u00b7 ');
+    if (facts.textContent) content.append(facts);
+    if (facts.textContent || content.querySelector('[data-tess-sheet-card]')) content.append(toggle(content, 'details', 'Details', 'Hide details'));
+    addRecords(dialog, content);
+  };
+  // What each thing in Spotify's figures column is, told by its shape.
+  const figureKind = (node) => {
+    if (node.querySelector(':scope > a[target="_blank"]')) return 'links';
+    if (node.matches('button') || node.querySelector('button')) return 'report';
+    const [value, label] = node.children;
+    if (!value || !label || node.children.length !== 2) return '';
+    const first = value.textContent.trim();
+    if (first.startsWith('#')) return 'rank';
+    if (figureIn(first) === first) return 'stat';
+    return figureIn(label.textContent) ? 'city' : '';
   };
   // The artist-details sheet: a labelled dialog whose figures and biography sit side by side.
   const markSheet = () => {
@@ -850,19 +1046,41 @@
       const column = (bio || d.querySelector('h2')?.parentElement)?.parentElement;
       const columns = column?.parentElement;
       if (!columns || columns.children.length !== 2 || columns.lastElementChild !== column || !/\d/.test(columns.firstElementChild.textContent)) continue;
+      const content = columns.parentElement;
       mark(columns, 'data-tess-sheet-columns');
+      mark(content, 'data-tess-sheet-content');
       mark(columns.firstElementChild, 'data-tess-sheet-figures');
       mark(column, 'data-tess-sheet-story');
+      if (bio) mark(bio, 'data-tess-sheet-bio');
       for (const c of column.children) if (c !== bio && c.querySelector('h2')) mark(c, 'data-tess-sheet-card');
+      const figures = { rank: '', followers: '', listeners: '', cities: [] };
+      const stats = [];
+      for (const node of columns.firstElementChild.children) {
+        const kind = figureKind(node);
+        if (!kind) continue;
+        mark(node, 'data-tess-figure', kind);
+        // drawn as icons alone, so each says its name on hover
+        if (kind === 'links') for (const a of node.children) mark(a, 'title', a.textContent);
+        if (kind === 'rank') figures.rank = [...node.children].map((n) => n.textContent.trim()).join(' ');
+        if (kind === 'stat') stats.push(short(node.firstElementChild.textContent.trim()));
+        if (kind === 'city') {
+          figures.cities.push({ name: node.firstElementChild.textContent.trim(), count: short(figureIn(node.lastElementChild.textContent)) });
+        }
+      }
+      // Spotify draws followers first, then monthly listeners
+      if (stats.length) figures.listeners = stats.at(-1);
+      if (stats.length > 1) figures.followers = stats[0];
       const slides = [...d.querySelectorAll('ul > li')].filter((li) => li.querySelector('img'));
-      // each photo keeps its whole frame, over a soft copy of itself where Spotify left grey bars
       for (const li of slides) {
         mark(li.parentElement, 'data-tess-sheet-strip');
         mark(li, 'data-tess-sheet-slide');
-        const url = picture(li);
-        if (url) li.style.setProperty('--tess-slide', `url("${url}")`);
       }
+      const hero = slides[0]?.parentElement.parentElement;
+      if (hero) mark(hero, 'data-tess-sheet-hero'); else mark(content, 'data-tess-sheet-bare');
+      const cover = picture(slides[0]);
+      tintArtist(d, cover);
       mark(d, 'data-tess-artist-sheet');
+      buildSheet(d, content, hero, figures, bio, cover);
     }
   };
   // ---------------- pop-ups: menus, dialogs, pickers and pop-overs share one glass ----------------
@@ -931,7 +1149,9 @@
     for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], .GenericModal')) {
       if (d.closest('[id^="tess-"], .ts-panel, [data-tippy-root], [data-tess-artist-sheet]') || d.querySelector('[role="dialog"], [role="alertdialog"], dialog, .GenericModal')) continue;
       const box = popSurface(d);
-      if (!box) continue;
+      // Spotify keeps some dialogs in the page unshown ("Choose a language"); the box round one is the whole app, and
+      // marking that as its scrim dimmed and blurred the window for good
+      if (!box || !box.offsetWidth) continue;
       mark(box, 'data-tess-dialog');
       const scrim = d.parentElement;
       if (scrim && scrim !== document.body && scrim.offsetWidth >= innerWidth * 0.98 && scrim.offsetHeight >= innerHeight * 0.98) mark(scrim, 'data-tess-scrim');
@@ -1099,6 +1319,7 @@
     for (const attr of ['data-tess-video-row', 'data-tess-video-track', 'data-tess-videos-empty']) document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
   });
   onDraw(markSheet, { roots: ['dialog', '[role="dialog"]'] });
+  onDispose(() => document.querySelectorAll('.tess-s').forEach((n) => n.remove()));
   onDraw(markPops, { roots: POP_ROOTS });
   onDraw(markLibRows, { roots: ['#Desktop_LeftSidebar_Id'], attrs: ['class'] });
   onDraw(markQueuePanels, { roots: ['#queue-panel', '#history-panel'] });
@@ -1115,7 +1336,7 @@
     ['Playback', 'play', '#ff9f0a', ['Audio output', 'Audio quality', 'Playback', 'Shuffle', 'Crossfade', 'Volume controls', 'Listening controls', 'Track transitions']],
     ['Library & display', 'stack', '#0a84ff', ['Display preferences', 'Library preferences', 'Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Video and Canvas', 'Zoom level']],
     ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Listening visibility', 'Profile visibility', 'Social', 'Privacy']],
-    ['Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
+    [window.__tessWin ? 'PC & storage' : 'Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
   ];
   let setNav = null;
   function buildSettingsNav() {
@@ -3263,7 +3484,7 @@
   const npWatch = new ResizeObserver(() => {
     const left = q(np, '.tn-player').offsetLeft;
     // only in the two-column looks: a centred player would drag the pill into the one on the right
-    if (left) np.style.setProperty('--np-left', Math.max(92, left < np.offsetWidth / 4 ? left : 0) + 'px');
+    if (left) np.style.setProperty('--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
   });
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));
@@ -3485,6 +3706,7 @@
   let miniKey = '';
   // Mini mints a token at launch. Only Spotify's page can read it; every later call sends it back.
   async function miniReady(refresh = false) {
+    if (window.__tessWin) return false; // Tess Mini is a Mac app: the in-app miniplayer is used
     if (miniKey && !refresh) return true;
     try {
       const res = await fetch(MINI + '/token', { mode: 'cors' });
@@ -3504,6 +3726,7 @@
     if (runningKey) fetch(`${MINI}/running?k=${encodeURIComponent(runningKey)}`, { method: 'POST', body: version, mode: 'no-cors', keepalive: true }).catch(() => {});
   }
   async function reportRunning() {
+    if (window.__tessWin) return;
     try {
       runningKey = (await (await fetch(MINI + '/token', { mode: 'cors' })).json()).k || '';
       if (!stale() && window.__tessReady) sayRunning(String(window.__tessVersion || ''));
@@ -3630,8 +3853,8 @@
 
   const MINI_CSS = `
     *{box-sizing:border-box;margin:0}
-    html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
-    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;overflow:hidden;user-select:none}
+    html,body{height:100%;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",sans-serif;overflow:hidden;user-select:none}
+    .m-face{position:fixed;inset:0;background:#0b0b0e;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",sans-serif;overflow:hidden;user-select:none}
     [hidden]{display:none!important}
     button:hover{opacity:.82}
     button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:999px}
@@ -5968,7 +6191,7 @@
       <div class="ts-panel" role="dialog" aria-label="Search">
         <label class="ts-field"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input placeholder="Search songs, artists, albums, playlists" aria-label="Search"><kbd>esc</kbd></label>
         <div class="ts-results" role="listbox"></div>
-        <div class="ts-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> play song / open</span><span><kbd>⌘</kbd><kbd>↵</kbd> play</span></div>
+        <div class="ts-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> play song / open</span><span><kbd>${window.__tessWin ? 'Ctrl' : '⌘'}</kbd><kbd>↵</kbd> play</span></div>
       </div>
     </div>`));
   const spotInput = q(spot, 'input');

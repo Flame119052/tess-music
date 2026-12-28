@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Windows, 28 Dec 2026
+
+A draft ([#346](https://github.com/Flame119052/tess-music/pull/346)) installs, updates and removes Tess on Windows
+(#34). It passes on GitHub's Windows machines against a fake Spotify. It has not run against a real Spotify, so nothing
+is known yet about how it looks or whether the patcher handles Windows' own files. Not merged, not released. The test
+steps are in [the research note](research/windows-port-2026-12-28.md#what-still-needs-a-real-pc).
+
 ## macOS permission guidance, 28 Dec 2026
 
 A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
@@ -179,7 +186,7 @@ the owner's Mac. They await merge into `main` (#161, #162, #163, D-118).
 | #6 | `P2` | `installer` | Keep downloads off the Mac when the external drive is unplugged | Open (Phase 4). |
 | #8 | `P2` | `theme` | Phone remote for the Spotify app: researched, not built (`docs/research/phone-remote-2026-12-28.md`) | Put off by Krish. |
 | #2 | `P3` | `theme` | Word-by-word lyric highlight | Paused / deferred by Krish (Phase 4). |
-| #34 | `P3` | `installer`, `patcher`, `theme` | Windows version | Paused by Krish (Phase 5). |
+| #34 | `P3` | `installer`, `patcher`, `theme` | Windows version | Draft #346; needs a real-PC test and Krish's word on the trade-offs. |
 | #1 | `P2` | `theme` | Tess Music v1 | Umbrella `spec`. |
 
 Closed on 13 Nov: #13 (Dial picking), #29 (DJ button), #30 (top bar), #31 (vinyl arm), #32 (no lyrics), #33 (Settings
