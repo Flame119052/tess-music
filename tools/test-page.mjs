@@ -1358,6 +1358,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.send('Page.navigate', { url: await page.run('(() => { const u = new URL(location.href); u.searchParams.set("keep", "1"); u.searchParams.set("n", Date.now()); return u.href; })()') });
       await again;
       assert.ok(await page.until('window.__tessReady && document.querySelector("#tess-dial .td-title")?.textContent === "Kept From Last Time"', 5000), 'shown before any list has answered');
+      // Spotify's own band of page colour is gone at once on any page but an artist's, never faded out over the next
+      assert.deepEqual(await page.run(`(() => { const host = document.querySelector('#main-view main') || document.querySelector('#main-view').appendChild(document.createElement('main')); const box = document.createElement('div'); box.innerHTML = '<div style="background-color: rgb(120, 0, 0); transition: background-color 1s"></div>'; host.appendChild(box); const s = getComputedStyle(box.firstChild); const out = [s.backgroundColor, s.transitionDuration]; box.remove(); return out; })()`), ['rgba(0, 0, 0, 0)', '0s']);
     }),
     it('a Spotify list that is asked and never answers does not keep the dial empty', 'recents-hang', async (page) => {
       assert.ok(await page.until('document.querySelectorAll("#tess-dial img").length > 0', 12000), 'the dial fills from what did answer');

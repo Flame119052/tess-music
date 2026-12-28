@@ -5030,7 +5030,8 @@ Object.defineProperty(window, 'TessTour', {
         layer.classList.remove('on', 'live', 'tried');
         if (opened && !s.full) { closeNP(); opened = false; }
         if (s.full) { opened = true; openNP(s.full); } else s.go?.();
-        const found = await waitFor(() => (mine !== turn ? true : seen(s.at)), 1500);
+        // the full player has to rise and fill first: on a busy Mac that outran a second and a half and lost the step
+        const found = await waitFor(() => (mine !== turn ? true : seen(s.at)), s.full ? 3500 : 1500);
         if (mine !== turn) return;
         if (!found) {
           passed.add(step);
@@ -13308,19 +13309,25 @@ Object.defineProperty(window, 'TessDialPick', {
     select(target >= 0 ? target : keep ? index : 0, true);
   }
   // The covers from last time stand there from the first moment; Spotify's lists then change them in place. Kept per
-  // account, and only ever read once that account is known.
+  // account. Spotify says who is signed in late, so until then they are the last account's; signing out forgets who
+  // that was, and another account replaces them as soon as it is known.
+  let seededFor = '';
+  const lastAccount = () => safe(() => localStorage.getItem('tess:lastAccount'), '') || '';
   const ringKey = () => window.__tessListening?.account && 'tess:dialRing:' + window.__tessListening.account;
   function keepRing() {
     const key = ringKey();
+    if (key && !dialIncomplete) safe(() => localStorage.setItem('tess:lastAccount', window.__tessListening.account));
     if (key && !dialIncomplete) safe(() => localStorage.setItem(key, JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))));
   }
   function seedRing() {
-    const key = ringKey();
+    const account = window.__tessListening?.account || lastAccount();
+    const key = account && 'tess:dialRing:' + account;
     if (!key || items.length) return;
     const kept = safe(() => JSON.parse(localStorage.getItem(key)));
     if (!Array.isArray(kept)) return;
     items = kept.filter((it) => typeof it?.uri === 'string' && typeof it.img === 'string' && !taste.hidden(it)).slice(0, SLOTS);
     if (!items.length) return;
+    seededFor = account;
     buildRing();
     const cur = items.findIndex((it) => it.uri === P.data?.context?.uri);
     select(cur >= 0 ? cur : 0, true);
@@ -13816,6 +13823,9 @@ Object.defineProperty(window, 'TessDialPick', {
       } else if (type === 'load' && dialSettled() && isHome() && !document.hidden) pick();
     });
     if (!event) return;
+    if (!owner) safe(() => localStorage.removeItem('tess:lastAccount'));
+    // the covers shown so far were someone else's
+    if (seededFor && seededFor !== owner?.account) { seededFor = ''; items = []; shownKey = ''; buildRing(); }
     if (first) {
       seedRing();
       if (dialSettled()) applyHides();
