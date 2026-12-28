@@ -32,6 +32,13 @@ jobs:
           # Run the 5 ms loader perf budget check alone before background streams start.
           node tools/test-loader-perf.mjs
           (cd patcher && go build . ./tessverify)
+      - name: The pinned Windows checker is this source, built
+        run: |
+          cd patcher
+          CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$RUNNER_TEMP/tv.exe" ./tessverify
+          shasum -a 256 "$RUNNER_TEMP/tv.exe" ../installer/verify/*
+          pin=$(sed -n "s/^  \$pin = '\([0-9a-f]\{64\}\)'.*/\1/p" ../installer/install.ps1)
+          test "$(shasum -a 256 "$RUNNER_TEMP/tv.exe" | cut -d' ' -f1)" = "$pin"
       - name: Safety gate, verifier, patcher, installer, updater, rescue, Mini and WebGL tests
         run: |
           set -euo pipefail
@@ -180,11 +187,3 @@ jobs:
           go test ./src/cmd/ -run "^Test(SwapFolder|RecoverRefuses)"
       - name: Installer, updater, scheduled task and uninstaller
         run: node tools/test-windows.mjs
-      - name: The pinned checker is this source, built
-        shell: bash
-        run: |
-          cd patcher
-          CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$RUNNER_TEMP/tv.exe" ./tessverify
-          sha256sum "$RUNNER_TEMP/tv.exe" ../installer/verify/*
-          pin=$(sed -n "s/^  \$pin = '\([0-9a-f]\{64\}\)'.*/\1/p" ../installer/install.ps1)
-          test "$(sha256sum "$RUNNER_TEMP/tv.exe" | cut -d' ' -f1)" = "$pin"
