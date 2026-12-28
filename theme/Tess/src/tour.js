@@ -144,19 +144,38 @@
       // ---- grooves: the cover's pixels wound round the record. A ring is one row of the picture, there and back, so it
       // has no seam. Screens already reached are lit from the outside in. Drawn when the song or the screen changes, on
       // the canvas that is not showing, and faded over by the compositor.
-      const RINGS = 72, STOPS = 24, OUT = 0.4335, IN = 0.186;
+      const RINGS = 72, STOPS = RINGS, OUT = 0.4335, IN = 0.186;
+      // The picture on a coarse grid. Each square keeps the one real pixel that stands out most from its neighbours: an
+      // average would dissolve a thin line, and would mix colours the cover does not have.
+      const grids = new WeakMap();
+      function gridOf(img) {
+        if (!img) return null;
+        if (grids.has(img)) return grids.get(img);
+        const fine = STOPS * 3, d = safe(() => pixels(img, fine), null), grid = d && [];
+        for (let row = 0; d && row < STOPS; row++) for (let col = 0; col < STOPS; col++) {
+          const cell = [];
+          for (let j = 0; j < 9; j++) { const at = ((row * 3 + (j / 3 | 0)) * fine + col * 3 + j % 3) * 4; cell.push([d[at], d[at + 1], d[at + 2]]); }
+          const mean = [0, 1, 2].map((k) => cell.reduce((sum, c) => sum + c[k], 0) / 9), off = (c) => Math.abs(c[0] - mean[0]) + Math.abs(c[1] - mean[1]) + Math.abs(c[2] - mean[2]);
+          const c = cell.reduce((best, one) => (off(one) > off(best) ? one : best));
+          // black stays black on the record: that groove only catches a little light
+          grid.push(Math.max(...c) < 44 ? 'rgb(33 32 32)' : `rgb(${c.join(' ')})`);
+        }
+        grids.set(img, grid);
+        return grid;
+      }
+      // Drawn small, as beside the DJ's sleeves, the gaps between grooves are finer than the screen's dots and would shimmer.
+      const gaps = () => (page() === 'dj' ? 1.04 : 0.8);
       const grooves = all('.ob-grooves');
       let lit = null, reached = 0, facing = 0, grooveTimer = 0, sweeping = 0, wound = '';
       function wind(canvas, img, rings, from = 0, turn = 1) {
         const size = Math.min(1400, Math.round(unit * Math.min(2, devicePixelRatio))), ctx = canvas.getContext('2d');
         if (canvas.width !== size) canvas.width = canvas.height = size; else ctx.clearRect(0, 0, size, size);
-        const d = img && safe(() => pixels(img, STOPS), null);
-        ctx.lineWidth = size * (OUT - IN) / RINGS * 0.5;
+        const grid = gridOf(img);
+        ctx.lineWidth = size * (OUT - IN) / RINGS * gaps();
         for (let i = 0; i < rings; i++) {
-          const row = Math.floor(i / RINGS * STOPS), paint = ctx.createConicGradient(0, size / 2, size / 2), n = STOPS * 2 - 1;
+          const row = i, paint = ctx.createConicGradient(0, size / 2, size / 2), n = STOPS * 2 - 1;
           for (let k = 0; k <= n; k++) {
-            const at = (row * STOPS + (k < STOPS ? k : n - k)) * 4, [r, g, b] = d ? seen([d[at], d[at + 1], d[at + 2]], 70) : [150, 150, 150];
-            paint.addColorStop(k / n, `rgb(${r} ${g} ${b})`);
+            paint.addColorStop(k / n, grid ? grid[row * STOPS + (k < STOPS ? k : n - k)] : 'rgb(33 32 32)');
           }
           ctx.strokeStyle = paint;
           ctx.beginPath();
@@ -170,7 +189,7 @@
         clearTimeout(grooveTimer);
         timers.delete(grooveTimer);
         grooveTimer = later(wait, () => loadArt(url).then((img) => {
-          const rings = ringsLit(), what = url + ' ' + rings + ' ' + unit;
+          const rings = ringsLit(), what = [url, rings, unit, gaps()].join(' ');
           if (closing || lit !== url || sweeping || !rings || wound === what) return;
           wound = what;
           facing ^= 1;
@@ -191,13 +210,13 @@
             const t = between((now - began) / 2100, 0, 1), turn = t * t * (3 - 2 * t);
             wind(canvas, img, rings, from, Math.max(0.002, turn));
             sweeping = t < 1 ? requestAnimationFrame(follow) : 0;
-            if (!sweeping) { wound = url + ' ' + rings + ' ' + unit; light(lit); }
+            if (!sweeping) { wound = [url, rings, unit, gaps()].join(' '); light(lit); }
           });
           // and the sound leaves the record: rings of the same colours, once
-          const d = img && safe(() => pixels(img, STOPS), null);
+          const grid = gridOf(img);
           for (let i = 0; i < 5; i++) {
-            const at = d ? (Math.floor(STOPS * (i + 0.5) / 5) * STOPS + STOPS / 2) * 4 : -1, wave = el('<i class="ob-wave" aria-hidden="true"></i>');
-            wave.style.borderColor = `rgb(${(d ? seen([d[at], d[at + 1], d[at + 2]], 110) : [150, 150, 150]).join(' ')})`;
+            const wave = el('<i class="ob-wave" aria-hidden="true"></i>');
+            wave.style.borderColor = grid ? grid[Math.floor(STOPS * (i + 0.5) / 5) * STOPS + STOPS / 2] : 'rgb(255 255 255 / .2)';
             obj.prepend(wave);
             wave.animate([{ transform: 'scale(.86)', opacity: 0 }, { opacity: 0.9, offset: 0.12 }, { transform: 'scale(2.3)', opacity: 0 }], { duration: 2400, delay: i * 130, easing: 'cubic-bezier(.16,.6,.3,1)', fill: 'backwards' }).onfinish = () => wave.remove();
           }

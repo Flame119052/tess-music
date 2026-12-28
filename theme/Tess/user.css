@@ -4127,13 +4127,15 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
 .ob-turn, .ob-disc, .ob-still { position: absolute; inset: 0; }
 .ob-disc { border-radius: 50%; transition: transform 0.6s var(--tess-ease-out), opacity 0.2s; }
 #tess-welcome .ob-disc :is(.tn-wax, .tn-rotor, .tn-runout, .tn-pin, .tn-sheen, .tn-dust) { display: block; }
+/* the shine is quiet enough that it never washes a cover's colour out */
 #tess-welcome .tn-sheen { --glint: #fff; }
+#tess-welcome.lit .tn-sheen { opacity: 0.45; transition: opacity 1.2s; }
 .ob-grooves { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.8s linear; }
-.ob-grooves.on { opacity: 0.92; }
+.ob-grooves.on { opacity: 1; }
 /* the sound leaving the record when the needle lands */
 .ob-wave { position: absolute; inset: 6%; box-sizing: border-box; border: 1.5px solid; border-radius: 50%; pointer-events: none; }
 /* a plain arm casts a plain shadow, and lies flat enough to need little of it */
-#tess-welcome .tn-arm .tn-shade { opacity: 0.5; }
+#tess-welcome .tn-arm .tn-shade { opacity: 0.72; }
 /* this large, the player's hairlines read as cracks */
 #tess-welcome .tn-dust { opacity: 0.16; }
 .ob-draft { opacity: 0; }
