@@ -4,7 +4,11 @@
 // so nothing here is compiled at start.
 //
 // Side A is one record. It is there from the first screen to the last, and becomes each thing being taught: you drop
-// its needle and the song lights the room, it flips into a cover, lies down as the Dial, slides out of the DJ's sleeve.
+// its needle, it flips into a cover, lies down as the Dial, slides out of the DJ's sleeve.
+//
+// Colour: the room is near black and everything Tess writes is white. The only colour is the artwork's own pixels,
+// shown as covers or wound into the record's grooves, one band for each screen reached, until the side has been played.
+// No gradients, no tint over the room, no accent on a button.
 // Every screen has one thing to do, and Continue always works without doing it.
 //
 // Rules both sides keep: nothing is played, paused, sought or saved in the account. Side A plays with its own copies.
@@ -16,7 +20,6 @@
 
   const LINES = ['Every line arrives on time', 'word by word, as it plays', 'and if you loved that part', 'one click takes you back'];
   const LINE_SECONDS = 2.4;
-  const SPOTS = [[0.68, 0.5, 0.66], [0.98, 0.04, 0.5], [0.16, 1, 0.52]];
   // what Tess DJ really says under a song (taste.js), and what the third pick shows after two skips
   const WHY = ['You saved this', 'You keep coming back to this', 'Two skips, so it changes direction', 'You’ve played these artists together'];
   const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -24,12 +27,41 @@
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function create(kit) {
-    const { el, mount, P, I, item, meta, duration, settings, armMarkup, imageUrl, artUrl, loadArt, setArt, paletteOf, paintField,
+    const { el, mount, P, I, item, meta, duration, settings, imageUrl, artUrl, loadArt, setArt, pixels, paletteOf,
       songVideo, playCanvas, releaseCanvas, openNP, closeNP, npLook, waitFor, safe, onDispose, route, go, saved, setLook, news } = kit;
 
     // ---------------------------------------------------------------- side A
     let endA = null, endB = null;
     onDispose(() => { endA?.(true); endB?.(true); });
+
+    // The arm of the full-screen player with the same proportions, drawn plain: at this size steel is a pretend material.
+    const ARM = `<svg class="tn-arm" viewBox="0 0 60 250" role="button" tabindex="0" aria-label="Drop the needle on the record">
+      <defs><g id="ob-wand"><path d="M30 3V188Q30 198 26 206" stroke="#f5f4f2" stroke-width="5" stroke-linecap="round" fill="none"/>
+        <circle cx="30" cy="25" r="12" fill="#f5f4f2"/><circle cx="30" cy="25" r="3.2" fill="#0a0909"/>
+        <g transform="rotate(-16 30 233)"><path d="M30 224V233" stroke="#f5f4f2" stroke-width="1.6"/><rect x="22.5" y="199" width="15" height="28" rx="4.5" fill="#f5f4f2"/><path d="M30 206V213" stroke="#0a0909" stroke-width="2.4" stroke-linecap="round"/></g></g></defs>
+      <circle cx="30" cy="25" r="19.5" fill="#0a0909" stroke="#fff" stroke-opacity=".2"/>
+      <use class="tn-shade" href="#ob-wand"/><use class="tn-wand" href="#ob-wand"/><path d="M30 12V225" stroke="transparent" stroke-width="54"/></svg>`;
+
+    // The colour a cover is remembered by, as it is on the cover: the commonest one, with a little weight for being vivid.
+    const inks = new WeakMap();
+    function inkOf(img) {
+      if (!img) return [150, 150, 150];
+      if (inks.has(img)) return inks.get(img);
+      const d = safe(() => pixels(img, 24), null), bins = new Map();
+      for (let i = 0; d && i < d.length; i += 4) {
+        const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]), key = (d[i] >> 5) << 6 | (d[i + 1] >> 5) << 3 | d[i + 2] >> 5;
+        const bin = bins.get(key) || { w: 0, n: 0, c: [0, 0, 0] };
+        bin.w += 0.1 + (hi - lo) / 255 + hi / 700; bin.n++;
+        for (let k = 0; k < 3; k++) bin.c[k] += d[i + k];
+        bins.set(key, bin);
+      }
+      const top = [...bins.values()].sort((a, b) => b.w - a.w)[0];
+      const ink = top ? seen(top.c.map((v) => v / top.n), 96) : [150, 150, 150];
+      inks.set(img, ink);
+      return ink;
+    }
+    // a colour too dark to tell from the room is lifted just until it can be, keeping its hue
+    const seen = (c, floor) => { const hi = Math.max(...c, 1), up = Math.max(1, Math.min(floor / hi, 5)); return c.map((v) => Math.round(v * up)); };
 
     // Up to twelve songs to build the demonstrations from: what is playing, what surrounds it, then what Home shows.
     function songsNearby() {
@@ -49,7 +81,7 @@
       const fresh = kind === 'new';
       const words = {
         needle: { title: 'Drop the needle.', text: 'Drag the arm onto the record. Nothing will play. This one is only for show.',
-          done: fresh ? ['Welcome to Tess.', 'Every song lights the window in its own colours.'] : [news.title, news.subtitle] },
+          done: fresh ? ['Welcome to Tess.', 'The colour comes from what you play.'] : [news.title, news.subtitle] },
         look: { title: 'One song, three ways.', text: 'Give it a flip.', under: `<div class="ob-choices" role="radiogroup" aria-label="Full-screen player">${
           [['cover', 'Artwork'], ['canvas', 'Video'], ['vinyl', 'Vinyl']].map(([v, name]) => `<button type="button" role="radio" data-v="${v}">${name}</button>`).join('')}</div>` },
         lyrics: { title: 'Click the line you love.', text: 'Lyrics light up word by word. The song follows your click.', done: ['Right to it.', 'It works in full screen and beside the music.'] },
@@ -71,15 +103,13 @@
       const ART = '<img class="ob-art" alt="" draggable="false">';
       const sheet = mount(el(`
         <div id="tess-welcome" class="dark" data-kind="${kind}" role="dialog" aria-modal="true" aria-label="${fresh ? 'Welcome to Tess' : 'What’s new in Tess'}">
-          <div class="ob-light" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="96" height="60"></canvas></div>
-          <i class="ob-dark" aria-hidden="true"></i>
           <div class="ob-stage">
             <div class="ob-obj"><div class="ob-turn">
               <div class="ob-disc" aria-hidden="true"><div class="tn-wax"></div>
-                <div class="tn-rotor"><i class="tn-dust"></i><canvas class="tn-runout" width="0" height="0"></canvas>${ART}</div>
+                <div class="tn-rotor"><canvas class="ob-grooves"></canvas><canvas class="ob-grooves"></canvas><i class="tn-dust"></i><canvas class="tn-runout" width="0" height="0"></canvas>${ART}</div>
                 <i class="tn-sheen"></i><i class="tn-pin"></i><i class="ob-hush"></i><b class="ob-b">B</b></div>
               <div class="ob-still">${ART}<video muted playsinline aria-hidden="true"></video></div>
-            </div>${armMarkup('ob')}</div>
+            </div>${ARM}</div>
             <section class="ob-scene" data-page="lyrics"><div class="ob-lyrics">${LINES.map((line, i) => `<button type="button" data-line="${i}">${
               line.split(' ').map((word, w, all) => `<span style="--at:${(i * LINE_SECONDS + (w / all.length) * 1.9).toFixed(2)}s">${word}</span>`).join(' ')}</button>`).join('')}</div></section>
             <section class="ob-scene" data-page="dial"><div class="ob-ring" role="slider" tabindex="0" aria-label="Turn the Dial" aria-valuemin="1"></div><p class="ob-cap"><b></b><span></span></p></section>
@@ -89,7 +119,7 @@
               <div class="ob-djbar"><p role="status"></p><button type="button" class="ob-dj-skip">${I.next}<span>Skip</span></button></div></section>
             <section class="ob-scene" data-page="mini"><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
               <button type="button" class="ob-mini" aria-label="Move the little player">${ART}<span class="ob-mglass"><b class="ob-name"></b><small class="ob-by"></small><em></em><span class="ob-keys">${I.prev}${I.pause}${I.next}</span></span></button></section>
-            ${fresh ? `<section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<i></i>'.repeat(6)}</div>
+            ${fresh ? `<section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
               <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>` : ''}
             <div class="ob-song" aria-hidden="true"><i></i><span></span></div>
           </div>
@@ -104,29 +134,74 @@
         </div>`));
       const one = (sel) => sheet.querySelector(sel), all = (sel) => [...sheet.querySelectorAll(sel)];
       const obj = one('.ob-obj'), turner = one('.ob-turn'), rotor = one('.tn-rotor'), arm = one('.tn-arm'), video = one('.ob-still video');
-      const lamps = all('.ob-light canvas'), ring = one('.ob-ring'), strip = one('.ob-strip'), lift = one('.ob-lift'), crate = one('.ob-crate'), mini = one('.ob-mini');
+      const ring = one('.ob-ring'), strip = one('.ob-strip'), lift = one('.ob-lift'), crate = one('.ob-crate'), mini = one('.ob-mini');
       const done = new Set(), timers = new Set();
       const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
       let step = 0, closing = false, dropped = false, songs = [], unit = 1;
       const page = () => names[step];
       const measure = () => { unit = obj.offsetWidth || 1; };
 
-      // ---- light: the room takes its colours from one cover, painted small and stretched, one lamp fading over the other
-      let lit = null, lamp = 0, lightTimer = 0;
+      // ---- grooves: the cover's pixels wound round the record. A ring is one row of the picture, there and back, so it
+      // has no seam. Screens already reached are lit from the outside in. Drawn when the song or the screen changes, on
+      // the canvas that is not showing, and faded over by the compositor.
+      const RINGS = 72, STOPS = 24, OUT = 0.4335, IN = 0.186;
+      const grooves = all('.ob-grooves');
+      let lit = null, reached = 0, facing = 0, grooveTimer = 0, sweeping = 0, wound = '';
+      function wind(canvas, img, rings, from = 0, turn = 1) {
+        const size = Math.min(1400, Math.round(unit * Math.min(2, devicePixelRatio))), ctx = canvas.getContext('2d');
+        if (canvas.width !== size) canvas.width = canvas.height = size; else ctx.clearRect(0, 0, size, size);
+        const d = img && safe(() => pixels(img, STOPS), null);
+        ctx.lineWidth = size * (OUT - IN) / RINGS * 0.5;
+        for (let i = 0; i < rings; i++) {
+          const row = Math.floor(i / RINGS * STOPS), paint = ctx.createConicGradient(0, size / 2, size / 2), n = STOPS * 2 - 1;
+          for (let k = 0; k <= n; k++) {
+            const at = (row * STOPS + (k < STOPS ? k : n - k)) * 4, [r, g, b] = d ? seen([d[at], d[at + 1], d[at + 2]], 70) : [150, 150, 150];
+            paint.addColorStop(k / n, `rgb(${r} ${g} ${b})`);
+          }
+          ctx.strokeStyle = paint;
+          ctx.beginPath();
+          ctx.arc(size / 2, size / 2, size * (OUT - (OUT - IN) * (i + 0.5) / RINGS), from, from - Math.PI * 2 * turn, true);
+          ctx.stroke();
+        }
+      }
+      const ringsLit = () => Math.round(RINGS * Math.min(1, reached / (names.length - 1)));
       function light(url, wait = 0) {
-        if (lit === url) return;
         lit = url;
-        clearTimeout(lightTimer);
-        timers.delete(lightTimer);
-        lightTimer = later(wait, () => loadArt(url).then((img) => {
-          if (closing || lit !== url) return;
-          const tones = paletteOf(img);
-          lamp ^= 1;
-          paintField(lamps[lamp], tones, SPOTS);
-          lamps[lamp].classList.add('on');
-          lamps[lamp ^ 1].classList.remove('on');
-          sheet.style.setProperty('--ob-accent', tones.accent);
+        clearTimeout(grooveTimer);
+        timers.delete(grooveTimer);
+        grooveTimer = later(wait, () => loadArt(url).then((img) => {
+          const rings = ringsLit(), what = url + ' ' + rings + ' ' + unit;
+          if (closing || lit !== url || sweeping || !rings || wound === what) return;
+          wound = what;
+          facing ^= 1;
+          wind(grooves[facing], img, rings);
+          grooves[facing].classList.add('on');
+          grooves[facing ^ 1].classList.remove('on');
         }));
+      }
+      // The first band is lit by the needle itself: it starts where the needle is and runs back along the turning groove.
+      function sweep() {
+        const url = lit;
+        loadArt(url).then((img) => {
+          if (closing || sweeping || lit !== url) return;
+          const canvas = grooves[facing], rings = ringsLit(), a = swing / deg, x = 0.4 - reach * Math.sin(a), y = -0.4 + reach * Math.cos(a);
+          const from = Math.atan2(y, x) - readAngle() / deg, began = performance.now();
+          canvas.classList.add('on');
+          sweeping = requestAnimationFrame(function follow(now) {
+            const t = between((now - began) / 2100, 0, 1), turn = t * t * (3 - 2 * t);
+            wind(canvas, img, rings, from, Math.max(0.002, turn));
+            sweeping = t < 1 ? requestAnimationFrame(follow) : 0;
+            if (!sweeping) { wound = url + ' ' + rings + ' ' + unit; light(lit); }
+          });
+          // and the sound leaves the record: rings of the same colours, once
+          const d = img && safe(() => pixels(img, STOPS), null);
+          for (let i = 0; i < 5; i++) {
+            const at = d ? (Math.floor(STOPS * (i + 0.5) / 5) * STOPS + STOPS / 2) * 4 : -1, wave = el('<i class="ob-wave" aria-hidden="true"></i>');
+            wave.style.borderColor = `rgb(${(d ? seen([d[at], d[at + 1], d[at + 2]], 110) : [150, 150, 150]).join(' ')})`;
+            obj.prepend(wave);
+            wave.animate([{ transform: 'scale(.86)', opacity: 0 }, { opacity: 0.9, offset: 0.12 }, { transform: 'scale(2.3)', opacity: 0 }], { duration: 2400, delay: i * 130, easing: 'cubic-bezier(.16,.6,.3,1)', fill: 'backwards' }).onfinish = () => wave.remove();
+          }
+        });
       }
 
       // ---- the record: Tess's own, drawn once and kept as a picture
@@ -209,21 +284,13 @@
         setArm(Math.max(START, at));
         arm.classList.add('down');
         for (const [name, value] of [['tabindex', '-1'], ['aria-hidden', 'true']]) arm.setAttribute(name, value);
-        // the light starts where the needle touches, once it has got there
         later(far && !reduced() ? 430 : 60, () => {
-          const r = obj.getBoundingClientRect(), a = swing / deg, dark = one('.ob-dark');
-          const x = r.left + r.width * (0.9 - reach * Math.sin(a)), y = r.top + r.height * (0.1 + reach * Math.cos(a));
           sheet.classList.remove('dark');
           sheet.classList.add('lit');
+          reached = Math.max(1, reached);
           spin(9);
           mark('needle');
-          if (reduced()) return dark.remove();
-          dark.style.left = x + 'px'; dark.style.top = y + 'px';
-          dark.animate([{ transform: 'scale(1)' }, { transform: 'scale(16)' }], { duration: 1900, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }).onfinish = () => dark.remove();
-          const flash = el('<i class="ob-flash" aria-hidden="true"></i>');
-          flash.style.left = x + 'px'; flash.style.top = y + 'px';
-          one('.ob-stage').append(flash);
-          flash.animate([{ transform: 'scale(.2)', opacity: 0.9 }, { transform: 'scale(1)', opacity: 0 }], { duration: 1100, easing: 'cubic-bezier(.2,.7,.2,1)' }).onfinish = () => flash.remove();
+          if (reduced()) light(lit); else sweep();
         });
       }
 
@@ -405,14 +472,13 @@
       // ---- a playlist as one strip: heights stand for how often an artist turns up, widths for how long the song is
       const bars = all('.ob-strip i');
       bars.forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); bar.style.setProperty('--h', `${34 + ((i * 37) % 11) * 6}%`); });
-      const songOf = (i) => songs[(i * 7 >> 2) % songs.length];
+      const songOf = (i) => songs[Math.floor(i / 3) % songs.length]; // a few in a row from each, as playlists are
       let along = -1, pressed = false;
       function point(i, user = true) {
         i = between(i, 0, bars.length - 1);
         if (i === along) return;
-        bars[along]?.classList.remove('on');
         along = i;
-        bars[i].classList.add('on');
+        bars.forEach((bar, n) => bar.classList.toggle('on', n <= i));
         const box = strip.getBoundingClientRect(), b = bars[i].getBoundingClientRect(), x = b.left - box.left + b.width / 2, song = songOf(i);
         one('.ob-at').style.transform = `translateX(${x.toFixed(1)}px)`;
         strip.setAttribute('aria-valuenow', String(i + 1));
@@ -524,6 +590,7 @@
         songs = round;
         ring.replaceChildren(...songs.map((song) => { const c = el('<span class="ob-cover"><img alt="" draggable="false"></span>'); setArt(c.firstChild, song.art); return c; }));
         ring.setAttribute('aria-valuemax', String(songs.length));
+        all('.ob-lib img').forEach((img, i) => setArt(img, songs[(i + 1) % songs.length].art));
         turns = at = 0;
         put();
         deck = all('.ob-crate img');
@@ -531,8 +598,8 @@
         skips = 0;
         Promise.all(songs.map((song) => loadArt(song.art))).then((images) => {
           if (closing) return;
-          images.forEach((img, i) => { const [, h] = paletteOf(img).accent.match(/hsl\((\d+)/) || []; if (h) hue.set(songs[i].art, +h); songs[i].tone = paletteOf(img).accent; });
-          bars.forEach((bar, i) => { bar.style.background = `color-mix(in srgb, ${songOf(i).tone === '#fff' ? '#a5a5ab' : songOf(i).tone} ${[88, 66, 50, 76][i % 4]}%, #17171a)`; });
+          images.forEach((img, i) => { const [, h] = paletteOf(img).accent.match(/hsl\((\d+)/) || []; if (h) hue.set(songs[i].art, +h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
+          bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
         });
         enter(true);
       }
@@ -579,6 +646,7 @@
       }
       function show(to) {
         step = between(to, 0, names.length - 1);
+        if (step) reached = Math.max(reached, step + 1);
         const name = page(), w = words[name];
         sheet.dataset.page = name;
         for (const scene of all('.ob-scene')) { const on = scene.dataset.page === name; scene.classList.toggle('on', on); scene.inert = !on; }
@@ -592,7 +660,7 @@
         const other = one('.ob-flipside');
         if (other) other.onclick = toSideB;
         one('.ob-song').classList.toggle('on', name === 'lyrics');
-        if (name !== 'needle' && !dropped) { dropped = true; done.add('needle'); setArm(START); one('.ob-dark')?.remove(); sheet.classList.remove('dark'); sheet.classList.add('lit'); arm.setAttribute('tabindex', '-1'); arm.setAttribute('aria-hidden', 'true'); }
+        if (name !== 'needle' && !dropped) { dropped = true; done.add('needle'); setArm(START); sheet.classList.remove('dark'); sheet.classList.add('lit'); arm.setAttribute('tabindex', '-1'); arm.setAttribute('aria-hidden', 'true'); }
         if (name === 'look') { setArm(angleAt(outer - (outer - inner) * 0.36)); songAt(0.36); }
         if (name === 'needle' && dropped) setArm(START);
         if (name === 'done') { setArm(angleAt(inner)); spin(5); }
@@ -639,7 +707,7 @@
         }
         if (dx) { if (dx > 0) forward(); else show(step - 1); one('.ob-words').focus({ preventScroll: true }); }
       }
-      const onResize = () => { measure(); ringWidth = ring.offsetWidth || 1; put(); if (page() === 'run') { const i = along; along = -1; point(i, false); } if (page() === 'mini') place(mx, my); };
+      const onResize = () => { measure(); light(lit, 200); ringWidth = ring.offsetWidth || 1; put(); if (page() === 'run') { const i = along; along = -1; point(i, false); } if (page() === 'mini') place(mx, my); };
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('resize', onResize);
       P.addEventListener('songchange', paint);
@@ -654,6 +722,7 @@
         P.removeEventListener('songchange', paint);
         for (const t of timers) clearTimeout(t);
         cancelAnimationFrame(frame);
+        cancelAnimationFrame(sweeping);
         stopFilm();
         pressing?.dispose();
         motor?.cancel();
@@ -681,9 +750,6 @@
       one('.ob-skip').onclick = () => finish();
       sheet.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
 
-      arm.setAttribute('role', 'button');
-      arm.setAttribute('aria-label', 'Drop the needle on the record');
-      for (const name of ['aria-valuemin', 'aria-valuemax', 'aria-valuenow']) arm.removeAttribute(name);
       setArm(REST);
       paint();
       show(0);
