@@ -1772,3 +1772,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   `mini/TessInvite.swift` and the signed `invite` part stay for macOS App Management permission cards; `companion/` stays
   (open issue #8). Safety coverage (`check-safety.sh`, script guards, swap recovery, signatures, restore/uninstall/rescue)
   is unchanged.
+- **D-255 · 28 Dec 2026 · Owner** — The phone app is off for now and `companion/` is removed. What a phone remote
+  beside the real Spotify app could do is written down in `docs/research/phone-remote-2026-12-28.md` (#8 stays open).
+  *Why:* it was never published, predated today's look, and Spotify limits such an app to five named users.
+  Considered: keeping the prototype in the tree (rots unused), a full player on the phone, a native iPhone app.
