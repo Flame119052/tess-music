@@ -2902,7 +2902,9 @@
     }
     try {
       const last = localStorage.getItem(key);
-      if (!asked && last && version.localeCompare(last, undefined, { numeric: true }) <= 0) return;
+      // an offer put off with "On next restart" is quiet too; one nobody answered is not, and is not yet "seen"
+      const quiet = [last, offer && localStorage.getItem(`tess:update-later:${channel}`)].some((v) => v && version.localeCompare(v, undefined, { numeric: true }) <= 0);
+      if (!asked && (quiet || (offer && old?.isConnected && old.dataset.offer === version))) return;
     } catch { return; }
     // a release stamps its own signed lines on the theme; the list above covers a build that has none
     const notes = (offer ? offer.notes || [] : window.__tessNotes || UPDATE_NOTES).slice(0, 3);
@@ -3016,9 +3018,10 @@
     card.remove = () => { unplace(); follow(false); P.removeEventListener('songchange', redress); cancelAnimationFrame(winding); Element.prototype.remove.call(card); };
     if (offer) needle(false); else requestAnimationFrame(() => needle(true, true));
     if (offer) card.dataset.offer = version;
-    mark(version);
+    // Drawing an offer is not answering it: a restart before anyone looked must not swallow "Tess, updated" too.
+    if (!offer) mark(version);
     const close = () => card.remove();
-    card.querySelector('.tu-skip').onclick = card.querySelector('.tu-close').onclick = close;
+    card.querySelector('.tu-skip').onclick = card.querySelector('.tu-close').onclick = () => { mark(version); close(); };
     const opener = card.querySelector('.tu-open');
     // minimized it is the record alone, and stays until it is dealt with
     card.querySelector('.tu-min').onclick = () => { card.classList.add('min'); opener.setAttribute('aria-label', 'Show the update'); opener.focus({ preventScroll: true }); };
@@ -3037,15 +3040,17 @@
       onDispose(() => clearInterval(leaving));
     }
     card.querySelector('.tu-never').onclick = () => { settings.updateNotes = false; saveSettings(); close(); };
-    card.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
-    if (offer) card.querySelector('.tu-later').onclick = close;
+    card.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); card.querySelector('.tu-close').click(); } };
+    if (offer) card.querySelector('.tu-later').onclick = () => { try { localStorage.setItem(`tess:update-later:${channel}`, version); } catch {} close(); };
     if (live) card.querySelector('.tu-now').onclick = async (e) => {
       const buttons = card.querySelectorAll('button');
       buttons.forEach((b) => { b.disabled = true; });
       e.target.textContent = 'Updating\u2026';
       needle(true, true);
+      mark(version);
       let applied = false;
       try { applied = await window.__tessUpdate.apply(version); } catch {}
+      if (applied) mark(version); // asked for and done: nothing more to say about it
       if (applied || stale()) return close();
       needle(false);
       card.querySelector('p').textContent = 'That didn\u2019t work. It applies the next time Spotify starts.';
@@ -3711,6 +3716,29 @@
     } catch { return null; }
   }
 
+  // Asked once a song and held for the session, and for the next one before it starts: the words are there with the music.
+  const lyricAnswers = new Map();
+  function spotifyLyrics(uri) {
+    let p = lyricAnswers.get(uri);
+    if (p) return p;
+    // a request that never settles would leave the stage on its cleared, half-empty state for good
+    p = within(8000, Spicetify.CosmosAsync.get(
+      `https://spclient.wg.spotify.com/color-lyrics/v2/track/${uri.split(':')[2]}?format=json&vocalRemoval=false&market=from_token`
+    ));
+    lyricAnswers.set(uri, p);
+    if (lyricAnswers.size > 30) lyricAnswers.delete(lyricAnswers.keys().next().value);
+    // only real words are remembered; anything else is asked again
+    p.then((res) => { if (!res?.lyrics?.lines?.length) lyricAnswers.delete(uri); }, () => lyricAnswers.delete(uri));
+    return p;
+  }
+  function lyricsAhead() {
+    if (document.hidden) return;
+    try {
+      const next = queueNow().coming[0]?.uri;
+      if (next?.startsWith('spotify:track:')) spotifyLyrics(next).catch(() => {});
+    } catch { /* no queue to read: the words are fetched when the song starts */ }
+  }
+
   async function loadLyrics(tries = 0) {
     const uri = item()?.uri;
     clearTimeout(clearLyrics);
@@ -3731,13 +3759,8 @@
     noteEl.textContent = '';
     lastLine = -2;
     let res = null;
-    try {
-      const id = uri.split(':')[2];
-      // a request that never settles would leave the stage on its cleared, half-empty state for good
-      res = await within(8000, Spicetify.CosmosAsync.get(
-        `https://spclient.wg.spotify.com/color-lyrics/v2/track/${id}?format=json&vocalRemoval=false&market=from_token`
-      ));
-    } catch {}
+    try { res = await spotifyLyrics(uri); } catch {}
+    later(1500, lyricsAhead);
     // the player item can flicker empty between reads; a momentarily unreadable item is still this track —
     // only a DIFFERENT uri means the song really moved on
     const curUri = item()?.uri;
