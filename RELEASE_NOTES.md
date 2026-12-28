@@ -1,10 +1,7 @@
-# Tess 3.0.0 beta
+# Tess 3.0.1 beta
 
-Source: [`548968ae18a0`](https://github.com/Flame119052/tess-music/commit/548968ae18a0a629885b8c2196c6a8f50c937e9e)
+Source: [`98ab5bbe8e84`](https://github.com/Flame119052/tess-music/commit/98ab5bbe8e846b5f716fabeb3d10776fb99301bc)
 
 ## Changes since the previous beta
 
-- [#328](https://github.com/Flame119052/tess-music/pull/328) Keep Home's rows scrolling sideways (@Flame119052)
-- [#331](https://github.com/Flame119052/tess-music/pull/331) Tess 3: everyone gets the whole welcome once, and no more blue-to-purple window (@Flame119052)
-- [#330](https://github.com/Flame119052/tess-music/pull/330) Clean out retired Support and legacy tools, fix date flakes, and speed up CI checks (@Flame119052)
-- [#332](https://github.com/Flame119052/tess-music/pull/332) Release as Tess 3.0.0 (@Flame119052)
+- [#333](https://github.com/Flame119052/tess-music/pull/333) Make the look switch clickable on real Spotify, and tidy the Tess settings (@Flame119052)
