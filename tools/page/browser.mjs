@@ -13,7 +13,15 @@ export function findChrome() {
   const cache = join(homedir(), 'Library/Caches/ms-playwright');
   const downloaded = existsSync(cache) ? readdirSync(cache).filter((d) => d.startsWith('chromium-')).sort().reverse()
     .flatMap((d) => ['arm64', 'x64'].map((cpu) => join(cache, d, `chrome-mac-${cpu}`, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'))) : [];
-  return [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ...downloaded].find((p) => p && existsSync(p));
+  return [
+    process.env.CHROME,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    ...downloaded,
+  ].find((p) => p && existsSync(p));
 }
 
 const PAGE_HEAD = `<!doctype html><html><head><meta charset="utf-8"><link class="userCSS" rel="stylesheet" href="/user.css"><style>
@@ -141,6 +149,9 @@ const cover = (name) => {
 // a stand-in photograph: an evening sky, a sun and two hills, so colour taken from a picture has something to take
 const PHOTO = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3f8f"/><stop offset=".55" stop-color="#b4507a"/><stop offset="1" stop-color="#e8955a"/></linearGradient></defs><rect width="600" height="600" fill="url(#s)"/><circle cx="420" cy="260" r="70" fill="#ffd9a0"/><path d="M0 430 Q150 320 320 440 T600 420 V600 H0Z" fill="#4a2350"/><path d="M0 500 Q200 420 380 520 T600 500 V600 H0Z" fill="#241338"/></svg>';
 
+// Spotify's own Liked Songs tile, near enough: blue running into purple
+const LIKED = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><defs><linearGradient id="l" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b10e5"/><stop offset="1" stop-color="#b9dcd2"/></linearGradient></defs><rect width="300" height="300" fill="url(#l)"/><path d="M150 215l-60-58a36 36 0 0 1 60-42 36 36 0 0 1 60 42z" fill="#fff"/></svg>';
+
 // Plain covers by name: light*, dark*, "band" (white down to 62%, dark below), and pink for the rest.
 const fill = (colour, height = 300) => `<rect width="300" height="${height}" fill="${colour}"/>`;
 // "half": light down to 73%, so the play row under the name sits on the dark foot of a light photo
@@ -176,7 +187,7 @@ export async function openBrowser(chromePath) {
     const path = url.pathname;
     if (real.length && path.startsWith('/art/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(realArt(path)); }
     const [type, body] = files[path] || (path.startsWith('/art/')
-      ? ['image/svg+xml', /^\/art\/(light|dark|band|half)/.test(path) ? `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">${artBody(path.slice(5))}</svg>` : path.startsWith('/art/photo') ? PHOTO : cover(path.slice(5))]
+      ? ['image/svg+xml', /^\/art\/(light|dark|band|half)/.test(path) ? `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">${artBody(path.slice(5))}</svg>` : path.startsWith('/art/photo') ? PHOTO : path.startsWith('/art/liked') ? LIKED : cover(path.slice(5))]
       : path.startsWith('/seg/')
         ? ['application/octet-stream', Buffer.alloc(Number(url.searchParams.get('bytes')) || 1024, path)]
         : []);

@@ -1,10 +1,5 @@
-// Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, and playing deferral.
-// Also the private Tess Support invite (#137): an uninvited Mac does nothing, Not now is remembered, a timeout retries,
-// a bad signature or download refuses before the invite is claimed, and Install verifies, claims once, and runs the
-// installer with the token in its environment only.
-// And the Liquid Glass card for that invite (#148): the signed `invite` part installs to bin/tess-invite and rolls back
-// if the doctor rejects it, the updater uses it when it is there (exit 0 install, 1 not now, 2 not answered; progress,
-// done and failed on its status file) and never hands it a token, and a Mac without it keeps the plain dialogs.
+// Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, playing deferral,
+// and the signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card).
 // Usage: node tools/test-updater.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -16,8 +11,6 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
-const INSTALL_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
-const SUPPORT_TOKEN = `tess_${'e'.repeat(64)}`;
 
 const waitFor = (file, what) => {
   const deadline = Date.now() + 15000;
@@ -945,8 +938,8 @@ esac
   }
 
   {
-    // Parts owned by other tools (like Tess Support's `record` helper) appear in components.txt
-    // but must be skipped by the Spotify updater without downloading or calling doctor --auto.
+    // Unknown or retired parts in components.txt (such as `record` or `support-kit` on older channels)
+    // must be skipped by the updater without downloading or calling doctor --auto.
     const s = sandbox();
     writeFileSync(join(s.fixtures, 'components.txt'), [
       `installer ${s.assetSha} test://installer test-source`,
@@ -954,281 +947,29 @@ esac
       'version 9.9.9',
       '',
     ].join('\n'));
+    // Leftover Support invite state markers from older Tess versions are tidied up automatically.
+    writeFileSync(join(s.state, '.support-invited'), '7\n');
+    writeFileSync(join(s.state, '.support-invite-asked-7'), '');
+    writeFileSync(join(s.state, '.support-invite-retry-7'), '');
+    writeFileSync(join(s.state, '.support-invite-status'), 'done\n');
+    mkdirSync(join(s.state, '.support-invite.lock'));
     s.run();
     const curlLog = readFileSync(join(s.box, 'curl.log'), 'utf8');
     assert.equal(curlLog.includes('record-should-not-fetch'), false, 'unknown part was not downloaded');
+    assert.doesNotMatch(curlLog, /\/v1\/support\//, 'updater no longer polls retired Support routes');
     assert.equal(existsSync(join(s.state, 'record')), false, 'unknown part was not recorded in state');
+    for (const stale of ['.support-invited', '.support-invite-asked-7', '.support-invite-retry-7', '.support-invite-status', '.support-invite.lock']) {
+      assert.equal(existsSync(join(s.state, stale)), false, `leftover ${stale} was cleaned up`);
+    }
     const doctorLog = existsSync(join(s.box, 'doctor.log')) ? readFileSync(join(s.box, 'doctor.log'), 'utf8') : '';
     assert.equal(doctorLog.includes('--auto'), false, 'unknown part did not trigger doctor --auto');
   }
 
-  {
-    // #137: an uninvited Mac is never told Tess Support exists. One check, a plain no, and nothing else — the request
-    // carries only its own install id, and no installer is downloaded or run.
-    const s = sandbox();
-    s.run();
-    const log = readFileSync(join(s.box, 'curl.log'), 'utf8');
-    assert.match(log, /\/v1\/support\/invite\/check/, 'an uninvited Mac asks the invite check');
-    assert.match(log, new RegExp(`--data-binary \\{"install":"${INSTALL_ID}"\\}`), 'the check names only this Mac\'s install id');
-    assert.doesNotMatch(log, /invite\/claim/, 'an uninvited Mac never claims an invite');
-    assert.doesNotMatch(log, /support-install/, 'and never downloads the support installer');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'the installer never ran');
-  }
-
-  {
-    // A Mac that already has Tess Support is never mentioned it again, and does not even ask.
-    const s = sandbox();
-    mkdirSync(dirname(s.env.TESS_SUPPORT_CONFIG), { recursive: true });
-    writeFileSync(s.env.TESS_SUPPORT_CONFIG, 'profile: tess-support\n');
-    s.run();
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/check/, 'a Mac that has Tess Support does not check for an invite');
-  }
-
-  {
-    // Not now is remembered for that invite, forever: it never claims, and a later run with a different answer does not
-    // ask again for the same one.
-    const s = sandbox();
-    const invited = { TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":7}', TESS_TEST_INVITE_ANSWER: 'decline' };
-    s.run(invited);
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-7')), 'Not now is recorded for that invite');
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'declining claims nothing');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'and runs no installer');
-    s.run({ ...invited, TESS_TEST_INVITE_ANSWER: 'install' });
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'a declined invite is never asked about a second time');
-  }
-
-  {
-    // A dialog nobody answered is not a decision: the invite is not burned, and the next check asks again.
-    const s = sandbox();
-    const invited = { TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":9}' };
-    s.run({ ...invited, TESS_TEST_INVITE_ANSWER: 'timeout' });
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-9')), 'a timeout does not burn the invite');
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'and claims nothing');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')));
-  }
-
-  {
-    // #140: a dialog can wait 15 minutes, and nothing else on the Mac may wait with it. While the invite dialog is
-    // open, the update lock is not held, so wake.sh still wakes an update; a second run cannot open a second dialog.
-    const s = sandbox();
-    const child = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], {
-      env: {
-        ...s.env,
-        TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":21}',
-        TESS_TEST_INVITE_ANSWER: 'decline',
-        TESS_TEST_INVITE_WAIT: '6',
-      },
-      stdio: 'ignore',
-    });
-    const exited = new Promise((resolve) => child.on('exit', resolve));
-    const slock = join(s.state, '.support-invite.lock');
-    const deadline = Date.now() + 5000;
-    while (!existsSync(slock) && Date.now() < deadline) execFileSync('/bin/sleep', ['0.05']);
-    assert.ok(existsSync(slock), 'the invite dialog is open');
-    assert.ok(!existsSync(join(s.tess, '.installing')), 'an open invite dialog does not hold the update lock');
-    execFileSync('/bin/zsh', [join(s.tess, 'wake.sh')], { env: s.env, encoding: 'utf8' });
-    assert.match(readFileSync(join(s.box, 'launchctl.log'), 'utf8'), /kickstart .*music\.tess\.guard/,
-      'wake.sh still wakes an update while the invite dialog waits');
-    execFileSync('/bin/zsh', [join(s.tess, 'updater.sh')], {
-      env: { ...s.env, TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":22}', TESS_TEST_INVITE_ANSWER: 'install' },
-      encoding: 'utf8',
-    });
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-22')), 'a second run cannot open a second dialog');
-    writeFileSync(join(s.tess, '.installing'), ''); // tess-install.sh / another run takes the lock mid-dialog
-    await exited;
-    assert.ok(!existsSync(slock), 'the invite lock is removed when the run ends');
-    assert.ok(existsSync(join(s.tess, '.installing')), 'finishing the invite does not delete a lock it no longer owns');
-  }
-
-  {
-    // #140: the sandbox-only profile override. A real Mac ignores TESS_SUPPORT_CONFIG, so a stray variable can neither
-    // offer Tess Support again nor hide an existing install.
-    const updater = readFileSync(join(root, 'installer', 'updater.sh'), 'utf8');
-    const block = updater.match(/^SUPPORT_CONFIG="\$HOME[^\n]*\n\[ -n "\$TESS_TEST" \][^\n]*$/m);
-    assert.ok(block, 'the support config path and its sandbox-only override are both there');
-    const value = (extra) => execFileSync('/bin/zsh', ['-c', `${block[0]}\nprintf '%s' "$SUPPORT_CONFIG"`],
-      { env: { PATH: process.env.PATH, HOME: '/home/example', ...extra }, encoding: 'utf8' });
-    assert.equal(value({ TESS_TEST: '1', TESS_SUPPORT_CONFIG: '/tmp/sandbox.yaml' }), '/tmp/sandbox.yaml',
-      'a sandbox may point at its own profile');
-    assert.equal(value({ TESS_SUPPORT_CONFIG: '/tmp/sandbox.yaml' }),
-      '/home/example/.hermes/profiles/tess-support/config.yaml', 'a real Mac ignores the override');
-  }
-
-  {
-    // Accept: the signed installer is checked first, the invite is claimed exactly once, and the token reaches the
-    // installer in its environment only — not its arguments, not the log.
-    const s = sandbox();
-    s.run({
-      TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":11}',
-      TESS_INVITE_CLAIM_JSON: `{"token":"${SUPPORT_TOKEN}"}`,
-      TESS_TEST_INVITE_ANSWER: 'install',
-      TESS_TEST_WELCOME_ANSWER: 'open',
-    });
-    assert.equal(readFileSync(join(s.box, 'support-token.out'), 'utf8'), SUPPORT_TOKEN, 'the token reaches the installer in its environment');
-    assert.equal(readFileSync(join(s.box, 'support-argv.out'), 'utf8'), '', 'and never on its command line');
-    const log = readFileSync(join(s.box, 'curl.log'), 'utf8');
-    const lines = log.trim().split('\n');
-    const at = (needle) => lines.findIndex((l) => l.includes(needle));
-    assert.equal(lines.filter((l) => l.includes('invite/claim')).length, 1, 'the invite is claimed exactly once');
-    assert.ok(at('support-install.sig') !== -1 && at('support-install.sig') < at('invite/claim'), 'the signed installer is downloaded and checked before the invite is claimed');
-    assert.ok(!log.includes(SUPPORT_TOKEN), 'the token never reaches the curl log');
-    assert.doesNotMatch(readFileSync(join(s.tess, 'guard.log'), 'utf8'), new RegExp(SUPPORT_TOKEN), 'and never reaches the guard log');
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-11')), 'the accepted invite is remembered');
-    assert.match(readFileSync(join(s.box, 'open.log'), 'utf8'), /Tess Support\.app/, 'Open Tess Support opens the app');
-  }
-
-  {
-    // A signature that fails is refused before the claim, so the invite is still there for a later, good download.
-    const s = sandbox();
-    s.run({ TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":12}', TESS_TEST_INVITE_ANSWER: 'install', TESS_VERIFY_INSTALL_FAIL: '1' });
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'a bad signature never claims the invite');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'and never runs the installer');
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-12')), 'the invite is not burned by a bad download');
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /installer failed its signature check; nothing was installed/);
-    assert.ok(!doctorCalls(s).includes('--auto'), 'a bad signature never asks the doctor to repair Spotify');
-  }
-
-  {
-    // #140: a valid signature on an older (replayed) support-install.sh still fails because its SHA-256 is not the
-    // one pinned inside the rev-checked components.txt.
-    const s = sandbox();
-    const stale = join(s.fixtures, 'stale-support-install.sh');
-    writeFileSync(stale, '#!/bin/sh\necho older signed copy\n');
-    s.run({ TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":19}', TESS_TEST_INVITE_ANSWER: 'install', TESS_SUPPORT_INSTALL: stale });
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'a stale signed installer never claims the invite');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'and never runs the installer');
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-19')), 'the invite is not burned by a stale mirror');
-    assert.ok(existsSync(join(s.state, '.support-invite-retry-19')), 'and backs off for 24 hours');
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /installer does not match this release; nothing was installed/);
-  }
-
-  {
-    // A download that fails costs nothing either.
-    const s = sandbox();
-    s.run({ TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":13}', TESS_TEST_INVITE_ANSWER: 'install', TESS_SUPPORT_ASSET_FAIL: '1' });
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'a failed download never claims the invite');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')));
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-13')));
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /installer download failed/);
-    assert.ok(!doctorCalls(s).includes('--auto'), 'a failed download never asks the doctor to repair Spotify');
-  }
-
-  {
-    // #140: a 404 means spent, expired, revoked or not this Mac's. Stop asking, and run no installer.
-    const s = sandbox();
-    s.run({
-      TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":17}',
-      TESS_TEST_INVITE_ANSWER: 'install',
-      TESS_INVITE_CLAIM_STATUS: '404',
-      TESS_INVITE_CLAIM_JSON: '{"error":"not found"}',
-    });
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-17')), 'a 404 burns the invite so it is not asked about again');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'a 404 runs no installer');
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /no longer open \(spent, expired or revoked\)/);
-  }
-
-  {
-    // #140: a 429/503 is temporary. The invite is still open, so it is not burned, and a second run within 24 hours
-    // does not re-ask the person every 20 minutes.
-    const s = sandbox();
-    const retryEnv = {
-      TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":18}',
-      TESS_TEST_INVITE_ANSWER: 'install',
-      TESS_INVITE_CLAIM_STATUS: '503',
-      TESS_INVITE_CLAIM_JSON: '{"error":"unavailable"}',
-    };
-    s.run(retryEnv);
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-18')), 'a 503 keeps the invite open');
-    assert.ok(existsSync(join(s.state, '.support-invite-retry-18')), 'a 503 writes the 24-hour retry backoff stamp');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'a 503 runs no installer');
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /could not be claimed \(HTTP 503\)/);
-    const claimsBefore = readFileSync(join(s.box, 'curl.log'), 'utf8').split('\n').filter((l) => l.includes('invite/claim')).length;
-    s.run(retryEnv);
-    const claimsAfter = readFileSync(join(s.box, 'curl.log'), 'utf8').split('\n').filter((l) => l.includes('invite/claim')).length;
-    assert.equal(claimsAfter, claimsBefore, 'a second run within 24 h does not re-prompt or re-claim');
-  }
-
-  {
-    // The inbox answers with no token: the invite is spent or gone, so say so, never run an installer, and stop asking.
-    const s = sandbox();
-    s.run({ TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":14}', TESS_TEST_INVITE_ANSWER: 'install' });
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-14')), 'an unclaimable invite is not asked about forever');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')));
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /the inbox answered without a token/);
-  }
-
-  {
-    // A network miss on the claim is not an answer: the invite is still open, so it is not burned, and nothing runs.
-    const s = sandbox();
-    s.run({ TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":15}', TESS_TEST_INVITE_ANSWER: 'install', TESS_INVITE_CLAIM_FAIL: '1' });
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-15')), 'a claim that never reached the inbox keeps the invite');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')));
-    assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), /the invite could not be claimed \(HTTP none\)/);
-    assert.ok(!doctorCalls(s).includes('--auto'), 'a claim that never reached the inbox never asks the doctor to repair Spotify');
-  }
-
-  {
-    // The installer itself fails: the copy must not promise nothing changed, because it runs one step at a time.
-    const s = sandbox();
-    s.run({ TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":16}', TESS_INVITE_CLAIM_JSON: `{"token":"${SUPPORT_TOKEN}"}`, TESS_TEST_INVITE_ANSWER: 'install', TESS_INSTALL_EXIT: '1' });
-    assert.equal(readFileSync(join(s.box, 'support-token.out'), 'utf8'), SUPPORT_TOKEN, 'the installer ran with the token');
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-16')));
-    const guardLog = readFileSync(join(s.tess, 'guard.log'), 'utf8');
-    assert.match(guardLog, /installer exited 1/);
-    assert.ok(!guardLog.includes(SUPPORT_TOKEN), 'a failure never logs the token');
-    assert.ok(!doctorCalls(s).includes('--auto'), 'a failed support install never asks the doctor to repair Spotify');
-    const updater = readFileSync(join(root, 'installer', 'updater.sh'), 'utf8');
-    assert.match(updater, /some files may have been partially set up\. Run the uninstall command or ask Krish\./,
-      'a failed install says some files may have been set up, not that nothing changed');
-    assert.doesNotMatch(updater, /Tess Support[^\n]*Nothing was changed/, 'the failed-install copy never claims nothing was changed');
-    // The exact words the person sees, and the one dialog that gives up rather than nag.
-    assert.match(updater, /display dialog "Krish invited you to Tess Support — a private helper in your Dock/);
-    assert.match(updater, /buttons \{"Not now", "Install"\} default button 2 giving up after 900/);
-    assert.match(updater, /display dialog "Tess Support is now in your Dock\./);
-    assert.match(updater, /buttons \{"Done", "Open Tess Support"\}/);
-  }
-
-  // ---- #148: the Liquid Glass card ---------------------------------------------------------------------------------
-  // A stand-in for bin/tess-invite. It writes down how it was called and what it could see, and answers with the exit
-  // code the test asks for, so every branch of the updater is driven without opening a window.
-  const FAKE_INVITE = `#!/bin/sh
-case "$1" in
-  --check) [ "\$TESS_FAKE_CHECK_BAD" = 1 ] && exit 1; echo "tess-invite 1"; exit 0 ;;
-esac
-printf '%s\\n' "$*" >> "$TESS_FAKE_DIR/invite-argv.log"
-env | sort > "$TESS_FAKE_DIR/invite-$1.env"
-case "$1" in
-  ask) exit "\${TESS_FAKE_ASK_RC:-2}" ;;
-  progress)
-    f=$3
-    grep -c 'invite/claim' "$TESS_CURL_LOG" > "$TESS_FAKE_DIR/invite-claims-at-start" 2>/dev/null
-    first=$(cat "$f" 2>/dev/null); echo "$first" > "$TESS_FAKE_DIR/invite-first-word"
-    i=0
-    while [ $i -lt 100 ]; do
-      w=$(cat "$f" 2>/dev/null)
-      case "$w" in
-        done) echo done > "$TESS_FAKE_DIR/invite-last-word"; exit "\${TESS_FAKE_DONE_RC:-1}" ;;
-        failed) echo failed > "$TESS_FAKE_DIR/invite-last-word"; exit "\${TESS_FAKE_FAILED_RC:-1}" ;;
-      esac
-      i=$((i + 1)); sleep 0.1
-    done
-    exit 2 ;;
-esac
-exit 2
-`;
-  const plantInvite = (s, text = FAKE_INVITE) => {
-    mkdirSync(join(s.tess, 'bin'), { recursive: true });
-    writeFileSync(join(s.tess, 'bin', 'tess-invite'), text, { mode: 0o755 });
-    return { TESS_FAKE_DIR: s.box };
-  };
-  const inviteLog = (s, file) => existsSync(join(s.box, file)) ? readFileSync(join(s.box, file), 'utf8') : '';
-  const claimed = (id) => ({ TESS_INVITE_CHECK_JSON: `{"invited":true,"invite_id":${id}}`, TESS_INVITE_CLAIM_JSON: `{"token":"${SUPPORT_TOKEN}"}` });
-  const LEAKED = 'tess_leaked_from_the_environment';
-
+  // ---- Signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card) -----------------
   {
     // The signed `invite` part installs to bin/tess-invite, executable, with the doctor's check after it.
     const s = sandbox({ fresh: true });
-    const text = '#!/bin/sh\necho "tess-invite 1"\n';
+    const text = '#!/bin/sh\necho "tess-invite 3"\n';
     writeFileSync(join(s.fixtures, 'invite.bin'), text);
     writeFileSync(join(s.fixtures, 'components.txt'), `invite ${sha(text)} test://invite src\nversion 9.9.9\n`);
     s.run({ TESS_INVITE_ASSET: join(s.fixtures, 'invite.bin') });
@@ -1254,8 +995,8 @@ exit 2
 
   {
     // The doctor rejects a new card. With an older card on the Mac it comes back; without one the file is removed, so
-    // the plain dialog (never a rejected binary) is what the next invite uses.
-    const bad = '#!/bin/sh\n# BADINVITE\necho "tess-invite 1"\n';
+    // the plain dialog (never a rejected binary) is what the next permission prompt uses.
+    const bad = '#!/bin/sh\n# BADINVITE\necho "tess-invite 3"\n';
     const doctor = '#!/bin/zsh\necho "$1" >> "$TESS_DOCTOR_LOG"\nif [ "$1" = --validate ] && [ -f "$TESS_HOME/bin/tess-invite" ] && grep -q BADINVITE "$TESS_HOME/bin/tess-invite"; then exit 1; fi\nexit 0\n';
     const prepare = (s) => {
       writeFileSync(join(s.tess, 'doctor.sh'), doctor, { mode: 0o755 });
@@ -1273,7 +1014,7 @@ exit 2
 
     const older = sandbox({ fresh: true });
     prepare(older);
-    const good = '#!/bin/sh\necho "tess-invite 1"\n';
+    const good = '#!/bin/sh\necho "tess-invite 3"\n';
     mkdirSync(join(older.tess, 'bin'), { recursive: true });
     writeFileSync(join(older.tess, 'bin', 'tess-invite'), good, { mode: 0o755 });
     older.run({ TESS_INVITE_ASSET: join(older.fixtures, 'invite.bin') });
@@ -1282,182 +1023,14 @@ exit 2
   }
 
   {
-    // Add Tess Support (exit 0): the card is asked first, the invite is claimed once, the card shows "installing" only
-    // after the claim and moves to "done" when the installer finishes, and Open Tess Support (exit 0) opens the app.
-    const s = sandbox();
-    const extra = plantInvite(s);
-    s.run({ ...extra, ...claimed(31), TESS_FAKE_ASK_RC: '0', TESS_FAKE_DONE_RC: '0', TESS_SUPPORT_TOKEN: LEAKED, TESS_INSTALL_SLEEP: '1' });
-    const argv = inviteLog(s, 'invite-argv.log').split('\n').filter(Boolean);
-    assert.equal(argv[0], 'ask --timeout 900', 'the card asks with the 15-minute timeout');
-    assert.equal(argv[1], `progress --status-file ${join(s.state, '.support-invite-status')}`, 'and shows progress from one status file');
-    assert.equal(argv.length, 2, 'it is started exactly twice');
-    assert.equal(readFileSync(join(s.box, 'support-token.out'), 'utf8'), SUPPORT_TOKEN, 'the installer still gets the claimed token');
-    assert.equal(readFileSync(join(s.box, 'support-argv.out'), 'utf8'), '', 'on no command line');
-    assert.equal(inviteLog(s, 'invite-first-word').trim(), 'installing', 'the card starts on "installing"');
-    assert.equal(inviteLog(s, 'invite-last-word').trim(), 'done', 'and is told "done" when the installer succeeds');
-    assert.equal(inviteLog(s, 'invite-claims-at-start').trim(), '1', 'the card only appears once the invite is claimed');
-    // Nothing that identifies the person or opens the installer reaches the card: not argv, not its environment.
-    // (The fake inbox reads the token from TESS_INVITE_CLAIM_JSON in the test's own environment; that one harness line is
-    // not part of what the updater hands on.)
-    const seen = (f) => inviteLog(s, f).split('\n').filter((l) => !l.startsWith('TESS_INVITE_CLAIM_JSON=')).join('\n');
-    const everything = argv.join('\n') + seen('invite-ask.env') + seen('invite-progress.env');
-    assert.ok(seen('invite-ask.env').length > 100 && seen('invite-progress.env').length > 100, 'the environment the card saw was captured');
-    assert.ok(!everything.includes(SUPPORT_TOKEN), 'the claimed token never reaches the card');
-    assert.ok(!everything.includes(LEAKED), 'a token already in the updater environment never reaches the card either');
-    assert.doesNotMatch(everything, /TESS_SUPPORT_TOKEN/, 'neither the name nor a value of the token variable is in its environment');
-    assert.ok(!everything.includes(INSTALL_ID), 'nor the install id');
-    assert.match(readFileSync(join(s.box, 'open.log'), 'utf8'), /Tess Support\.app/, 'Open Tess Support opens the app');
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-31')), 'the accepted invite is remembered');
-    assert.ok(!existsSync(join(s.state, '.support-invite-status')), 'the status file is gone afterwards');
-    assert.ok(!readFileSync(join(s.tess, 'guard.log'), 'utf8').includes(SUPPORT_TOKEN), 'the token is never logged');
-  }
-
-  {
-    // Done (exit 1), or a card closed with x, opens nothing.
-    for (const rc of ['1', '2']) {
-      const s = sandbox();
-      const extra = plantInvite(s);
-      s.run({ ...extra, ...claimed(32), TESS_FAKE_ASK_RC: '0', TESS_FAKE_DONE_RC: rc });
-      assert.equal(inviteLog(s, 'invite-last-word').trim(), 'done');
-      assert.ok(!existsSync(join(s.box, 'open.log')), `exit ${rc} from the done card does not open the app`);
-      assert.ok(existsSync(join(s.state, '.support-invite-asked-32')));
-    }
-  }
-
-  {
-    // Not now (exit 1) is remembered for good and claims nothing; the card never shows progress.
-    const s = sandbox();
-    const extra = plantInvite(s);
-    s.run({ ...extra, ...claimed(33), TESS_FAKE_ASK_RC: '1' });
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-33')), 'Not now is recorded');
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'and claims nothing');
-    assert.equal(inviteLog(s, 'invite-argv.log').trim(), 'ask --timeout 900', 'no progress card for a Not now');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')), 'and no installer');
-  }
-
-  {
-    // Closing the card with x or Escape, or letting it time out (exit 2), is not an answer: the invite is not spent.
-    const s = sandbox();
-    const extra = plantInvite(s);
-    s.run({ ...extra, ...claimed(34), TESS_FAKE_ASK_RC: '2' });
-    assert.ok(!existsSync(join(s.state, '.support-invite-asked-34')), 'a dismissed card does not burn the invite');
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/, 'and claims nothing');
-    assert.ok(!existsSync(join(s.box, 'support-token.out')));
-  }
-
-  {
-    // A card that cannot run at all (a crash, a missing loader: 126, 127, 139) must not hide the invite: the plain
-    // dialog asks instead. In the sandbox that dialog is the TESS_TEST_INVITE_ANSWER stand-in.
-    for (const rc of ['126', '127', '139']) {
-      const s = sandbox();
-      const extra = plantInvite(s);
-      s.run({ ...extra, ...claimed(35), TESS_FAKE_ASK_RC: rc, TESS_TEST_INVITE_ANSWER: 'decline' });
-      assert.ok(existsSync(join(s.state, '.support-invite-asked-35')), `a card that exited ${rc} falls back to the plain dialog`);
-      assert.match(readFileSync(join(s.tess, 'guard.log'), 'utf8'), new RegExp(`the card exited ${rc}`));
-    }
-  }
-
-  {
-    // A spent invite (404) or a temporary miss (503) never shows a card that promises an install.
-    for (const status of ['404', '503']) {
-      const s = sandbox();
-      const extra = plantInvite(s);
-      s.run({ ...extra, TESS_INVITE_CHECK_JSON: '{"invited":true,"invite_id":36}', TESS_FAKE_ASK_RC: '0', TESS_INVITE_CLAIM_STATUS: status, TESS_INVITE_CLAIM_JSON: '{"error":"x"}' });
-      assert.equal(inviteLog(s, 'invite-argv.log').trim(), 'ask --timeout 900', `a ${status} claim shows no progress card`);
-      assert.ok(!existsSync(join(s.box, 'support-token.out')));
-    }
-    // A bad signature stops before the claim, so there is no progress card for it either.
-    const s = sandbox();
-    const extra = plantInvite(s);
-    s.run({ ...extra, ...claimed(37), TESS_FAKE_ASK_RC: '0', TESS_VERIFY_INSTALL_FAIL: '1' });
-    assert.equal(inviteLog(s, 'invite-argv.log').trim(), 'ask --timeout 900', 'a bad signature shows no progress card');
-    assert.doesNotMatch(readFileSync(join(s.box, 'curl.log'), 'utf8'), /invite\/claim/);
-  }
-
-  {
-    // The installer fails: the card is told "failed" (never "nothing was changed"), the doctor never repairs Spotify,
-    // and nothing is opened.
-    const s = sandbox();
-    const extra = plantInvite(s);
-    s.run({ ...extra, ...claimed(38), TESS_FAKE_ASK_RC: '0', TESS_FAKE_FAILED_RC: '1', TESS_INSTALL_EXIT: '1' });
-    assert.equal(inviteLog(s, 'invite-last-word').trim(), 'failed', 'the card is told the install failed');
-    assert.ok(!existsSync(join(s.box, 'open.log')), 'and nothing is opened');
-    assert.ok(existsSync(join(s.state, '.support-invite-asked-38')));
-    assert.ok(!doctorCalls(s).includes('--auto'), 'a failed support install never asks the doctor to repair Spotify');
-    assert.ok(!readFileSync(join(s.tess, 'guard.log'), 'utf8').includes(SUPPORT_TOKEN));
-  }
-
-  {
-    // A Mac without the card keeps the plain dialogs and banners, with their old words.
-    const s = sandbox();
-    assert.ok(!existsSync(join(s.tess, 'bin', 'tess-invite')));
-    s.run({ ...claimed(39), TESS_TEST_INVITE_ANSWER: 'install', TESS_TEST_WELCOME_ANSWER: 'open' });
-    assert.equal(readFileSync(join(s.box, 'support-token.out'), 'utf8'), SUPPORT_TOKEN, 'the install runs without the card');
-    assert.match(readFileSync(join(s.box, 'open.log'), 'utf8'), /Tess Support\.app/, 'and the plain welcome still opens the app');
-    assert.ok(!existsSync(join(s.state, '.support-invite-status')), 'with no status file');
-  }
-
-  {
-    // In-app Tess Support install (triggered by Tess Mini via TESS_SUPPORT_ACTION=install):
-    // must bypass .installing lock without disturbing it, must never leave .support-invite-status stuck at
-    // "Checking invite..." on early failures, and must preserve the final done/failed status on disk for Mini to poll.
-    const stuckInit = JSON.stringify({ phase: 'installing', progress: 0.01, step: 'Starting setup', detail: 'Checking invite…' }) + '\n';
-    const statusPath = (s) => join(s.state, '.support-invite-status');
-    const parseStatus = (s) => JSON.parse(readFileSync(statusPath(s), 'utf8'));
-
-    // (a) Background .installing lock held -> in-app install bypasses it without deleting it and finishes with phase: "done".
-    const sLock = sandbox();
-    writeFileSync(join(sLock.tess, '.installing'), '');
-    writeFileSync(statusPath(sLock), stuckInit);
-    sLock.run({ ...claimed(41), TESS_SUPPORT_ACTION: 'install' });
-    assert.ok(existsSync(join(sLock.tess, '.installing')), 'in-app support install does not disturb another run lock');
-    assert.equal(readFileSync(join(sLock.box, 'support-token.out'), 'utf8'), SUPPORT_TOKEN, 'in-app install claims invite and runs installer even when .installing is held');
-    assert.equal(parseStatus(sLock).phase, 'done', 'in-app install leaves final phase: done on disk');
-
-    // (b) components.txt download failure -> updates status to phase: "failed" instead of leaving "Checking invite...".
-    const sCompFail = sandbox();
-    writeFileSync(statusPath(sCompFail), stuckInit);
-    sCompFail.run({ ...claimed(42), TESS_SUPPORT_ACTION: 'install', TESS_LIST_FAIL: '1' });
-    assert.equal(parseStatus(sCompFail).phase, 'failed', 'components failure reports failed instead of stuck Checking invite');
-
-    // (c) support-install.sh failure -> keeps final phase: "failed" on disk instead of deleting .support-invite-status.
-    const sInstFail = sandbox();
-    writeFileSync(statusPath(sInstFail), stuckInit);
-    sInstFail.run({ ...claimed(43), TESS_SUPPORT_ACTION: 'install', TESS_INSTALL_EXIT: '1' });
-    assert.ok(existsSync(statusPath(sInstFail)), 'installer failure preserves status file for in-app poller');
-    assert.equal(parseStatus(sInstFail).phase, 'failed', 'installer failure reports failed on disk');
-
-    // (d) invite/check failure -> updates status to phase: "failed" instead of leaving "Checking invite...".
-    const sCheckFail = sandbox();
-    writeFileSync(statusPath(sCheckFail), stuckInit);
-    sCheckFail.run({ TESS_SUPPORT_ACTION: 'install', TESS_INVITE_CHECK_FAIL: '1' });
-    assert.equal(parseStatus(sCheckFail).phase, 'failed', 'invite check failure reports failed instead of stuck Checking invite');
-  }
-
-  {
-    // Source guards for the invariants the card must never break.
-    const updater = readFileSync(join(root, 'installer', 'updater.sh'), 'utf8');
-    const uses = updater.split('\n').filter((l) => /\$SUPPORT_UI/.test(l) && !/^\s*#/.test(l) && /(ask|progress|permission)/.test(l));
-    assert.equal(uses.length, 3, 'the card is started in exactly three places');
-    for (const l of uses) {
-      assert.match(l, /env -u TESS_SUPPORT_TOKEN/, 'each start strips the token variable');
-      assert.doesNotMatch(l, /\$tok\b|\$\{tok|install-id|\$iid|\$invite_id/, 'and passes no token, install id or invite id');
-    }
-    const tokenLines = updater.split('\n').filter((l) => /TESS_SUPPORT_TOKEN/.test(l) && !/^\s*#/.test(l));
-    assert.equal(tokenLines.filter((l) => /TESS_SUPPORT_TOKEN="\$tok" sh "\$TMP\/support-install\.sh"/.test(l)).length, 1, 'the installer is the one place that gets the token');
-    assert.equal(tokenLines.length, 4, 'the token name appears only on the installer line and the three env -u strips');
-    const order = ['"$VERIFY" "$TMP/support-install.sh"', 'invite/claim', 'TESS_SUPPORT_TOKEN="$tok" sh'].map((m) => updater.indexOf(m));
-    assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'download, signature check, SHA pin and claim keep their order before the installer');
-    assert.ok(updater.indexOf("awk '$1 == \"support-install\"") < updater.indexOf('invite/claim'), 'the SHA pin is checked before the claim');
+    // Source guards for the App Management permission card.
     const release = readFileSync(join(root, 'tools', 'release.mjs'), 'utf8');
     assert.match(release, /invite: \{ file: `\$\{build\}tess-invite`/, 'the release lists the invite part');
     assert.match(release, /codesign\(`\$\{build\}tess-invite`, 'music\.tess\.invite'\)/, 'signs it as music.tess.invite');
-    assert.match(release, /`\$\{build\}tess-record`, `\$\{build\}tess-invite`/, 'and uploads it as a release asset');
-    assert.match(release, /`\$\{build\}tess-support-kit\.tar\.gz`/, 'and uploads tess-support-kit.tar.gz as a release asset');
-    assert.match(readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8'), /'support\/mac\/install\.sh'/, 'a pin commit to support/mac/install.sh builds dev');
+    assert.match(release, /`\$\{build\}tess-invite`/, 'and uploads it as a release asset');
   }
 
-  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, support invite consent, invite lock released while a dialog waits, claim 404 vs 503, Liquid Glass card part install/rollback, exit codes, progress, no token to the card, plain-dialog fallback, one owner for installing, updating and removing: fair wait, helpers stopped, a hand-started update noticed, older markers, repair and rescue orders, stop orders)');
+  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, invite card part install/rollback, stale support marker tidy-up, one owner for installing, updating and removing)');
 } finally {
   for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }

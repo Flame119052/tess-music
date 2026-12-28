@@ -13,9 +13,7 @@
 | [`triage.md`](triage.md) | Issue taxonomy: priority (`P0`–`P3`), `area:*` categories, status tags, and milestones |
 | [`decisions.md`](decisions.md) | Every decision: what, who (owner or agent), why, trade-off |
 | [`principles.md`](principles.md) | The ideas behind Tess, in priority order |
-| [`sessions/`](sessions/) | Logs of past working sessions |
 | [`algorithms.md`](algorithms.md) | Every picking/ordering rule (Dial, library, cover flow) with code references |
 | [`dial-algorithm.md`](dial-algorithm.md) | The Dial's scoring in depth |
 | [`downloads.md`](downloads.md) | Keeping Spotify downloads on an external drive (#6) |
-| [`feedback-checklist.md`](feedback-checklist.md) | Krish's feedback items and how each was checked |
 | [`research/`](research/) | Sourced research notes |

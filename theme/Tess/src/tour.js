@@ -98,7 +98,7 @@
         done: { title: 'That’s side A.', text: 'Side B walks you round the real thing: Home, your library, the player. About a minute, and you can leave any time.',
           under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>⌘</kbd> <kbd>K</kbd> and type “tess”.</p>` },
       };
-      const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', ...(fresh ? ['window'] : []), 'done'];
+      const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done'];
       const ART = '<img class="ob-art" alt="" draggable="false">';
       const sheet = mount(el(`
         <div id="tess-welcome" class="dark" data-kind="${kind}" role="dialog" aria-modal="true" aria-label="${fresh ? 'Welcome to Tess' : 'What’s new in Tess'}">
@@ -118,8 +118,8 @@
               <div class="ob-djbar"><p role="status"></p><button type="button" class="ob-dj-skip">${I.next}<span>Skip</span></button></div></section>
             <section class="ob-scene" data-page="mini"><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
               <button type="button" class="ob-mini" aria-label="Move the little player">${ART}<span class="ob-mglass"><b class="ob-name"></b><small class="ob-by"></small><em></em><span class="ob-keys">${I.prev}${I.pause}${I.next}</span></span></button></section>
-            ${fresh ? `<section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
-              <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>` : ''}
+            <section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
+              <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>
             <div class="ob-song" aria-hidden="true"><i></i><span></span></div>
           </div>
           <div class="ob-words" tabindex="-1">
@@ -562,7 +562,7 @@
 
       // ---- the switches, on a small window that answers them
       const app = one('.ob-app');
-      const showSwitches = () => { if (app) for (const key of ['circadian', 'artistVideo', 'sideLyrics']) app.toggleAttribute('data-' + key.toLowerCase(), !!settings[key]); };
+      const showSwitches = () => { for (const key of ['circadian', 'artistVideo', 'sideLyrics']) app.toggleAttribute('data-' + key.toLowerCase(), !!settings[key]); };
 
       // ---- the covers, whenever the song changes
       function paint() {
@@ -595,7 +595,7 @@
             // not under a hand that is turning them: then the next screen does it
             if (['dial', 'run', 'dj'].includes(page())) stale = true; else return paint();
           }
-          images.forEach((img, i) => { const [, h] = paletteOf(img).accent.match(/hsl\((\d+)/) || []; if (h) hue.set(songs[i].art, +h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
+          images.forEach((img, i) => { const { hue: h } = paletteOf(img); if (h !== null) hue.set(songs[i].art, h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
           bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
         });
         enter(true);
@@ -625,7 +625,7 @@
       }
       function buttons() {
         const end = page() === 'done', waiting = page() === 'needle' && !dropped;
-        one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? (fresh ? 'Start listening' : 'Done') : 'Continue';
+        one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? 'Start listening' : 'Continue';
         one('.ob-back').hidden = step === 0;
         one('.ob-skip').hidden = end;
         if (quiet) one('.ob-never').hidden = step > 0; // asked once: later it would lie on the lit record

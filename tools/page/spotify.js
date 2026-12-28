@@ -1,6 +1,17 @@
 // A stand-in for Spotify's page and Spicetify, for tools/test-page.mjs. It loads before the built theme.
 // ?scenario= picks what is playing, and which of Spotify's services is missing, failing or late.
 (() => {
+  // Anchor the page clock to a fixed Friday noon (ticking forward normally) so Dial ordering, greetings,
+  // dayparts, and On This Day never depend on the real weekday, hour, or day of month (#327).
+  if (!window.__tessClockFixed && Date.name === 'Date') {
+    const Real = Date;
+    const ahead = new Real(2027, 0, 8, 12, 0, 0).getTime() - Real.now();
+    window.Date = class extends Real {
+      constructor(...a) { if (a.length) super(...a); else super(Real.now() + ahead); }
+      static now() { return Real.now() + ahead; }
+    };
+    window.__tessClockFixed = true;
+  }
   const params = new URLSearchParams(location.search);
   const scenario = params.get('scenario') || 'normal';
   const isLayout = scenario.startsWith('layout');
@@ -530,9 +541,10 @@
     }
   }
   const rootEvents = new Map();
+  const nowLiked = new Date();
   const likedTracks = [
-    { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(new Date().getFullYear() - 2, new Date().getMonth(), new Date().getDate()).toISOString(), duration: { milliseconds: 214000 } },
-    { uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], album: { images: [{ url: art('2') }] }, addedAt: new Date(new Date().getFullYear() - 1, new Date().getMonth(), Math.max(1, new Date().getDate() - 1)).toISOString(), duration: { milliseconds: 240000 } },
+    { uri: 'spotify:track:t1', name: 'Midnight City Lights', artists: [{ name: 'The Testers' }], album: { images: [{ url: art('1') }] }, addedAt: new Date(nowLiked.getFullYear() - 2, nowLiked.getMonth(), nowLiked.getDate()).toISOString(), duration: { milliseconds: 214000 } },
+    { uri: 'spotify:track:t2', name: 'Paper Planes', artists: [{ name: 'Second Artist' }], album: { images: [{ url: art('2') }] }, addedAt: new Date(nowLiked.getFullYear() - 1, nowLiked.getMonth(), nowLiked.getDate() - 1).toISOString(), duration: { milliseconds: 240000 } },
   ];
   if (isLayout) ['Harbour Lights|Nora Vale', 'Paper Lantern|Ada Finch', 'Blue Hour|The Testers', 'Northbound|June Calder', 'Small Hours|Second Artist', 'Cinder Path|Third Artist', 'Open Water|Nora Vale', 'Tin Roof|Ada Finch', 'Evergreen|June Calder', 'Last Train|The Testers'].forEach((pair, i) => {
     const [name, artist] = pair.split('|'), now = new Date();

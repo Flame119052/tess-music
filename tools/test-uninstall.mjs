@@ -148,6 +148,8 @@ test('uninstall', { concurrency: 6 }, async (t) => {
       } finally { chmodSync(s.tess, 0o755); }
     }),
     it('helpers that cannot be started again are named', async (s) => {
+      // uninstall.sh retries bootstrap 3 times per helper with `sleep 1`; keep all 3 retries without burning 9 s.
+      writeFileSync(join(s.bin, 'sleep'), '#!/bin/sh\n[ "$1" = 1 ] && exec /bin/sleep 0.05\nexec /bin/sleep "$@"\n', { mode: 0o755 });
       s.env.FAKE_SWAP = 'blocked';
       s.env.FAKE_NO_BOOTSTRAP = '1';
       const r = await uninstall(s);

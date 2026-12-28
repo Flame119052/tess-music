@@ -68,9 +68,6 @@ exit 0
 
   writeFileSync(join(tess, 'bin', 'patcher', 'tess-verify'), `#!/bin/sh
 [ "$TESS_VERIFY_FAIL" = 1 ] && exit 1
-case "$1" in
-  *support-install.sh) [ "$TESS_VERIFY_INSTALL_FAIL" = 1 ] && exit 1 ;;
-esac
 exit 0
 `);
   writeFileSync(join(tess, 'bin', 'patcher', 'tess-patcher'), `#!/bin/zsh
@@ -171,19 +168,6 @@ case "$url" in
   test://updater.sh) cp "$TESS_INSTALL_DIST/updater.sh" "$out" ;;
   test://doctor.sh) cp "$TESS_INSTALL_DIST/doctor.sh" "$out" ;;
   *components.sig*) cp "$TESS_SIGNATURE" "$out" ;;
-  */v1/support/invite/check)
-    [ "$TESS_INVITE_CHECK_FAIL" = 1 ] && exit 22
-    send "\${TESS_INVITE_CHECK_JSON-{\\"invited\\":false}}" 200 ;;
-  */v1/support/invite/claim)
-    # A network miss is an exit code, not a status: it must never look like an answer.
-    [ "$TESS_INVITE_CLAIM_FAIL" = 1 ] && exit 22
-    send "\${TESS_INVITE_CLAIM_JSON-{\\"error\\":\\"not found\\"}}" "\${TESS_INVITE_CLAIM_STATUS:-200}" ;;
-  *support-install.sig)
-    [ "$TESS_SUPPORT_ASSET_FAIL" = 1 ] && exit 22
-    cp "$TESS_SUPPORT_SIG" "$out" ;;
-  *support-install.sh)
-    [ "$TESS_SUPPORT_ASSET_FAIL" = 1 ] && exit 22
-    cp "$TESS_SUPPORT_INSTALL" "$out" ;;
   *dist/manifest.json) send '{"version":"10.0.0"}' 200 ;;
   test://doctor) cp "$TESS_DOCTOR_ASSET" "$out" ;;
   test://installer)
@@ -196,7 +180,9 @@ case "$url" in
   *) exit 22 ;;
 esac
 `);
-  for (const name of ['pmset', 'launchctl', 'curl', 'open']) chmodSync(join(bin, name), 0o755);
+  // Skip updater.sh's 8-second settle wait for Spotify's self-update inside sandboxes unless a test overrides `sleep`.
+  writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n[ "$1" = 8 ] && exit 0\nexec /bin/sleep "$@"\n');
+  for (const name of ['pmset', 'launchctl', 'curl', 'open', 'sleep']) chmodSync(join(bin, name), 0o755);
   if (denyDitto) {
     // macOS App Management, as the kernel enforces it for a script launchd started under /bin/zsh: /usr/bin/ditto
     // may not create anything inside Spotify.app. Copying *out* of Spotify is allowed, which is what the staging does.
@@ -216,20 +202,9 @@ exec /usr/bin/ditto "$@"
 
   const asset = '#!/bin/sh\necho new installer\n';
   const assetSha = sha(asset);
-  const supportInstall = `#!/bin/sh
-printf '%s' "\${TESS_SUPPORT_TOKEN-}" > "$TESS_INSTALL_TOKEN_OUT"
-printf '%s' "$*" > "$TESS_INSTALL_ARGV_OUT"
-[ -n "\${TESS_INSTALL_SLEEP-}" ] && sleep "$TESS_INSTALL_SLEEP"
-exit "\${TESS_INSTALL_EXIT:-0}"
-`;
-  const supportInstallSha = sha(supportInstall);
   writeFileSync(join(fixtures, 'installer.sh'), asset);
-  writeFileSync(join(fixtures, 'components.txt'), `installer ${assetSha} test://installer test-source\nversion 9.9.9\nsupport-install ${supportInstallSha}\n`);
+  writeFileSync(join(fixtures, 'components.txt'), `installer ${assetSha} test://installer test-source\nversion 9.9.9\n`);
   writeFileSync(join(fixtures, 'components.sig'), 'test-signature\n');
-  // The signed Tess Support installer (real one: support/mac/install.sh). The sandbox stands in for it with a stub that
-  // records the token it was handed, so the test can prove how it arrived.
-  writeFileSync(join(fixtures, 'support-install.sh'), supportInstall);
-  writeFileSync(join(fixtures, 'support-install.sig'), 'support-signature\n');
 
   const env = {
     ...process.env,
@@ -252,14 +227,6 @@ exit "\${TESS_INSTALL_EXIT:-0}"
     TESS_DITTO_LOG: join(box, 'ditto.log'),
     TESS_REJECT: join(box, 'reject'),
     TESS_REPORTED: join(box, 'reported'),
-    // The invite check and the support installer (#137). The inbox here is the fake curl's own address, so a sandbox
-    // can never reach the real Worker.
-    TESS_INBOX: 'test://inbox',
-    TESS_SUPPORT_CONFIG: join(box, 'hermes', 'profiles', 'tess-support', 'config.yaml'),
-    TESS_SUPPORT_INSTALL: join(fixtures, 'support-install.sh'),
-    TESS_SUPPORT_SIG: join(fixtures, 'support-install.sig'),
-    TESS_INSTALL_TOKEN_OUT: join(box, 'support-token.out'),
-    TESS_INSTALL_ARGV_OUT: join(box, 'support-argv.out'),
     TESS_OPEN_LOG: join(box, 'open.log'),
   };
   const run = (extra = {}) => execFileSync('/bin/zsh', [join(tess, 'updater.sh')], { env: { ...env, ...extra }, encoding: 'utf8' });

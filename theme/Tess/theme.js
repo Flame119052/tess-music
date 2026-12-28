@@ -4272,7 +4272,7 @@ Object.defineProperty(window, 'TessTour', {
         done: { title: 'That\u2019s side A.', text: 'Side B walks you round the real thing: Home, your library, the player. About a minute, and you can leave any time.',
           under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>\u2318</kbd> <kbd>K</kbd> and type \u201ctess\u201d.</p>` },
       };
-      const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', ...(fresh ? ['window'] : []), 'done'];
+      const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done'];
       const ART = '<img class="ob-art" alt="" draggable="false">';
       const sheet = mount(el(`
         <div id="tess-welcome" class="dark" data-kind="${kind}" role="dialog" aria-modal="true" aria-label="${fresh ? 'Welcome to Tess' : 'What\u2019s new in Tess'}">
@@ -4292,8 +4292,8 @@ Object.defineProperty(window, 'TessTour', {
               <div class="ob-djbar"><p role="status"></p><button type="button" class="ob-dj-skip">${I.next}<span>Skip</span></button></div></section>
             <section class="ob-scene" data-page="mini"><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
               <button type="button" class="ob-mini" aria-label="Move the little player">${ART}<span class="ob-mglass"><b class="ob-name"></b><small class="ob-by"></small><em></em><span class="ob-keys">${I.prev}${I.pause}${I.next}</span></span></button></section>
-            ${fresh ? `<section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
-              <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>` : ''}
+            <section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
+              <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>
             <div class="ob-song" aria-hidden="true"><i></i><span></span></div>
           </div>
           <div class="ob-words" tabindex="-1">
@@ -4736,7 +4736,7 @@ Object.defineProperty(window, 'TessTour', {
 
       // ---- the switches, on a small window that answers them
       const app = one('.ob-app');
-      const showSwitches = () => { if (app) for (const key of ['circadian', 'artistVideo', 'sideLyrics']) app.toggleAttribute('data-' + key.toLowerCase(), !!settings[key]); };
+      const showSwitches = () => { for (const key of ['circadian', 'artistVideo', 'sideLyrics']) app.toggleAttribute('data-' + key.toLowerCase(), !!settings[key]); };
 
       // ---- the covers, whenever the song changes
       function paint() {
@@ -4769,7 +4769,7 @@ Object.defineProperty(window, 'TessTour', {
             // not under a hand that is turning them: then the next screen does it
             if (['dial', 'run', 'dj'].includes(page())) stale = true; else return paint();
           }
-          images.forEach((img, i) => { const [, h] = paletteOf(img).accent.match(/hsl\((\d+)/) || []; if (h) hue.set(songs[i].art, +h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
+          images.forEach((img, i) => { const { hue: h } = paletteOf(img); if (h !== null) hue.set(songs[i].art, h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
           bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
         });
         enter(true);
@@ -4799,7 +4799,7 @@ Object.defineProperty(window, 'TessTour', {
       }
       function buttons() {
         const end = page() === 'done', waiting = page() === 'needle' && !dropped;
-        one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? (fresh ? 'Start listening' : 'Done') : 'Continue';
+        one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? 'Start listening' : 'Continue';
         one('.ob-back').hidden = step === 0;
         one('.ob-skip').hidden = end;
         if (quiet) one('.ob-never').hidden = step > 0; // asked once: later it would lie on the lit record
@@ -5532,13 +5532,27 @@ Object.defineProperty(window, 'TessTour', {
     }
     return low;
   }
-  function makePalette(hues, coloured) {
+  // One hue lights the window at a time: a dusk photo's blue, purple and brown in three corners read as an invented
+  // gradient (D-253). Violet looks invented even alone, and so does blue running to pink: such a cover gives one
+  // dim, greyed tone and a white accent. The full-screen player's room keeps all of a cover's colours.
+  const cold = ([h]) => h >= 200 && h <= 350;
+  const invented = (hues) => (hues[0][0] >= 240 && hues[0][0] <= 320) || (cold(hues[0]) && cold(hues[1] || [0]));
+  const near = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b)) < 45;
+  function windowLight(hues, calm) {
+    const [h, s] = hues[0], sat = calm ? 0.16 : s, dim = calm ? 0.6 : 1;
+    const shade = (hue, k) => hslRgb(hue, sat, deepest(hue, sat) * dim * k);
+    return { base: shade(h, 0.34), lights: [0, 8, 352].map((turn, i) => shade(calm ? h : (h + turn) % 360, [1, 0.94, 0.86][i])) };
+  }
+  function makePalette(hues, coloured, calm = false) {
     const [h, s] = hues[0];
     // the accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough
     let lift = 0.6;
     while (coloured && lift < 0.95 && luminance(hslRgb(h, Math.max(0.6, s), lift)) < 0.42) lift += 0.02;
     return {
-      accent: coloured ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
+      hue: coloured ? h : null,
+      calm,
+      window: windowLight(hues, calm),
+      accent: coloured && !calm ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
       base: hslRgb(h, s, deepest(h, s) * 0.34),
       lights: hues.map(([hue, sat], i) => hslRgb(hue, sat, deepest(hue, sat) * [1, 0.94, 0.86][i])),
     };
@@ -5566,17 +5580,17 @@ Object.defineProperty(window, 'TessTour', {
       if (total > 2) {
         const ranked = bins.map((bin, i) => ({ ...bin, score: bin.w + (bins[(i + 1) % 24].w + bins[(i + 23) % 24].w) / 2 }))
           .filter((bin) => bin.w > 0).sort((a, b) => b.score - a.score);
-        const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
         const hues = [];
         for (const bin of ranked) {
           const h = Math.round(bin.h / bin.w), s = Math.min(0.9, Math.max(0.65, bin.s / bin.w));
-          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => apart(other, h) < 45))) continue;
+          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => near(other, h)))) continue;
           hues.push([h, s]);
           if (hues.length === 3) break;
         }
+        const calm = invented(hues);
         // a cover of one colour gets no second one: only near shades of it
         for (const turn of [8, 352]) if (hues.length < 3) hues.push([(hues[0][0] + turn) % 360, hues[0][1]]);
-        found = makePalette(hues, true);
+        found = makePalette(hues, true, calm);
       }
     } catch {}
     palettes.set(img, found);
@@ -5625,8 +5639,9 @@ Object.defineProperty(window, 'TessTour', {
   // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
   // a build is pushed, and declaring a release copies that build unchanged.
   const WHATS_NEW = {
-    id: 'redesign-2026-12',
-    title: 'Tess, redesigned.',
+    id: 'tess-3',
+    everyone: true, // also those who pressed Never show again: only for a release that starts Tess afresh
+    title: 'Welcome to Tess 3.',
     subtitle: 'The whole window now takes its light from the song.',
     also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
@@ -5710,16 +5725,19 @@ Object.defineProperty(window, 'TessTour', {
     for (const [key, title, hint] of THEME_ROWS) {
       const row = rowTemplate.cloneNode(true);
       const id = 'tess.settings.' + key;
-      const textBox = row.querySelector('label[for]').parentElement;
+      // Spotify 1.3.14's rows have no label[for]; their first text is the title either way
+      const textBox = row.querySelector('label[for], label[data-encore-id="text"]').parentElement;
       textBox.innerHTML = '';
       const label = el('<label class="e-101040-text encore-text-body-small encore-internal-color-text-base" data-encore-id="text"></label>');
       label.htmlFor = id;
+      label.id = id + '.label';
       label.textContent = title;
       const sub = el('<span class="e-101040-text encore-text-marginal encore-internal-color-text-subdued tess-set-hint" data-encore-id="text"></span>');
       sub.textContent = hint;
       textBox.append(label, sub);
       const input = row.querySelector('input[type="checkbox"]');
       input.id = id;
+      input.setAttribute('aria-labelledby', label.id);
       input.checked = !!settings[key];
       input.onchange = () => { settings[key] = input.checked; settingChanged(); };
       divider ? divider.before(row) : section.appendChild(row);
@@ -6381,10 +6399,20 @@ Object.defineProperty(window, 'TessTour', {
   let pageLight = '', restLight = '';
   const lightNow = () => pageLight || artUrl() || restLight;
   const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
-  self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
-  // a cover's strongest deep colour, for Home's own patches of light
-  self.tintOf = (url) => loadArt(url).then((img) => img && `rgb(${paletteOf(img).lights[0]})`);
-  self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
+  // Spotify's own tiles (Liked Songs, Daily Mix, the DJ) are no artwork: they come from servers of their own, not the ones
+  // that hold covers, and their stock blue and purple must never light anything.
+  const artwork = (url) => (/^https?:\/\/(?!i\.|mosaic\.|image-cdn)[\w-]+\.(scdn\.co|spotifycdn\.com)\/|\/liked-songs/.test(url) ? '' : url || '');
+  self.light = (url = '') => { url = artwork(url); if (url !== pageLight) { pageLight = url; relight(); } };
+  // A cover's strongest deep colour, for Home's own patches of light. None beside a window of another hue, or the two
+  // together are the gradient the window itself may not have.
+  self.tintOf = async (url) => {
+    const [img, lit] = await Promise.all([loadArt(artwork(url)), loadArt(lightNow())]);
+    if (!img) return '';
+    const own = paletteOf(img), room = paletteOf(lit);
+    const clash = !own.calm && !room.calm && own.hue !== null && room.hue !== null && !near(own.hue, room.hue);
+    return clash ? '' : `rgb(${own.window.lights[0]})`;
+  };
+  self.restLight = (url = '') => { url = artwork(url); if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
   const ambient = el(`<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="0" height="0" hidden></canvas><i></i></div>`);
   const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];
   let ambientArt = null, ambientRest = 0, ambientHide = 0, ambientSuppressed = false;
@@ -6415,7 +6443,7 @@ Object.defineProperty(window, 'TessTour', {
     if (img) {
       if (canvas.width !== 96 || canvas.height !== 60) { canvas.width = 96; canvas.height = 60; }
       canvas.hidden = false;
-      paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
+      paintField(canvas, paletteOf(img).window, AMBIENT_SPOTS);
     }
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
@@ -6720,14 +6748,21 @@ Object.defineProperty(window, 'TessTour', {
   // Capture what is on screen *before* cancelling the last move. Changing
   // modes halfway through a move starts at that exact position. No snapshots
   // cover the controls, and only the two endpoints require layout.
-  const controls = q(np, '.tn-controls');
+  const controls = q(np, '.tn-controls'), npBody = q(np, '.tn-body');
   const travel = { duration: 520, easing: 'cubic-bezier(.22,.8,.24,1)' };
   const moves = new Map();
   let origin, openingFrame = 0, flowSleep = 0;
-  function travelTo(node, from, destination) {
-    if (!from?.width || reduced.matches) return;
+  function cancelMove(node) {
     moves.get(node)?.cancel();
     moves.delete(node);
+  }
+  const discRect = () => (moves.has(npBody) ? npBody : npDisc).getBoundingClientRect();
+  function travelTo(node, from, destination) {
+    if (!from?.width || reduced.matches) return;
+    cancelMove(node);
+    // Keep parent and child FLIP moves mutually exclusive so scaling .tn-disc never multiplies an in-flight .tn-body translate.
+    if (node === npDisc) cancelMove(npBody);
+    else if (node === npBody) cancelMove(npDisc);
     const box = node.getBoundingClientRect();
     if (!box.width) return;
     const still = !destination && ['left', 'top', 'width', 'height'].every(k => Math.abs(from[k] - box[k]) < .5);
@@ -6743,7 +6778,7 @@ Object.defineProperty(window, 'TessTour', {
   }
   function changeStage(change) {
     if (!npOpen || openingFrame || reduced.matches) return change();
-    const media = npDisc.getBoundingClientRect(), buttons = controls.getBoundingClientRect();
+    const media = discRect(), buttons = controls.getBoundingClientRect();
     change();
     travelTo(npDisc, media);
     travelTo(controls, buttons);
@@ -6756,8 +6791,8 @@ Object.defineProperty(window, 'TessTour', {
     origin = source;
     // The record flies in from the bar and lands beside the arm, which never leaves the deck. Reopening
     // halfway through closing turns the whole deck round instead, from exactly where it had got to.
-    const flying = asleep ? q(npDisc, '.tn-body') : npDisc;
-    const from = (asleep ? origin : npDisc).getBoundingClientRect(), buttons = !asleep && controls.getBoundingClientRect();
+    const flying = asleep ? npBody : npDisc;
+    const from = asleep ? origin.getBoundingClientRect() : discRect(), buttons = !asleep && controls.getBoundingClientRect();
     npOpen = true;
     html.classList.add('tess-np-open');
     ambientSuppressed = true;
@@ -6788,7 +6823,7 @@ Object.defineProperty(window, 'TessTour', {
     npArm.cancelDrag();
     levelCover();
     const target = (origin?.isConnected ? origin : q(bar, '.tb-art')).getBoundingClientRect();
-    let from = npDisc.getBoundingClientRect();
+    let from = discRect();
     if (flowShown()) {
       const now = cards[playingIndex];
       const shown = !!now && visibleCards.has(now) && Math.abs(playingIndex - focusIndex) < 1;
@@ -6797,6 +6832,7 @@ Object.defineProperty(window, 'TessTour', {
       np.classList.toggle('nowhere', !shown);
     } else np.classList.toggle('nowhere', !target.width);
     if (target.width) travelTo(npDisc, from, target);
+    else cancelMove(npBody);
     npOpen = false;
     html.classList.remove('tess-np-open');
     ambientSuppressed = false;
@@ -6855,7 +6891,7 @@ Object.defineProperty(window, 'TessTour', {
     clearTimeout(flowSleep);
     const queue = m === 'queue';
     if (!queue && cards.length) flowSleep = later(550, clearFlow);
-    const old = npOpen && !openingFrame && queue && !reduced.matches && npDisc.getBoundingClientRect();
+    const old = npOpen && !openingFrame && queue && !reduced.matches && discRect();
     // The row hangs off the player's column. While that column moves away, the covers fade where they are; and in the
     // Artwork look the playing cover is not swapped for its double, it simply goes on as the big one.
     const parting = npOpen && !queue && np.classList.contains('mode-queue') && cards.length;
@@ -7949,10 +7985,10 @@ Object.defineProperty(window, 'TessTour', {
   function whatsNew(force = false) {
     if (!force) {
       try {
-        if (!settings.updateNotes || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
+        if (!(settings.updateNotes || WHATS_NEW.everyone) || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
-    tour().sideA('update', !force);
+    tour().sideA('update', !force && settings.updateNotes);
   }
 
   // ---------------- update card (#323) ----------------
@@ -9168,8 +9204,9 @@ Object.defineProperty(window, 'TessTour', {
           const d = Math.abs(j - center);
           const on = j === i;
           const past = j < i;
-          // Side card only shows i-1..i+2 inside its 220px masked window; full screen shows +-3 lines.
-          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3) ? String(d) : '';
+          // Side card only shows i-1..i+2 inside its 220px masked window. Full screen shows many more, so every timed line
+          // off the current one is softened: sharp lines below three blurred ones read as a fault (#318).
+          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3 || lyrics.sync !== 'UNSYNCED') ? String(Math.min(d, 3)) : '';
           const far = d > 3;
           if (lineEl.classList.contains('on') !== on) lineEl.classList.toggle('on', on);
           if (lineEl.classList.contains('past') !== past) lineEl.classList.toggle('past', past);
@@ -9325,8 +9362,22 @@ Object.defineProperty(window, 'TessTour', {
     openNP('lyrics', sideDisc);
   }, true);
 
+  // Spotify lays its own header strip over the top of the panel, above the Artwork / Video / Vinyl switch. Found by
+  // what actually covers the switch (its button names are translated), then marked so only its buttons take clicks.
+  const freeSwitch = () => {
+    const host = document.querySelector('#Desktop_PanelContainer_Id');
+    if (!host || !coverWrap.isConnected || host.querySelector('[data-tess-npv-head]')) return;
+    const box = coverWrap.querySelector('button')?.getBoundingClientRect();
+    if (!box?.height) return;
+    let over = document.elementFromPoint(box.left + box.width / 2, box.top + 2);
+    if (!over || !host.contains(over) || coverWrap.contains(over)) return;
+    while (over.parentElement && over.parentElement !== host && !over.parentElement.contains(coverWrap)) over = over.parentElement;
+    if (!over.contains(coverWrap)) over.setAttribute('data-tess-npv-head', '');
+  };
+
   // Put the Tess lyrics card in place of Spotify's preview, and make the cover open the full-screen player.
   const placeSidePanel = () => {
+    freeSwitch();
     // fast path: everything already where it belongs
     if (coverWrap.isConnected && coverWrap.parentElement?.isConnected && (side.isConnected || !document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]')) && coverWrap.nextElementSibling?.classList.contains('tess-npv-col')) return;
     const spotifyLyrics = document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]');
@@ -11464,8 +11515,12 @@ Object.defineProperty(window, 'TessTour', {
       }
       return;
     }
-    const title = scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
-    const past = title ? title.getBoundingClientRect().bottom < band.getBoundingClientRect().bottom + 4 : top > 240;
+    // where the page has its own row of buttons, wait for that too: sooner and the strip's play button and name sat on
+    // the description, with two play buttons on screen
+    const title = scroller.querySelector('[data-testid="action-bar-row"]') || scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
+    // a row of buttons has to have left the view altogether, or it shows faintly through the glass under the strip
+    const edge = band.getBoundingClientRect()[title?.matches('[data-testid="action-bar-row"]') ? 'top' : 'bottom'];
+    const past = title ? title.getBoundingClientRect().bottom < edge + 12 : top > 240;
     if (band.hasAttribute('data-tess-titled') !== past) band.toggleAttribute('data-tess-titled', past);
   }
   let scrollFrame = 0;
@@ -12789,7 +12844,7 @@ Object.defineProperty(window, 'TessDialPick', {
     const lit = on ? covers[0] || '' : '';
     if (djCard.dataset.lit !== lit) {
       djCard.dataset.lit = lit;
-      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (c && djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c); });
+      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c || 'transparent'); });
     }
   }
   djButton.onclick = () => {
@@ -13283,7 +13338,8 @@ Object.defineProperty(window, 'TessDialPick', {
       if (!art || isCurrent(it)) { unglow(); return; }
       browsed = art;
       window.__tess?.tintOf?.(art).then(c => {
-        if (!c || gone || browsed !== art) return;
+        if (gone || browsed !== art) return;
+        if (!c) return unglow(); // the last cover's patch must not outstay it
         glow.style.backgroundColor = c;
         glow.classList.add('on');
         clearTimeout(glowTimer);

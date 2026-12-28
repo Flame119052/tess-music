@@ -32,7 +32,7 @@ Only `beta` and `stable` are public. The release workflow does it:
 5. **PR.** Always push the branch and open a pull request into `main` with `(#issue)` in its title (after confirming `git merge-base --is-ancestor origin/main HEAD`). Never stop at an unpushed local branch to ask permission to open a PR — opening a PR is the normal path (D-63).
 6. **Checks.** CI (`check.yml`: safety gate, builds, tests) must pass. No AI reviewer runs on a PR whose checks haven't passed.
 7. **PR review.** When hosted reviews are enabled, the agent tags `@tess-review pr`, naming the reviewer and the author as below. The reviewer reads the diff against the approved plan and the issue's check, and posts a review.
-8. **Merge to `dev` & close.** The repository owner decides whether to merge into `main` after CI passes and all required reviews approve. The same gates apply when the coordinating agent arranges a review during the hosted pause. Merging builds the internal `dev` channel. **Close the GitHub issue only after its PR is merged into `main`** (never on unpushed/unmerged local commits). If `support/mac/` profile files changed, follow up right after merge to re-pin `PROFILE_COMMIT` in `support/mac/install.sh` to the merged commit on `main` (D-105).
+8. **Merge to `dev` & close.** The repository owner decides whether to merge into `main` after CI passes and all required reviews approve. The same gates apply when the coordinating agent arranges a review during the hosted pause. Merging builds the internal `dev` channel. **Close the GitHub issue only after its PR is merged into `main`** (never on unpushed/unmerged local commits).
 9. **Public release (`beta` / `stable`).** Always waits on Krish's explicit word and GitHub's `release` approval gate. When Krish tells any agent to declare/promote, `declare` copies `dev` to `beta` and `promote` copies `beta` to `stable`.
 
 ## How much review a change needs (tiers)
@@ -43,7 +43,7 @@ The tier comes from the paths the PR touches, configured in [`.github/review.jso
 | --- | --- | --- | --- | --- |
 | **docs** | only `docs/`, `*.md`, issue templates | no | no (CI only) | merges |
 | **normal** | theme, non-sensitive tools | no | yes, lighter model | merges |
-| **sensitive** | `installer/`, `inbox/`, `patcher/`, `support/`, `mini/`, `.github/`, `tools/release.mjs`, `tools/declare.mjs`, `tools/promote.mjs`, `tools/rescue.mjs`, `tools/check-safety.sh`, signing, rescue | yes, strong model | yes, strong model | reviews and merges |
+| **sensitive** | `installer/`, `inbox/`, `patcher/`, `mini/`, `.github/`, `tools/release.mjs`, `tools/declare.mjs`, `tools/promote.mjs`, `tools/rescue.mjs`, `tools/check-safety.sh`, signing, rescue | yes, strong model | yes, strong model | reviews and merges |
 
 **Which model reviews what:**
 - The **strong model** reviews the approach, because a wrong design is the costliest mistake.
@@ -222,7 +222,7 @@ page explains how to read it and when to change it; it does not repeat the value
 | `notes` | dated, temporary facts, such as a model with its own pool; not rules |
 
 Which model is good at what comes from the providers' own docs, review benchmarks, and what developers said on X,
-Hacker News and Reddit in Sep–Nov 2026. Sources are in [`docs/research/reviewer-models-2026-11.md`](research/reviewer-models-2026-11.md).
+Hacker News and Reddit in Sep–Nov 2026.
 
 **Left out on purpose:**
 - **Grok 4.7:** reviews well but uses by far the most tokens per review.
