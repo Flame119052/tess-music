@@ -5864,8 +5864,10 @@ Object.defineProperty(window, 'TessTour', {
     }
     sideMarqueeMut.disconnect();
     sideMarqueeRes.disconnect();
-    sideMarqueeMut.observe(line, { characterData: true, subtree: true });
+    // React can swap the whole text node, and a font or a shorter name can resize the line but not its box
+    sideMarqueeMut.observe(line, { characterData: true, childList: true, subtree: true });
     sideMarqueeRes.observe(box);
+    sideMarqueeRes.observe(line);
   }
   function clearSideMarquee() {
     sideMarqueeMut?.disconnect();
