@@ -1250,7 +1250,8 @@
 
   function pageHTML(path) {
     if (path === '/' || path === '/home') {
-      const card = (uri, title, sub, img) => `<div data-encore-id="card"><a href="/${uri.split(':')[1]}/${uri.split(':')[2]}"><img src="${img}"></a><div id="card-title-${uri}">${title}</div><div data-encore-id="cardTitle">${title}</div><div data-encore-id="cardSubtitle">${sub}</div></div>`;
+      let place = 0; // the real app ends a card's title id with its place in the row
+      const card = (uri, title, sub, img) => `<div data-encore-id="card"><a href="/${uri.split(':')[1]}/${uri.split(':')[2]}"><img src="${img}"></a><div id="card-title-${uri}-${place++ % 8}">${title}</div><div data-encore-id="cardTitle">${title}</div><div data-encore-id="cardSubtitle">${sub}</div></div>`;
       return `<div data-testid="home-page">
         <div class="home-sticky" style="position:sticky;top:0">
           <div data-encore-id="chip">All</div>

@@ -2862,6 +2862,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     }),
 
+    it("the Dial opens a card's page without the row number Spotify puts on its id", 'normal', async (page) => {
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-open") && document.querySelector("[id^=card-title-spotify]")', 5000));
+      await settle(page, 600);
+      const paths = [];
+      for (let i = 0; i < 14; i++) {
+        await page.run(`document.querySelector('#tess-dial .td-open').click()`);
+        paths.push(await page.run('Spicetify.Platform.History.location.pathname'));
+        await page.run(`__fake.setPath('/')`);
+        assert.ok(await page.until('document.querySelector("#tess-dial .td-open")?.checkVisibility()', 4000));
+        await page.run(`document.getElementById('tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+        await wait(120);
+      }
+      assert.ok(paths.some((p) => /\/(jump1|alb1|daily1|daily2|rec1)\b/.test(p)), 'a card from Home was opened: ' + paths);
+      assert.deepEqual(paths.filter((p) => /-\d+$/.test(p)), [], 'no row number in any address');
+    }),
+
     it('playlist run: pointing along a short playlist moves nothing and leaves no gap', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
       assert.ok(await page.until('document.querySelector("#tess-shelf .sh-stage canvas")?.getBoundingClientRect().width > 100', 5000));
