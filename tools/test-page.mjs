@@ -1471,6 +1471,54 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const full = await litAt('#tess-np');
       assert.ok(full > 19700 && full < 19870, `full screen: lit at ${Math.round(full)} ms for a line sung at 20000`);
     }),
+    it('the side card fills the sung word gradually, one at a time, and rests when out of sight', 'lyrics-gap', async (page) => {
+      const card = 'document.querySelector(".tess-side-lyrics")';
+      const words = `[...${card}.querySelectorAll('.tn-line.on .tn-word')]`;
+      const fills = () => page.run(`${words}.map((w) => Math.round(100 - parseFloat(getComputedStyle(w).backgroundPositionX)))`);
+      const running = () => page.run(`${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word') && a.playState === 'running').length`);
+      assert.ok(await page.until(`${card}.querySelectorAll('.tn-line').length === 2`, 4000), 'the side card has the words');
+      await page.run('Spicetify.Player.seek(400); Spicetify.Player.pause()');
+      assert.ok(await page.until(`${words}[0]?.getAnimations().length === 1`, 4000));
+      const early = await fills();
+      assert.ok(early[0] > 0 && early[0] < 100 && early[3] === 0, 'the first word is part way filled: ' + early);
+      assert.equal(await page.run(`getComputedStyle(${words}[0]).color`), 'rgba(0, 0, 0, 0)', 'the gradient is what shows, also once the word counts as sung');
+      await page.run('Spicetify.Player.seek(100); Spicetify.Player.play()');
+      assert.ok(await page.until(`${words}[2].getAnimations()[0]?.playState === 'running'`, 8000), 'later words start by themselves');
+      assert.equal(await running(), 1, 'only the word being sung moves');
+      // out of sight: nothing is left animating
+      await page.run(`Spicetify.Player.seek(100); ${card}.style.display = 'none'`);
+      assert.ok(await page.until(`${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word')).length === 0`, 4000), 'hidden, the fill is dropped');
+      await page.run(`${card}.style.display = ''`);
+      assert.ok(await page.until(`${words}[0].getAnimations().length === 1`, 4000), 'back again');
+      // paused in full screen and closed: the card shows how far the line got, though no clock is ticking
+      await openPlayer(page);
+      await page.run('Spicetify.Player.seek(5000); Spicetify.Player.pause()');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      assert.ok(await page.until(`!document.documentElement.classList.contains('tess-np-open') && ${words}[3].getAnimations().length === 1`, 4000));
+      assert.deepEqual(await fills(), [100, 100, 100, 100]);
+    }),
+    it('the side card in the floating panel drops its fill when closed and redraws it on reopen or docking', 'layout', async (page) => {
+      await size(page, 800);
+      const card = 'document.querySelector(".tess-side-lyrics")';
+      const fills = `${card}.getAnimations({ subtree: true }).filter((a) => a.effect.target.matches('.tn-word')).length`;
+      const first = `Math.round(100 - parseFloat(getComputedStyle(${card}.querySelector('.tn-line.on .tn-word')).backgroundPositionX))`;
+      const toggle = () => page.run('document.querySelector("#tess-bar .tb-queue").click()');
+      const sheet = (state) => page.until(`document.documentElement.dataset.tessSheet === ${state}`, 4000);
+      // this page's panel holds only the queue: give it Spotify's lyrics preview, which Tess puts its card in place of
+      await page.run(`document.querySelector('.Root__right-sidebar-peek aside').insertAdjacentHTML('beforeend', '<div data-testid="lyrics-npv-section"></div>')`);
+      assert.ok(await page.until(`${card}?.querySelectorAll('.tn-line').length === 4`, 6000), 'the side card has the words');
+      await page.run('Spicetify.Player.pause(); Spicetify.Player.seek(5000)');
+      await toggle();
+      assert.ok(await sheet('"open"') && await page.until(`${fills} > 0 && ${first} === 100`, 4000), 'open: the first word is sung');
+      for (const back of ['reopen', 'dock']) {
+        await page.press('Escape');
+        assert.ok(await sheet('"closed"') && await page.until(`${fills} === 0`, 4000), 'closed: no fill is left');
+        await page.run('Spicetify.Player.seek(150)');
+        if (back === 'reopen') await toggle(); else await size(page, 1440);
+        assert.ok(await page.until(`${fills} > 0 && ${first} > 0 && ${first} < 100`, 4000), `${back}: the first word is part way filled`);
+        if (back === 'reopen') await page.run('Spicetify.Player.seek(5000); __tess.debug.npTick()');
+      }
+    }),
     it('late PlayerAPI: the open player fills its queue when it arrives', 'late-playerapi', async (page) => {
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np .tn-q").click(); __fake.arrive()');
@@ -3352,7 +3400,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const light = `document.querySelector('#tess-ambient canvas.on').toDataURL()`;
       const before = await page.run(light);
       const glowing = `document.querySelector('#tess-dial .td-glow').classList.contains('on')`;
-      await page.run(`document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))`);
+      // The ring's order changes with the date, and the DJ's card never tints (its picture cannot be read): step past it.
+      await page.run(`(() => {
+        const right = () => document.querySelector('#tess-dial').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }));
+        right();
+        if (/DJ-/.test(document.querySelector('#tess-dial .td-cover.on img').src)) right();
+      })()`);
       assert.ok(await page.until(glowing, 3000), 'the Dial takes a tint of the chosen cover');
       await settle(page, 900);
       if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'dial-browsing.png'), await page.screenshot());
