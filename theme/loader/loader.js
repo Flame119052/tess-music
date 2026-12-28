@@ -398,8 +398,8 @@
         if (ok) {
           current = goodCache = b;
           goodLoaded = true;
-          put('tess:good', b);
-          if (b.rev > floor()) put(floorKey, b.rev);
+          // The floor rises only once B is the saved fallback, or a later failure could find nothing it may run.
+          if (put('tess:good', b) && b.rev > floor()) put(floorKey, b.rev);
           put('tess:swap-ms', Date.now() - began);
         } else {
           put('tess:bad', b.version);
