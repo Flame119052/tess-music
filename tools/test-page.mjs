@@ -5815,7 +5815,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         }
       }
       await page.run(`${card}.querySelector('.tu-now').click(); ${card}?.querySelector('.tu-now')?.click()`);
-      assert.ok(await page.until(`!${card}`, 2000), 'closes once applied');
+      assert.ok(await page.until(`!${card}`, 2000), 'closes once applied: ' + await page.run(`JSON.stringify({ applied: __applied, card: ${card}?.outerHTML.slice(0, 300) })`));
       assert.deepEqual(await page.run('__applied'), ['9.0.3'], 'a second click does nothing');
       await offer({ version: '9.0.3', notes: ['newer'] });
       assert.equal(await page.run(card), null, 'not offered twice');
