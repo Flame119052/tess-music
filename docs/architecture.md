@@ -85,7 +85,7 @@ Its files go back to stock (`Apps/xpui.spa`). The updater notices (LaunchAgent W
 3. allowed → copies Apps aside, `backup apply`, verifies the wrapper; on failure swaps the copy back and notifies once.
 `tess doctor` (run by the user) clears the "tried" stamp so the next run tries again.
 
-## Asking for permission (#28, D-243)
+## Asking for permission (#28, D-246)
 
 A blocked reapply or theme update saves `state/permission` (prompts used, when the next is due, whether access has been
 seen). The person is asked at once, a day later, three days after that, then not again. Nothing automatic probes or
