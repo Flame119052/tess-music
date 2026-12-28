@@ -3975,6 +3975,11 @@ html.tess [data-tess-flat]::after {
 html.tess [data-tess-flat="sticky"] {
   background: color-mix(in srgb, var(--tess-pop-light) 5%, #222225) !important;
 }
+/* Spotify's own dialogs rest at opacity 0 and are brought in by their own animation, which Tess's replaces: without
+   this the artist sheet stayed invisible behind its blurred backdrop */
+html.tess dialog[data-tess-pop][open] {
+  opacity: 1;
+}
 html.tess [data-tess-scrim],
 html.tess .GenericModal__overlay {
   background: rgba(0, 0, 0, 0.5) !important;
