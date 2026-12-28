@@ -1713,6 +1713,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   card is scrolled away or hidden. Considered: giving the line its own layer as in full screen (no measurable saving on
   the small card); a fill updated once a second (visibly steps).
 
+- **D-254 · 28 Dec 2026 · Krish / Agent** — Update now is on: an update applies to an open Spotify when the listener
+  presses it (Krish). Proven on their Mac with a song playing: one real apply and five more swaps, no pause or position
+  jump, 0.7 to 1.2 s each. Known cost: each swap keeps a few MB of the old copy until Spotify restarts. Settings also
+  gets Check for updates. Spotify's own updates are not held back (that needs its updater blocked; not decided).
+
 - **D-251 · 28 Dec 2026 · Agent** — A Spotify left open looks for a new look every five minutes and offers only a
   copy it has verified and stored (#323). Swapping it in under the music stays behind a test switch
   (`tess:live-apply`) until a Mac shows playback carries on. While music plays the helper no longer fetches or stages
