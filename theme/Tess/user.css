@@ -22,7 +22,7 @@
   --tess-side-margin: 16px;
   --tess-faint: rgba(255, 255, 255, 0.38);
   --tess-spring: cubic-bezier(0.2, 0.9, 0.25, 1.04);
-  --tess-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  --tess-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI Variable Text", "Segoe UI", sans-serif;
 }
 
 /* ================= palette =================
@@ -691,6 +691,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-pill.tl { top: 16px; left: calc(var(--np-left, 92px) - 8px); }
 .tn-pill.tr { top: 16px; right: var(--np-edge); }
 .tn-pill.br { bottom: 24px; right: var(--np-edge); }
+/* Windows draws its window buttons over the page's top right, where the Mac has nothing */
+html.tess-win .tn-pill.tr { top: 44px; }
 #tess-np .tn-pill.br button.on {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;

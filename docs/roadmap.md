@@ -72,7 +72,7 @@ The goal: Apple-level finish everywhere, with performance coexisting with visual
 | Issue | Priority | What |
 | --- | --- | --- |
 | #8 | `P2` | Phone remote, put off (`docs/research/phone-remote-2026-12-28.md`) |
-| #34 | `P3` | Windows (*paused by Krish*): one install address for both systems |
+| #34 | `P3` | Windows: draft #346; still to do: a real-PC test, then one install address for both systems |
 
 ## How a phase moves
 
