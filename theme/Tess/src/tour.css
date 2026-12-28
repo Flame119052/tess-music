@@ -173,6 +173,8 @@
 .ob-scene.on { visibility: visible; }
 .ob-song { position: absolute; left: calc(var(--cx) - var(--u) * 0.34); width: calc(var(--u) * 0.68); bottom: 7vh; z-index: 60; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); opacity: 0; transition: opacity 0.3s; }
 .ob-song.on { opacity: 1; }
+/* under the words, never across the lit record: a pale cover would swallow a white line */
+#tess-welcome[data-page="lyrics"] .ob-song { left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 5vw); bottom: 36vh; }
 .ob-song i { display: block; height: 100%; border-radius: 2px; background: #fff; transform-origin: left; transform: scaleX(0.1); transition: transform 0.55s var(--tess-ease-out); }
 .seeking .ob-song i { transition: none; }
 .ob-song span { position: absolute; right: 0; bottom: 12px; font: 600 13px var(--tess-font); font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.86); }
@@ -320,6 +322,7 @@
   .ob-strip { bottom: 44vh; height: 24vh; }
   .ob-lift { bottom: calc(70vh + 12px); }
   .ob-song { bottom: 44vh; }
+  #tess-welcome[data-page="lyrics"] .ob-song { left: var(--edge); bottom: 44vh; }
   #tess-welcome[data-page="look"] .ob-song { opacity: 0; }
   .ob-win:first-child, .ob-scene > .ob-win:first-child { top: 6vh; }
   .ob-win + .ob-win { top: 14vh; }
