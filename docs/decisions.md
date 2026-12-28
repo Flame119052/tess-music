@@ -1712,3 +1712,18 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   `fillWords`: only the sung word moves, its own word wake starts it (no extra clock), and the fill is dropped when the
   card is scrolled away or hidden. Considered: giving the line its own layer as in full screen (no measurable saving on
   the small card); a fill updated once a second (visibly steps).
+- **D-244 · 27 Dec 2026 · Agent (Krish approved the design "for now", 28 Dec)** — The welcome and What's New are a record with two sides
+  (`src/tour.js`, read only when first opened). Side A is one record that stays on screen from the first moment to the
+  last and turns into each thing being taught: you drop its needle and the song's colours run round its first grooves, flip it
+  into a cover, sing from a line, turn it as the Dial, skip on Tess DJ, carry the little player. Side B, optional, walks
+  round the real controls: one is lit, everything else is out of reach, and only the presses a step names get through,
+  so nothing can be played or saved. A control that is not there is passed over. Both sides come back from ⌘K by
+  typing "tess", because Tess's section in Spotify's Settings is missing on some Macs. Colour (Krish, 28 Dec: no slop
+  colours): the room is one near-black, the interface is white, and every colour on screen is a real pixel of a cover.
+  The cover is wound round the record as thin grooves, one row of the picture each, and another band is lit on each
+  screen, so the finished record is the song. A cover's black stays black; nothing is averaged, tinted or lifted. The
+  release note's id is a name (`redesign-2026-12`), not a version: CI picks the number at push and `tools/declare.mjs`
+  copies that build unchanged. Considered: a list of slides (the first draft of #319); the whole tour on real controls
+  (a new listener's Home may still be loading); a sound when the needle lands (Tess never makes a sound of its own);
+  a room lit by the cover, a wash of its colour or one accent (all rejected as
+  slop); the player's steel arm (this one is plain white); opening the real menu and search during side B (each has a button that plays); confetti.
