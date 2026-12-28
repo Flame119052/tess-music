@@ -1,0 +1,262 @@
+// The real Windows installer, updater and uninstaller on a fake Spotify in a scratch folder, with the real patcher and
+// a throwaway signing key. Nothing here touches a real Spotify.
+// Run on Windows: node tools/test-windows.mjs
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { zip } from './spa.mjs';
+import { writeThemePart } from './theme-part.mjs';
+import { writeWindowsPackage } from './windows-package.mjs';
+
+if (process.platform !== 'win32') { console.log('test-windows: skipped (needs Windows)'); process.exit(0); }
+const root = fileURLToPath(new URL('..', import.meta.url));
+const box = mkdtempSync(join(tmpdir(), 'tess-win-'));
+const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
+const signFile = (file, sigFile) => writeFileSync(sigFile, sign(null, readFileSync(file), privateKey).toString('base64') + '\n');
+const powershell = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
+const ask = (command) => execFileSync('powershell.exe', [...powershell, '-Command', command], { encoding: 'utf8' }).trim();
+let passed = 0;
+const check = async (name, body) => { process.stdout.write(`${name} ... `); await body(); passed++; console.log('ok'); };
+
+// --- the release ---------------------------------------------------------------------------------------------------
+const build = `${box}/build/`;
+mkdirSync(build, { recursive: true });
+const pkg = writeWindowsPackage({ root, build, publicKey: pub });
+const verifier = join(build, 'windows', 'tess-verify.exe');
+execFileSync('node', [join(root, 'tools/build.mjs')], { stdio: 'inherit' });
+const loader = readFileSync(join(root, 'theme/loader/loader.js'), 'utf8').replace('__TESS_PUBLIC_KEY__', pub);
+const css = readFileSync(join(root, 'theme/Tess/user.css'), 'utf8');
+const themeTar = (name, js) => {
+  const dir = `${box}/theme-${name}/`;
+  writeThemePart({ root, build: dir, loader, stamped: js, css });
+  if (name === 'broken') writeFileSync(`${dir}Tess/theme.js`, '// no baseline\n');
+  execFileSync('tar', ['-czf', '../' + name + '.tar.gz', 'Tess'], { cwd: dir });
+  return join(box, `${name}.tar.gz`);
+};
+const themes = { one: themeTar('one', '// release one'), two: themeTar('two', '// release two'), broken: themeTar('broken', '') };
+const dist = join(box, 'dist');
+const channel = join(dist, 'dev', 'dist');
+mkdirSync(channel, { recursive: true });
+const publish = (rev, theme) => {
+  const script = join(channel, 'tess-windows.ps1');
+  cpSync(join(root, 'installer/windows/tess.ps1'), script);
+  signFile(script, join(channel, 'tess-windows.sig'));
+  const list = join(channel, 'components-windows.txt');
+  const line = (name, file) => `${name} ${sha(file)} ${file} src-${basename(file)}`;
+  writeFileSync(list, [line('patcher', pkg), line('theme', theme), line('script', script), `version 3.0.${rev}`, `rev ${rev}`, ''].join('\n'));
+  signFile(list, join(channel, 'components-windows.sig'));
+};
+
+// --- a fake Spotify ------------------------------------------------------------------------------------------------
+const stockFiles = (tag) => ({
+  'xpui.spa': zip({ 'index.html': '<!DOCTYPE html><html><head><link href="xpui.css" rel="stylesheet"></head><body class="encore-dark-theme"><script defer src="xpui.js"></script></body></html>', 'xpui.js': `// player ${tag}`, 'xpui.css': '' }),
+  'login.spa': zip({ 'index.html': '<!DOCTYPE html><html><head></head><body><script src="/login.js"></script></body></html>', 'login.js': `// sign in ${tag}`, 'login.css': '' }),
+});
+let count = 0;
+function sandbox() {
+  // spaces and a non-ASCII letter, as in many people's account folders
+  const at = join(box, `pc ${++count} é`);
+  const s = { at, spotify: join(at, 'Spotify'), home: join(at, 'Tess'), appdata: join(at, 'Roaming') };
+  s.apps = join(s.spotify, 'Apps');
+  s.files = stockFiles('v1');
+  mkdirSync(s.apps, { recursive: true });
+  for (const [name, bytes] of Object.entries(s.files)) writeFileSync(join(s.apps, name), bytes);
+  // any program with a version number stands in for Spotify.exe
+  cpSync(join(process.env.SystemRoot, 'System32', 'notepad.exe'), join(s.spotify, 'Spotify.exe'));
+  const version = ask(`$v=(Get-Item -LiteralPath '${join(s.spotify, 'Spotify.exe').replaceAll("'", "''")}').VersionInfo; '{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart`);
+  s.version = version;
+  writeFileSync(join(s.spotify, 'prefs'), `app.last-launched-version="${version}.gtest"\n`);
+  // someone's old Spicetify, which Tess must never move or delete
+  s.sentinel = join(s.appdata, 'profile', '.spicetify', 'mine.txt');
+  mkdirSync(join(s.appdata, 'profile', '.spicetify'), { recursive: true });
+  writeFileSync(s.sentinel, 'mine');
+  s.env = { ...process.env, TESS_TEST: '1', TESS_HOME: s.home, TESS_SPOTIFY: s.spotify, TESS_APPDATA: s.appdata, TESS_DIST_BASE: dist, TESS_CHANNEL: 'dev', TESS_VERIFY: verifier };
+  delete s.env.TESS_TEST_TASK;
+  s.run = (action, extra = {}) => {
+    const script = action === 'install' ? join(channel, 'tess-windows.ps1') : join(s.home, 'tess.ps1');
+    const r = spawnSync('powershell.exe', [...powershell, '-File', script, action], { env: { ...s.env, ...extra }, encoding: 'utf8' });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  s.ok = (action, extra) => { const r = s.run(action, extra); assert.equal(r.status, 0, `${action}\n${r.out}\n${s.log()}`); return r; };
+  s.log = () => existsSync(join(s.home, 'state/update.log')) ? readFileSync(join(s.home, 'state/update.log'), 'utf8') : '';
+  s.state = (name) => existsSync(join(s.home, 'state', name)) ? readFileSync(join(s.home, 'state', name), 'utf8') : '';
+  return s;
+}
+const assertStock = (s, what, files = s.files) => {
+  assert.deepEqual(readdirSync(s.apps).sort(), Object.keys(files).sort(), `${what}: Apps holds more or less than Spotify's own files`);
+  for (const [name, bytes] of Object.entries(files)) assert.ok(readFileSync(join(s.apps, name)).equals(bytes), `${what}: ${name} is not byte for byte`);
+  assert.deepEqual(readdirSync(s.spotify).filter((n) => n.startsWith('Apps.')), [], `${what}: left-over folders beside Apps`);
+};
+const themeIn = (s) => readFileSync(join(s.apps, 'xpui/extensions/theme.js'), 'utf8');
+const assertTess = (s, release) => {
+  assert.match(readFileSync(join(s.apps, 'xpui/index.html'), 'utf8'), /spicetifyWrapper/);
+  assert.match(themeIn(s), new RegExp(`release ${release}`));
+  assert.ok(existsSync(join(s.apps, 'login/index.html')), 'the sign-in screen is still there');
+};
+// Holds a file open the way a running program does: others may read it, nobody may move its folder.
+async function hold(file) {
+  const child = spawn('powershell.exe', [...powershell, '-Command', `$f=[IO.File]::Open('${file.replaceAll("'", "''")}','Open','Read','Read'); Write-Host held; Start-Sleep 600`]);
+  await new Promise((resolve, reject) => { child.stdout.on('data', (d) => String(d).includes('held') && resolve()); child.on('exit', () => reject(new Error('could not hold the file'))); });
+  return async () => { const gone = new Promise((r) => child.on('exit', r)); child.kill(); await gone; };
+}
+
+try {
+  publish(1, themes.one);
+  const stub = readFileSync(join(root, 'installer/install.ps1'), 'utf8');
+  const pin = /^ {2}\$pin = '([0-9a-f]{64})'/m.exec(stub)[1];
+  // The install line as people run it: the script's text piped to iex.
+  const line = (s, extra) => {
+    const r = spawnSync('powershell.exe', [...powershell, '-Command', `Get-Content -LiteralPath '${join(root, 'installer/install.ps1')}' -Raw | Invoke-Expression`], { env: { ...s.env, ...extra }, encoding: 'utf8' });
+    return r.stdout + r.stderr;
+  };
+  await check('install line: the pinned checker refuses an installer signed with another key', () => {
+    const s = sandbox();
+    const out = line(s, { TESS_TEST_VERIFIER: join(root, 'installer/verify', pin), TESS_TEST_PIN: pin });
+    assert.match(out, /did not pass its signature check/);
+    assertStock(s, 'refused install');
+  });
+  await check('install line: a checker that does not match its pin is never run', () => {
+    const s = sandbox();
+    assert.match(line(s, { TESS_TEST_VERIFIER: verifier, TESS_TEST_PIN: pin }), /does not match its pinned checksum/);
+    assertStock(s, 'refused checker');
+  });
+
+  const pc = sandbox();
+  await check('install line: a whole install', () => {
+    const out = line(pc, { TESS_TEST_VERIFIER: verifier, TESS_TEST_PIN: sha(verifier) });
+    assert.match(out, /Tess is installed/, out);
+    assertTess(pc, 'one');
+    for (const [name, bytes] of Object.entries(pc.files)) assert.ok(readFileSync(join(pc.home, `original-${pc.version}`, name)).equals(bytes), 'safety copy');
+    assert.ok(existsSync(join(pc.home, 'tess.cmd')));
+    assert.equal(readFileSync(pc.sentinel, 'utf8'), 'mine');
+  });
+  await check('tess.cmd status', () => {
+    const out = execFileSync('cmd.exe', ['/d', '/c', 'call', join(pc.home, 'tess.cmd'), 'status'], { env: pc.env, encoding: 'utf8' });
+    assert.match(out, /Release: {2}3\.0\.1 \(dev\)/);
+    assert.match(out, /with Tess/);
+  });
+  await check('update: an open Spotify is left alone, and finishes once closed', () => {
+    publish(2, themes.two);
+    pc.ok('update', { TESS_TEST_SPOTIFY_RUNNING: '1' });
+    assertTess(pc, 'one');
+    assert.match(pc.log(), /waiting for Spotify to close/);
+    pc.ok('update');
+    assertTess(pc, 'two');
+  });
+  await check('update: an older release is refused', () => {
+    publish(1, themes.one);
+    pc.ok('update');
+    assertTess(pc, 'two');
+    assert.match(pc.log(), /older than the one already installed/);
+    publish(2, themes.two);
+  });
+  await check('update: a release that cannot be applied leaves Spotify as it was, and is tried once', () => {
+    const before = themeIn(pc);
+    publish(3, themes.broken);
+    assert.equal(pc.run('update').status, 1);
+    assert.equal(themeIn(pc), before);
+    pc.ok('update');
+    publish(4, themes.two);
+    pc.ok('update');
+    assertTess(pc, 'two');
+  });
+  await check('update: Spotify replacing itself gets Tess back, and its new files are the ones kept', () => {
+    pc.files = stockFiles('v2');
+    for (const [name, bytes] of Object.entries(pc.files)) writeFileSync(join(pc.apps, name), bytes);
+    pc.ok('update');
+    assertTess(pc, 'two');
+    assert.ok(readFileSync(join(pc.home, `original-${pc.version}`, 'xpui.spa')).equals(pc.files['xpui.spa']));
+  });
+  await check('update: a switch cut off between its two renames is put back, even offline', () => {
+    renameSync(pc.apps, `${pc.apps}.tess-old`);
+    pc.ok('update', { TESS_DIST_BASE: join(box, 'nowhere') });
+    assertTess(pc, 'two');
+  });
+  await check('uninstall: refused while Spotify holds its files, with nothing removed', async () => {
+    const release = await hold(join(pc.apps, 'xpui/index.html'));
+    try {
+      assert.equal(pc.run('uninstall').status, 1);
+      assertTess(pc, 'two');
+      assert.ok(existsSync(join(pc.home, 'tess.ps1')));
+    } finally { await release(); }
+  });
+  await check('uninstall: stock files byte for byte, Tess gone, Spicetify untouched', () => {
+    pc.ok('uninstall');
+    assertStock(pc, 'uninstall');
+    assert.equal(existsSync(pc.home), false);
+    assert.equal(existsSync(join(pc.appdata, 'tess-patcher')), false);
+    assert.equal(readFileSync(pc.sentinel, 'utf8'), 'mine');
+  });
+
+  publish(5, themes.one);
+  await check('install: a blocked write changes nothing', () => {
+    const s = sandbox();
+    execFileSync('icacls', [s.apps, '/deny', '*S-1-1-0:(WD,AD)'], { stdio: 'ignore' });
+    try {
+      const r = s.run('install');
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, /not letting Tess change/);
+      assertStock(s, 'blocked write');
+    } finally { execFileSync('icacls', [s.apps, '/remove:d', '*S-1-1-0'], { stdio: 'ignore' }); }
+  });
+  await check('install: a file held open makes the switch fail with nothing changed', async () => {
+    const s = sandbox();
+    const release = await hold(join(s.apps, 'xpui.spa'));
+    try {
+      assert.equal(s.run('install').status, 1);
+    } finally { await release(); }
+    assertStock(s, 'held file');
+  });
+  await check('install: failure partway leaves Spotify as it was', () => {
+    publish(6, themes.broken);
+    const s = sandbox();
+    const r = s.run('install');
+    assert.equal(r.status, 1, r.out);
+    assertStock(s, 'failed apply');
+    publish(7, themes.one);
+  });
+  await check('uninstall after Spotify updated itself keeps the new files', () => {
+    const s = sandbox();
+    s.ok('install');
+    s.files = stockFiles('v3');
+    for (const [name, bytes] of Object.entries(s.files)) writeFileSync(join(s.apps, name), bytes);
+    s.ok('uninstall');
+    assertStock(s, 'uninstall of a mixed folder');
+  });
+  await check('guard: dot-sourced does nothing; a checkout copy refuses', () => {
+    const script = join(root, 'installer/windows/tess.ps1');
+    const env = { ...process.env };
+    delete env.TESS_TEST; delete env.TESS_REAL_INSTALL;
+    const dot = spawnSync('powershell.exe', [...powershell, '-Command', `. '${script}'`], { env, encoding: 'utf8' });
+    assert.match(dot.stdout, /dot-sourced, so it did nothing/);
+    const run = spawnSync('powershell.exe', [...powershell, '-File', script, 'uninstall'], { env, encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /git checkout/);
+  });
+  await check('scheduled task: registered, runs the updater, removed by uninstall', async () => {
+    const s = sandbox();
+    const task = `TessTest-${process.pid}`;
+    s.env.TESS_TEST_TASK = task;
+    const registered = () => ask(`[bool](Get-ScheduledTask -TaskName '${task}' -ErrorAction SilentlyContinue)`) === 'True';
+    try {
+      s.ok('install');
+      assert.ok(registered(), 'task registered');
+      for (const [name, bytes] of Object.entries(s.files)) writeFileSync(join(s.apps, name), bytes); // Spotify "updated"
+      ask(`Start-ScheduledTask -TaskName '${task}'`);
+      for (let i = 0; i < 90 && !/applied to Spotify/.test(s.log()); i++) await new Promise((r) => setTimeout(r, 1000));
+      assert.match(s.log(), /applied to Spotify/, ask(`Get-ScheduledTaskInfo -TaskName '${task}' | Out-String`));
+      assertTess(s, 'one');
+      s.ok('uninstall');
+      assert.equal(registered(), false);
+    } finally { ask(`Unregister-ScheduledTask -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue; 'done'`); }
+  });
+  console.log(`test-windows: ${passed} checks passed`);
+} finally {
+  try { rmSync(box, { recursive: true, force: true }); } catch {}
+}

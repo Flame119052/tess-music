@@ -882,4 +882,18 @@ guard_hashes=$(
 )
 [ "$guard_hashes" = 1 ] || fail "the source/checkout guard differs between scripts; copy it across byte for byte"
 
+# Windows. The install line pins its checker the same way, and the one script may change Spotify's interface folder
+# only through the patcher's checked switch.
+pin=$(sed -n "s/^  \$pin = '\([0-9a-f]\{64\}\)'$/\1/p" installer/install.ps1)
+[ -n "$pin" ] || fail "installer/install.ps1 has no pin"
+[ "$(shasum -a 256 "installer/verify/$pin" | cut -d' ' -f1)" = "$pin" ] || fail "installer/verify/$pin does not match its name"
+for f in installer/install.ps1 installer/windows/tess.ps1; do
+  grep -q '^ *# >>> tess script guard' "$f" || fail "$f has no checkout guard (issue #107)"
+  if LC_ALL=C grep -n '[^ -~]' "$f"; then fail "$f has a character Windows PowerShell 5.1 would misread; keep it ASCII"; fi
+done
+if grep -nE '(Remove-Item|Move-Item|Rename-Item|Copy-Item|Set-Content|Expand-Part|Set-Folder)[^#]*(\$Apps\b|\$SpotifyDir\b)' installer/windows/tess.ps1 \
+  | grep -vE 'Copy-Item -Path \(Join-Path \$Apps '; then
+  fail "tess.ps1 writes to Spotify's folder itself; only tess-patcher swap-apps and apply may"
+fi
+
 echo "safety checks passed"
