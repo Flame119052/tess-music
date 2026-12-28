@@ -1,14 +1,14 @@
 {
-  "version": "0.2.86",
+  "version": "0.2.87",
   "js": "theme.js",
   "css": "user.css",
-  "jsSha": "ada293a800412071554ff53275e151df727f2a63b6a938609612a81e27b874e1",
+  "jsSha": "10012870b020fb3be00aaf78a97dd18ccde3eae3bd19be2750b6a52a40e61cd3",
   "cssSha": "bb6b6c430b666f6c2dea7eabffa25e7b697128a35cec4f504f745d8d0be752ae",
-  "rev": 55,
+  "rev": 56,
   "channel": "dev",
   "sig": {
-    "js": "YCqLocFFLcXHv8kp37feYFQRBJE4mjni0SbEcP/JxuiqMhjROFWf5NLnbMznjiX1Ocl/01T+M7Qzq1/jzr1UCg==",
+    "js": "bMzGx6jypi/FmtGSMpGQg1dPdv6a4X01neM/h8UkeUJrlv6l3k2TXuXY/G680HDtR8YlMaXSte+lpl0w8YoOAA==",
     "css": "eW+/eoQbcBGtXkAcsSraPF7+A3ifFdpPfebFoDbZ4+HOsOrvR8zstCldyjWHYbUq3fQbgpgYqaNCYps0oJzmBA==",
-    "envelope": "GJ1CyYGutb1nCgnBUmKFClXT/AjScHVq0M7CvOTaYLKabPRGCxJCX6CeafDTqLdX5GM/WFfot7T7XqofvNX/Cw=="
+    "envelope": "0Dt9GCAIAUSfQuwgG45bfe32luwkIZMeFfAgGZWrJVhXuOxP0q2zjIPqGf6+bXyz6WGtrPvhdyRiDD115HP7Dw=="
   }
 }
