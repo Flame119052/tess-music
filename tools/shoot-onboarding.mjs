@@ -34,7 +34,8 @@ const FILM = `(async () => {
 const TIDY = ['::-webkit-scrollbar { display: none }',
   '#Desktop_LeftSidebar_Id, .Root__right-sidebar-peek, #main { top: 56px !important; height: calc(100vh - 56px) !important }',
   '#main .main-view-container, #main .main-view-container__scroll-node { height: 100% !important }',
-  '[data-testid="user-widget-link"], .lib-head-wrap, .main-topBar-container, #global-nav-bar > button, aside[data-testid="now-playing-bar"] { visibility: hidden !important }'].join('');
+  '[data-testid="user-widget-link"], .lib-head-wrap, .main-topBar-container, #global-nav-bar > button, aside[data-testid="now-playing-bar"] { visibility: hidden !important }',
+  '.tb-dj { display: none !important }'].join('');
 try {
   const page = await browser.open(part === 'b' ? 'normal' : part === 'new' ? 'welcome' : 'whatsnew-auto');
   await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
