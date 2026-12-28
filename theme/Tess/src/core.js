@@ -590,16 +590,19 @@
     for (const [key, title, hint] of THEME_ROWS) {
       const row = rowTemplate.cloneNode(true);
       const id = 'tess.settings.' + key;
-      const textBox = row.querySelector('label[for]').parentElement;
+      // Spotify 1.3.14's rows have no label[for]; their first text is the title either way
+      const textBox = row.querySelector('label[for], label[data-encore-id="text"]').parentElement;
       textBox.innerHTML = '';
       const label = el('<label class="e-101040-text encore-text-body-small encore-internal-color-text-base" data-encore-id="text"></label>');
       label.htmlFor = id;
+      label.id = id + '.label';
       label.textContent = title;
       const sub = el('<span class="e-101040-text encore-text-marginal encore-internal-color-text-subdued tess-set-hint" data-encore-id="text"></span>');
       sub.textContent = hint;
       textBox.append(label, sub);
       const input = row.querySelector('input[type="checkbox"]');
       input.id = id;
+      input.setAttribute('aria-labelledby', label.id);
       input.checked = !!settings[key];
       input.onchange = () => { settings[key] = input.checked; settingChanged(); };
       divider ? divider.before(row) : section.appendChild(row);
@@ -4066,8 +4069,9 @@
           const d = Math.abs(j - center);
           const on = j === i;
           const past = j < i;
-          // Side card only shows i-1..i+2 inside its 220px masked window; full screen shows +-3 lines.
-          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3) ? String(d) : '';
+          // Side card only shows i-1..i+2 inside its 220px masked window. Full screen shows many more, so every timed line
+          // off the current one is softened: sharp lines below three blurred ones read as a fault (#318).
+          const blurD = !on && (isSide ? (j >= center - 1 && j <= center + 2) : d <= 3 || lyrics.sync !== 'UNSYNCED') ? String(Math.min(d, 3)) : '';
           const far = d > 3;
           if (lineEl.classList.contains('on') !== on) lineEl.classList.toggle('on', on);
           if (lineEl.classList.contains('past') !== past) lineEl.classList.toggle('past', past);
@@ -4223,8 +4227,22 @@
     openNP('lyrics', sideDisc);
   }, true);
 
+  // Spotify lays its own header strip over the top of the panel, above the Artwork / Video / Vinyl switch. Found by
+  // what actually covers the switch (its button names are translated), then marked so only its buttons take clicks.
+  const freeSwitch = () => {
+    const host = document.querySelector('#Desktop_PanelContainer_Id');
+    if (!host || !coverWrap.isConnected || host.querySelector('[data-tess-npv-head]')) return;
+    const box = coverWrap.querySelector('button')?.getBoundingClientRect();
+    if (!box?.height) return;
+    let over = document.elementFromPoint(box.left + box.width / 2, box.top + 2);
+    if (!over || !host.contains(over) || coverWrap.contains(over)) return;
+    while (over.parentElement && over.parentElement !== host && !over.parentElement.contains(coverWrap)) over = over.parentElement;
+    if (!over.contains(coverWrap)) over.setAttribute('data-tess-npv-head', '');
+  };
+
   // Put the Tess lyrics card in place of Spotify's preview, and make the cover open the full-screen player.
   const placeSidePanel = () => {
+    freeSwitch();
     // fast path: everything already where it belongs
     if (coverWrap.isConnected && coverWrap.parentElement?.isConnected && (side.isConnected || !document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]')) && coverWrap.nextElementSibling?.classList.contains('tess-npv-col')) return;
     const spotifyLyrics = document.querySelector('.Root__right-sidebar-peek [data-testid="lyrics-npv-section"]');
@@ -6362,8 +6380,12 @@
       }
       return;
     }
-    const title = scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
-    const past = title ? title.getBoundingClientRect().bottom < band.getBoundingClientRect().bottom + 4 : top > 240;
+    // where the page has its own row of buttons, wait for that too: sooner and the strip's play button and name sat on
+    // the description, with two play buttons on screen
+    const title = scroller.querySelector('[data-testid="action-bar-row"]') || scroller.querySelector('[data-testid="entityTitle"], .main-entityHeader-title, h1');
+    // a row of buttons has to have left the view altogether, or it shows faintly through the glass under the strip
+    const edge = band.getBoundingClientRect()[title?.matches('[data-testid="action-bar-row"]') ? 'top' : 'bottom'];
+    const past = title ? title.getBoundingClientRect().bottom < edge + 12 : top > 240;
     if (band.hasAttribute('data-tess-titled') !== past) band.toggleAttribute('data-tess-titled', past);
   }
   let scrollFrame = 0;
