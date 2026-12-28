@@ -1,6 +1,6 @@
 {
-  "version": "3.0.5",
+  "version": "3.0.7",
   "channel": "stable",
-  "sourceCommit": "5583031fc836a45de3ed0de8196716573a17183b",
-  "previousSourceCommit": "dace1d93f663a7462b5a1328b771e11c389b7e06"
+  "sourceCommit": "4a38cde02b163fcea4919a40f73c3ef4d67dd4f3",
+  "previousSourceCommit": "5583031fc836a45de3ed0de8196716573a17183b"
 }
