@@ -110,6 +110,11 @@ nothing; Krish using the Mac adds noise, so alternate with/without and repeat (t
   PR merged since the previous beta. Promote with `node tools/promote.mjs` after beta is clean; it copies that exact
   beta to stable. Both mirror their public channel to `Flame119052/tess-releases` (never archive that repo: 0.1.x
   installs read it).
+- **Update notes** (what the update card says, `theme/notes.json`): rewrite them in every change that will be released;
+  `declare` refuses the last release's lines again. One to three lines, most noticeable first, each at most 45
+  characters so it fits the card at any window size. Say what the listener will see, in plain words ("Lyrics are never
+  cut off"), not how it was done: no issue numbers, code names or "various improvements". Cover everything since the
+  last release, not only the latest change.
 - Emergency fix for Macs whose updates are stuck: `node tools/rescue.mjs <check|update|repair|restore-spotify|uninstall>
   [--only <install id>]` (signed with the offline rescue key; Krish's Mac only). Rescue orders are those five Tess
   actions only; never add a way for an order to run a script or reach anything outside Tess and Spotify. Macs check every
