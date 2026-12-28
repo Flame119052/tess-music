@@ -12,7 +12,6 @@ body:
         - "area: patcher (Spicetify fork, safe swap)"
         - "area: installer (installer, updater, doctor, rescue)"
         - "area: mini (Tess Mini macOS miniplayer)"
-        - "area: companion (phone PWA)"
         - "area: release-ci (CI, signing, release channels)"
         - "area: docs"
     validations:

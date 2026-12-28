@@ -53,7 +53,6 @@ Owner: Krish (GitHub `Flame119052`). Real users run it on their own Macs; treat 
 | `installer/` | `install.sh` (public stub, never changes), `tess-install.sh` (real installer), `updater.sh` (background helper, self-updating), `doctor.sh`, `rescue.sh` (separate never-updated rescue line), `uninstall.sh`, `wake.sh`, `tess-command.sh`, `redact.sh` (the one privacy filter every reporter copies in; the only file here that is safe to source). Every entry-point script carries the same guard block at the top (issue #107): sourcing it or handing its text to a shell does nothing, and a checkout or worktree copy refuses to run outside a sandbox. |
 | `mini/` | Tess Mini, the macOS miniplayer (Swift). |
 | `inbox/` | Cloudflare Worker at `tess-music-player.janus.ing`: receives anonymous health reports, serves the signed rescue order and its public wake serial. No read endpoint for reports. |
-| `companion/` | Phone PWA (separate project, issue #8). |
 | `tools/` | Build, release, promote, rescue, reports, and every measuring tool (see below). |
 | `docs/` | Architecture, secrets & env (`secrets-and-env.md`), status, design rules, algorithms, research. |
 | `.env.example`, `.local/` | Safe env template (committed) and private machine-specific backup/secret notes (`.local/`, `.env`, `.dev.vars` — gitignored). |

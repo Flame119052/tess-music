@@ -31,8 +31,8 @@ licences. Tess's own code is MIT (`LICENSE`); the patcher keeps its upstream lic
 
 and their own dependencies, listed in `patcher/go.mod` / `go.sum` under their own licences.
 
-Everything else (the rest of the theme and the loader, installer, updater, doctor, rescue line, Tess Mini, the inbox, the companion
-and its icons, the tools) was written for Tess.
+Everything else (the rest of the theme and the loader, installer, updater, doctor, rescue line, Tess Mini, the inbox, the
+tools) was written for Tess.
 
 ## Design references (read and learned from; no code or text copied)
 
