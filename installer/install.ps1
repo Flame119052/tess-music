@@ -60,8 +60,8 @@
     $ErrorActionPreference = 'Continue'
     # A program Windows refuses to start must not inherit an earlier success.
     $global:LASTEXITCODE = -1
-    & $verify $installer ([IO.File]::ReadAllText($sig)).Trim()
-    $ok = $LASTEXITCODE -eq 0
+    # Windows PowerShell stops here, before any exit code, when the file cannot be started at all.
+    try { & $verify $installer ([IO.File]::ReadAllText($sig)).Trim(); $ok = $LASTEXITCODE -eq 0 } catch { $ok = $false }
     $ErrorActionPreference = 'Stop'
     if (-not $ok) { throw 'The installer did not pass its signature check, so nothing was run.' }
     # The same key signs the Mac installer; this one must say it is the Windows one.
