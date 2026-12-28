@@ -145,7 +145,8 @@
     header.classList.toggle('tp-header', !!cover);
     header.classList.toggle('tp-record', !!cover && album);
     if (!cover) { disc?.remove(); return; }
-    window.__tess?.light?.(cover.currentSrc || cover.src); // the window takes its light from the page you are on
+    // the window takes its light from the page you are on; Spotify can leave the old page up for a moment after you go
+    if (/^\/(playlist|album)\//.test(route())) window.__tess?.light?.(cover.currentSrc || cover.src);
     if (!album) { disc?.remove(); return; } // one idea a page: a playlist has its shelf, an album its record
     if (!disc) { disc = el('<div class="tp-disc" aria-hidden="true"><i></i></div>'); header.prepend(disc); }
     const src = `url("${cover.currentSrc || cover.src}")`;
