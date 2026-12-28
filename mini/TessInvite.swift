@@ -17,18 +17,18 @@ import AppKit
 //
 //   tess-invite permission [--timeout 900]
 //       Floating prominent App Management prompt: "Open App Management" opens System Settings to Privacy & Security ->
-//       App Management and slides the companion card to the upper-right corner. Exit 0 = I turned it on — Apply Tess,
+//       App Management and slides the companion card to the upper-right corner. Exit 0 = Try again,
 //       1 = Later / Close / Escape, 2 = timed out or could not be shown.
 //
 //   tess-invite --snapshot <ask|installing|done|failed|permission|permissionWait> <out.png>
 //       Renders one state to a PNG with no window at all, so every state can be checked without opening anything.
 //   tess-invite --check
-//       Prints the helper's name and version ("tess-invite 2") and exits 0; the updater runs it before trusting it.
+//       Prints the helper's name and version ("tess-invite 3") and exits 0; the updater runs it before trusting it.
 //
 // No arguments, files or environment here carry a token, a name or an install id: the status file holds one word.
 
 let toolName = "tess-invite"
-let toolVersion = "2"
+let toolVersion = "3"
 let spotifyBundleID = "com.spotify.client"
 
 func spotifyIsFront() -> Bool {
@@ -429,17 +429,17 @@ struct InviteCard: View {
           glow: rgb(255, 176, 56, 0.36),
           icon: "checkmark.shield.fill"
         ).padding(.bottom, 20)
-        pillTag("Spotify updated · Action needed", tint: .amber).padding(.bottom, 14)
-        title("Let Tess update Spotify", size: 29).padding(.bottom, 10)
-        sub("Spotify updated cleanly. Turn on one macOS toggle and Tess will bring your look right back.")
+        pillTag("Action needed", tint: .amber).padding(.bottom, 14)
+        title("Tess needs your OK", size: 29).padding(.bottom, 10)
+        sub("macOS stopped Tess from changing Spotify. Spotify still works.")
       }
       .padding(.top, 38)
       .padding(.horizontal, 40)
 
       VStack(alignment: .leading, spacing: 18) {
-        Row(tint: .blue, step: "1", title: "Open App Management", detail: "Click the bright button below to jump straight to that setting.")
-        Row(tint: .amber, step: "2", title: "Turn on tess-patcher", detail: "Flip the switch next to tess-patcher, then confirm with Touch ID or your Mac password.")
-        Row(tint: .green, step: "3", title: "Tess comes right back", detail: "Click \"I turned it on\" — Spotify and all your playlists stay completely safe.")
+        Row(tint: .blue, step: "1", title: "Open App Management", detail: "System Settings › Privacy & Security. The button below takes you there.")
+        Row(tint: .amber, step: "2", title: "Turn it on, if it is listed", detail: "Look for tess-patcher, or the app named in macOS's notice.")
+        Row(tint: .green, step: "3", title: "Press Try again", detail: "Missed this card? Turn it on, then run tess update.")
       }
       .padding(.horizontal, 40)
       .padding(.top, 26)
@@ -463,8 +463,8 @@ struct InviteCard: View {
         Badge(tint: .blue, size: 64, radius: 19) { symbol("switch.2", .blue, 27) }
           .padding(.bottom, 18)
         pillTag("Waiting in System Settings", tint: .blue).padding(.bottom, 12)
-        title("Turn on tess-patcher", size: 24).padding(.bottom, 10)
-        Text("Flip the switch next to tess-patcher in System Settings, confirm with Touch ID or your Mac password, then click below.")
+        title("Turn it on, then try again", size: 24).padding(.bottom, 10)
+        Text("In App Management, turn on tess-patcher, or the app named in macOS's notice, if it is listed. Missed this? Turn it on, then run tess update.")
           .font(.system(size: 14))
           .foregroundColor(softWhite)
           .lineSpacing(3)
@@ -491,8 +491,8 @@ struct InviteCard: View {
       foot
       HStack(spacing: 10) {
         Spacer(minLength: 0)
-        Button("Not now") { choose(.secondary) }.buttonStyle(PillStyle(primary: false))
-        Button("I turned it on — Apply Tess") { choose(.primary) }.buttonStyle(PillStyle(primary: true))
+        Button("Later") { choose(.secondary) }.buttonStyle(PillStyle(primary: false))
+        Button("Try again") { choose(.primary) }.buttonStyle(PillStyle(primary: true))
       }
       .padding(.horizontal, 28)
       .padding(.top, 18)

@@ -3299,6 +3299,18 @@
     } catch { return false; }
   }
   function miniURL(path) { return `${MINI}${path}?k=${encodeURIComponent(miniKey)}`; }
+  // `tess status` shows the release that is really running. Only a theme that finished starting says so, and takes it
+  // back when it stops (#28). Its own token: reaching Mini here must not switch the player over to Mini.
+  let runningKey = '';
+  function sayRunning(version) {
+    if (runningKey) fetch(`${MINI}/running?k=${encodeURIComponent(runningKey)}`, { method: 'POST', body: version, mode: 'no-cors', keepalive: true }).catch(() => {});
+  }
+  async function reportRunning() {
+    try {
+      runningKey = (await (await fetch(MINI + '/token', { mode: 'cors' })).json()).k || '';
+      if (!stale() && window.__tessReady) sayRunning(String(window.__tessVersion || ''));
+    } catch { runningKey = ''; }
+  }
   let ownMiniOpening = false;
   async function openMini() {
     try {
@@ -6322,5 +6334,10 @@
   whatsNew();
   // tells the loader this release started cleanly, so it can be kept as the last good copy
   window.__tessReady = true;
+  reportRunning();
+  // one request a minute, hidden or not; `every` would pause and `tess status` would lose sight of a hidden Spotify
+  const reporting = setInterval(reportRunning, 60000);
+  listen(window, 'pagehide', () => sayRunning(''));
+  onDispose(() => { clearInterval(reporting); sayRunning(''); });
   }
 })();

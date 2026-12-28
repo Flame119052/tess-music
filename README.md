@@ -29,6 +29,19 @@ signed uninstaller already on this Mac:
 "$HOME/Library/Application Support/Tess/tess" uninstall
 ```
 
+## If macOS blocks Tess, or Tess stopped updating
+
+macOS can stop Tess from changing Spotify. Open System Settings › Privacy & Security › App Management. If
+**tess-patcher**, or the app named in macOS's notice, is listed, turn it on, then run:
+
+```sh
+"$HOME/Library/Application Support/Tess/tess" update
+```
+
+If Tess has stopped updating altogether, run the install line above again (add your channel if you are on beta or dev).
+It does not depend on anything already installed, and it replaces the updater too. macOS judges your terminal app for
+this, so allow it if asked.
+
 ## What's in it
 
 - A floating glass playing bar; a full-screen player with synced lyrics, Artwork / Video / Vinyl modes and a queue

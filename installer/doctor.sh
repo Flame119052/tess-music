@@ -364,6 +364,7 @@ else
   fi
 fi
 
+BLOCKED_WORDS="macOS is blocking tess-patcher: open System Settings › Privacy & Security › App Management; if tess-patcher, or the app named in macOS's notice, is listed, turn it on, then run tess update"
 # Spotify's interface folder is only ever replaced by switching in a complete copy: the copy is made next to it and
 # checked, then exchanged with the original where the filesystem supports it. Never delete-then-copy: a block
 # halfway through that left Spotify with no interface at all (black window). The copy and the swap run inside
@@ -380,24 +381,27 @@ swap_apps() {
   # can act on; the exit code says the same thing the updater logs (3 blocked, 4 another user's files).
   while IFS= read -r line; do say "    $line"; done < "$log"
   case $rc in
-    3) bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher" ;;
+    3) bad "$BLOCKED_WORDS" ;;
     4) bad "Spotify's files belong to another user; tess-patcher could not change them" ;;
     *) bad "tess-patcher couldn't switch Spotify's folder (code $rc)" ;;
   esac
   return 1
 }
 # --- Spotify's interface -------------------------------------------------------------------------------------------
+# The updater and the rescue line run --report on their own, so it opens nothing, clears nothing and does not touch
+# Spotify (each refusal makes macOS post a notice): it names the request the helper has already saved.
+if [ "$MODE" = --report ] && [ -f "$T/state/permission" ]; then bad "$BLOCKED_WORDS"; st+=(appmgmt=blocked); fi
 if [ -f "$APPS/xpui.spa" ] && ! spotify_patchable "$SPOTIFY"; then
   st+=(spotify=stock)
   say "  · Tess left Spotify alone. Install Spotify using Install Spotify.app, then open it once."
 elif [ -d "$APPS/xpui" ] && [ -f "$APPS/xpui.spa" ]; then
   bad "Spotify has stock interface files beside Tess's interface"; st+=(spotify=mixed)
-  if [ "$MODE" = check ] || [ "$MODE" = --report ]; then
+  if [ "$MODE" = check ]; then
     # asked for by the user: let the helper try again now (it never retries on its own after a failure)
     rm -f "$T/state/.reapply-tried-$SPV" "$T/state/.reapply-tried-prefs-$SPV"
     "$T/bin/patcher/tess-patcher" can-write "$APPS" >/dev/null 2>&1
     if [ $? -eq 3 ]; then
-      bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher"
+      bad "$BLOCKED_WORDS"
       [ -z "$TESS_TEST" ] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
       st+=(appmgmt=blocked)
     fi
@@ -412,7 +416,7 @@ elif [ -f "$APPS/xpui/index.html" ] && grep -q spicetifyWrapper "$APPS/xpui/inde
   fi
 elif [ -f "$APPS/xpui.spa" ]; then
   st+=(spotify=stock)
-  if [ "$MODE" = check ] || [ "$MODE" = --report ]; then
+  if [ "$MODE" = check ]; then
     # asked for by the user: let the helper try again now (it never retries on its own after a failure)
     rm -f "$T/state/.reapply-tried-$SPV" "$T/state/.reapply-tried-prefs-$SPV"
     prefs=$(sed -n 's/^[[:space:]]*prefs_path[[:space:]]*=[[:space:]]*//p' "$CONF/config-xpui.ini" 2>/dev/null | head -1)
@@ -427,7 +431,7 @@ elif [ -f "$APPS/xpui.spa" ]; then
       say "  · Spotify $SPV is stock; Tess will try to put its look back on the next update check"
       "$T/bin/patcher/tess-patcher" can-write "$APPS" >/dev/null 2>&1
       if [ $? -eq 3 ]; then
-        bad "macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher"
+        bad "$BLOCKED_WORDS"
         [ -z "$TESS_TEST" ] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
         st+=(appmgmt=blocked)
       fi
