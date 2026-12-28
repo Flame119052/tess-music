@@ -47,7 +47,7 @@ Owner: Krish (GitHub `Flame119052`). Real users run it on their own Macs; treat 
 
 | Path | What it is |
 | --- | --- |
-| `theme/Tess/src/` | The look and features: `core.js/css` (bar, player, lyrics, settings, menus, perf marks), `home.js/css` (Dial, greeting, On this day), `playlist.js/css`, `dial-pick.js` (Dial picking). Built into `theme/Tess/theme.js` + `user.css` by `tools/build.mjs`. |
+| `theme/Tess/src/` | The look and features: `core.js/css` (bar, player, lyrics, settings, menus, perf marks), `home.js/css` (Dial, greeting, On this day), `playlist.js/css`, `dial-pick.js` (Dial picking), `tour.js/css` (the welcome, What's New and the walk round the real controls). Built into `theme/Tess/theme.js` + `user.css` by `tools/build.mjs`. |
 | `theme/loader/loader.js` | What Spotify runs: fetches the signed newest theme for its channel, falls back to the last good one. |
 | `patcher/` | Fork of Spicetify CLI 2.46.4 (Go). Tess changes: `src/cmd/swap.go` (safe folder swap), `can-write`, `tessverify/`. |
 | `installer/` | `install.sh` (public stub, never changes), `tess-install.sh` (real installer), `updater.sh` (background helper, self-updating), `doctor.sh`, `rescue.sh` (separate never-updated rescue line), `uninstall.sh`, `wake.sh`, `tess-command.sh`, `redact.sh` (the one privacy filter every reporter copies in; the only file here that is safe to source). Every entry-point script carries the same guard block at the top (issue #107): sourcing it or handing its text to a shell does nothing, and a checkout or worktree copy refuses to run outside a sandbox. |
