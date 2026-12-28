@@ -5349,10 +5349,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(card), null, 'and it stays that way');
       assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).updateNotes'), false);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
+    it('update card: What\'s New carries Skip and Never for a returning user, and no second screen follows (#323)', 'whatsnew-auto', async (page) => {
+      const gone = '!document.getElementById("tess-whatsnew")';
+      assert.ok(await page.until('document.querySelector("#tess-whatsnew .twn-never")', 4000));
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+      assert.equal(await page.run('localStorage.getItem("tess:update-seen:stable")'), null, 'not spent before the person has chosen');
+      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, 'update-whatsnew.png'), await page.screenshot());
+      await page.run('document.querySelector("#tess-whatsnew .twn-never").click()');
+      assert.ok(await page.until(gone, 2000));
+      assert.equal(await page.run('document.getElementById("tess-update")'), null, 'no second screen');
+      assert.equal(await page.run('localStorage.getItem("tess:update-seen:stable")'), '9.0.1');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings")).updateNotes'), false);
+    }, { first: 'window.__tessVersion = "9.0.1";' }),
     it('update card: not on top of the welcome (#323)', 'welcome', async (page) => {
       assert.ok(await page.until('document.getElementById("tess-welcome")', 4000));
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
-      assert.equal(await page.run('localStorage.getItem("tess:update-seen:stable")'), '9.0.1');
+      // an offer that arrives during the welcome waits for it, with no further event
+      await page.run(`window.__tessUpdate = { offer: { version: '9.0.2', notes: ['x'] } }; window.dispatchEvent(new Event('tess:update'))`);
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
+      await page.run('document.getElementById("tess-welcome").remove()');
+      assert.ok(await page.until('document.getElementById("tess-update")?.textContent.includes("9.0.2 is ready")', 2000), 'shown when the welcome goes');
+      // and one the loader withdraws takes its card with it
+      await page.run(`window.__tessUpdate = { offer: null }; window.dispatchEvent(new Event('tess:update'))`);
+      assert.equal(await page.run('document.getElementById("tess-update")'), null);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
   ]);
 });

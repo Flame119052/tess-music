@@ -7018,6 +7018,7 @@ window.TessSidebar = (() => {
             </li>`).join('')}
           </ul>
           <footer class="twn-foot"><button class="twn-secondary" type="button">Open Settings</button><button class="twn-primary" type="button">Continue</button></footer>
+          ${force ? '' : '<div class="twn-quiet"><button class="twn-skip" type="button">Skip this time</button><button class="twn-never" type="button">Never show again</button></div>'}
         </div>
       </div>`));
     const card = sheet.querySelector('.twn-card');
@@ -7037,10 +7038,14 @@ window.TessSidebar = (() => {
     // captured on the document so Escape/Enter work wherever focus is, and Spotify's own shortcuts don't also fire
     function onKey(e) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(document.activeElement === settingsBtn); }
+      else if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        if (document.activeElement === sheet.querySelector('.twn-never')) sheet.querySelector('.twn-never').click();
+        else close(document.activeElement === settingsBtn);
+      }
       else if (e.key === 'Tab') {
         // keep focus inside the sheet (including the scrollable highlights list on short windows)
-        const order = [list, settingsBtn, continueBtn].filter(Boolean);
+        const order = [list, ...sheet.querySelectorAll('button')];
         const i = order.indexOf(document.activeElement);
         e.preventDefault();
         const next = i < 0 ? (e.shiftKey ? order.length - 1 : 0) : (i + (e.shiftKey ? order.length - 1 : 1)) % order.length;
@@ -7052,6 +7057,10 @@ window.TessSidebar = (() => {
     sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
     settingsBtn.onclick = () => close(true);
     continueBtn.onclick = () => close();
+    const skipBtn = sheet.querySelector('.twn-skip');
+    const neverBtn = sheet.querySelector('.twn-never');
+    if (skipBtn) skipBtn.onclick = () => close();
+    if (neverBtn) neverBtn.onclick = () => { settings.updateNotes = false; saveSettings(); close(); };
     card.focus({ preventScroll: true });
   }
 
@@ -7059,22 +7068,43 @@ window.TessSidebar = (() => {
   // One small card per channel and release. It never blocks the page or takes focus, and nothing on it stops an update
   // installing. Two cases: a loader that can stage a release publishes it as window.__tessUpdate.offer and announces
   // it with a `tess:update` event; under today's loader the card says what changed the first time a new release runs.
+  // the welcome, What's New and their tour: the card never sits on top of one, it comes back when that one has gone
+  const SHEETS = '#tess-welcome, #tess-whatsnew, #tess-guide';
+  let sheetWatch = null;
+  onDispose(() => sheetWatch?.disconnect());
   function updateCard() {
-    const offer = window.__tessUpdate?.offer;
+    const update = window.__tessUpdate;
+    const offer = update?.offer;
+    const old = document.getElementById('tess-update');
+    // the loader withdrew what this card offers (another channel, or a newer copy replaced it)
+    if (old?.dataset.offer && old.dataset.offer !== String(offer?.version || '')) old.remove();
     const version = String(offer?.version || window.__tessVersion || '');
     if (!/^\d+(\.\d+)*$/.test(version)) return;
-    const key = `tess:update-seen:${settings.channel || 'stable'}`;
-    const seen = () => { try { localStorage.setItem(key, version); } catch {} };
-    // The welcome and What's New already say what is new; a second screen on top of one would be nagging.
-    if (document.getElementById('tess-welcome') || document.getElementById('tess-whatsnew')) { if (!offer) seen(); return; }
+    const channel = settings.channel || 'stable';
+    const key = `tess:update-seen:${channel}`;
+    const mark = (v) => { try { localStorage.setItem(`tess:update-seen:${channel}`, v); } catch {} };
+    if (document.querySelector(SHEETS)) {
+      if (sheetWatch) return;
+      // the sheet says what is new in this release, so only an offer is still owed once it has gone
+      const covered = String(window.__tessVersion || '');
+      sheetWatch = new MutationObserver(() => {
+        if (document.querySelector(SHEETS)) return;
+        sheetWatch.disconnect(); sheetWatch = null;
+        if (/^\d+(\.\d+)*$/.test(covered)) mark(covered);
+        updateCard();
+      });
+      sheetWatch.observe(document.body, { childList: true });
+      return;
+    }
     try {
       const last = localStorage.getItem(key);
       if (last && version.localeCompare(last, undefined, { numeric: true }) <= 0) return;
     } catch { return; }
-    const notes = (offer ? offer.notes || [] : UPDATE_NOTES).slice(0, 3);
+    // a release stamps its own signed lines on the theme; the list above covers a build that has none
+    const notes = (offer ? offer.notes || [] : window.__tessNotes || UPDATE_NOTES).slice(0, 3);
     if (!settings.updateNotes || !notes.length) return;
     document.getElementById('tess-update')?.remove(); // a newer release replaces an unanswered card
-    const live = !!offer?.live && typeof window.__tessUpdate.apply === 'function';
+    const live = !!offer?.live && typeof update.apply === 'function';
     // only figures the loader measured on this Mac; without one the card gives none
     const takes = live && offer.seconds > 0 ? `Takes about ${Math.ceil(offer.seconds)} seconds. ` : '';
     const card = mount(el(`
@@ -7088,7 +7118,8 @@ window.TessSidebar = (() => {
         </div>
         <div class="tu-quiet"><button type="button" class="tu-skip">Skip this time</button><button type="button" class="tu-never">Never show again</button></div>
       </section>`));
-    seen();
+    if (offer) card.dataset.offer = version;
+    mark(version);
     const close = () => card.remove();
     card.querySelector('.tu-skip').onclick = close;
     card.querySelector('.tu-never').onclick = () => { settings.updateNotes = false; saveSettings(); close(); };

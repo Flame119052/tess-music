@@ -4191,6 +4191,11 @@ html.tess dialog[data-tess-pop]::backdrop {
   backdrop-filter: blur(8px);
 }
 
+.twn-quiet { display: flex; justify-content: space-between; padding: 0 24px 14px; }
+.twn-quiet button { border: 0; background: none; padding: 4px 0; font: 400 12px var(--tess-font); color: rgba(255, 255, 255, 0.6); cursor: pointer; }
+.twn-quiet button:hover { color: #fff; }
+.twn-quiet button:focus-visible { outline: 2px solid var(--tess-accent); outline-offset: 2px; }
+
 /* the update card (#323): the dialog's glass, in the corner above the bar, in the way of nothing */
 #tess-update {
   position: fixed;
