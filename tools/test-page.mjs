@@ -4925,8 +4925,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 200);
       assert.deepEqual(await colourAt(page, gap), through, `the photo does not tint the gap (${through})`);
       await page.run('document.querySelector(".tess-hero-bg").style.visibility = ""');
-      // leaving the artist takes the colour with it
+      // leaving the artist takes the colour with it, at once: a slow fade reads as colour left behind
       await page.run('__fake.setPath("/")');
+      assert.ok(await page.until('document.querySelector("#tess-ambient.cut")', 3000), 'the old light is cut, not faded');
       assert.ok(await page.until('!document.querySelector("[data-tess-artist-body]")', 2000));
     }),
     ...['artist-bare', 'artist-full-nophoto'].map((scenario) => it(`${scenario}: the artist page still looks finished`, scenario, async (page) => {
@@ -4940,6 +4941,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.setPath("/artist/art1/discography")');
       await settle(page, 300);
       assert.equal(await page.run(`getComputedStyle(document.querySelector('.contentSpacing > div')).backgroundImage`), 'none');
+      // Spotify paints its pinned artist name with this: see-through, the releases scroll through the words
+      assert.equal(await page.run(`getComputedStyle(document.querySelector('[data-testid="artist-page"] > div')).getPropertyValue('--background-base').trim()`), '#1a1a1c');
     }),
     it('the artist video is found through Spotify\'s own loader when Spicetify has no Request (#259)', 'artist-video&gql=loader', async (page) => {
       await openArtist(page);
@@ -5522,6 +5525,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await settle(page, 900);
         const room = await page.run(`document.querySelector('#tess-np .tn-line').getBoundingClientRect().left - document.querySelector('#tess-np .tn-lyrics').getBoundingClientRect().left`);
         assert.ok(room >= 15.5, `${width}: ${room}px left of the lyric text inside its clipped box`);
+        // the sung line is drawn larger: its column keeps room for that, and the timing pill lies on no line
+        const fit = await page.run(`(() => { const r = (q) => document.querySelector('#tess-np ' + q).getBoundingClientRect(); const c = r('.tn-lyrics'), l = r('.tn-lines'), p = r('.tn-sync'); return { spare: c.right - l.left - l.width * 1.02, over: p.left < c.right && p.right > c.left && p.top < c.bottom && p.bottom > c.top }; })()`);
+        assert.ok(fit.spare >= 0 && !fit.over, `${width}: ${JSON.stringify(fit)}`);
       }
     }),
     it('the Play triangle is black on playlist and artist pages', 'layout', async (page) => {

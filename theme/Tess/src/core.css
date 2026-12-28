@@ -898,7 +898,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
 .tn-lines {
   position: absolute;
   left: 16px;
-  right: 0;
+  /* the sung line is drawn 2% larger from its left edge; without this room the column cut off its last letter */
+  right: 3%;
   top: 36%;
   transition: transform 0.85s var(--tess-spring);
 }
@@ -970,6 +971,8 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   text-underline-offset: 6px;
 }
 .tn-line.gap { letter-spacing: 0.25em; font-size: 28px; }
+/* a word wider than the column breaks rather than being cut */
+.tn-line { overflow-wrap: anywhere; }
 /* the inline fixer for fallback lyrics: words field, timing nudge, save — one compact row on the line */
 .tn-edit {
   display: flex;
@@ -1329,7 +1332,8 @@ html.tess.tess-discography [data-testid="artist-page"] .contentSpacing [role="pr
 }
 
 html.tess.tess-discography [data-testid="artist-page"] > div:first-child {
-  --background-base: var(--tess-panel, #1c1c1e);
+  /* solid: Spotify paints the pinned artist name with this, and the releases scroll underneath it */
+  --background-base: #1a1a1c;
 }
 
 /* ================= artist pages ================= */
@@ -1625,6 +1629,9 @@ html.tess {
   opacity: 0;
   transform: scale(1.3);
   transition: opacity 0.9s ease;
+}
+#tess-ambient.cut canvas {
+  transition: none;
 }
 #tess-ambient canvas[hidden] {
   display: none;
@@ -3261,8 +3268,9 @@ html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
 /* lyrics timing control: appears when you hover the lyrics */
 #tess-np .tn-sync {
   position: absolute;
-  right: 7vw;
-  bottom: 28px;
+  /* in the strip under the lyrics column, left of the lyrics and queue buttons, so it never lies on a line */
+  right: calc(var(--np-edge) + 112px);
+  bottom: 24px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -3275,8 +3283,12 @@ html.tess.tess-artist [data-testid="artist-page"] [data-tess-artist-clear] {
   opacity: 0;
   transition: opacity 0.25s;
 }
-#tess-np .tn-lyrics:hover .tn-sync,
+#tess-np .tn-lyrics:hover + .tn-sync,
+#tess-np .tn-sync:is(:hover, :focus-within),
 #tess-np.lyr-manual .tn-sync { opacity: 1; }
+/* it left the lyrics column, so it has to go when the column does */
+#tess-np:not(.open) .tn-sync,
+#tess-np:is(.mode-none, .mode-queue, .no-lyrics) .tn-sync { display: none; }
 #tess-np .tn-sync button { width: 28px; height: 28px; border-radius: 50%; font: 700 16px/1 var(--tess-font); color: #fff; }
 #tess-np .tn-sync button:hover { background: rgba(255, 255, 255, 0.14); }
 #tess-np .tn-sync .tn-sync-now {
