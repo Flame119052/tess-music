@@ -5158,8 +5158,10 @@ Object.defineProperty(window, 'TessTour', {
   // CosmosAsync or GraphQL here only delayed the bar for no reason. The deadlines are a backstop: boot with
   // what Spotify has given us (the player bar's own buttons are all optional-chained) instead of never showing.
   const hasGlobals = () => !!(window.Spicetify?.Player && Spicetify.Platform?.History);
-  const ready = () => hasGlobals() && !!document.querySelector('[data-testid="now-playing-bar"]');
-  // Watch the DOM so Tess mounts its bar in the same microtask (and frame) as Spotify's bar instead of polling
+  // Spotify's top bar is enough to start: its player bar can come over a second later, and waiting for it showed stock
+  // Spotify for that long. Its buttons are looked up when used, and its marks are placed when it arrives.
+  const ready = () => hasGlobals() && !!document.querySelector('#global-nav-bar, [data-testid="now-playing-bar"]');
+  // Watch the DOM so Tess mounts its bar in the same microtask (and frame) as Spotify's own bars instead of polling
   // every 100 ms (#200). Keep a light fallback timer for Spicetify's JS globals and the 8 s / 38 s deadlines.
   const waitForBoot = () => {
     if (ready()) return Promise.resolve();
@@ -6067,7 +6069,9 @@ Object.defineProperty(window, 'TessTour', {
     for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], .GenericModal')) {
       if (d.closest('[id^="tess-"], .ts-panel, [data-tippy-root], [data-tess-artist-sheet]') || d.querySelector('[role="dialog"], [role="alertdialog"], dialog, .GenericModal')) continue;
       const box = popSurface(d);
-      if (!box) continue;
+      // Spotify keeps some dialogs in the page unshown ("Choose a language"); the box round one is the whole app, and
+      // marking that as its scrim dimmed and blurred the window for good
+      if (!box || !box.offsetWidth) continue;
       mark(box, 'data-tess-dialog');
       const scrim = d.parentElement;
       if (scrim && scrim !== document.body && scrim.offsetWidth >= innerWidth * 0.98 && scrim.offsetHeight >= innerHeight * 0.98) mark(scrim, 'data-tess-scrim');

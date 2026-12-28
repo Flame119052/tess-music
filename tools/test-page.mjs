@@ -2031,13 +2031,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.arrive()');
       assert.ok(await page.until('document.getElementById("tess-shelf") && document.querySelector(".sh-stage")', 11000), 'playlist DNA and cover wall appear once PlaylistAPI arrives');
     }),
-    it('late player bar: Tess works once it arrives', 'late-bar', async (page) => {
-      assert.ok(await page.run('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")'), 'the bar is there when Tess starts');
+    it('late player bar: Tess shows its bar first and works once Spotify’s arrives', 'late-bar', async (page) => {
+      assert.equal(await page.run('__stockBarAtTess'), false, 'Tess did not wait for Spotify’s player bar');
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
       assert.equal(await page.run(title), 'Midnight City Lights');
       assert.ok(await page.until(`${rows} > 3 && ${lyricLines} === 4`, 4000), 'library and lyrics fill in');
-    }),
+    }, { first: `const seen = new MutationObserver(() => {
+        if (!document.getElementById('tess-bar')) return;
+        seen.disconnect();
+        window.__stockBarAtTess = !!document.querySelector('[data-testid="now-playing-bar"]');
+      });
+      seen.observe(document, { childList: true, subtree: true });` }),
     it('very late player bar: Tess starts without it and picks it up when it arrives', 'very-late-bar', async (page) => {
-      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 4000), 'the bar arrives');
+      assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"]")', 11000), 'the bar arrives');
       assert.equal(await page.run(title), 'Midnight City Lights');
       assert.ok(await page.until('!!document.querySelector("[data-testid=\\"now-playing-bar\\"] .dj-stock").style.transform', 3000), 'Spotify’s DJ button is moved behind Tess’s');
     }),
