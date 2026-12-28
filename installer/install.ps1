@@ -19,7 +19,13 @@
   }
   # <<< tess script guard <<<
   $tmp = Join-Path $env:TEMP ('tess-install-' + [guid]::NewGuid())
+  $modules = $env:PSModulePath
   try {
+    # Windows PowerShell started from a program that PowerShell 7 started inherits 7's module folders and then cannot find
+    # its own basic commands (Get-FileHash, the scheduled task ones). Give it its own folders back.
+    if ($PSVersionTable.PSEdition -ne 'Core') {
+      $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') + ';' + (Join-Path $PSHOME 'Modules')
+    }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $channel = if ($env:TESS_CHANNEL) { $env:TESS_CHANNEL } else { 'stable' }
     if ($channel -cnotin @('stable', 'beta', 'dev')) { throw "TESS_CHANNEL must be stable, beta or dev (got $channel)." }
@@ -65,6 +71,7 @@
   } catch {
     Write-Host "Tess was not installed: $($_.Exception.Message)" -ForegroundColor Red
   } finally {
+    $env:PSModulePath = $modules
     Remove-Item Env:TESS_VERIFY -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   }

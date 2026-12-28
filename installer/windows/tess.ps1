@@ -28,6 +28,11 @@ if ($PSCommandPath -and -not $deliberate) {
 # <<< tess script guard <<<
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell started from a program that PowerShell 7 started inherits 7's module folders and then cannot find
+# its own basic commands (Get-FileHash, the scheduled task ones). Give it its own folders back.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+  $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') + ';' + (Join-Path $PSHOME 'Modules')
+}
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if ($Action -eq 'selftest') { exit 0 }
