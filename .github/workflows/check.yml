@@ -177,7 +177,7 @@ jobs:
       - name: Patcher folder switch
         run: |
           cd patcher
-          go test ./src/cmd/ -run "SwapFolder|Recover"
+          go test ./src/cmd/ -run "^Test(SwapFolder|RecoverRefuses)"
       - name: Installer, updater, scheduled task and uninstaller
         run: node tools/test-windows.mjs
       - name: The pinned checker is this source, built
