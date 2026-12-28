@@ -160,3 +160,31 @@ jobs:
             }
             console.log("All Tess checks passed");
           '
+
+  # The Windows installer, updater and uninstaller on a fake Spotify, plus the patcher's Windows folder switch.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: patcher/go.mod
+          cache: true
+          cache-dependency-path: patcher/go.sum
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Patcher folder switch
+        run: |
+          cd patcher
+          go test ./src/cmd/ -run "SwapFolder|Recover"
+      - name: Installer, updater, scheduled task and uninstaller
+        run: node tools/test-windows.mjs
+      - name: The pinned checker is this source, built
+        shell: bash
+        run: |
+          cd patcher
+          CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$RUNNER_TEMP/tv.exe" ./tessverify
+          sha256sum "$RUNNER_TEMP/tv.exe" ../installer/verify/*
+          pin=$(sed -n "s/^  \$pin = '\([0-9a-f]\{64\}\)'.*/\1/p" ../installer/install.ps1)
+          test "$(sha256sum "$RUNNER_TEMP/tv.exe" | cut -d' ' -f1)" = "$pin"
