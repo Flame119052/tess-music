@@ -23,10 +23,10 @@ const FILM = `(async () => {
   const rec = new MediaRecorder(c.captureStream(30)), parts = [], done = new Promise((r) => { rec.onstop = r; });
   rec.ondataavailable = (e) => parts.push(e.data);
   rec.start();
-  for (let i = 0; i < 40; i++) { x.drawImage(art, art.naturalWidth * (.3 - i * .003), art.naturalHeight * .2, art.naturalWidth * .45, art.naturalHeight * .8, 0, 0, 360, 640); await new Promise((r) => setTimeout(r, 40)); }
+  for (let i = 0; i < ${film ? 16 : 40}; i++) { x.drawImage(art, art.naturalWidth * (.3 - i * .003), art.naturalHeight * .2, art.naturalWidth * .45, art.naturalHeight * .8, 0, 0, 360, 640); await new Promise((r) => setTimeout(r, 40)); }
   rec.stop(); await done;
   const video = document.querySelector('#tess-welcome .ob-still video');
-  video.src = URL.createObjectURL(new Blob(parts, { type: 'video/webm' })); video.muted = true;
+  video.src = URL.createObjectURL(new Blob(parts, { type: 'video/webm' })); video.muted = video.loop = true; video.playbackRate = ${film ? 0.25 : 1};
   await video.play();
   document.querySelector('#tess-welcome .ob-obj').classList.add('has-film');
 })()`;
@@ -59,6 +59,10 @@ try {
   })()`);
   let filming;
   if (film) {
+    // slowing the clock sets it back, which would play the opening again later on: let that finish and be gone first
+    await page.until('document.querySelector("#tess-welcome .pressed, #tess-bar")');
+    await wait(400);
+    await page.run('for (const a of document.getAnimations()) a.cancel()');
     await page.send('Animation.enable');
     await page.send('Animation.setPlaybackRate', { playbackRate: 1 / SLOW });
     await page.run(`(() => { const later = setTimeout, frame = requestAnimationFrame, clock = performance.now.bind(performance), from = clock();
