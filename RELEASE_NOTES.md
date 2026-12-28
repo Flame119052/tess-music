@@ -1,7 +1,7 @@
-# Tess 3.0.8 beta
+# Tess 3.0.9 beta
 
-Source: [`c4773bce98cb`](https://github.com/Flame119052/tess-music/commit/c4773bce98cb699f179287ff0de0f861a942d7aa)
+Source: [`dbddbc81870e`](https://github.com/Flame119052/tess-music/commit/dbddbc81870e64dc7ce138a50571eba2fe14b254)
 
 ## Changes since the previous beta
 
-- [#343](https://github.com/Flame119052/tess-music/pull/343) No colour left behind on Home, and covers sooner at launch (@Flame119052)
+- [#344](https://github.com/Flame119052/tess-music/pull/344) Dress pop-ups in small windows too (@Flame119052)
