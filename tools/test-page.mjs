@@ -724,6 +724,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`Math.abs(${videoSizes}.widths[0] - ${videoSizes}.room) <= 2`, 2000), 'found by its video cards, whatever it is called');
       assert.equal(await page.run('document.querySelector(".npv-col").checkVisibility()'), true, 'nothing else in the panel is hidden');
     }),
+    it("Spotify's panel header does not take the clicks of the look switch", 'normal', async (page) => {
+      assert.ok(await page.until(`${sideBtn('vinyl')}`, 4000));
+      // the real app's shape: #Desktop_PanelContainer_Id > div > [header strip, content], the strip lying over the
+      // switch from a little below its top edge
+      await page.run(`(() => {
+        const root = document.querySelector('.tess-npv-root');
+        const host = document.createElement('div'), box = document.createElement('div'), strip = document.createElement('div'), rest = document.createElement('div');
+        host.id = 'Desktop_PanelContainer_Id'; box.style.position = 'relative';
+        host.style.marginTop = '90px';   // clear of the stand-in's own top bar
+        root.before(host); host.append(box); box.append(strip, rest); rest.append(root);
+        const top = ${sideBtn('vinyl')}.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        // unseen at first: the real strip is not where a hit test can be relied on to find it
+        strip.style.cssText = 'position:absolute;z-index:100;left:0;right:0;height:64px;visibility:hidden;top:' + (top + 5) + 'px';
+        window.__strip = strip;
+      })()`);
+      assert.ok(await page.until('window.__strip.hasAttribute("data-tess-npv-head")', 3000), 'the header strip is marked');
+      await page.run('window.__strip.style.visibility = "visible"');
+      assert.ok(await page.until(`(() => { const b = ${sideBtn('vinyl')}, r = b.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button') === b; })()`, 3000), 'the switch is clickable');
+    }),
     it('the side record keeps turning under the pointer at a calm speed', 'normal', async (page) => {
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
       await page.run('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]").click()');
