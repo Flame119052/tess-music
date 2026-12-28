@@ -5761,7 +5761,9 @@ Object.defineProperty(window, 'TessTour', {
     news.onclick = () => hooks.whatsNew(true);
     const around = el('<button class="tess-set-link">Show me around</button>');
     around.onclick = () => hooks.guide();
-    meta.append(ch, again, news, around);
+    const look = el('<button class="tess-set-link">Check for updates</button>');
+    look.onclick = () => checkForUpdates(look);
+    meta.append(look, ch, again, news, around);
     window.TessSidebar.settings(meta, el);
     if (oldInstall) {
       const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
@@ -8000,7 +8002,9 @@ Object.defineProperty(window, 'TessTour', {
   let sheetWatch = null;
   onDispose(() => sheetWatch?.disconnect());
   const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  function updateCard() {
+  // `asked` is the listener pressing Check for updates: an offer they closed, or opted out of, is shown again
+  function updateCard(asked) {
+    asked = asked === true;
     const update = window.__tessUpdate;
     const offer = update?.offer;
     const old = document.getElementById('tess-update');
@@ -8026,11 +8030,12 @@ Object.defineProperty(window, 'TessTour', {
     }
     try {
       const last = localStorage.getItem(key);
-      if (last && version.localeCompare(last, undefined, { numeric: true }) <= 0) return;
+      if (!asked && last && version.localeCompare(last, undefined, { numeric: true }) <= 0) return;
     } catch { return; }
     // a release stamps its own signed lines on the theme; the list above covers a build that has none
     const notes = (offer ? offer.notes || [] : window.__tessNotes || UPDATE_NOTES).slice(0, 3);
-    if (!settings.updateNotes || !notes.length) return;
+    if (asked && offer && !notes.length) notes.push('Fixes and improvements');
+    if ((!asked && !settings.updateNotes) || !notes.length) return;
     document.getElementById('tess-update')?.remove(); // a newer release replaces an unanswered card
     const live = !!offer?.live && typeof update.apply === 'function';
     // only figures the loader measured on this Mac; without one the card gives none
@@ -8114,6 +8119,21 @@ Object.defineProperty(window, 'TessTour', {
       card.querySelector('.tu-now').remove();
       buttons.forEach((b) => { b.disabled = false; });
     };
+  }
+
+  async function checkForUpdates(button) {
+    const say = (text) => window.TessLink?.ui.notify(text);
+    const update = window.__tessUpdate;
+    // an older loader cannot look while Spotify is open; a restart is how it gets the newest
+    if (!update?.check) return say('Quit and reopen Spotify to get the newest Tess.');
+    button.disabled = true;
+    button.textContent = 'Checking\u2026';
+    let ok = false;
+    try { ok = await update.check(); } catch {}
+    button.disabled = false;
+    button.textContent = 'Check for updates';
+    if (update.offer) updateCard(true);
+    else say(ok ? `Tess ${window.__tessVersion || ''} is the newest. Spotify updates itself, and Tess follows.` : 'Couldn\u2019t check just now. Try again in a minute.');
   }
 
   // ---------------- layout by available room (#268) ----------------
@@ -9403,7 +9423,8 @@ Object.defineProperty(window, 'TessTour', {
       const root = column.parentElement;
       column.classList.add('tess-npv-col');
       root.classList.add('tess-npv-root');
-      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); applyNpStyle(); applyGlass(); syncSideCover(); }
+      // after placing: a fresh copy (a live update) may get no further redraw to free the switch in
+      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); freeSwitch(); applyNpStyle(); applyGlass(); syncSideCover(); }
       // after "Switch to video" Spotify plays the music video here; let it show, framed like the cover
       const videoMode = [...column.querySelectorAll('button')].some((b) => /switch to audio/i.test(b.textContent || b.getAttribute('aria-label') || ''));
       root.classList.toggle('tess-mv-mode', videoMode);
