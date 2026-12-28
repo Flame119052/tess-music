@@ -7061,7 +7061,10 @@ window.TessSidebar = (() => {
     if (!floating()) return;
     html.dataset.tessSheet = open ? 'open' : 'closed';
     q(bar, '.tb-queue').setAttribute('aria-pressed', String(open));
+    sheetChanged();
   }
+  // The sheet hides with visibility, which the card's IntersectionObserver does not see: drop or redraw the word fill.
+  const sheetChanged = () => soon(() => updateLyrics(progress()));
   let sideWas;
   const columnWatch = new ResizeObserver(() => fitLayout());
   // a capped library keeps its size when Spotify asks for another width, so the request itself is watched too
@@ -7120,7 +7123,7 @@ window.TessSidebar = (() => {
     if (float !== floating()) {
       html.dataset.tessLayout = float ? 'float' : 'dock';
       if (float) setSheet(false);
-      else { delete html.dataset.tessSheet; q(bar, '.tb-queue').removeAttribute('aria-pressed'); }
+      else { delete html.dataset.tessSheet; q(bar, '.tb-queue').removeAttribute('aria-pressed'); sheetChanged(); }
       sideWas = sideShown();
     }
     // something asked for the panel: show the sheet
