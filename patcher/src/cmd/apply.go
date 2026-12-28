@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spicetify/cli/src/apply"
@@ -152,6 +153,15 @@ func insideAppBundle(path string) bool {
 	}
 	if err != nil {
 		return true // a folder that cannot be placed is treated as Spotify itself
+	}
+	// Windows has no bundles: Spotify's folder is the one that holds Spotify.exe.
+	if runtime.GOOS == "windows" {
+		for dir := full; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, "Spotify.exe")); err == nil {
+				return true
+			}
+		}
+		return false
 	}
 	for _, part := range strings.Split(full, string(filepath.Separator)) {
 		if strings.HasSuffix(strings.ToLower(part), ".app") {
