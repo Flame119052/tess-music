@@ -177,7 +177,7 @@ the owner's Mac. They await merge into `main` (#161, #162, #163, D-118).
 | #3 | `P2` | `theme` | Lyrics when Spotify has none, and fixing them | Open (Phase 4). |
 | #5 | `P2` | `theme` | Artist video when no top song has a Canvas | Open (Phase 4). |
 | #6 | `P2` | `installer` | Keep downloads off the Mac when the external drive is unplugged | Open (Phase 4). |
-| #8 | `P2` | `companion` | Phone companion (PWA in `companion/`) | Waiting on Krish (Phase 5). |
+| #8 | `P2` | `theme` | Phone remote for the Spotify app: researched, not built (`docs/research/phone-remote-2026-12-28.md`) | Put off by Krish. |
 | #2 | `P3` | `theme` | Word-by-word lyric highlight | Paused / deferred by Krish (Phase 4). |
 | #34 | `P3` | `installer`, `patcher`, `theme` | Windows version | Paused by Krish (Phase 5). |
 | #1 | `P2` | `theme` | Tess Music v1 | Umbrella `spec`. |
