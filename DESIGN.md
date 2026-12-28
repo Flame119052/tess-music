@@ -144,7 +144,12 @@ taken from that day's most played cover and darkened like dyed vinyl.
 One record, on screen throughout, becomes each thing it teaches. The words stand at the lower left and never move; the
 stage runs off the right edge. Each screen asks for one thing to do with the hand, and answers it with a new headline
 and a white Continue; Continue also works without doing it. Nothing plays. On real controls (side B), light one, dim the
-rest, and let through only the presses the step names. See `src/tour.js`.
+rest, and let through only the presses the step names.
+
+The room is `#090808`, words and controls are white, and there is no accent, tint or gradient behind anything. Colour is
+only ever a cover, or a cover's own pixels: the record's lit grooves, the bars of a playlist. Never average a cover into
+a colour for this screen (thin colour over black turns yellow olive), and check it with a dark, a pale, a warm and a
+black-and-white cover. See `src/tour.js`.
 
 ## Performance rules (each one measured on this app)
 
