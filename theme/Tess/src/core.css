@@ -3992,14 +3992,17 @@ html.tess dialog[data-tess-pop]::backdrop {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 24px 60px -12px #000;
   font: 400 13px/1.45 var(--tess-font);
   animation: tu-rise 0.4s var(--tess-ease-out) both;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
 }
 @keyframes tu-rise { from { opacity: 0; transform: translateY(12px); } }
 #tess-update.open { width: min(312px, calc(100vw - 32px)); padding: 16px 16px 12px; border-radius: 22px; }
-#tess-update .tu-top { --d: 40px; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 11px; padding-right: 32px; }
+#tess-update .tu-top { --d: 40px; display: flex; flex-direction: row-reverse; align-items: center; justify-content: flex-end; gap: 11px; padding-right: 60px; }
 #tess-update.open .tu-top { --d: 108px; flex-direction: row; align-items: flex-end; justify-content: space-between; padding: 0; }
 #tess-update .tu-words { min-width: 0; }
 #tess-update .tu-first { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: rgba(255, 255, 255, 0.62); }
-#tess-update.open :is(.tu-first, .tu-open, .tu-close), #tess-update:not(.open) :is(.tu-version, ul, p, .tu-actions, .tu-record svg) { display: none; }
+#tess-update.open :is(.tu-first, .tu-open, .tu-close, .tu-min), #tess-update:not(.open) :is(.tu-version, ul, p, .tu-actions, .tu-record svg) { display: none; }
 #tess-update h2 { margin: 0; font: 700 13.5px/1.35 var(--tess-font); letter-spacing: -0.01em; }
 #tess-update.open h2 { font: 760 23px/1.04 var(--tess-font); letter-spacing: -0.035em; text-wrap: balance; }
 #tess-update .tu-version { display: block; margin-top: 5px; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
@@ -4037,7 +4040,12 @@ html.tess dialog[data-tess-pop]::backdrop {
 #tess-update .tu-open { position: absolute; inset: 0; height: auto; padding: 0; border-radius: inherit; }
 #tess-update .tu-open:hover { background: rgba(255, 255, 255, 0.05); }
 #tess-update .tu-close { position: absolute; right: 12px; top: 50%; width: 26px; height: 26px; margin-top: -13px; padding: 7px; }
-#tess-update .tu-close svg { display: block; width: 12px; height: 12px; }
+#tess-update .tu-min { position: absolute; right: 40px; top: 50%; width: 26px; height: 26px; margin-top: -13px; padding: 7px; }
+/* minimized: the record alone */
+#tess-update.min { width: auto; padding: 6px; border-radius: 999px; }
+#tess-update.min .tu-top { padding: 0; }
+#tess-update.min :is(.tu-words, .tu-min, .tu-close) { display: none; }
+#tess-update .tu-min svg, #tess-update .tu-close svg { display: block; width: 12px; height: 12px; }
 #tess-update button:not(.tu-open):active { transform: scale(0.96); }
 #tess-update button:disabled { opacity: 0.6; cursor: default; }
 #tess-update button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
