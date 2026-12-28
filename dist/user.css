@@ -5629,8 +5629,10 @@ html.tess [data-testid="home-page"] [data-encore-id="card"] button[data-encore-i
 }
 
 /* Spotify's coloured band behind the top of home: Tess keeps one surface */
-html.tess.tess-home #main-view main > div > [style*="background-color"]:first-child {
+/* every page but an artist's, and at once: hidden only once Home was marked, the last page's colour faded out in view */
+html.tess:not(.tess-artist) #main-view main > div > [style*="background-color"]:first-child {
   background: none !important;
+  transition: none !important;
 }
 /* the greeting lines up with the chips and cards below it */
 
