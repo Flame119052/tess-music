@@ -1783,3 +1783,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   background updater never closes Spotify (*considered:* guessing from the window title whether music plays). The
   checker for signatures is the Mac's Go program built for Windows. Left out: Tess Mini, rescue, health reports, doctor.
   *Open for Krish:* the two-rename gap is weaker than the Mac's promise.
+- **D-261 · 28 Dec 2026 · Windows toolbar and resizing (#347)** — Keep Spotify’s own space for the window buttons
+  because a fixed inset could double it. Exclude interactive controls from window dragging so the gaps still work as
+  drag handles. During a resize, measure all shelves before changing their arrows, keep the artist header moving
+  and let the final header check and word measurements wait for 100 ms of quiet. Keep the glass effects until
+  measurements in Spotify show whether they contribute to lag.

@@ -681,7 +681,12 @@
   };
   listen(window, 'resize', () => {
     pruneArrowSubs();
-    for (const sub of arrowSubs) sub.sync();
+    if (window.__tessWin) {
+      // Changing one shelf's arrows can invalidate layout for the next shelf.
+      const shelves = Array.from(arrowSubs, ({ car }) => car.__tessArrows);
+      const sizes = shelves.map(shelf => shelf.measure());
+      shelves.forEach((shelf, i) => shelf.show(sizes[i]));
+    } else for (const sub of arrowSubs) sub.sync();
   });
   onDispose(() => arrowSubs.forEach(unwireCarouselArrows));
   function wireCarouselArrows(car, sc) {
@@ -3008,7 +3013,15 @@
     });
     document.querySelectorAll('[data-tess-marquee-text]').forEach((n) => n.removeAttribute('data-tess-marquee-text'));
   });
-  listen(window, 'resize', fitMarquees);
+  if (window.__tessWin) {
+    // Measuring each word forces layout. The text stays clipped during a window drag.
+    let refit;
+    listen(window, 'resize', () => {
+      clearTimeout(refit);
+      refit = later(100, fitMarquees);
+    });
+    onDispose(() => clearTimeout(refit));
+  } else listen(window, 'resize', fitMarquees);
 
   // ---------------- the record's grooves (the welcome and the update card) ----------------
   // A cover's own pixels wound round a record: a groove is one row of the picture, there and back, so it has no seam.
@@ -6740,12 +6753,14 @@
     if (!scrollFrame) scrollFrame = requestAnimationFrame(flushScroll);
   }, { capture: true, passive: true });
   onDispose(() => { cancelAnimationFrame(scrollFrame); scrollFrame = 0; scrollTargets.clear(); });
+  let heroResize;
   const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
   listen(window, 'resize', () => {
     if (!html.classList.contains('tess-artist')) return;
     setHeroHeight();
-    later(100, () => {
+    if (window.__tessWin) clearTimeout(heroResize);
+    heroResize = later(100, () => {
       if (!html.classList.contains('tess-artist')) return;
       if (route() === lastRoutedPath) { setHeroHeight(); heroScroll(artistScroller()); return; }
       onRoute();
