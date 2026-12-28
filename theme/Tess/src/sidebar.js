@@ -58,7 +58,7 @@ window.TessSidebar = (() => {
     const action = el('<button class="tess-set-link tw-erase">Erase my listening record</button>');
     const confirm = el(`<dialog class="tw-confirm" aria-labelledby="tw-question">
       <h3 id="tw-question">Erase my listening record?</h3>
-      <p>This permanently removes all weeks for this account on this Mac. New listening will start a fresh record.</p>
+      <p>This permanently removes all weeks for this account on this ${window.__tessWin ? 'PC' : 'Mac'}. New listening will start a fresh record.</p>
       <form method="dialog"><button autofocus>Cancel</button><button value="erase">Erase</button></form>
     </dialog>`);
     const status = el('<span class="tw-status" role="status"></span>');
@@ -518,7 +518,7 @@ window.TessSidebar = (() => {
       const ms = day ? day.ms : music || spoken;
       const label = day ? dayName(day.start) : selected ? range(current) : 'this week';
       const text = ms ? duration(ms) : '';
-      const hint = !loaded ? 'Loading your listening record…' : 'Play a song to start your record on this Mac.';
+      const hint = !loaded ? 'Loading your listening record…' : `Play a song to start your record on this ${window.__tessWin ? 'PC' : 'Mac'}.`;
       const sub = ms ? (!music ? 'Podcasts · ' : '') + label : hint;
       q(line, 'b').textContent = text;
       q(line, 'span').textContent = sub;
