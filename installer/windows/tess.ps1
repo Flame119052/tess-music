@@ -87,6 +87,8 @@ function Invoke-Patcher {
   param([string]$exe, [string[]]$arguments)
   if (Test-Admin) { $arguments = @('--bypass-admin') + $arguments }
   $ErrorActionPreference = 'Continue'
+  # A program Windows refuses to start must not inherit the last one's success.
+  $global:LASTEXITCODE = -1
   $script:PatcherSaid = (& $exe @arguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
   return $LASTEXITCODE
 }
@@ -121,6 +123,7 @@ function Get-Dist($name, $channel, $out) {
 }
 function Test-Signature($verify, $file, $sigFile) {
   $ErrorActionPreference = 'Continue'
+  $global:LASTEXITCODE = -1
   & $verify $file ([IO.File]::ReadAllText($sigFile)).Trim() 2>&1 | Out-Null
   return ($LASTEXITCODE -eq 0)
 }
@@ -156,8 +159,13 @@ function Expand-Part($file, $into) {
   if ($LASTEXITCODE -ne 0) { throw 'A download could not be unpacked.' }
 }
 # Tess's own folders only: the new copy is complete before the old one is moved aside.
+# A replacement cut off between its two moves left only the old one: put it back.
+function Repair-Folder($to) {
+  if (-not (Test-Path -LiteralPath $to) -and (Test-Path -LiteralPath "$to.old")) { Move-Item -LiteralPath "$to.old" $to }
+}
 function Set-Folder($from, $to) {
   $new = "$to.new"; $old = "$to.old"
+  Repair-Folder $to
   Remove-Item -LiteralPath $new, $old -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
   Copy-Item -LiteralPath $from $new -Recurse
@@ -165,6 +173,13 @@ function Set-Folder($from, $to) {
   try { Move-Item -LiteralPath $new $to }
   catch { if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old $to }; throw }
   Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The script that the task runs is swapped in one step, so there is never half a script or none.
+function Set-Script($from) {
+  Copy-Item -LiteralPath $from "$Script.new" -Force
+  if (Test-Path -LiteralPath $Script) { [IO.File]::Replace("$Script.new", $Script, "$Script.old") }
+  else { Move-Item -LiteralPath "$Script.new" $Script }
 }
 
 # --- Spotify ---------------------------------------------------------------------------------------------------------
@@ -185,13 +200,18 @@ function Get-Stamp {
   $exe = Get-Item -LiteralPath (Join-Path $SpotifyDir 'Spotify.exe')
   return '{0}|{1}|{2}' -f (Get-SpotifyVersion), $exe.Length, $exe.LastWriteTimeUtc.Ticks
 }
+# The same facts the patcher checks again just before it switches folders.
+function Set-SwitchStamp {
+  $exe = Get-Item -LiteralPath (Join-Path $SpotifyDir 'Spotify.exe')
+  $env:TESS_SPOTIFY_STAMP = '{0}|{1}' -f $exe.Length, ($exe.LastWriteTimeUtc - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).Ticks
+}
 function Assert-SameSpotify($stamp) { if ((Get-Stamp) -ne $stamp) { throw 'Spotify changed while Tess was working. Wait for its update to finish and run this again.' } }
 # The patcher takes Spotify's version from its prefs file, which is only current once the new Spotify has been opened.
 function Test-PrefsCurrent {
   if (-not (Test-Path -LiteralPath $Prefs)) { return $false }
-  $line = Select-String -LiteralPath $Prefs -Pattern '^app\.last-launched-version="?(\d+\.\d+\.\d+)' | Select-Object -First 1
+  $line = Select-String -LiteralPath $Prefs -Pattern '^app\.last-launched-version="?(\d+\.\d+\.\d+\.\d+)(\.g\w+)?"?\s*$' | Select-Object -First 1
   if (-not $line) { return $false }
-  return ((Get-SpotifyVersion) + '.').StartsWith($line.Matches[0].Groups[1].Value + '.')
+  return $line.Matches[0].Groups[1].Value -eq (Get-SpotifyVersion)
 }
 function Test-Stock { return (Test-Path -LiteralPath (Join-Path $Apps 'xpui.spa')) -and -not (Test-Path -LiteralPath (Join-Path $Apps 'xpui')) }
 function Test-Applied {
@@ -260,13 +280,15 @@ function Restore-Stock {
       $from = $staged
     } else {
       $from = Join-Path $TessHome "original-$version"
+      Repair-Folder $from
       if (-not (Test-Path -LiteralPath (Join-Path $from 'xpui.spa'))) {
         # the patcher's own backup, only when it is for this very version
         $from = Join-Path $Conf 'Backup'
         $ini = Join-Path $Conf 'config-xpui.ini'
-        if (-not ((Test-Path -LiteralPath (Join-Path $from 'xpui.spa')) -and (Test-Path -LiteralPath $ini) -and (Select-String -LiteralPath $ini -Pattern ('^version\s*=\s*' + [regex]::Escape(($version -replace '\.\d+$', '')) + '\.') -Quiet))) { return $false }
+        if (-not ((Test-Path -LiteralPath (Join-Path $from 'xpui.spa')) -and (Test-Path -LiteralPath $ini) -and (Select-String -LiteralPath $ini -Pattern ('^version\s*=\s*' + [regex]::Escape($version) + '(\.g\w+)?\s*$') -Quiet))) { return $false }
       }
     }
+    Set-SwitchStamp
     Assert-SameSpotify $stamp
     $code = Invoke-Patcher $Patcher @('swap-apps', $Apps, $from)
     if ($code -ne 0) { Write-Log "restore failed ($code): $script:PatcherSaid" }
@@ -286,6 +308,7 @@ function Set-PatcherConfig {
 # Builds Tess into a copy of Spotify's interface and switches it in; on any failure Spotify keeps what it had.
 function Invoke-Apply([string[]]$steps) {
   $stamp = Get-Stamp
+  Set-SwitchStamp
   $code = Invoke-Patcher $Patcher ($steps + @('--no-restart'))
   if ($code -eq 0 -and (Test-Applied)) { return }
   Write-Log "apply failed ($code): $script:PatcherSaid"
@@ -322,6 +345,7 @@ function Register-Updater {
     Write-Log "no logon trigger: $($_.Exception.Message)"
     Register-ScheduledTask -TaskName $name -Action $what -Trigger $every -Settings $settings -Force | Out-Null
   }
+  if (-not (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)) { throw 'Windows did not keep Tess''s scheduled task, so Spotify was left alone.' }
 }
 function Unregister-Updater {
   $name = Get-TaskName
@@ -334,6 +358,7 @@ function Install-Tess {
   if ((Test-Admin) -and -not $Test) { throw 'Run this in an ordinary PowerShell window, not "as administrator": Spotify could not read files changed that way. Nothing was changed.' }
   if (-not [Environment]::Is64BitOperatingSystem) { throw 'Tess needs 64-bit Windows 10 or 11.' }
   Assert-Spotify
+  Repair-Folder $PatcherDir
   $verify = $env:TESS_VERIFY
   if (-not $verify -or -not (Test-Path -LiteralPath $verify)) { $verify = Join-Path $PatcherDir 'tess-verify.exe' }
   if (-not (Test-Path -LiteralPath $verify)) { throw 'The installer was started without the signature checker from the install line, so nothing was installed.' }
@@ -342,6 +367,9 @@ function Install-Tess {
   New-Item -ItemType Directory -Path $tmp | Out-Null
   $closed = $false
   try {
+    Repair-Folder $ThemeDir
+    # An earlier switch that was cut off is put back first; that needs no network.
+    if (Test-Path -LiteralPath $Patcher) { Restore-Interrupted $Patcher }
     Say 'Downloading Tess'
     $parts = Get-Parts $channel $verify $tmp
     Expand-Part (Get-Part $parts 'patcher' $tmp 'patcher.tar.gz') (Join-Path $tmp 'p')
@@ -354,9 +382,11 @@ function Install-Tess {
     if (-not (Test-Path -LiteralPath (Join-Path $tmp 'theme\Tess\theme.js'))) { throw 'The theme download is incomplete. Spotify was left alone.' }
     $newScript = Get-Part $parts 'script' $tmp 'tess.ps1'
     Set-Folder (Join-Path $tmp 'p') $PatcherDir
-    Copy-Item -LiteralPath $newScript $Script -Force
+    Set-Script $newScript
     [IO.File]::WriteAllText((Join-Path $TessHome 'tess.cmd'), "@powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""%~dp0tess.ps1"" %* & call exit /b %%errorlevel%%`r`n", [Text.Encoding]::ASCII)
     Write-State 'channel' $channel
+    # Before anything of Spotify's is touched: if this PC loses power mid-switch, the task puts the folder back.
+    Register-Updater
 
     $closed = Close-Spotify
     if (-not (Test-PrefsCurrent)) { throw 'Open Spotify once (sign in if asked), quit it, then run this again.' }
@@ -366,11 +396,7 @@ function Install-Tess {
     Set-PatcherConfig
     # Already unpacked with no archive beside it: an earlier Tess, or Spicetify. Back to stock first.
     if (-not (Test-Path -LiteralPath (Join-Path $Apps 'xpui.spa')) -and -not (Restore-Stock)) {
-      if (-not $Test -and (Get-Command spicetify -ErrorAction SilentlyContinue)) {
-        Say 'Spicetify found: restoring stock Spotify first'
-        $ErrorActionPreference = 'Continue'; & spicetify restore 2>&1 | Out-Null; $ErrorActionPreference = 'Stop'
-      }
-      if (-not (Test-Path -LiteralPath (Join-Path $Apps 'xpui.spa'))) { throw 'Spotify has been modified by another tool. Reinstall Spotify, then run this again.' }
+      throw 'Spotify has been changed by Spicetify or another tool. Run "spicetify restore" (or reinstall Spotify), then run this again. Nothing was changed.'
     }
     Save-Original
     Say 'Installing Tess into Spotify'
@@ -382,18 +408,21 @@ function Install-Tess {
     Write-State 'version' $parts.version
     Write-State "rev-$channel" $parts.rev
     Clear-State 'pending'; Clear-State 'failed'
-    Register-Updater
     Write-Host ''
     Say 'Tess is installed. It updates itself.'
     Say "To remove it: `"$TessHome\tess.cmd`" uninstall"
     Start-SpotifyApp
   } catch {
+    # A first install that failed leaves no task behind, as long as Spotify has its player.
+    if (-not (Read-State 'version') -and ((Test-Path -LiteralPath (Join-Path $Apps 'xpui.spa')) -or (Test-Path -LiteralPath (Join-Path $Apps 'xpui\index.html')))) { Unregister-Updater }
     if ($closed) { Start-SpotifyApp }
     throw
   } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 function Update-Tess {
+  Repair-Folder $PatcherDir
+  Repair-Folder $ThemeDir
   if (-not (Test-Path -LiteralPath $Patcher) -or -not (Test-Spotify)) { return }
   # First, and without the network: never leave Apps missing.
   Restore-Interrupted $Patcher
@@ -423,11 +452,12 @@ function Update-Tess {
       if ($parts.script.sha -ine (Read-State 'script')) {
         $new = Get-Part $parts 'script' $tmp 'tess.ps1'
         $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = -1
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $new selftest 2>&1 | Out-Null
         $ok = $LASTEXITCODE -eq 0
         $ErrorActionPreference = 'Stop'
         if (-not $ok) { throw 'the new script does not run' }
-        Copy-Item -LiteralPath $new $Script -Force
+        Set-Script $new
         Write-State 'script' $parts.script.sha
         Write-Log 'script updated'
       }
@@ -461,6 +491,7 @@ function Update-Tess {
 function Uninstall-Tess {
   Write-Host ''; Write-Host 'Removing Tess Music'; Write-Host ''
   if ((Test-Admin) -and -not $Test) { throw 'Run this in an ordinary PowerShell window, not "as administrator". Nothing was changed.' }
+  Repair-Folder $PatcherDir
   if (Test-Spotify) {
     $keep = 'Everything Tess needs to repair Spotify is still on this PC.'
     if (-not (Test-Path -LiteralPath $Patcher)) { throw "The part of Tess that changes Spotify is missing. Run the install line, then uninstall. $keep" }

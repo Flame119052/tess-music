@@ -156,3 +156,31 @@ func TestRecoverRefusesAnIncompleteCopy(t *testing.T) {
 		t.Fatal("expected a refusal")
 	}
 }
+
+func TestSwapFolderRecoversOverAnEmptyApps(t *testing.T) {
+	parent := fakeFolder(t)
+	before := snapshot(t, parent)
+	if err := os.Rename(filepath.Join(parent, "Apps"), filepath.Join(parent, "Apps.tess-old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(parent, "Apps"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverFolder(parent); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot(t, parent) != before {
+		t.Fatal("the original did not come back")
+	}
+}
+
+func TestSwapFolderStopsWhenSpotifyChanged(t *testing.T) {
+	parent := fakeFolder(t)
+	before := snapshot(t, parent)
+	was := beforeSwitch
+	beforeSwitch = func() error { return errors.New("Spotify changed") }
+	t.Cleanup(func() { beforeSwitch = was })
+	if err := swapFolder(parent, newFiles(t)); err == nil || snapshot(t, parent) != before {
+		t.Fatal("expected nothing switched")
+	}
+}

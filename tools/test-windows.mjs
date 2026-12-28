@@ -73,7 +73,7 @@ function sandbox() {
   cpSync(join(process.env.SystemRoot, 'System32', 'notepad.exe'), join(s.spotify, 'Spotify.exe'));
   const version = ask(`$v=(Get-Item -LiteralPath '${join(s.spotify, 'Spotify.exe').replaceAll("'", "''")}').VersionInfo; '{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart`);
   s.version = version;
-  writeFileSync(join(s.spotify, 'prefs'), `app.last-launched-version="${version}.gtest"\n`);
+  writeFileSync(join(s.spotify, 'prefs'), `app.last-launched-version="${version}.g0abc123"\n`);
   // someone's old Spicetify, which Tess must never move or delete
   s.sentinel = join(s.appdata, 'profile', '.spicetify', 'mine.txt');
   mkdirSync(join(s.appdata, 'profile', '.spicetify'), { recursive: true });
@@ -144,6 +144,32 @@ try {
     assertStock(s, 'refused checker');
   });
 
+  await check('install line: a checker Windows cannot start counts as a failed check', () => {
+    const s = sandbox();
+    const dud = join(box, 'dud.exe');
+    writeFileSync(dud, 'not a program');
+    assert.match(line(s, { TESS_TEST_VERIFIER: dud, TESS_TEST_PIN: sha(dud) }), /did not pass its signature check/);
+    assertStock(s, 'unstartable checker');
+  });
+  await check('install: prefs from another build of the same version are refused', () => {
+    const s = sandbox();
+    writeFileSync(join(s.spotify, 'prefs'), `app.last-launched-version="${s.version.replace(/\d+$/, (n) => +n + 1)}.g0abc123"\n`);
+    const r = s.run('install');
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /Open Spotify once/);
+    assertStock(s, 'stale prefs');
+  });
+  await check('install: a Spotify changed by another tool is refused, untouched', () => {
+    const s = sandbox();
+    rmSync(join(s.apps, 'xpui.spa'));
+    mkdirSync(join(s.apps, 'xpui'));
+    writeFileSync(join(s.apps, 'xpui', 'index.html'), 'someone else');
+    const r = s.run('install');
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /changed by Spicetify or another tool/);
+    assert.equal(readFileSync(join(s.apps, 'xpui', 'index.html'), 'utf8'), 'someone else');
+  });
+
   const pc = sandbox();
   await check('install line: a whole install', () => {
     const out = line(pc, { TESS_TEST_VERIFIER: verifier, TESS_TEST_PIN: sha(verifier) });
@@ -194,6 +220,23 @@ try {
     renameSync(pc.apps, `${pc.apps}.tess-old`);
     pc.ok('update', { TESS_DIST_BASE: join(box, 'nowhere') });
     assertTess(pc, 'two');
+  });
+  await check('update: an empty Apps made after a cut-off switch gives way to the original', () => {
+    renameSync(pc.apps, `${pc.apps}.tess-old`);
+    mkdirSync(pc.apps);
+    pc.ok('update', { TESS_DIST_BASE: join(box, 'nowhere') });
+    assertTess(pc, 'two');
+  });
+  await check('repair: puts a cut-off switch back before it needs the network', () => {
+    renameSync(pc.apps, `${pc.apps}.tess-old`);
+    assert.equal(pc.run('repair', { TESS_DIST_BASE: join(box, 'nowhere'), TESS_VERIFY: '' }).status, 1);
+    assertTess(pc, 'two');
+  });
+  await check('update: Tess cut off while replacing its own patcher recovers', () => {
+    const patcher = join(pc.home, 'bin', 'patcher');
+    renameSync(patcher, `${patcher}.old`);
+    pc.ok('update');
+    assert.ok(existsSync(join(patcher, 'tess-patcher.exe')));
   });
   await check('uninstall: refused while Spotify holds its files, with nothing removed', async () => {
     const release = await hold(join(pc.apps, 'xpui/index.html'));
@@ -255,6 +298,18 @@ try {
     const run = spawnSync('powershell.exe', [...powershell, '-File', script, 'uninstall'], { env, encoding: 'utf8' });
     assert.equal(run.status, 1);
     assert.match(run.stdout, /git checkout/);
+  });
+  await check('scheduled task: a failed first install leaves none behind', () => {
+    publish(8, themes.broken);
+    const s = sandbox();
+    const task = `TessTestFail-${process.pid}`;
+    s.env.TESS_TEST_TASK = task;
+    try {
+      assert.equal(s.run('install').status, 1);
+      assert.equal(ask(`[bool](Get-ScheduledTask -TaskName '${task}' -ErrorAction SilentlyContinue)`), 'False');
+      assertStock(s, 'failed first install');
+    } finally { ask(`Unregister-ScheduledTask -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue; 'done'`); }
+    publish(9, themes.one);
   });
   await check('scheduled task: registered, runs the updater, removed by uninstall', async () => {
     const s = sandbox();

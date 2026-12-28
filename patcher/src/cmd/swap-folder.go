@@ -23,7 +23,12 @@ const (
 	folderApps = "Apps"
 	folderNew  = "Apps.tess-new"
 	folderOld  = "Apps.tess-old"
+	// An Apps folder with no player, moved out of the way of the original.
+	folderBroken = "Apps.tess-broken"
 )
+
+// Set by the platform: a last look, just before the switch, that Spotify is still the build the new files were made for.
+var beforeSwitch = func() error { return nil }
 
 // Tests replace this to fail or stop at an exact step.
 var folderRename = os.Rename
@@ -67,10 +72,12 @@ func playerIn(dir string) bool {
 }
 
 // recoverFolder puts the original back when a switch stopped between its two renames. parent is the folder that holds
-// Apps. It does nothing when Apps is there.
+// Apps. It does nothing when Apps has a player. An Apps without one (Spotify recreates an empty folder) makes way for
+// the original set aside, so the only working interface is never the one that gets thrown away.
 func recoverFolder(parent string) error {
 	live, old := filepath.Join(parent, folderApps), filepath.Join(parent, folderOld)
-	if ok, err := realDir(live); err != nil || ok {
+	there, err := realDir(live)
+	if err != nil || (there && playerIn(live)) {
 		return err
 	}
 	ok, err := realDir(old)
@@ -78,7 +85,19 @@ func recoverFolder(parent string) error {
 		return err
 	}
 	if !playerIn(old) {
+		if there {
+			return nil
+		}
 		return errors.New("Apps is missing and the copy set aside is incomplete; reinstall Spotify")
+	}
+	if there {
+		broken := filepath.Join(parent, folderBroken)
+		if err := os.RemoveAll(broken); err != nil {
+			return err
+		}
+		if err := renameRetry(live, broken); err != nil {
+			return err
+		}
 	}
 	return renameRetry(old, live)
 }
@@ -191,6 +210,9 @@ func swapFolder(parent string, fill func(stage string) error) error {
 	if err != nil {
 		return err
 	}
+	if err := beforeSwitch(); err != nil {
+		return err
+	}
 	if replacing {
 		// Only now is there a complete copy to take its place, so a leftover from an earlier run can go.
 		if err := os.RemoveAll(old); err != nil {
@@ -225,6 +247,7 @@ func swapFolder(parent string, fill func(stage string) error) error {
 	}
 	// Leftovers are harmless and the next switch removes them.
 	os.RemoveAll(old)
+	os.RemoveAll(filepath.Join(parent, folderBroken))
 	return nil
 }
 
