@@ -41,6 +41,7 @@
 
   // ---------- greeting ----------
   let firstName = '';
+  try { firstName = localStorage.getItem('tess:firstName') || ''; } catch { /* greet without it */ }
   // the signed-in person's own name: display name, or the profile name; a bare account id is never shown
   async function learnName() {
     try {
@@ -56,7 +57,8 @@
         name = prof?.name || '';
       }
       firstName = looksLikeId(name) ? '' : name.trim().split(/\s+/)[0];
-    } catch { firstName = ''; }
+      try { localStorage.setItem('tess:firstName', firstName); } catch {}
+    } catch { /* the name from last time stays */ }
     if (!gone) render();
   }
   const greeting = () => {
@@ -515,6 +517,24 @@
     const target = items.findIndex(i => i.uri === (keep || cur));
     select(target >= 0 ? target : keep ? index : 0, true);
   }
+  // The covers from last time stand there from the first moment; Spotify's lists then change them in place. Kept per
+  // account, and only ever read once that account is known.
+  const ringKey = () => window.__tessListening?.account && 'tess:dialRing:' + window.__tessListening.account;
+  function keepRing() {
+    const key = ringKey();
+    if (key && !dialIncomplete) safe(() => localStorage.setItem(key, JSON.stringify(items.map(({ uri, title, subtitle, img, kind, source, reason }) => ({ uri, title, subtitle, img, kind, source, reason })))));
+  }
+  function seedRing() {
+    const key = ringKey();
+    if (!key || items.length) return;
+    const kept = safe(() => JSON.parse(localStorage.getItem(key)));
+    if (!Array.isArray(kept)) return;
+    items = kept.filter((it) => typeof it?.uri === 'string' && typeof it.img === 'string' && !taste.hidden(it)).slice(0, SLOTS);
+    if (!items.length) return;
+    buildRing();
+    const cur = items.findIndex((it) => it.uri === P.data?.context?.uri);
+    select(cur >= 0 ? cur : 0, true);
+  }
   async function refreshDial(force = false, selectPlaying = false) {
     if (items.length && !force && performance.now() - lastRefresh < 60000) return;
     if (dialRunning) { dialAgain = true; return; }
@@ -527,6 +547,7 @@
       if (gone || reader !== signIns) return;
       catalogue = result;
       pick(selectPlaying);
+      keepRing();
     } finally {
       dialRunning = false;
       if (dialAgain) {
@@ -1000,11 +1021,13 @@
         dj?.stop();
         history = [];
         if (key) safe(() => localStorage.removeItem(key));
+        safe(() => localStorage.removeItem(ringKey()));
         queueMicrotask(() => { if (!gone && owner === window.__tessListening) applyHides(); });
       } else if (type === 'load' && dialSettled() && isHome() && !document.hidden) pick();
     });
     if (!event) return;
     if (first) {
+      seedRing();
       if (dialSettled()) applyHides();
       else {
         markShelves();
@@ -1022,10 +1045,19 @@
     otd.hidden = true;
     otdDone = false;
     shortcuts.querySelectorAll('.th-choice').forEach(button => button.remove());
+    // another account: its own name and ring, never the last one's
+    firstName = '';
+    safe(() => localStorage.removeItem('tess:firstName'));
+    learnName();
+    items = [];
+    shownKey = '';
+    buildRing();
+    seedRing();
     applyHides();
     scheduleLibRefresh(true, true);
   }
   accountChanged();
+  seedRing();
   window.addEventListener('tess:listening-ready', accountChanged);
   onDispose(() => { offStore?.(); window.removeEventListener('tess:listening-ready', accountChanged); });
   watchMain();

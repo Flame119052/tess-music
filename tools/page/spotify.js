@@ -1803,6 +1803,9 @@
   } else if (scenario === 'recents-hang') {
     Spicetify.Platform.RecentlyPlayedAPI.getContexts = () => new Promise(() => {});
     expose();
+  } else if (scenario === 'lists-hang') {
+    Spicetify.Platform.RecentlyPlayedAPI.getContexts = Spicetify.Platform.LibraryAPI.getContents = () => new Promise(() => {});
+    expose();
   } else if (scenario === 'no-recentlyplayed') {
     delete Spicetify.Platform.RecentlyPlayedAPI;
     expose();
