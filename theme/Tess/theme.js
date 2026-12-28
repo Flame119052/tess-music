@@ -9423,7 +9423,8 @@ Object.defineProperty(window, 'TessTour', {
       const root = column.parentElement;
       column.classList.add('tess-npv-col');
       root.classList.add('tess-npv-root');
-      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); applyNpStyle(); applyGlass(); syncSideCover(); }
+      // after placing: a fresh copy (a live update) may get no further redraw to free the switch in
+      if (root.firstElementChild !== coverWrap) { root.prepend(coverWrap); freeSwitch(); applyNpStyle(); applyGlass(); syncSideCover(); }
       // after "Switch to video" Spotify plays the music video here; let it show, framed like the cover
       const videoMode = [...column.querySelectorAll('button')].some((b) => /switch to audio/i.test(b.textContent || b.getAttribute('aria-label') || ''));
       root.classList.toggle('tess-mv-mode', videoMode);

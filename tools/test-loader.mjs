@@ -582,14 +582,14 @@ console.log('loader mirror tests passed (12 cases)');
   const stored = (run, key) => JSON.parse(run.saved.get(key) || 'null');
   const poll = async (run) => { assert.equal(run.polls.length, 1, 'one timer'); const p = run.polls.shift(); await p.fn(); return run.polls[0].ms; };
 
-  const off = await runLoader({ served });
+  const off = await runLoader({ served, store: { 'tess:live-apply': 0 } });
   await settle();
   assert.equal(off.window.__tessUpdate.offer, null, 'nothing newer, nothing offered');
   assert.equal(await off.window.__tessUpdate.check(), true, 'asking by hand reports that the check worked');
   await publish(b);
   await poll(off);
   assert.deepEqual(JSON.parse(JSON.stringify(off.window.__tessUpdate.offer)), { version: '4.0', notes: ['4.0 notes'], live: false, seconds: 0 });
-  assert.equal(await off.window.__tessUpdate.apply('4.0'), false, 'no live swap without the switch');
+  assert.equal(await off.window.__tessUpdate.apply('4.0'), false, 'no live swap when switched off');
   served.down = true;
   assert.equal(await poll(off), 600000);
   assert.equal(await poll(off), 1200000, 'backs off while GitHub is unreachable');
