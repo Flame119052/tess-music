@@ -610,6 +610,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
     It never touches Paperclip, PostgreSQL, or the Tincan relay. *Trade-off:* running on the same host means `setup.sh`
     runs once with `sudo -E` to create the user and unit, and the provider API quota is shared with other personal Go
     usage, mitigated by the daily cap.
+- **D-246 · 28 Dec 2026 · Owner & Agent** — When macOS blocks Tess, ask at once, a day later, three days after that,
+  then stop (replaces the "ask once" of D-21 and the three-day re-offer of D-121). Theme updates ask too, and music
+  playing no longer hides the question. A grant seen while music plays is remembered and finished at the next pause.
+  Nothing else touches Spotify after the third prompt; `tess update` is the way back. Only the version 3 card is shown,
+  because older ones promised a switch macOS may not list. `tess status` shows the latest release seen, the installed
+  theme files and the running release separately, "unknown" without fresh proof. Considered and cut: rechecking on a
+  timer, a status file between card and helper, and a banner inside Spotify. (#28)
 
 ## Releases and process
 

@@ -124,11 +124,11 @@ version=
 echo "$*" >> "$TESS_TEST_PATCHER_LOG"
 exec "$TESS_TEST_REAL_PATCHER" "$@"
 `, { mode: 0o755 });
-  // The Liquid Glass permission card (tess-invite 2), stood in for by a script that records every time it is opened and
-  // can wait for the person to turn tess-patcher on before answering "Apply".
+  // The Liquid Glass permission card (tess-invite 3), stood in for by a script that records every time it is opened and
+  // can wait for the person to turn tess-patcher on before answering "Try again".
   writeFileSync(join(tess, 'bin', 'tess-invite'), `#!/bin/sh
 case "$1" in
-  --check) echo "tess-invite 2"; exit 0 ;;
+  --check) echo "tess-invite 3"; exit 0 ;;
   permission)
     printf '%s\\n' "$*" >> "$TESS_FAKE_DIR/permissions.log"
     if [ -n "\${TESS_FAKE_APPROVE:-}" ]; then
@@ -233,7 +233,7 @@ let failed = false;
 try {
   const b = makeBox(source, patcherBinary);
   const promptLog = join(b.box, 'prompts.log');
-  const prompts = () => lines(promptLog);
+  const prompts = () => lines(promptLog).filter((line) => line.startsWith('prompt '));
   const cardCalls = () => lines(join(b.box, 'permissions.log'));
   const patcherCalls = () => lines(join(b.box, 'patcher.log'));
   const ran = (needle) => patcherCalls().filter((line) => line.includes(needle)).length;
@@ -261,7 +261,7 @@ try {
   for (let i = 0; i < 4; i += 1) b.run({ TESS_FAKE_PERM_RC: '1' });
   assert.equal(prompts().length, 1, 'four later runs do not ask again');
   assert.equal(cardCalls().length, 1, 'and do not reopen the card');
-  assert.equal(ran('can-write'), 1, 'only the first attempt ever probed, so there is no retry loop');
+  assert.equal(ran('can-write'), 2, 'only the first attempt ever probed (Resources, then Apps), so there is no retry loop');
   assert.equal(ran('backup apply'), 0, 'still no apply');
   assert.equal(treeDigest(b.apps), stock, 'the Apps folder stayed byte-identical after every failed attempt');
   assert.equal(lines(join(b.box, 'osascript.log')).length, 0, 'no plain dialog was used behind the card');
@@ -272,9 +272,13 @@ try {
   assert.equal(treeDigest(b.apps), stock, 'the simulated update put stock files back');
   chflags('uchg', b.apps);
   const approve = join(b.box, 'approve');
-  const child = b.runInBackground({ TESS_FAKE_APPROVE: approve, TESS_FAKE_WAIT_STEPS: '900' });
+  // the request carries over to the new version, so the next question comes on schedule, a day later
+  b.run({ TESS_FAKE_PERM_RC: '1' });
+  assert.equal(prompts().length, 1, 'a Spotify update does not reset the schedule');
+  const tomorrow = String(Math.floor(Date.now() / 1000) + 90000);
+  const child = b.runInBackground({ TESS_FAKE_APPROVE: approve, TESS_FAKE_WAIT_STEPS: '900', TESS_TEST_NOW: tomorrow });
   await waitFor('the permission card', () => prompts().length === 2 && cardCalls().length === 2, 60000);
-  assert.equal(prompts().length, 2, 'the new Spotify version asks exactly once');
+  assert.equal(prompts().length, 2, 'the second prompt comes a day later');
   assert.equal(cardCalls().length, 2, 'and opens the card once');
   assert.equal(treeDigest(b.apps), stock, 'the failed attempt ran before the person answered, Spotify still untouched');
 
@@ -287,7 +291,7 @@ try {
   assert.match(readFileSync(join(b.apps, 'xpui', 'index.html'), 'utf8'), /spicetifyWrapper/, 'Spotify now runs Tess');
   assert.match(readFileSync(join(b.apps, 'xpui', 'extensions', 'theme.js'), 'utf8'), /TESS_BASELINE/, 'the theme reached Spotify');
   assert.equal(prompts().length, 2, 'no extra prompt on the way back');
-  for (const stamp of ['.asked-1.3.14.3001', '.reapply-tried-1.3.14.3001', '.reapply-tried-prefs-1.3.14.3001', '.perm-card-v2-1.3.14.3001']) {
+  for (const stamp of ['permission', 'prompt-owner', '.reapply-tried-prefs-1.3.14.3001']) {
     assert.ok(!existsSync(join(b.state, stamp)), `a successful apply clears the permission stamp ${stamp}`);
   }
   console.log('approved: patched once, stamps cleared');
@@ -430,7 +434,7 @@ try {
     const blockedOut = blockedInstall.output;
     writeFileSync(join(ib.box, 'installer-blocked.log'), blockedOut);
     assert.notEqual(blockedInstall.status, 0, `a blocked installer must refuse, not succeed\n${blockedOut}`);
-    assert.match(blockedOut, /macOS blocked Tess from updating Spotify\. Open System Settings > Privacy & Security > App Management, turn on your terminal app and tess-patcher if it is listed/, `the installer names the permission and where to turn it on; output was:\n${blockedOut}`);
+    assert.match(blockedOut, /macOS blocked Tess from updating Spotify\. Open System Settings > Privacy & Security > App Management\. If your terminal app.*is listed, turn it on/, `the installer names the permission and where to turn it on; output was:\n${blockedOut}`);
     assert.doesNotMatch(blockedOut, /may not open|couldn't put Spotify's files back/, 'and does not scare the person with a put-back failure it never attempted');
     assert.equal(treeDigest(ib.apps), ibStock, 'the blocked install left Spotify byte-identical');
     assert.equal(readdirSync(resources).sort().join('\n'), resourcesBefore, 'nothing beside Apps was left behind');
@@ -488,7 +492,7 @@ try {
   const doctorRun = spawnSync('/bin/zsh', [join(db.tess, 'doctor.sh'), '--report'], { env: db.env, encoding: 'utf8', timeout: 180000 });
   const doctorOut = `${doctorRun.stdout || ''}${doctorRun.stderr || ''}`;
   assert.equal(doctorRun.status, 0, `the doctor report run finishes\n${doctorOut}`);
-  assert.match(doctorOut, /macOS is blocking tess-patcher: System Settings › Privacy & Security › App Management, turn on tess-patcher/, 'the doctor names the block for the person');
+  assert.match(doctorOut, /macOS is blocking tess-patcher: open System Settings › Privacy & Security › App Management/, 'the doctor names the block for the person');
   const reportPath = join(db.tess, 'last-report.json');
   assert.ok(existsSync(reportPath), 'the sandbox doctor writes its health report where the test can read it');
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));
@@ -499,7 +503,7 @@ try {
   assert.ok(!existsSync(`${db.apps}.tess-new`) && !existsSync(`${db.apps}.tess-old`), 'no swap leftovers from the doctor run');
   console.log('doctor: health report names appmgmt=blocked, Spotify untouched');
 
-  console.log('App Management simulation passed (#28): ask once, no loop, untouched while blocked (immutable, read-only and ACL), installer refuses cleanly and repairs a missing Apps folder, doctor reports the block, applies when allowed, survives updates');
+  console.log('App Management simulation passed (#28): asked on schedule, no loop, untouched while blocked (immutable, read-only and ACL), installer refuses cleanly and repairs a missing Apps folder, doctor reports the block, applies when allowed, survives updates');
 } catch (error) {
   failed = true;
   for (const box of boxes) {
