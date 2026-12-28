@@ -163,6 +163,10 @@
         grids.set(img, grid);
         return grid;
       }
+      const vividest = (cells) => {
+        const spread = (c) => { const v = c.match(/\d+/g).map(Number); return Math.max(...v) - Math.min(...v) + Math.max(...v) / 4; };
+        return cells.reduce((best, c) => (spread(c) > spread(best) ? c : best));
+      };
       // Drawn small, as beside the DJ's sleeves, the gaps between grooves are finer than the screen's dots and would shimmer.
       const gaps = () => (page() === 'dj' ? 1.04 : 0.8);
       const grooves = all('.ob-grooves');
@@ -216,7 +220,7 @@
           const grid = gridOf(img);
           for (let i = 0; i < 5; i++) {
             const wave = el('<i class="ob-wave" aria-hidden="true"></i>');
-            wave.style.borderColor = grid ? grid[Math.floor(STOPS * (i + 0.5) / 5) * STOPS + STOPS / 2] : 'rgb(255 255 255 / .2)';
+            wave.style.borderColor = grid ? vividest(grid.slice(Math.floor(STOPS * i / 5) * STOPS, Math.floor(STOPS * (i + 1) / 5) * STOPS)) : 'rgb(255 255 255 / .2)';
             obj.prepend(wave);
             wave.animate([{ transform: 'scale(.86)', opacity: 0 }, { opacity: 0.9, offset: 0.12 }, { transform: 'scale(2.3)', opacity: 0 }], { duration: 2400, delay: i * 130, easing: 'cubic-bezier(.16,.6,.3,1)', fill: 'backwards' }).onfinish = () => wave.remove();
           }
@@ -352,7 +356,7 @@
         }
         if (page() === 'look') {
           one('.ob-song').classList.toggle('on', look === 'vinyl');
-          if (done.has('look')) say(...{ cover: ['The artwork, just as it was made.', 'Your full-screen player will open like this.'], canvas: ['The song’s own moving picture.', 'When it has one. Otherwise, the artwork.'], vinyl: ['The record and its needle.', 'Drag the arm to move through the song.'] }[look]);
+          if (done.has('look')) say(...{ cover: ['The artwork, just as it was made.', 'Your full-screen player will open like this.'], canvas: ['The song’s own moving picture.', 'When it has one. Otherwise, the artwork.'], vinyl: ['Needle and all.', 'Drag the arm to move through the song.'] }[look]);
         }
         film();
       }
