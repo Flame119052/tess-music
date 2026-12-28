@@ -89,7 +89,8 @@ function Invoke-Patcher {
   $ErrorActionPreference = 'Continue'
   # A program Windows refuses to start must not inherit the last one's success.
   $global:LASTEXITCODE = -1
-  $script:PatcherSaid = (& $exe @arguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  try { $script:PatcherSaid = (& $exe @arguments 2>&1 | ForEach-Object { "$_" }) -join "`n" }
+  catch { $script:PatcherSaid = $_.Exception.Message; return -1 }
   return $LASTEXITCODE
 }
 function Invoke-Checked($what, [string[]]$arguments) {
@@ -124,7 +125,7 @@ function Get-Dist($name, $channel, $out) {
 function Test-Signature($verify, $file, $sigFile) {
   $ErrorActionPreference = 'Continue'
   $global:LASTEXITCODE = -1
-  & $verify $file ([IO.File]::ReadAllText($sigFile)).Trim() 2>&1 | Out-Null
+  try { & $verify $file ([IO.File]::ReadAllText($sigFile)).Trim() 2>&1 | Out-Null } catch { return $false }
   return ($LASTEXITCODE -eq 0)
 }
 # The signed parts list for this channel, or an error. Never older than what this PC already installed (rev floor).
