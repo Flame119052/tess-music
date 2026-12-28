@@ -57,6 +57,12 @@ On a branch awaiting review: the playlist shelf is now a still strip of the whol
 library shows Spotify's own recent and top listening under Tess's record. Checked on the stand-in page only. The public
 Web API refused on a real Mac (429) and was dropped; the in-app sources that replaced it are unconfirmed (D-231, D-232).
 
+## Broken on purpose, 28 Dec 2026
+
+Saved settings of the wrong shape, or Spicetify's menu failing, no longer stop Tess half way through starting, and
+unloading a rejected release now removes Home too. `tools/test-break.mjs` covers these on the stand-in page. Nothing
+has run in the real Spotify app.
+
 ## Listening on Home, 27 Dec 2026
 
 The `next/taste` draft on top of `next/all` adds a current-song shortcut, distinct covers, lasting Home

@@ -7,7 +7,13 @@
   const disposers = [];
   const onDispose = (fn) => disposers.push(fn);
   let disposed = false;
-  const self = { dispose: () => { disposed = true; disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} }); } };
+  // Home and the playlist page run as their own scripts. The loader unloads a release through this one call, so it takes
+  // them with it: otherwise a rejected release left its Dial and cards on Spotify with no styling.
+  const self = { dispose: () => {
+    disposed = true;
+    for (const part of [window.__tessHome, window.__tessPlaylist]) { try { part?.dispose?.(); } catch {} }
+    disposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch {} });
+  } };
   window.__tess = self;
 
   // Player.data is not part of ready: Spicetify only sets it once a track is loaded, so a fresh start with
@@ -500,6 +506,14 @@
   };
 
   // ---------------- settings ----------------
+  // What an earlier start saved, or {} when it is unreadable or not an object. A `null` or a `{}` where a list
+  // belongs once stopped Tess half way through starting, and the loader then threw the whole release away.
+  const savedObject = (key) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(key));
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    } catch { return {}; }
+  };
   const DEFAULTS = { videoFullscreen: true, npStyle: 'cover', coverVideo: true, panelVideo: true, artistVideo: true, sideLyrics: true, circadian: true };
   const settings = (() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tess:settings') || '{}') }; } catch { return { ...DEFAULTS }; }
@@ -1468,7 +1482,7 @@
   async function initRest() {
   ensureSpicetifyAnchors();
   every(60000, paintWindow);
-  if (Spicetify.Menu?.Item) addMenuItem();
+  if (Spicetify.Menu?.Item) safe(addMenuItem);
 
   // ---------------- full-screen now playing ----------------
   // Distances are fractions of the record canvas. The bearing is (30,25) and the tip
@@ -3463,7 +3477,7 @@
   const noteEl = q(np, '.tn-note');
 
   // a user's fixes to fallback lyrics, kept per track so his version wins every later play
-  const lyricEdits = (() => { try { return JSON.parse(localStorage.getItem('tess:lyricEdits') || '{}'); } catch { return {}; } })();
+  const lyricEdits = savedObject('tess:lyricEdits');
   const saveLyricEdits = () => { try { localStorage.setItem('tess:lyricEdits', JSON.stringify(lyricEdits)); } catch {} };
   // LRCLIB carries synced lyrics for plenty of songs Spotify has none for; the answer is trusted only
   // when its duration matches the track within two seconds, so a wrong-song hit can't slip in
@@ -3865,7 +3879,7 @@
   // fill shows at once, and only makes up for the frame it takes to reach the screen.
   const LINE_LEAD_MS = 220, WORD_LEAD_MS = 40;
   // re-sync: a per-song offset you nudge with the ± buttons (remembered)
-  const syncOffsets = (() => { try { return JSON.parse(localStorage.getItem('tess:lyricSync') || '{}'); } catch { return {}; } })();
+  const syncOffsets = savedObject('tess:lyricSync');
   const syncOffset = () => syncOffsets[item()?.uri] || 0;
   function nudgeSync(d) {
     const u = item()?.uri; if (!u) return;
@@ -4939,7 +4953,7 @@
     { ready: () => safe(() => Spicetify.Platform?.PlayerAPI), again: () => { followPlayerEvents(); catchMissedSong(); syncState(); renderFlow(); markDjCard(); } },
     { ready: () => window.TessLink?.has('queue'), again: () => { followPlayerEvents(); renderFlow(); markDjCard(); } },
     { ready: () => safe(() => Spicetify.Platform?.RootlistAPI), again: () => { safe(followRootlist); if (!libItems.length) loadLibrary(); } },
-    { ready: () => Spicetify.Menu?.Item, again: addMenuItem },
+    { ready: () => Spicetify.Menu?.Item, again: () => safe(addMenuItem) },
   ].filter((service) => !safe(service.ready));
   if (absent.length) {
     const id = setInterval(() => {
@@ -4979,7 +4993,7 @@
     i._tessKind = k;
     return k;
   };
-  const libFilter = new Set((() => { try { return JSON.parse(localStorage.getItem('tess:libFilter') || 'null'); } catch { return null; } })() || KINDS.map((k) => k[0]));
+  const libFilter = new Set((() => { try { const saved = JSON.parse(localStorage.getItem('tess:libFilter')); return Array.isArray(saved) ? saved : null; } catch { return null; } })() || KINDS.map((k) => k[0]));
   const saveLibFilter = () => { try { localStorage.setItem('tess:libFilter', JSON.stringify([...libFilter])); } catch {} };
 
   const timeline = el(`
@@ -6047,7 +6061,7 @@
     document.querySelectorAll('.tess-hero-bg').forEach((n) => n.classList.remove('tess-hero-bg', 'video-ready'));
   });
 
-  const heroPrefs = () => { try { return JSON.parse(localStorage.getItem('tess:heroPref') || '{}'); } catch { return {}; } };
+  const heroPrefs = () => savedObject('tess:heroPref');
   function placeHeroSwitch(artistUri, fallback) {
     const sw = el('<div class="tess-hero-switch" role="radiogroup" aria-label="Header"><button data-v="photo">Photo</button><button data-v="video">Video</button></div>');
     const current = heroPrefs()[artistUri] === 'photo' ? 'photo' : 'video';
