@@ -1717,6 +1717,19 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   copy it has verified and stored (#323). Swapping it in under the music stays behind a test switch
   (`tess:live-apply`) until a Mac shows playback carries on. While music plays the helper no longer fetches or stages
   the theme. Considered: a push server (not needed); keeping downloaded parts for later (more to re-verify).
+- **D-253 · 28 Dec 2026 · Krish / Agent** — The window's light has one hue (Krish, on a blue-to-purple Home with a brown
+  corner: "it's good for all apart from this case, I don't like this gradient at all"). A cover's three hues used to
+  light three corners, and the Dial's patch or a page's tile could add another. Now the strongest hue lights it alone;
+  a violet cover, or one running from blue to pink, gives a dim greyed tone and a white accent; Spotify's own tiles
+  (Liked Songs, Daily Mix) light nothing, so their page keeps the song's light; and the Dial's patch stays away from a
+  window of another hue. The full-screen player's room keeps every colour of its cover. Considered: a near-black window
+  everywhere (Krish wants the live colour kept); greying every cover with two hues (dulls the ones Krish likes).
+
+- **D-252 · 28 Dec 2026 · Krish** — Tess 3 gives everyone the whole welcome once, existing listeners too, including
+  those who took the last tour or pressed Never show again (`WHATS_NEW.everyone`; a later release leaves it out, and the
+  opt-out holds again). Side A now has the same nine screens for everybody, so the three switches are always there, set
+  as they were left. Considered: clearing `tess:onboarded` (anything that reads it would take an old listener for new).
+
 - **D-250 · 28 Dec 2026 · Owner and Agent** — Every release gets one small card (#323): Skip this time and Never show
   again hide it, and updates still install. It takes no focus, stays quiet over the welcome and What's New, and offers
   Update now only when the loader says a live swap is safe. Considered: a modal sheet (interrupts the music); a native

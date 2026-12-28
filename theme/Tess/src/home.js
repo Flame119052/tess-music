@@ -161,7 +161,7 @@
     const lit = on ? covers[0] || '' : '';
     if (djCard.dataset.lit !== lit) {
       djCard.dataset.lit = lit;
-      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (c && djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c); });
+      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c || 'transparent'); });
     }
   }
   djButton.onclick = () => {
@@ -655,7 +655,8 @@
       if (!art || isCurrent(it)) { unglow(); return; }
       browsed = art;
       window.__tess?.tintOf?.(art).then(c => {
-        if (!c || gone || browsed !== art) return;
+        if (gone || browsed !== art) return;
+        if (!c) return unglow(); // the last cover's patch must not outstay it
         glow.style.backgroundColor = c;
         glow.classList.add('on');
         clearTimeout(glowTimer);
