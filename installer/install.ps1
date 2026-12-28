@@ -6,7 +6,7 @@
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
-  $pin = '57c5783f169a882dae1a25e7cc519f6b760c2c0217a5f13fa567bdb4eb9e37c3'
+  $pin = '5051f909c1169cc8f2caeb1a042226ef14ce4a0417d8fc7ed3de7b8f4f609b64'
   $repo = 'Flame119052/tess-music'
   $test = [bool]$env:TESS_TEST
   # >>> tess script guard (issue #107) >>>
