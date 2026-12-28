@@ -5030,7 +5030,8 @@ Object.defineProperty(window, 'TessTour', {
         layer.classList.remove('on', 'live', 'tried');
         if (opened && !s.full) { closeNP(); opened = false; }
         if (s.full) { opened = true; openNP(s.full); } else s.go?.();
-        const found = await waitFor(() => (mine !== turn ? true : seen(s.at)), 1500);
+        // the full player has to rise and fill first: on a busy Mac that outran a second and a half and lost the step
+        const found = await waitFor(() => (mine !== turn ? true : seen(s.at)), s.full ? 3500 : 1500);
         if (mine !== turn) return;
         if (!found) {
           passed.add(step);
