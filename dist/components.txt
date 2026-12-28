@@ -1,5 +1,5 @@
 updater f248be43d3bea1294dd4d06e0044f5a9030810c03487e1fdfcd5f437f3d29a48 https://github.com/Flame119052/tess-music/releases/download/v0.2.88/tess-updater.sh f248be43d3bea1294dd4d06e0044f5a9030810c03487e1fdfcd5f437f3d29a48
-patcher b2c05b8c67cf09115c66934b488ff0fcabf5dfcf1c9f85613bf84a18b01ced3e https://github.com/Flame119052/tess-music/releases/download/v0.2.77/tess-patcher-macos-universal.tar.gz cf4a3698ad70327b630d5a74e6f63d718be2c16b
+patcher f10b6b0aa3460e5344ed4472b0434a1b22a39267ffeacf7c92bf5de666785ebf https://github.com/Flame119052/tess-music/releases/download/v3.1.0/tess-patcher-macos-universal.tar.gz cf4a3698ad70327b630d01f0f6de961bf406e73e
 wake feee693db9da98aa19c01f0673ef02e05c484b41077d7a38ba007e618a49abca https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-wake.sh feee693db9da98aa19c01f0673ef02e05c484b41077d7a38ba007e618a49abca
 doctor cbf34de327b48fcb6a1ccefdcc9728994436c1649259dff682d59e8256d11180 https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-doctor.sh cbf34de327b48fcb6a1ccefdcc9728994436c1649259dff682d59e8256d11180
 installer 58a601c2ea4328abaf1335717c1ad6bd83a55431796aa35e012b020f39f6fe26 https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-installer.sh 58a601c2ea4328abaf1335717c1ad6bd83a55431796aa35e012b020f39f6fe26
@@ -7,6 +7,6 @@ uninstall 0a2bdbb2d197c379ea7093e0b55ce51ff74b0f73b42a386948ecb3577adcd0c6 https
 command 90672a3834225c5bf68569e222c14a6452c97923dafb9eb670749bed059eb92b https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-command.sh 90672a3834225c5bf68569e222c14a6452c97923dafb9eb670749bed059eb92b
 mini 6799f67c6157c0df57c41775e0965b7cb99f7d0a087129432f50cb5fec4b63b6 https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-mini.zip d4888a576e0e357f55c425e515a6194ac24983efb67b7393e9fa7f58sig1
 invite b90d0e0fe379ca70702210086dfa9db27cbb0673ce3660baa50ad16411560a8c https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-invite e6ee24fdfdc5bf69c53836ab5457befb068ab5faec637f5df6fe1ff3sig1
-theme eefc9405510e0f84acf06b30b155db181c2f7a24db6df27340597c9d60308f87 https://github.com/Flame119052/tess-music/releases/download/v3.0.2/tess-theme.tar.gz 926995296cda7dfe47a68e6ac3e62a779d95055f6738a96d694bb7fdacfb330f
-version 3.0.9
-rev 67
+theme badd177fcaa635093bcc7bfae3f8a9645953cf48282102c5e10a44838987ed47 https://github.com/Flame119052/tess-music/releases/download/v3.1.0/tess-theme.tar.gz 5e3d012181fef49f56bb11ad957d6c3441d55a47b1664e65295f4fbdf38585a8
+version 3.1.0
+rev 68
