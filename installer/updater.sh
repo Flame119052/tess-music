@@ -982,10 +982,11 @@ HB="$STATE/.heartbeat"
 if [ ! -f "$HB" ] || [ -n "$(find "$HB" -mmin +1440 2>/dev/null)" ]; then touch "$HB"; doctor --heartbeat; fi
 
 # --- 2. Tess's own parts --------------------------------------------------------------------------------------------
-# At most every 20 minutes (TESS_FORCE=1 checks now).
+# At most every 20 minutes (TESS_FORCE=1 checks now, and so does a new release seen by wake.sh, once).
 STAMP="$STATE/.checked"
-[ -z "$TESS_FORCE" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
+[ -z "$TESS_FORCE" ] && [ ! -f "$STATE/.wake-hint" ] && [ -f "$STAMP" ] && [ -z "$(find "$STAMP" -mmin +20 2>/dev/null)" ] && exit 0
 touch "$STAMP"
+rm -f "$STATE/.wake-hint"
 usable_executable "$VERIFY" || exit 0
 TMP=$(mktemp -d) || exit 1
 trap 'end_run' EXIT
@@ -1084,6 +1085,11 @@ while read -r name sha url _src; do
   [ -f "$STATE/bad-$name-$sha" ] && { log "$name: skipped known bad $sha"; continue; }
   # While macOS blocks Tess, a new theme waits for the schedule (or a grant) before anything is downloaded or swapped.
   if [ "$name" = theme ] && [ -d "$APPS/xpui" ]; then theme_pending=1; may_try || continue; fi
+  # The theme cannot be switched in under music, so while it plays nothing is fetched or staged for it every run. A
+  # Spotify that macOS will not let Tess change goes on below, so a person listening all evening still hears of it.
+  if [ "$name" = theme ] && [ -d "$APPS/xpui" ] && spotify_running && spotify_playing && usable_executable "$PATCHER" && perm_probe; then
+    perm_set_granted 1; continue
+  fi
   f="$TMP/$name.dl"
   curl -fsSL --max-time 300 "$url" -o "$f" || { problem "$name: download failed"; continue; }
   [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sha" ] || { problem "$name: checksum mismatch; ignored"; continue; }

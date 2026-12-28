@@ -43,11 +43,13 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   const headChildren = [];
   const stockLinks = [{ href: 'https://xpui.app.spotify.com/user.css', disabled: false }];
   const CRASH = Symbol('page-died');
+  const polls = [], announced = [];
   const ctx = vm.createContext({
     console,
     // the loader's 3 s fetch race would also resolve instantly if every timer did: give it real time (crypto is async),
     // while the 500 ms "wait for Spotify" loops are instant
-    setTimeout: (fn, ms) => setTimeout(fn, ms >= 1000 ? 500 : ms === 750 ? 150 : 0),
+    // the update poll (minutes apart) is kept for the test to run by hand
+    setTimeout: (fn, ms) => (ms >= 60000 ? polls.push({ fn, ms }) : setTimeout(fn, ms === 10000 ? 500 : ms >= 1000 ? 500 : ms === 750 ? 150 : 0)),
     clearTimeout,
     AbortController,
     atob, btoa,
@@ -73,6 +75,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
         const text = await mirror?.(url, signal);
         return text == null ? { ok: false } : { ok: true, text: async () => text };
       }
+      if (served.down) return { ok: false };
       const path = url.includes('/dist/') ? url.split('/dist/')[1].split('?')[0] : '';
       if (path !== 'manifest.json') await githubPart?.(signal, url);
       const source = url.startsWith('https://cdn.jsdelivr.net/') ? cdnServed : served;
@@ -96,7 +99,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
       createElement: () => ({}),
       head: { appendChild: () => {} },
     },
-    window: { Spicetify: { Player: { data: {} } }, scheduler: onYield && { yield: () => onYield(saved, checks) } },
+    window: { dispatchEvent: () => announced.push(1), Spicetify: { Player: { data: {} } }, scheduler: onYield && { yield: () => onYield(saved, checks) } },
   });
   // the loader's script tag runs the bundle; in the test the "blob" is the script text
   ctx.document.createElement = (tag) => {
@@ -113,6 +116,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     }
     return node;
   };
+  ctx.Event = class {};
   ctx.document.head = {
     appendChild: (el) => {
       if (el) headChildren.push(el);
@@ -129,7 +133,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   } catch (err) {
     if (err !== CRASH) throw err;
   }
-  return { ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks, checks };
+  return { window: ctx.window, polls, announced, ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks, checks };
 }
 const toStore = (saved) => Object.fromEntries([...saved.entries()].map(([k, v]) => [k, JSON.parse(v)]));
 
@@ -562,3 +566,60 @@ for (const mirrorHasFile of [true, false]) {
 }
 
 console.log('loader mirror tests passed (12 cases)');
+
+// ---- updates while Spotify stays open (#323) ----
+{
+  const themed = async (rev, version, { ready = true } = {}) => {
+    const js = `window.__tessNotes = ["${version} notes"];\n${ready ? 'window.__tessReady = true;' : ''} (window.__ran = window.__ran || []).push('${version}'); // __tessUpdate __tessReady`;
+    const css = `/* ${version} */`;
+    const env = { version, js: 'theme.js', css: 'user.css', jsSha: await sha(js), cssSha: await sha(css), rev };
+    return { manifest: { ...env, channel: 'stable', sig: { js: await sig(js), css: await sig(css), envelope: await sig(JSON.stringify(env)) } }, files: { 'theme.js': js, 'user.css': css } };
+  };
+  const [a, b, c] = [await themed(3, '3.0'), await themed(4, '4.0'), await themed(5, '5.0', { ready: false })];
+  const served = { ...(await serve(a)) };
+  const publish = async (rel) => Object.assign(served, await serve(rel));
+  const settle = () => new Promise((r) => setTimeout(r, 200));
+  const stored = (run, key) => JSON.parse(run.saved.get(key) || 'null');
+  const poll = async (run) => { assert.equal(run.polls.length, 1, 'one timer'); const p = run.polls.shift(); await p.fn(); return run.polls[0].ms; };
+
+  const off = await runLoader({ served });
+  await settle();
+  assert.equal(off.window.__tessUpdate.offer, null, 'nothing newer, nothing offered');
+  await publish(b);
+  await poll(off);
+  assert.deepEqual(JSON.parse(JSON.stringify(off.window.__tessUpdate.offer)), { version: '4.0', notes: ['4.0 notes'], live: false, seconds: 0 });
+  assert.equal(await off.window.__tessUpdate.apply('4.0'), false, 'no live swap without the switch');
+  served.down = true;
+  assert.equal(await poll(off), 600000);
+  assert.equal(await poll(off), 1200000, 'backs off while GitHub is unreachable');
+  served.down = false;
+  assert.equal(await poll(off), 300000, 'and recovers');
+
+  await publish(a);
+  const on = await runLoader({ served, store: { 'tess:live-apply': 1 } });
+  await settle();
+  await publish(b);
+  await poll(on);
+  assert.equal(await on.window.__tessUpdate.apply('9.9'), false, 'only the version on offer');
+  const first = on.window.__tessUpdate.apply('4.0');
+  assert.equal(await on.window.__tessUpdate.apply('4.0'), false, 'a second click is refused');
+  assert.equal(await first, true);
+  assert.equal(stored(on, 'tess:good').version, '4.0');
+  assert.equal(floor(on.saved), 4);
+  assert.equal(on.window.__tessUpdate.offer, null);
+  await publish(c);
+  await poll(on);
+  assert.equal(await on.window.__tessUpdate.apply('5.0'), false, 'a release that never starts');
+  assert.equal(on.window.__tessVersion, '4.0', 'leaves the one before it running');
+  assert.deepEqual([stored(on, 'tess:bad'), stored(on, 'tess:good').version, floor(on.saved), stored(on, 'tess:starting')], ['5.0', '4.0', 4, null]);
+  assert.equal(on.window.__tessUpdate.offer, null, 'and is not offered again');
+
+  // full storage: nothing is offered that could not be stored, and the poll backs off
+  await publish(a);
+  const full = await runLoader({ served, full: (k, v) => k === 'tess:bundle' && v.includes('4.0 notes') });
+  await settle();
+  await publish(b);
+  assert.equal(await poll(full), 600000);
+  assert.equal(full.window.__tessUpdate.offer, null);
+  console.log('loader live update tests passed');
+}

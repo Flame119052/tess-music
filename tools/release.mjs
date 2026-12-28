@@ -35,7 +35,10 @@ const css = readFileSync(`${root}theme/Tess/user.css`, 'utf8');
 const key = createPrivateKey(process.env.TESS_SIGNING_KEY || readFileSync(`${homedir()}/.config/tess-signing/private.pem`));
 const pub = createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
 const sig = (text) => sign(null, Buffer.from(text), key).toString('base64');
-const stamped = `window.__tessVersion = window.__tessVersion === 'baseline' || !window.__tessVersion ? '${version}' : window.__tessVersion;\n${js}`;
+// The update card's lines (#323), signed with the theme. Edit theme/notes.json with each release.
+const notes = JSON.parse(readFileSync(`${root}theme/notes.json`, 'utf8'));
+if (!Array.isArray(notes) || !notes.length || notes.length > 3 || notes.some((n) => typeof n !== 'string')) throw new Error('theme/notes.json needs one to three lines');
+const stamped = `window.__tessVersion = window.__tessVersion === 'baseline' || !window.__tessVersion ? '${version}' : window.__tessVersion;\nwindow.__tessNotes = ${JSON.stringify(notes)};\n${js}`;
 
 // Everything Tess runs on a Mac is signed with one stable identity, "Tess Music" (self-signed). macOS ties a user's
 // approvals (App Management for the patcher, background items for Tess Mini) to it, so they survive every update.
