@@ -585,6 +585,7 @@ console.log('loader mirror tests passed (12 cases)');
   const off = await runLoader({ served });
   await settle();
   assert.equal(off.window.__tessUpdate.offer, null, 'nothing newer, nothing offered');
+  assert.equal(await off.window.__tessUpdate.check(), true, 'asking by hand reports that the check worked');
   await publish(b);
   await poll(off);
   assert.deepEqual(JSON.parse(JSON.stringify(off.window.__tessUpdate.offer)), { version: '4.0', notes: ['4.0 notes'], live: false, seconds: 0 });

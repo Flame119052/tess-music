@@ -354,13 +354,16 @@
       const held = ls('tess:bundle');
       offer(held && (await verified(held)) ? held : null);
     };
-    const check = async () => {
-      if (busy) return;
+    // true once GitHub has answered and anything newer is stored; false when that could not be done
+    let asking = null;
+    const check = () => asking || (asking = look().finally(() => { asking = null; }));
+    const look = async () => {
+      if (busy) return false;
       busy = true;
       const abort = new AbortController();
       const timeout = setTimeout(() => abort.abort(), 10000);
       try {
-        if (channelNow() !== channel) return offer(null);
+        if (channelNow() !== channel) { offer(null); return false; }
         // The raw address has no hourly limit, unlike the API. It only hints: fetchRelease verifies everything.
         const m = JSON.parse(await text(`https://raw.githubusercontent.com/${REPO}/${channel}/dist/manifest.json`, { signal: abort.signal, cache: 'no-store' }));
         if (Number(m.rev) > Math.max(Number(current.rev), Number(staged?.rev) || 0)) {
@@ -369,8 +372,10 @@
           if (Number(staged?.rev) !== Number(m.rev)) throw new Error('not stored');
         }
         wait = EVERY;
+        return true;
       } catch {
         wait = Math.min(wait * 2, 3600000);
+        return false;
       } finally {
         clearTimeout(timeout);
         busy = false;
@@ -412,6 +417,8 @@
         await offerStored();
       }
     };
+    // the listener asked: the same verified check, without waiting for the timer
+    api.check = check;
     window.__tessUpdate = api;
     // one timer for the life of the page; it backs off while GitHub cannot be reached
     const tick = async () => { await check(); setTimeout(tick, wait); };
