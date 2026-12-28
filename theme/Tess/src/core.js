@@ -1482,7 +1482,7 @@
   async function initRest() {
   ensureSpicetifyAnchors();
   every(60000, paintWindow);
-  if (Spicetify.Menu?.Item) safe(addMenuItem);
+  safe(() => { if (Spicetify.Menu?.Item) addMenuItem(); });
 
   // ---------------- full-screen now playing ----------------
   // Distances are fractions of the record canvas. The bearing is (30,25) and the tip
@@ -3879,7 +3879,8 @@
   // fill shows at once, and only makes up for the frame it takes to reach the screen.
   const LINE_LEAD_MS = 220, WORD_LEAD_MS = 40;
   // re-sync: a per-song offset you nudge with the ± buttons (remembered)
-  const syncOffsets = savedObject('tess:lyricSync');
+  // only numbers: a saved string or object stopped startup where the offset is written out
+  const syncOffsets = Object.fromEntries(Object.entries(savedObject('tess:lyricSync')).filter(([, v]) => Number.isFinite(v)));
   const syncOffset = () => syncOffsets[item()?.uri] || 0;
   function nudgeSync(d) {
     const u = item()?.uri; if (!u) return;
