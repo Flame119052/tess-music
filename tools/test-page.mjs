@@ -226,6 +226,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   t.after(() => browser.close());
   let testIdx = 0, ran = 0;
   const webglOnly = !!process.env.WEBGL_ONLY;
+  const changes = (logs) => logs.filter((line) => !line.includes('/color-lyrics/'));
   const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true, webgl = false } = {}) => {
     const idx = testIdx++;
     if (shard && idx % shard.total !== shard.index) return Promise.resolve();
@@ -838,6 +839,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const m = await armInsidePanel(page, '.tess-cover-wrap .tn-arm');
       assert.ok(m.arm.left >= m.panel.left - 0.5 && m.arm.right <= m.panel.right + 0.5 && m.arm.top >= m.panel.top - 0.5 && m.arm.bottom <= m.panel.bottom + 0.5, `the arm ends up inside the widened panel (arm ${JSON.stringify(m.arm)}, panel ${JSON.stringify(m.panel)})`);
     }),
+    // the arm tests read logs through `changes`: the next song's words are fetched ahead (core.js lyricsAhead) at any moment
     it('the side arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
       const sel = '.tess-cover-wrap .tn-arm';
       assert.ok(await page.until('document.querySelector(".tess-cover-wrap .tess-side-look button[data-look=vinyl]")', 4000));
@@ -847,8 +849,6 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 250);
       const before = await armState(page, sel);
       assert.equal(before.paused, false);
-      // reading the next song's words ahead of time (core.js lyricsAhead) can land in here and changes nothing
-      const changes = (logs) => logs.filter((line) => !line.includes('/color-lyrics/'));
       const checkBack = async (why) => {
         const s = await armState(page, sel);
         assert.equal(s.held, false, `${why}: the arm lets go`);
@@ -906,7 +906,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.equal(afterUnload.held, false, 'unload lets go');
       assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
-      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.deepEqual(changes(afterUnload.logs), [], 'unload does not seek or pause');
       assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
     }),
     it('the full-screen arm lets go on cancel, lost capture, blur, hiding and unload without changing playback', 'normal', async (page) => {
@@ -922,7 +922,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const s = await armState(page, sel);
         assert.equal(s.held, false, `${why}: the arm lets go`);
         assert.equal(s.paused, false, `${why}: playback stays playing`);
-        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.deepEqual(changes(s.logs), [], `${why}: playback was not changed`);
         assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
       };
       const reset = () => page.run('__fake.logs.length = 0');
@@ -955,7 +955,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.equal(afterUnload.held, false, 'unload lets go');
       assert.equal(afterUnload.paused, false, 'unload changes nothing about playback');
-      assert.deepEqual(afterUnload.logs, [], 'unload does not seek or pause');
+      assert.deepEqual(changes(afterUnload.logs), [], 'unload does not seek or pause');
       assert.ok(Math.abs(afterUnload.angle - songBeforeUnload.angle) < 5 && Math.abs(afterUnload.angle - 20) > 4, `unload puts the arm back where the song is (${songBeforeUnload.angle} -> ${afterUnload.angle})`);
     }),
     it('the full-screen arm still lifts to pause and drops to play', 'normal', async (page) => {
