@@ -1434,6 +1434,45 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.match(await page.run('getComputedStyle(document.querySelector("#tess-np .tn-vol")).backgroundImage'), /linear-gradient/);
       assert.deepEqual([scrub !== 'rgba(255, 255, 255, 0.88)', look !== 'rgba(255, 255, 255, 0.92)'], [true, true]);
     }),
+    it('no cover and no tile of Spotify\'s ever lights the window with a gradient of several hues, or with blue and purple', 'normal', async (page) => {
+      const field = `(() => {
+        const c = document.querySelector('#tess-ambient canvas.on'); if (!c) return null;
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, hues = [];
+        let chroma = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const [r, g, b] = [d[i], d[i + 1], d[i + 2]], hi = Math.max(r, g, b), c = hi - Math.min(r, g, b);
+          chroma = Math.max(chroma, c);
+          if (c > 14) hues.push(60 * (hi === r ? ((g - b) / c + 6) % 6 : hi === g ? (b - r) / c + 2 : (r - g) / c + 4));
+        }
+        const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+        return { chroma, spread: Math.round(Math.max(0, ...hues.map((h) => apart(h, hues[0])))), accent: document.documentElement.style.getPropertyValue('--tess-accent') };
+      })()`;
+      const two = (a, b) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${a}"/><rect y="170" width="300" height="130" fill="${b}"/></svg>`)}`;
+      const covers = { tile: '/art/liked.svg', dusk: '/art/photo.svg', violet: two('#7a3cff', '#5a20c8'), 'blue and purple': two('#2450d8', '#9a30d0'), 'red and green': two('#d02a20', '#1f9a4a'), orange: two('#e8702a', '#c85a18') };
+      const seen = {};
+      let n = 0;
+      for (const [name, url] of Object.entries(covers)) {
+        await page.run(`(() => { const t = __fake.tracks.t1, url = new URL(${JSON.stringify(url)}, location.origin).href; __fake.setTrack({ ...t, uri: 'spotify:track:hue${n++}', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
+        await settle(page, 1300);
+        seen[name] = await page.run(field);
+      }
+      for (const [name, s] of Object.entries(seen)) assert.ok(s.spread <= 25, `${name}: one hue, not ${s.spread} degrees of them`);
+      for (const name of ['tile', 'dusk', 'violet', 'blue and purple']) {
+        assert.ok(seen[name].chroma <= 24, `${name} gives a calm tone: ${seen[name].chroma}`);
+        assert.equal(seen[name].accent, '#fff', `${name} turns nothing lavender`);
+      }
+      for (const name of ['red and green', 'orange']) {
+        assert.ok(seen[name].chroma > 55, `${name} still lights the window richly: ${seen[name].chroma}`);
+        assert.match(seen[name].accent, /^hsl/);
+      }
+      // the Liked Songs page asks for its tile's light, and Home's Dial for its patch: the orange song keeps the window
+      await page.run('__tess.light("https://misc.scdn.co/liked-songs/liked-songs-300.jpg")');
+      await settle(page, 1300);
+      assert.deepEqual(await page.run(field), seen.orange, 'the song still lights it');
+      for (const url of ['https://misc.scdn.co/liked-songs/liked-songs-300.jpg', 'https://daily-mix.scdn.co/covers/1.jpg', 'https://pickasso.spotifycdn.com/image/x']) assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(url)})`), '', url);
+      assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(two('#1f9a4a', '#177a3a'))})`), '', 'no green patch on an orange window');
+      assert.match(await page.run(`__tess.tintOf(${JSON.stringify(two('#d8501a', '#b04010'))})`), /^rgb/, 'one of the same hue is welcome');
+    }),
     // ---- the things that should feel real ----
     it('the record has weight, catches the light, and turns under the hand on the progress line', 'long-queue', async (page) => {
       await openPlayer(page);
@@ -4140,7 +4179,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     it('with nothing playing the tour still works', 'nothing-playing', async (page) => {
       await page.run('__tess.debug.whatsNew()');
       assert.ok(await page.until('document.getElementById("tess-welcome")'));
-      for (let n = 0; n < 9 && await page.run('!!document.getElementById("tess-welcome") && !document.querySelector("#tess-welcome.bye")'); n++) await page.run(nextScreen);
+      for (let n = 0; n < 12 && await page.run('!!document.getElementById("tess-welcome") && !document.querySelector("#tess-welcome.bye")'); n++) await page.run(nextScreen);
       assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
     }),
     it('the welcome leaves out a song whose cover will not load', 'welcome', async (page) => {
@@ -4246,10 +4285,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     }),
     it('What\'s New is side A, shown once, and flips to side B', 'whatsnew-auto', async (page) => {
       assert.ok(await page.until('document.getElementById("tess-welcome")?.dataset.kind === "update"'));
-      assert.equal(await page.run('document.querySelectorAll("#tess-welcome .ob-line i").length'), 8);
+      assert.equal(await page.run('document.querySelectorAll("#tess-welcome .ob-line i").length'), 9);
       await page.press('Enter');
-      assert.ok(await page.until('document.querySelector("#tess-welcome h1").textContent === "Tess, redesigned."'));
-      for (let n = 0; n < 7; n++) await page.press('ArrowRight');
+      assert.ok(await page.until('document.querySelector("#tess-welcome h1").textContent === "Welcome to Tess 3."'));
+      for (let n = 0; n < 8; n++) await page.press('ArrowRight');
       assert.equal(await page.run(onScreen), 'done');
       await page.run('document.querySelector("#tess-welcome .ob-flipside").click()');
       assert.ok(await page.until(stepReady, 9000), 'the record turns over to side B');
@@ -4262,6 +4301,42 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await wait(500);
       assert.ok(await page.run('!document.getElementById("tess-welcome")'), 'closed once, it does not come back');
     }),
+    it('Tess 3 gives everyone the whole welcome once, whatever they saw or turned off before, and keeps their settings', 'whatsnew-auto', async (page) => {
+      const kept = { circadian: false, sideLyrics: false, artistVideo: true, npStyle: 'vinyl', coverVideo: false, updateNotes: false };
+      const reload = async () => {
+        const again = page.loaded();
+        await page.send('Page.navigate', { url: await page.run('(() => { const u = new URL(location.href); u.searchParams.set("keep", "1"); u.searchParams.set("n", Date.now()); return u.href; })()') });
+        await again;
+        assert.ok(await page.until('window.__tessReady', 14000));
+      };
+      const saved = async () => { const all = await page.run('JSON.parse(localStorage.getItem("tess:settings"))'); return Object.fromEntries(Object.keys(kept).map((k) => [k, all[k]])); };
+      // someone who took the last tour, and then pressed Never show again on an update card
+      await page.run(`localStorage.setItem('tess:settings', ${JSON.stringify(JSON.stringify(kept))}); localStorage.setItem('tess:seen-release', 'redesign-2026-12')`);
+      await reload();
+      assert.ok(await page.until('document.getElementById("tess-welcome")', 4000), 'they get it too');
+      assert.ok(await page.run('!document.querySelector("#tess-welcome .ob-never")'), 'and are not asked again what they have already turned off');
+      const visited = [];
+      for (let n = 0; n < 12; n++) {
+        const at = await page.run(onScreen);
+        if (!visited.includes(at)) visited.push(at);
+        if (at === 'window') {
+          assert.deepEqual(await page.run('Object.fromEntries([...document.querySelectorAll("#tess-welcome input[data-key]")].map((n) => [n.dataset.key, n.checked]))'), { circadian: false, artistVideo: true, sideLyrics: false }, 'the switches stand where they were left');
+          if (process.env.SHOTS) { await settle(page, 1500); writeFileSync(join(process.env.SHOTS, 'tess3-switches.png'), await page.screenshot()); }
+        }
+        if (at === 'done') break;
+        await page.press('ArrowRight');
+      }
+      assert.deepEqual(visited, ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done']);
+      assert.ok(await page.run('document.querySelector("#tess-welcome .ob-flipside").checkVisibility()'), 'side B is offered');
+      assert.equal(await page.run('document.getElementById("tess-update")'), null, 'no card on top of it');
+      await page.press('Escape');
+      assert.ok(await page.until('!document.getElementById("tess-welcome")', 1500));
+      assert.deepEqual(await saved(), kept, 'nothing they had chosen changed');
+      await reload();
+      await settle(page, 500);
+      assert.equal(await page.run('document.querySelector("#tess-welcome, #tess-update")'), null, 'closed once, neither comes back');
+      assert.deepEqual(await saved(), kept);
+    }, { first: 'window.__tessVersion = "3.0.0";' }),
     it('both sides are found again by searching for tess', 'normal', async (page) => {
       const pick = async (name) => {
         await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))');

@@ -4272,7 +4272,7 @@ Object.defineProperty(window, 'TessTour', {
         done: { title: 'That\u2019s side A.', text: 'Side B walks you round the real thing: Home, your library, the player. About a minute, and you can leave any time.',
           under: `<button type="button" class="ob-flipside">Flip to side B</button><p class="ob-note">${fresh ? '' : news.also + ' '}Both sides stay in search: press <kbd>\u2318</kbd> <kbd>K</kbd> and type \u201ctess\u201d.</p>` },
       };
-      const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', ...(fresh ? ['window'] : []), 'done'];
+      const names = ['needle', 'look', 'lyrics', 'dial', 'run', 'dj', 'mini', 'window', 'done'];
       const ART = '<img class="ob-art" alt="" draggable="false">';
       const sheet = mount(el(`
         <div id="tess-welcome" class="dark" data-kind="${kind}" role="dialog" aria-modal="true" aria-label="${fresh ? 'Welcome to Tess' : 'What\u2019s new in Tess'}">
@@ -4292,8 +4292,8 @@ Object.defineProperty(window, 'TessTour', {
               <div class="ob-djbar"><p role="status"></p><button type="button" class="ob-dj-skip">${I.next}<span>Skip</span></button></div></section>
             <section class="ob-scene" data-page="mini"><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="ob-win" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
               <button type="button" class="ob-mini" aria-label="Move the little player">${ART}<span class="ob-mglass"><b class="ob-name"></b><small class="ob-by"></small><em></em><span class="ob-keys">${I.prev}${I.pause}${I.next}</span></span></button></section>
-            ${fresh ? `<section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
-              <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>` : ''}
+            <section class="ob-scene" data-page="window" aria-hidden="true"><div class="ob-app"><div class="ob-lib">${'<span><img alt="" draggable="false"><i></i></span>'.repeat(6)}</div>
+              <div class="ob-page"><span class="ob-pic">${ART}</span><b></b>${'<i></i>'.repeat(4)}</div><div class="ob-panel">${ART}${LINES.map((line) => `<b>${line}</b>`).join('')}</div><u>${ART}<i></i></u></div></section>
             <div class="ob-song" aria-hidden="true"><i></i><span></span></div>
           </div>
           <div class="ob-words" tabindex="-1">
@@ -4736,7 +4736,7 @@ Object.defineProperty(window, 'TessTour', {
 
       // ---- the switches, on a small window that answers them
       const app = one('.ob-app');
-      const showSwitches = () => { if (app) for (const key of ['circadian', 'artistVideo', 'sideLyrics']) app.toggleAttribute('data-' + key.toLowerCase(), !!settings[key]); };
+      const showSwitches = () => { for (const key of ['circadian', 'artistVideo', 'sideLyrics']) app.toggleAttribute('data-' + key.toLowerCase(), !!settings[key]); };
 
       // ---- the covers, whenever the song changes
       function paint() {
@@ -4769,7 +4769,7 @@ Object.defineProperty(window, 'TessTour', {
             // not under a hand that is turning them: then the next screen does it
             if (['dial', 'run', 'dj'].includes(page())) stale = true; else return paint();
           }
-          images.forEach((img, i) => { const [, h] = paletteOf(img).accent.match(/hsl\((\d+)/) || []; if (h) hue.set(songs[i].art, +h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
+          images.forEach((img, i) => { const { hue: h } = paletteOf(img); if (h !== null) hue.set(songs[i].art, h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
           bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
         });
         enter(true);
@@ -4799,7 +4799,7 @@ Object.defineProperty(window, 'TessTour', {
       }
       function buttons() {
         const end = page() === 'done', waiting = page() === 'needle' && !dropped;
-        one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? (fresh ? 'Start listening' : 'Done') : 'Continue';
+        one('.ob-next').textContent = waiting ? 'Drop it for me' : end ? 'Start listening' : 'Continue';
         one('.ob-back').hidden = step === 0;
         one('.ob-skip').hidden = end;
         if (quiet) one('.ob-never').hidden = step > 0; // asked once: later it would lie on the lit record
@@ -5532,13 +5532,27 @@ Object.defineProperty(window, 'TessTour', {
     }
     return low;
   }
-  function makePalette(hues, coloured) {
+  // One hue lights the window at a time: a dusk photo's blue, purple and brown in three corners read as an invented
+  // gradient (D-253). Violet looks invented even alone, and so does blue running to pink: such a cover gives one
+  // dim, greyed tone and a white accent. The full-screen player's room keeps all of a cover's colours.
+  const cold = ([h]) => h >= 200 && h <= 350;
+  const invented = (hues) => (hues[0][0] >= 240 && hues[0][0] <= 320) || (cold(hues[0]) && cold(hues[1] || [0]));
+  const near = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b)) < 45;
+  function windowLight(hues, calm) {
+    const [h, s] = hues[0], sat = calm ? 0.16 : s, dim = calm ? 0.6 : 1;
+    const shade = (hue, k) => hslRgb(hue, sat, deepest(hue, sat) * dim * k);
+    return { base: shade(h, 0.34), lights: [0, 8, 352].map((turn, i) => shade(calm ? h : (h + turn) % 360, [1, 0.94, 0.86][i])) };
+  }
+  function makePalette(hues, coloured, calm = false) {
     const [h, s] = hues[0];
     // the accent is read as text and as a thin line on those colours, so it is lifted until it is bright enough
     let lift = 0.6;
     while (coloured && lift < 0.95 && luminance(hslRgb(h, Math.max(0.6, s), lift)) < 0.42) lift += 0.02;
     return {
-      accent: coloured ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
+      hue: coloured ? h : null,
+      calm,
+      window: windowLight(hues, calm),
+      accent: coloured && !calm ? `hsl(${h} ${Math.round(Math.max(0.6, s) * 100)}% ${Math.round(lift * 100)}%)` : '#fff',
       base: hslRgb(h, s, deepest(h, s) * 0.34),
       lights: hues.map(([hue, sat], i) => hslRgb(hue, sat, deepest(hue, sat) * [1, 0.94, 0.86][i])),
     };
@@ -5566,17 +5580,17 @@ Object.defineProperty(window, 'TessTour', {
       if (total > 2) {
         const ranked = bins.map((bin, i) => ({ ...bin, score: bin.w + (bins[(i + 1) % 24].w + bins[(i + 23) % 24].w) / 2 }))
           .filter((bin) => bin.w > 0).sort((a, b) => b.score - a.score);
-        const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
         const hues = [];
         for (const bin of ranked) {
           const h = Math.round(bin.h / bin.w), s = Math.min(0.9, Math.max(0.65, bin.s / bin.w));
-          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => apart(other, h) < 45))) continue;
+          if (hues.length && (bin.score < ranked[0].score * 0.08 || hues.some(([other]) => near(other, h)))) continue;
           hues.push([h, s]);
           if (hues.length === 3) break;
         }
+        const calm = invented(hues);
         // a cover of one colour gets no second one: only near shades of it
         for (const turn of [8, 352]) if (hues.length < 3) hues.push([(hues[0][0] + turn) % 360, hues[0][1]]);
-        found = makePalette(hues, true);
+        found = makePalette(hues, true, calm);
       }
     } catch {}
     palettes.set(img, found);
@@ -5625,8 +5639,9 @@ Object.defineProperty(window, 'TessTour', {
   // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
   // a build is pushed, and declaring a release copies that build unchanged.
   const WHATS_NEW = {
-    id: 'redesign-2026-12',
-    title: 'Tess, redesigned.',
+    id: 'tess-3',
+    everyone: true, // also those who pressed Never show again: only for a release that starts Tess afresh
+    title: 'Welcome to Tess 3.',
     subtitle: 'The whole window now takes its light from the song.',
     also: 'Also new: menus in the song\u2019s colour, and a queue you can scroll back through.',
   };
@@ -6381,10 +6396,20 @@ Object.defineProperty(window, 'TessTour', {
   let pageLight = '', restLight = '';
   const lightNow = () => pageLight || artUrl() || restLight;
   const relight = () => { const url = lightNow(); loadArt(url).then((img) => { if (url === lightNow()) paintAmbient(url, img); }); };
-  self.light = (url = '') => { if (url !== pageLight) { pageLight = url; relight(); } };
-  // a cover's strongest deep colour, for Home's own patches of light
-  self.tintOf = (url) => loadArt(url).then((img) => img && `rgb(${paletteOf(img).lights[0]})`);
-  self.restLight = (url = '') => { if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
+  // Spotify's own tiles (Liked Songs, Daily Mix, the DJ) are no artwork: they come from servers of their own, not the ones
+  // that hold covers, and their stock blue and purple must never light anything.
+  const artwork = (url) => (/^https?:\/\/(?!i\.|mosaic\.|image-cdn)[\w-]+\.(scdn\.co|spotifycdn\.com)\/|\/liked-songs/.test(url) ? '' : url || '');
+  self.light = (url = '') => { url = artwork(url); if (url !== pageLight) { pageLight = url; relight(); } };
+  // A cover's strongest deep colour, for Home's own patches of light. None beside a window of another hue, or the two
+  // together are the gradient the window itself may not have.
+  self.tintOf = async (url) => {
+    const [img, lit] = await Promise.all([loadArt(artwork(url)), loadArt(lightNow())]);
+    if (!img) return '';
+    const own = paletteOf(img), room = paletteOf(lit);
+    const clash = !own.calm && !room.calm && own.hue !== null && room.hue !== null && !near(own.hue, room.hue);
+    return clash ? '' : `rgb(${own.window.lights[0]})`;
+  };
+  self.restLight = (url = '') => { url = artwork(url); if (url !== restLight) { restLight = url; if (!pageLight && !artUrl()) relight(); } };
   const ambient = el(`<div id="tess-ambient" aria-hidden="true"><canvas width="96" height="60"></canvas><canvas width="0" height="0" hidden></canvas><i></i></div>`);
   const AMBIENT_SPOTS = [[0.24, 0.16, 0.62], [0.82, 0.22, 0.56], [0.55, 0.66, 0.5]];
   let ambientArt = null, ambientRest = 0, ambientHide = 0, ambientSuppressed = false;
@@ -6415,7 +6440,7 @@ Object.defineProperty(window, 'TessTour', {
     if (img) {
       if (canvas.width !== 96 || canvas.height !== 60) { canvas.width = 96; canvas.height = 60; }
       canvas.hidden = false;
-      paintField(canvas, paletteOf(img), AMBIENT_SPOTS);
+      paintField(canvas, paletteOf(img).window, AMBIENT_SPOTS);
     }
     for (const c of ambient.querySelectorAll('canvas')) c.classList.toggle('on', !!img && c === canvas);
     if (!first) ambient.classList.toggle('second');
@@ -7957,10 +7982,10 @@ Object.defineProperty(window, 'TessTour', {
   function whatsNew(force = false) {
     if (!force) {
       try {
-        if (!settings.updateNotes || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
+        if (!(settings.updateNotes || WHATS_NEW.everyone) || localStorage.getItem('tess:onboarded') !== '1' || localStorage.getItem('tess:seen-release') === WHATS_NEW.id) return;
       } catch { return; }
     }
-    tour().sideA('update', !force);
+    tour().sideA('update', !force && settings.updateNotes);
   }
 
   // ---------------- update card (#323) ----------------
@@ -12797,7 +12822,7 @@ Object.defineProperty(window, 'TessDialPick', {
     const lit = on ? covers[0] || '' : '';
     if (djCard.dataset.lit !== lit) {
       djCard.dataset.lit = lit;
-      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (c && djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c); });
+      if (lit) window.__tess?.tintOf?.(lit).then(c => { if (djCard.dataset.lit === lit) djCard.style.setProperty('--dj-light', c || 'transparent'); });
     }
   }
   djButton.onclick = () => {
@@ -13291,7 +13316,8 @@ Object.defineProperty(window, 'TessDialPick', {
       if (!art || isCurrent(it)) { unglow(); return; }
       browsed = art;
       window.__tess?.tintOf?.(art).then(c => {
-        if (!c || gone || browsed !== art) return;
+        if (gone || browsed !== art) return;
+        if (!c) return unglow(); // the last cover's patch must not outstay it
         glow.style.backgroundColor = c;
         glow.classList.add('on');
         clearTimeout(glowTimer);
