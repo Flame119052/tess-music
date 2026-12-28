@@ -1701,7 +1701,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   treats two quick clicks as a double click only when both landed on the same cover, and the Previous and Next
   drawings are centred by their outlines, not nudged by eye. Considered: a filled circle for "on"; an optical nudge
   for the two triangles.
-- **D-243 · 27 Dec 2026 · Agent (awaiting Krish)** — The welcome and What's New are a record with two sides
+- **D-243 · 27 Dec 2026 · Agent (Krish approved the design "for now", 28 Dec)** — The welcome and What's New are a record with two sides
   (`src/tour.js`, read only when first opened). Side A is one record that stays on screen from the first moment to the
   last and turns into each thing being taught: you drop its needle and the song's colours run round its first grooves, flip it
   into a cover, sing from a line, turn it as the Dial, skip on Tess DJ, carry the little player. Side B, optional, walks

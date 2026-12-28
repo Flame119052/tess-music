@@ -766,7 +766,9 @@
           localStorage.setItem('tess:seen-release', news.id);
         } catch {}
         sheet.classList.add('bye');
-        setTimeout(() => { sheet.remove(); after?.(); }, reduced() ? 0 : 380);
+        // Tess can be unloaded while the sheet fades: then nothing may follow, least of all side B with its hold on the keys
+        const leaving = setTimeout(() => { endA = null; sheet.remove(); after?.(); }, reduced() ? 0 : 380);
+        endA = (gone) => { if (gone === true) { endA = null; clearTimeout(leaving); sheet.remove(); } };
         if (!after && previous?.isConnected && previous !== document.body) { try { previous.focus({ preventScroll: true }); } catch {} }
       }
       endA = finish;
@@ -872,10 +874,11 @@
       }
       // look at the control once the press it was given has been dealt with
       const check = () => { if (!now().seen || tried || checkFrame) return; checkFrame = requestAnimationFrame(() => { checkFrame = 0; if (endB && now().seen && now().seen() !== before) yes(); }); };
+      const reach = (to, way) => { while (passed.has(to)) to += way; return to; };
       async function show(to, way = 1) {
+        to = reach(to, way);
+        if (to < 0) return; // nowhere to go: whatever is being shown or looked for carries on
         const mine = ++turn;
-        while (passed.has(to)) to += way;
-        if (to < 0) return;
         if (to >= steps.length) return finish();
         step = to;
         const s = steps[step];
@@ -887,7 +890,11 @@
         if (s.full) { opened = true; openNP(s.full); } else s.go?.();
         const found = await waitFor(() => (mine !== turn ? true : seen(s.at)), 1500);
         if (mine !== turn) return;
-        if (!found) { passed.add(step); return show(step + way, way); }
+        if (!found) {
+          passed.add(step);
+          // everything before it has gone too: turn round, back to where Back was pressed
+          return way < 0 && reach(step - 1, -1) < 0 ? show(step + 1) : show(step + way, way);
+        }
         const first = found.getBoundingClientRect();
         if (first.bottom > innerHeight || first.top < 0) found.scrollIntoView({ block: first.height > innerHeight * 0.8 ? 'start' : 'center', behavior: 'instant' });
         // wait for it to stop moving (the player rising, a page settling), at most a second
@@ -906,7 +913,7 @@
         card.querySelector('h2').textContent = s.title;
         card.querySelector('#tg-text').innerHTML = s.text;
         layer.querySelector('.tg-line i').style.transform = `scaleX(${(step + 1) / steps.length})`;
-        btn('back').hidden = step === 0;
+        btn('back').hidden = reach(step - 1, -1) < 0;
         btn('show').hidden = !s.show && !s.catch && !s.key;
         btn('next').textContent = step === steps.length - 1 ? 'Done' : 'Next';
         layer.dataset.step = s.id;
