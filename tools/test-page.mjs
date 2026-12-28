@@ -847,11 +847,13 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 250);
       const before = await armState(page, sel);
       assert.equal(before.paused, false);
+      // reading the next song's words ahead of time (core.js lyricsAhead) can land in here and changes nothing
+      const changes = (logs) => logs.filter((line) => !line.includes('/color-lyrics/'));
       const checkBack = async (why) => {
         const s = await armState(page, sel);
         assert.equal(s.held, false, `${why}: the arm lets go`);
         assert.equal(s.paused, false, `${why}: playback stays playing`);
-        assert.deepEqual(s.logs, [], `${why}: playback was not changed`);
+        assert.deepEqual(changes(s.logs), [], `${why}: playback was not changed`);
         assert.ok(Math.abs(s.angle - before.angle) < 5 && Math.abs(s.angle - 20) > 4, `${why}: the arm returns to the song position (${before.angle} -> ${s.angle})`);
       };
       const reset = () => page.run('__fake.logs.length = 0');
@@ -880,7 +882,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await armUp(page, sel, 2);
       assert.equal(await page.run(`document.querySelector('${sel}').classList.contains('held')`), true, 'another pointer cannot drop the held arm');
       assert.equal(await page.run('__fake.state.paused'), false);
-      assert.deepEqual(await page.run('__fake.logs'), []);
+      assert.deepEqual(changes(await page.run('__fake.logs')), []);
       await page.run(`document.querySelector('${sel}').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))`);
       await checkBack('ignored pointer then cancel');
       await reset();
