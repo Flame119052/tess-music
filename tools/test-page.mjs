@@ -246,6 +246,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   };
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
+  // where the n-th letter of a line made of several text pieces is, as a Range wants it
+  const letterAt = `((line, n) => { const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT); let node; while ((node = walk.nextNode()) && n > node.length) n -= node.length; return [node, n]; })`;
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
   const homeRead = '__tessHome.debug.reads().dial !== "pending"';
   const windows = { first: "Object.defineProperty(navigator, 'platform', { value: 'Win32' })" };
@@ -5264,6 +5266,37 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     })),
+    // Spotify's own bar links the song's names and has the song menu on right-click; Tess's bar had neither.
+    it('the song\u2019s names open their pages and right-click asks Spotify for its song menu', 'normal', async (page) => {
+      const { click } = hands(page);
+      const pushes = () => page.run(`(__fake.logs || []).filter((l) => l.startsWith('push'))`);
+      const titleBefore = await page.run(title);
+      await page.run('__fake.logs = []');
+      await click('#tess-bar .tb-sub a');
+      assert.deepEqual(await pushes(), ['push /artist/artt1']);
+      await click('#tess-bar .tb-title a');
+      assert.deepEqual((await pushes()).slice(1), ['push /album/albt1']);
+      assert.equal(await page.run(title), titleBefore, 'the words are the same');
+      await click('#tess-bar .tb-lyrics');
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 2000));
+      await settle(page, 700);
+      await click('#tess-np .tn-text p a');
+      assert.ok(await page.until('!document.getElementById("tess-np").classList.contains("open")', 2000), 'the player makes way for the page');
+      assert.deepEqual((await pushes()).slice(2), ['push /artist/artt1']);
+      const rightClick = `document.querySelector('#tess-bar .tb-title').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 500 }))`;
+      await page.run(`(() => { const w = document.querySelector('[data-testid^="now-playing-widget"]');
+        window.__asked = 0;
+        w.addEventListener('contextmenu', (e) => { e.preventDefault(); __asked++; document.body.insertAdjacentHTML('beforeend', '<div id="context-menu">Spotify menu</div>'); }); })()`);
+      await page.run(rightClick);
+      await wait(400);
+      assert.equal(await page.run('__asked'), 1, 'Spotify is asked for its menu');
+      assert.equal(await page.run('document.getElementById("tess-menu").hidden'), true, 'and Tess adds none of its own');
+      // a Spotify that does not answer leaves Tess's small menu
+      await page.run(`document.getElementById('context-menu').remove(); document.querySelector('[data-testid^="now-playing-widget"]').remove()`);
+      await page.run(rightClick);
+      assert.ok(await page.until('!document.getElementById("tess-menu").hidden', 2000));
+      assert.ok(await page.run('[...document.querySelectorAll("#tess-menu button")].some((b) => b.textContent === "Add to queue")'));
+    }),
     // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
     ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -5621,9 +5654,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const animation = span.getAnimations()[0];
         animation.pause(); animation.currentTime = 2500;
         const edge = p.getBoundingClientRect().left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge'));
-        const range = document.createRange(), text = span.firstChild;
-        return [...text.textContent.matchAll(/\\S+/g)].map(({ index, 0: word }) => {
-          range.setStart(text, index); range.setEnd(text, index + word.length);
+        const range = document.createRange(), at = ${letterAt};
+        return [...span.textContent.matchAll(/\\S+/g)].map(({ index, 0: word }) => {
+          range.setStart(...at(span, index)); range.setEnd(...at(span, index + word.length));
           const r = range.getBoundingClientRect();
           return r.right <= edge ? 'whole' : r.left >= edge ? 'hidden' : 'cut';
         });
@@ -5644,9 +5677,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         // The text ranges and the mask must be compared at the same point in the opening animation.
         const bounds = p.getBoundingClientRect();
         const edge = bounds.left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge')) * bounds.width / p.offsetWidth;
-        const range = document.createRange(), text = span.firstChild;
-        const cut = [...text.textContent.matchAll(/\\S+/g)].some(({ index, 0: word }) => {
-          range.setStart(text, index); range.setEnd(text, index + word.length);
+        const range = document.createRange(), at = ${letterAt};
+        const cut = [...span.textContent.matchAll(/\\S+/g)].some(({ index, 0: word }) => {
+          range.setStart(...at(span, index)); range.setEnd(...at(span, index + word.length));
           const r = range.getBoundingClientRect();
           return r.left < edge && r.right > edge;
         });

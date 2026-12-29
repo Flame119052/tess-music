@@ -5780,6 +5780,30 @@ Object.defineProperty(window, 'TessTour', {
   };
   const spotifyButton = (sel) => document.querySelector(`[data-testid="now-playing-bar"] ${sel}`);
   const route = () => Spicetify.Platform.History.location?.pathname || '';
+  // The song's names as Spotify's own bar offers them: each opens its page. [words, what it opens]
+  function songNames(title) {
+    const m = meta(), album = m.album_title || '';
+    const artist = [m.artist_name, item()?.artists?.[0]?.uri || m.artist_uri];
+    const record = [album, item()?.album?.uri || m.album_uri];
+    return {
+      title: [[title, record[1]]],
+      sub: [artist, album.toLowerCase() !== title.toLowerCase() && record].filter((n) => n && n[0]),
+    };
+  }
+  const pathOf = (uri) => (/^spotify:(artist|album|show):/.test(uri || '') ? safe(() => Spicetify.URI.fromString(uri).toURLPath(true), '') : '');
+  function showNames(box, names) {
+    box.replaceChildren(...names.flatMap(([words, uri], i) => {
+      const path = pathOf(uri);
+      let node = words;
+      if (path) {
+        node = document.createElement('a');
+        node.href = path;
+        node.draggable = false;
+        node.textContent = words;
+      }
+      return i ? [' \u2014 ', node] : [node];
+    }));
+  }
 
   // The words for the tour shown once after an update (tour.js). A new release edits this object: change `id`
   // and every existing user sees the tour once. The id is a name, not a version number: the number is chosen by CI when
@@ -6908,6 +6932,14 @@ Object.defineProperty(window, 'TessTour', {
   q(bar, '.tb-mini').onclick = () => hooks.openMini();
   q(bar, '.tb-more').onclick = (e) => earlyClicks.push(() => q(bar, '.tb-more').onclick(e));
   q(bar, '.tb-devices').onclick = () => spotifyButton('button[aria-label="Connect to a device"]')?.click();
+  // the names are links, as in Spotify's bar; from the full-screen player the page would open unseen behind it
+  listen(document, 'click', (e) => {
+    const a = e.target instanceof Element && e.target.closest('#tess-bar .tb-meta a, #tess-np .tn-text a');
+    if (!a) return;
+    e.preventDefault();
+    hooks.closeNP();
+    Spicetify.Platform.History.push(a.getAttribute('href'));
+  });
   // press or drag along the top edge of the bar; the time under the pointer shows above it, and the song jumps on release
   const prog = q(bar, '.tb-prog');
   let barScrub = null, lineWidth = 300; // where along the line the press is; how long the line was at the last pointer event
@@ -6975,11 +7007,10 @@ Object.defineProperty(window, 'TessTour', {
     const art = artUrl();
     const title = item() ? m.title || item().name || '' : 'Nothing playing';
     bar.classList.toggle('empty', !item());
-    const album = m.album_title || '';
-    const sub = [m.artist_name, album.toLowerCase() !== title.toLowerCase() && album].filter(Boolean).join(' \u2014 ');
+    const names = songNames(title);
     setArt(q(bar, '.tb-art img'), art);
-    q(bar, '.tb-title span').textContent = title;
-    q(bar, '.tb-sub span').textContent = sub;
+    showNames(q(bar, '.tb-title span'), names.title);
+    showNames(q(bar, '.tb-sub span'), names.sub);
     const playing = isPlaying();
     const playBtn = q(bar, '.tb-play');
     playBtn.dataset.v = playing ? I.pause : I.play;
@@ -8276,14 +8307,21 @@ Object.defineProperty(window, 'TessTour', {
       // The marquee rests for three seconds. Put its right edge in the last gap that fits, so a
       // half word is never left on screen during that pause. Measure relative to the moving span.
       let edge = 0;
-      if (overflow > 4 && span.firstChild?.nodeType === Node.TEXT_NODE) {
+      if (overflow > 4) {
+        // the line is several text pieces (the names are links): where the n-th letter is
+        const at = (n) => {
+          const walk = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walk.nextNode()) && n > node.length) n -= node.length;
+          return node ? [node, n] : [span, span.childNodes.length];
+        };
         // Ranges include the player's opening zoom, but the mask uses unscaled CSS pixels.
         const scale = box.getBoundingClientRect().width / box.offsetWidth || 1;
         const range = document.createRange(), start = span.getBoundingClientRect().left;
-        range.setStart(span.firstChild, 0);
+        range.setStart(...at(0));
         const inset = parseFloat(getComputedStyle(box).paddingLeft) || 0;
         for (const gap of span.textContent.matchAll(/\s+/g)) {
-          range.setEnd(span.firstChild, gap.index + gap[0].length);
+          range.setEnd(...at(gap.index + gap[0].length));
           const right = inset + (range.getBoundingClientRect().right - start) / scale;
           if (right > box.clientWidth) break;
           // Keep the separator with the album and leave the first pixel of the next word outside the mask.
@@ -10183,11 +10221,10 @@ Object.defineProperty(window, 'TessTour', {
     const title = item() ? m.title || item().name || '' : 'Nothing playing';
     bar.classList.toggle('empty', !item());
     np.classList.toggle('empty', !item());
-    const album = m.album_title || '';
-    const sub = [m.artist_name, album.toLowerCase() !== title.toLowerCase() && album].filter(Boolean).join(' \u2014 ');
+    const names = songNames(title);
     setArt(q(bar, '.tb-art img'), art);
-    q(bar, '.tb-title span').textContent = title;
-    q(bar, '.tb-sub span').textContent = sub;
+    showNames(q(bar, '.tb-title span'), names.title);
+    showNames(q(bar, '.tb-sub span'), names.sub);
     setArt(q(np, '.tn-cover img'), art);
     if (npOpen) changeRecord(art, item()?.uri);
     else {
@@ -10195,8 +10232,8 @@ Object.defineProperty(window, 'TessTour', {
       paper.dataset.song = item()?.uri || '';
       setArt(paper, art);
     }
-    q(np, '.tn-text h2').textContent = title;
-    q(np, '.tn-text p span').textContent = sub;
+    showNames(q(np, '.tn-text h2'), names.title);
+    showNames(q(np, '.tn-text p span'), names.sub);
     loadArt(art).then((img) => {
       if (stale() || artUrl() !== art) return;
       npArt = img;
@@ -11692,6 +11729,20 @@ Object.defineProperty(window, 'TessTour', {
   }
   listen(document, 'pointerdown', (e) => { if (!tessMenu.hidden && !tessMenu.contains(e.target)) tessMenu.hidden = true; }, true);
   listen(document, 'keydown', (e) => { if (e.key === 'Escape') tessMenu.hidden = true; });
+  // Right-click on the song in the bar: Spotify's own song menu (add to playlist, go to artist, share), asked for from
+  // the hidden bar it belongs to. A small Tess menu stands in if Spotify's does not open.
+  listen(document, 'contextmenu', (e) => {
+    if (!(e.target instanceof Element) || !e.target.closest('#tess-bar .tb-art, #tess-bar .tb-meta')) return;
+    const song = item();
+    if (!song?.uri) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = { clientX: e.clientX, clientY: e.clientY };
+    const widget = document.querySelector('[data-testid^="now-playing-widget"]');
+    const target = widget?.querySelector('[data-testid="context-item-link"]') || widget;
+    target?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, ...at }));
+    later(160, () => { if (!document.querySelector('#context-menu')) openTessMenu({ uri: song.uri, name: meta().title || '' }, at); });
+  }, true);
   // one listener for every Tess-drawn item
   listen(document, 'contextmenu', (e) => {
     const t = e.target instanceof Element && e.target.closest('.tt-item, .td-cover, .ts-row, .otd-song, [data-tess-uri]');

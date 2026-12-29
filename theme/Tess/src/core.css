@@ -267,6 +267,13 @@ html.tess .main-view-container__scroll-node [data-overlayscrollbars-viewport] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* the song's names open their pages; they look like text until pointed at */
+#tess-bar .tb-meta a,
+#tess-np .tn-text a { color: inherit; text-decoration: none; }
+#tess-bar .tb-meta a:hover,
+#tess-np .tn-text a:hover { text-decoration: underline; }
+#tess-bar .tb-meta a:focus-visible,
+#tess-np .tn-text a:focus-visible { outline: 2px solid #fff; outline-offset: -2px; border-radius: 4px; }
 #tess-bar .tb-heart,
 #tess-np .tn-heart {
   color: var(--tess-faint);
