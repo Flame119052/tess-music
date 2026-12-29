@@ -7374,9 +7374,18 @@ window.TessSettings = (() => {
   const travel = { duration: 520, easing: 'cubic-bezier(.22,.8,.24,1)' };
   const moves = new Map();
   let origin, openingFrame = 0, flowSleep = 0;
+  function endMove(node, animation) {
+    if (moves.get(node) === animation) moves.delete(node);
+    if (node.classList.contains('tn-card')) {
+      animation.onfinish = null;
+      if (animation.effect) animation.effect.target = null;
+    }
+  }
   function cancelMove(node) {
-    moves.get(node)?.cancel();
-    moves.delete(node);
+    const animation = moves.get(node);
+    if (!animation) return;
+    animation.cancel();
+    endMove(node, animation);
   }
   const discRect = () => (moves.has(npBody) ? npBody : npDisc).getBoundingClientRect();
   function travelTo(node, from, destination) {
@@ -7396,7 +7405,7 @@ window.TessSettings = (() => {
     };
     const animation = node.animate([{ transform: relative(from) }, { transform: relative(destination || box) }], travel);
     moves.set(node, animation);
-    animation.onfinish = () => { if (moves.get(node) === animation) moves.delete(node); };
+    animation.onfinish = () => endMove(node, animation);
   }
   function changeStage(change) {
     if (!npOpen || openingFrame || reduced.matches) {
@@ -8158,9 +8167,15 @@ window.TessSettings = (() => {
       }
     }
   }
+  // Chrome can keep a cancelled animation until its next frame, even after the queue has closed.
+  function cancelCover(a) {
+    if (!a) return;
+    a.cancel();
+    if (a.effect) a.effect.target = null;
+  }
   function finishEntry() {
-    for (const a of entry) a.cancel();
-    for (const [node, a] of moves) if (node.classList.contains('tn-card')) { a.cancel(); moves.delete(node); }
+    for (const a of entry) cancelCover(a);
+    for (const node of moves.keys()) if (node.classList.contains('tn-card')) cancelMove(node);
     entry = [];
   }
   // A cover's place depends only on how far it is from the middle of the window. That path is worked out once, and
@@ -8175,7 +8190,7 @@ window.TessSettings = (() => {
     return `translateX(${-d * pitch}px) perspective(${lens}px) translate3d(${x}px,0px,${-depth}px) rotateY(${-side * 53}deg)`;
   };
   function unplace() {
-    for (const a of placed.values()) a.cancel();
+    for (const a of placed.values()) cancelCover(a);
     placed.clear();
   }
   function placeCard(c, d, size, pitch, reach) {
@@ -8241,7 +8256,7 @@ window.TessSettings = (() => {
     }
     for (const c of visibleCards) if (!visible.has(c)) {
       c.style.visibility = c.style.contentVisibility = 'hidden';
-      placed.get(c)?.cancel();
+      cancelCover(placed.get(c));
       placed.delete(c);
       if (c === focusCard) { c.removeAttribute('data-centre'); c.tabIndex = -1; focusCard = null; }
     }
@@ -8310,7 +8325,8 @@ window.TessSettings = (() => {
       q(c, 'b').textContent = t.name || t.metadata?.title || '';
       q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' \u00b7 ') : [who, t.djReason].filter(Boolean).join(' \u00b7 ');
       c.title = [q(c, 'b').textContent, who, t.djReason].filter(Boolean).join(' \u2014 ');
-      c.onclick = () => playFromQueue(t, when, context);
+      // A single cover can outlive the row. Keep the rest of the buttons out of its click handler.
+      c.onclick = playFromQueue.bind(null, t, when, context);
       return c;
     });
     const nodes = [...cards];

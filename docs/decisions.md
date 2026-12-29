@@ -1895,6 +1895,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
   in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+- **D-289 · 29 Dec 2026 · Closing the queue (#396)** — Chrome can hold a cancelled animation until its next
+  frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
+  go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
+  The covers still move for the same length of time. The listener test keeps its original limits and waits.
 - **D-290 · 29 Dec 2026 · One Settings (#413)** — Spotify's settings and Tess's are one page of six groups, one shown at
   a time, and Tess's rows sit beside Spotify's about the same thing. A section is recognised by the ids of its controls,
   then by its heading's translation key, so language does not matter; what is not recognised shows under "Other".

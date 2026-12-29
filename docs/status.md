@@ -8,6 +8,12 @@ In review (#413): Spotify's settings and Tess's share six groups, one search and
 1.3.14 on a Mac by hot-loading it: all 45 of Spotify's rows are in a named group, and search, the keyboard and a link to
 one row work. Spotify's older layout and Windows were checked on the stand-in page only.
 
+## Closing the queue, 29 Dec 2026
+
+Across eight opens and closes on the stand-in page in Chrome, 108 cancelled animations still pointed at queue
+covers just after cancellation. With the change for #396, none of 108 did. Chrome could release the old covers
+on a later frame. The effect on memory in Spotify on a Mac is still unmeasured.
+
 ## Full-screen Vinyl, 29 Dec 2026
 
 In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
