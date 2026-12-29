@@ -2,13 +2,11 @@
 // Spotify page in headless Chrome, several pages at once. Build first: node tools/build.mjs
 // Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
-import { createServer } from 'node:http';
+// Run with --list to print matching runnable names without building the theme or starting Chrome.
 import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { findChrome, openBrowser } from './page/browser.mjs';
 import { judge, measureSource } from './size-check.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -213,36 +211,21 @@ const pressed = async (page, selector) => {
   await wait(80);
   return (await page.run(`(__fake.logs || []).slice(${before})`)).filter((l) => MOVED.test(l)).map((l) => l.split(' ')[0]);
 };
-const chrome = findChrome();
-const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
 const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
 const shardMatch = /^(\d+)\/(\d+)$/.exec(process.env.SHARD || '');
 const shard = shardMatch ? { index: Number(shardMatch[1]) - 1, total: Number(shardMatch[2]) } : null;
 
-const pagesAtOnce = Math.max(1, Math.min(6, availableParallelism()));
-
-test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
-  assert.ok(chrome, 'Chrome is installed');
-  const browser = await openBrowser(chrome);
-  t.after(() => browser.close());
-  let testIdx = 0, ran = 0;
+function pageTests() {
+  let testIdx = 0;
   const webglOnly = !!process.env.WEBGL_ONLY;
   const changes = (logs) => logs.filter((line) => !line.includes('/color-lyrics/'));
   const it = (name, scenario, run, { errors = true, first = '', reduced = false, needs = true, webgl = false } = {}) => {
     const idx = testIdx++;
-    if (shard && idx % shard.total !== shard.index) return Promise.resolve();
-    if (webglOnly && !webgl) return Promise.resolve();
+    if (shard && idx % shard.total !== shard.index) return;
+    if (webglOnly && !webgl) return;
+    if (only && !only.test(name)) return;
     const ok = needs && (!webgl || process.platform !== 'linux' || !!process.env.SWIFTSHADER);
-    if ((!only || only.test(name)) && ok) ran++;
-    return t.test(name, { skip: (!!only && !only.test(name)) || (!ok && 'needs WebGL: SWIFTSHADER=1') }, async () => {
-    const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
-    try {
-      assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
-      await run(page);
-      if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${scenario}.png`), await page.screenshot());
-      if (errors) assert.deepEqual(page.errors, [], 'nothing threw');
-    } finally { page.close(); }
-    });
+    return { name, scenario, run, errors, first, reduced, ok };
   };
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
@@ -364,7 +347,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
   const parts = ['normal', 'no-playbackapi', 'no-playerapi', 'no-libraryapi', 'fail-LibraryAPI', 'no-graphql', 'fail-GraphQL', 'no-cosmos',
     'fail-CosmosAsync', 'no-queue', 'no-userapi', 'fail-UserAPI', 'no-recentlyplayed', 'late-spicetify', 'late-player', 'late-history'];
-  await Promise.all([
+  return [
     it('startup: the first click works with the previous loader and optional APIs initialise only on demand', 'real-start', async (page) => {
       assert.equal(await page.run('__clickedBeforeRest'), true, 'the test clicked before the rest of the player was built');
       assert.ok(await page.until('document.querySelector("#tess-np.open") !== null'), 'the first click opened the player');
@@ -1548,6 +1531,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       // Some mix and collage tiles come from servers that give no leave to read them. Sampling one locks the canvas
       // it is drawn on, so that canvas must not be used again.
       const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+      const { createServer } = await import('node:http');
       const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'image/png' }); res.end(dot); });
       await new Promise((done) => server.listen(0, '127.0.0.1', done));
       try {
@@ -6104,6 +6088,36 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`window.__tessUpdate = { offer: null }; window.dispatchEvent(new Event('tess:update'))`);
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
-  ]);
-  if (webglOnly) assert.ok(ran > 0, 'WEBGL_ONLY ran at least one WebGL test');
-});
+  ].filter(Boolean);
+}
+
+const cases = pageTests();
+const runnable = cases.filter((c) => c.ok);
+if (process.env.WEBGL_ONLY) assert.ok(runnable.length, 'WEBGL_ONLY needs at least one runnable WebGL test');
+if (only && !shard) assert.ok(runnable.length, 'ONLY matched no runnable tests. Use --list to see available names.');
+
+if (process.argv.includes('--list')) {
+  for (const { name } of runnable) console.log(name);
+} else {
+  const { default: test } = await import('node:test');
+  const { findChrome, openBrowser } = await import('./page/browser.mjs');
+  const chrome = findChrome();
+  const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
+  const concurrency = Math.max(1, Math.min(6, availableParallelism()));
+  test('the theme on a stand-in Spotify', { skip, concurrency }, async (t) => {
+    assert.ok(chrome, 'Chrome is installed');
+    const browser = await openBrowser(chrome);
+    t.after(() => browser.close());
+    await Promise.all(cases.map(({ name, scenario, run, errors, first, reduced, ok }) =>
+      t.test(name, { skip: !ok && 'needs WebGL: SWIFTSHADER=1' }, async () => {
+        const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
+        try {
+          assert.ok(await page.until('window.__tessReady && document.getElementById("tess-bar")', 14000), `Tess starts; errors: ${page.errors.join('\n')}`);
+          await run(page);
+          if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${scenario}.png`), await page.screenshot());
+          if (errors) assert.deepEqual(page.errors, [], 'nothing threw');
+        } finally { page.close(); }
+      })
+    ));
+  });
+}
