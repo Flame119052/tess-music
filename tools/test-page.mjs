@@ -3391,6 +3391,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('a superseded library refresh stops after the page already in flight', 'big-library', async (page) => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007', 15000));
+      assert.ok(await page.until(homeRead, 10000), 'the Dial has finished its own library read');
       const reads = '__fake.logs.filter(l => l.startsWith("LibraryAPI.getContents")).length';
       const reload = "__fake.emitLibEvent('update', { list: 'playlists' })";
       const before = await page.run(reads);
