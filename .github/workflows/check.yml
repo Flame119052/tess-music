@@ -303,10 +303,14 @@ jobs:
           VERSION: ${{ steps.sdk.outputs.version }}
         run: |
           $zip = Join-Path $env:RUNNER_TEMP "go-$env:VERSION-win32-x64.zip"
-          $dest = Join-Path $env:RUNNER_TOOL_CACHE "go/$env:VERSION/x64"
-          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dest)
-          if ((Get-Content "$dest/VERSION" -First 1) -ne "go$env:VERSION") { throw "Unexpected Go version" }
-          New-Item -ItemType File -Path "$dest.complete"
+          # As in setup-go, keep the files on the faster temporary drive.
+          $sdk = Join-Path $env:RUNNER_TEMP "go-$env:VERSION"
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $sdk)
+          if ((Get-Content "$sdk/VERSION" -First 1) -ne "go$env:VERSION") { throw "Unexpected Go version" }
+          $dir = Join-Path $env:RUNNER_TOOL_CACHE "go/$env:VERSION"
+          New-Item -ItemType Directory -Path $dir
+          New-Item -ItemType Junction -Path "$dir/x64" -Target $sdk
+          New-Item -ItemType File -Path "$dir/x64.complete"
       - uses: actions/setup-go@v5
         if: steps.scope.outputs.unchanged != 'true'
         with:
