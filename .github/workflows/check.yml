@@ -1,4 +1,6 @@
-# Temporary benchmark. Each push compares the tested revision to the previous one.
+# Runs on every pull request and every push to main: the same safety gate the release uses, plus builds and tests.
+# The Mac that builds the patcher also runs its tests. The other Macs start
+# the independent sandboxes immediately, without installing Go.
 name: check
 on:
   push:
@@ -15,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # A pull request checks out the merge commit. Its first parent is the base.
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # setup-go caches modules and build results, but the verifier also needs
       # the exact compiler. Hosted Macs tend to ship a newer patch release.
       - name: Locate the pinned Go toolchain
@@ -49,7 +51,7 @@ jobs:
           (cd patcher && go build . ./tessverify)
       - name: Safety gate, verifier, patcher, updater, rescue and upgrade tests
         env:
-          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           run_bg() {
@@ -102,12 +104,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # A pull request checks out the merge commit. Its first parent is the base.
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: WebGL, Mini, permissions and wake tests
         env:
-          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           # Mini and WebGL both read the generated theme.
@@ -142,12 +144,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # A pull request checks out the merge commit. Its first parent is the base.
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Installer, updater locks, uninstall and shell tests
         env:
-          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           if bash tools/ci-theme-only.sh; then
@@ -252,12 +254,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Check whether the Windows installer fixtures can change
         id: scope
         shell: bash
         env:
-          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           # test-windows supplies its own JavaScript but packages the real CSS and loader.
           # Compare both sides of renames. Unknown paths or a missing base run all tests.
