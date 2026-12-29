@@ -581,7 +581,7 @@
       Object.assign(History.location, { pathname, search: search ? `?${search}` : '', key: `k${state.history.length}` });
       state.history.push(path);
       log('push', path);
-      renderRoute(path);
+      if (!window.__fake.keepPage) renderRoute(path); // Spotify keeps the page when only the words after ? change
       for (const fn of [...state.historyListeners]) { try { fn(); } catch {} }
     },
     replace(to) { History.push(to); },

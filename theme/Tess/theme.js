@@ -5417,7 +5417,7 @@ window.TessSettings = (() => {
       arrivedKey = at.key;
       const word = new URLSearchParams(at.search || '').get('highlight');
       if (!word) { if (view === 'all') pick('display'); return; }
-      wanted = LINKS[word] || [];
+      wanted = Object.hasOwn(LINKS, word) ? LINKS[word] : [];
       view = 'all';
       if (page?.isConnected) land();
     }

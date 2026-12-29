@@ -2842,6 +2842,21 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`__fake.setPath('/preferences?highlight=publish_new_playlists')`);
       assert.ok(await page.until(`${current} === 'privacy' && document.getElementById('desktop.settings.newPlaylistsPublic').checkVisibility()`, 2000), 'also for the row Spotify never focuses');
     }),
+    it('settings: a link with a word JavaScript itself knows hides nothing', 'settings', async (page) => {
+      for (const word of ['constructor', 'toString', '__proto__']) {
+        await openSettings(page);
+        await page.run('document.querySelector(\'.tess-set-nav [data-group="privacy"]\').click()');
+        // the page is kept while the address changes, so only Tess's own answer to the link is seen
+        const seen = await page.run(`(() => {
+          const { History } = Spicetify.Platform, kept = document.querySelector('[data-tess-set]');
+          __fake.keepPage = true;
+          try { History.push('/preferences?highlight=${word}'); } finally { __fake.keepPage = false; }
+          return { same: document.querySelector('[data-tess-set]') === kept, away: kept.querySelectorAll('[data-tess-pane][data-tess-away]').length };
+        })()`);
+        assert.deepEqual(seen, { same: true, away: 0 }, word);
+        await page.run('__fake.setPath("/home")');
+      }
+    }),
     it('settings: closing it lets go of its controls', 'settings', async (page) => {
       await openSettings(page);
       await page.run('window.__old = ["tess.settings.coverVideo", "tess.settings.early"].map((id) => new WeakRef(document.getElementById(id))); __fake.setPath("/home")');
