@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
+import { isMainThread, Worker, workerData } from 'node:worker_threads';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
@@ -20,7 +22,7 @@ const waitFor = (file, what) => {
 
 const launchLog = (s) => (existsSync(join(s.box, 'launchctl.log')) ? readFileSync(join(s.box, 'launchctl.log'), 'utf8') : '');
 
-try {
+async function locks() {
   for (const loseOwnership of [false, true]) {
     const s = sandbox({ realDoctor: true });
     const pause = join(s.box, 'curl-pause');
@@ -393,6 +395,9 @@ try {
     assert.ok(existsSync(pause + '.done'), 'the swap finished although the update was told to stop');
     assert.ok(!existsSync(join(s.tess, '.installing')), 'and the stopped update left no marker behind');
   }
+}
+
+function updates() {
   {
     const s = sandbox({ realDoctor: true });
     s.run();
@@ -1029,8 +1034,30 @@ esac
     assert.match(release, /codesign\(`\$\{build\}tess-invite`, 'music\.tess\.invite'\)/, 'signs it as music.tess.invite');
     assert.match(release, /`\$\{build\}tess-invite`/, 'and uploads it as a release asset');
   }
-
-  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, invite card part install/rollback, stale support marker tidy-up, one owner for installing, updating and removing)');
-} finally {
-  for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }
+
+const groups = { locks, updates };
+if (isMainThread && process.env.CI) {
+  // Each worker owns its sandbox list. Keep the competing processes in each lock test together.
+  const results = await Promise.allSettled(Object.keys(groups).map(async (name) => {
+    console.time(name);
+    const worker = new Worker(new URL(import.meta.url), { workerData: name });
+    const [code] = await once(worker, 'exit');
+    console.timeEnd(name);
+    assert.equal(code, 0, name + ' worker exited unsuccessfully');
+  }));
+  const failures = results.filter((r) => r.status === 'rejected');
+  if (failures.length) throw new AggregateError(failures.map((r) => r.reason), 'updater tests failed');
+} else {
+  try {
+    if (isMainThread) {
+      for (const test of Object.values(groups)) await test();
+    } else {
+      await groups[workerData]();
+    }
+  } finally {
+    for (const box of boxes) rmSync(box, { recursive: true, force: true });
+  }
+}
+
+if (isMainThread) console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, invite card part install/rollback, stale support marker tidy-up, one owner for installing, updating and removing)');

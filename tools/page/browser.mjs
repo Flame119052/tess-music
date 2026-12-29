@@ -2,7 +2,8 @@
 // local file server, Chrome, and its DevTools protocol. Set CHROME to use a particular browser.
 import { spawn } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import http from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -205,8 +206,11 @@ export async function openBrowser(chromePath) {
   const awake = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
   // A machine with no graphics card has no WebGL unless Chrome is told to draw it in software.
   const software = process.env.SWIFTSHADER ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+  // On CI the WebGL-only test can spend seconds starting the GPU compositor.
+  // Composite in software for that run. The test still requires a real WebGL context.
+  const compositor = process.env.CI && process.env.WEBGL_ONLY ? ['--disable-gpu-compositing'] : [];
   // --use-mock-keychain: Chrome otherwise asks for the person's keychain and stops everything while it is locked.
-  const chrome = spawn(chromePath, ['--headless=new', ...awake, ...software, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  const chrome = spawn(chromePath, ['--headless=new', ...awake, ...software, ...compositor, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((resolve, reject) => {
@@ -251,9 +255,9 @@ export async function openBrowser(chromePath) {
       await gone;
       server.close();
       server.closeAllConnections();
-      // Chrome's helpers can still be writing here for a moment after it has gone. What is left is only a temporary folder,
-      // so it must not fail tests that passed.
-      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
+      // A Chrome helper can still write to Default on exit. On Node 22 rmSync can spend all
+      // 5.5 seconds retrying and still leave it behind. Await recursive cleanup before returning.
+      try { await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
     },
   };
 }

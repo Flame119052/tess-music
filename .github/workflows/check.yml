@@ -1,11 +1,9 @@
-# Runs on every pull request and every push to main: the same safety gate the release uses, plus builds and tests.
-# One macOS job (to avoid macOS runner queue serialization) runs safety, Go, installer/updater/rescue, Mini, perf and
-# WebGL tests in parallel streams while Ubuntu runs JS unit tests and 10 parallel stand-in Spotify page shards (#327).
+# Temporary measurement branch only. Replay a single-commit PR against its exact
+# predecessor on each push. Branch creation exercises the full suite.
 name: check
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [ci/benchmark-integrated-checks]
 permissions: { contents: read }
 # A newer push replaces the older run of the same pull request. Runs on main are never cancelled.
 concurrency:
@@ -16,6 +14,24 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request checks out the merge commit. Its first parent is the base.
+          fetch-depth: 2
+      # setup-go caches modules and build results, but the verifier also needs
+      # the exact compiler. Hosted Macs tend to ship a newer patch release.
+      - name: Locate the pinned Go toolchain
+        id: sdk
+        run: |
+          version=$(awk '$1 == "go" {print $2; exit}' patcher/go.mod)
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ! -d "$RUNNER_TOOL_CACHE/go/$version" ]]; then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Reuse the Go toolchain on macOS
+        if: steps.sdk.outputs.version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/go/${{ steps.sdk.outputs.version }}
+          key: go-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: patcher/go.mod
@@ -23,6 +39,18 @@ jobs:
           cache-dependency-path: patcher/go.sum
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Identify the Mini test toolchain
+        id: mini
+        run: |
+          set -euo pipefail
+          toolchain=$({ sw_vers; xcrun swiftc --version; xcrun --show-sdk-version; echo "${ImageVersion:-}"; } | shasum -a 256 | cut -d' ' -f1)
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+          echo "TESS_MINI_TEST_DIR=$RUNNER_TEMP/mini-tests" >> "$GITHUB_ENV"
+      - name: Reuse the compiled Mini tests
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mini-tests
+          key: mini-tests-v1-${{ runner.arch }}-${{ steps.mini.outputs.toolchain }}-${{ hashFiles('mini/*.swift', 'tools/*mini*.mjs', '.github/workflows/check.yml') }}
       - name: Fetch the stable channel (a notice if it has no installer yet, not a failure)
         run: git fetch --depth=1 origin stable:refs/remotes/origin/stable || true
       - name: Build theme, verify loader perf budget, and warm Go build cache
@@ -33,6 +61,8 @@ jobs:
           node tools/test-loader-perf.mjs
           (cd patcher && go build . ./tessverify)
       - name: Safety gate, verifier, patcher, installer, updater, rescue, Mini and WebGL tests
+        env:
+          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
         run: |
           set -euo pipefail
           run_bg() {
@@ -48,6 +78,25 @@ jobs:
             cat "$RUNNER_TEMP/$name.log"
             return $rc
           }
+
+          # These PRs change only theme inputs, page tests or notes. The installer
+          # sandboxes use their own fake theme. Run everything on main, mixed changes
+          # or a missing base. Check both sides of renames out of a sensitive path.
+          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
+            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
+            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
+            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
+            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
+            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
+          then
+            run_bg safety tools/check-safety.sh
+            run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
+            run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
+            fail=0
+            for g in safety webgl mini; do wait_bg "$g" || fail=1; done
+            exit "$fail"
+          fi
+
           run_bg safety bash -c '
             set -euo pipefail
             tools/check-safety.sh
@@ -103,25 +152,19 @@ jobs:
       - name: Theme build, JS unit tests, inbox, privacy filter, hosting, manifests and tool syntax
         run: |
           set -euo pipefail
-          node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
-          node tools/test-css-guard.mjs
-          node tools/test-live-player.mjs
+          node tools/build.mjs
+          node --check theme/Tess/theme.js
+          node --check theme/loader/loader.js
+          # Measure pick latency before the other tests compete for CPU.
           node tools/test-dial-pick.mjs
-          node tools/test-theme-part.mjs
-          node tools/test-dj.mjs
-          node tools/test-taste.mjs
-          node tools/test-link.mjs
-          node tools/test-listening.mjs
-          node tools/test-inbox.mjs
-          node tools/test-inbox-support.mjs
-          node tools/test-redact.mjs
-          node tools/test-reports.mjs
-          node --test hosting/hosting.test.mjs
-          node tools/test-manifest.mjs
-          node tools/test-loader.mjs
-          node tools/test-release-revs.mjs
-          node tools/test-spicetify-upstream.mjs
-          for f in tools/*.mjs; do node --check "$f"; done
+          node --test --test-concurrency=4 \
+            tools/test-live-player.mjs tools/test-listening.mjs tools/test-link.mjs \
+            tools/test-css-guard.mjs tools/test-theme-part.mjs tools/test-dj.mjs \
+            tools/test-taste.mjs tools/test-inbox.mjs tools/test-inbox-support.mjs \
+            tools/test-redact.mjs tools/test-reports.mjs hosting/hosting.test.mjs \
+            tools/test-manifest.mjs tools/test-loader.mjs tools/test-release-revs.mjs \
+            tools/test-spicetify-upstream.mjs
+          printf '%s\0' tools/*.mjs | xargs -0 -P 4 -n 1 node --check
 
   page:
     runs-on: ubuntu-latest
@@ -167,18 +210,67 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check whether the Windows installer fixtures can change
+        id: scope
+        shell: bash
+        env:
+          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
+        run: |
+          # test-windows supplies its own JavaScript but packages the real CSS and loader.
+          # Compare both sides of renames. Unknown paths or a missing base run all tests.
+          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
+            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
+            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude)theme/Tess/theme.js' \
+            ':(exclude)theme/notes.json' ':(exclude)tools/test-page.mjs' \
+            ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
+          then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
+      # setup-go restores the module and build caches, but installing the pinned
+      # compiler on Windows also copies thousands of files across drives.
+      - name: Locate the pinned Go toolchain
+        id: sdk
+        if: steps.scope.outputs.unchanged != 'true'
+        shell: bash
+        run: |
+          version=$(awk '$1 == "go" {print $2; exit}' patcher/go.mod)
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ! -d "$RUNNER_TOOL_CACHE/go/$version" ]]; then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Reuse the Go toolchain on Windows
+        if: steps.sdk.outputs.version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # setup-go links the SDK and its completion marker to a second drive.
+        # Save the actual files so a new runner never restores dangling links.
+        env:
+          TAR_OPTIONS: --dereference
+        with:
+          path: ${{ runner.tool_cache }}/go/${{ steps.sdk.outputs.version }}
+          key: go-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
       - uses: actions/setup-go@v5
+        if: steps.scope.outputs.unchanged != 'true'
         with:
           go-version-file: patcher/go.mod
           cache: true
           cache-dependency-path: patcher/go.sum
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      # The full installer test builds the theme itself.
+      - name: Build and parse the theme on Windows
+        if: steps.scope.outputs.unchanged == 'true'
+        shell: bash
+        run: |
+          node tools/build.mjs
+          node --check theme/Tess/theme.js
       - name: Patcher folder switch
+        if: steps.scope.outputs.unchanged != 'true'
         run: |
           cd patcher
           go test ./src/cmd/ -run "^Test(SwapFolder|RecoverRefuses)"
       - name: Installer, updater, scheduled task and uninstaller
+        if: steps.scope.outputs.unchanged != 'true'
         run: node tools/test-windows.mjs
       # The committed checker must hold the real release key: it accepts what a release signed and nothing else.
       - name: The pinned checker accepts a real release signature and refuses a changed file
