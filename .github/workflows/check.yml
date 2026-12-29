@@ -199,9 +199,13 @@ jobs:
       - name: Reuse the Go toolchain on Windows
         if: steps.sdk.outputs.version
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # setup-go links the SDK and its completion marker to a second drive.
+        # Save the actual files so a new runner never restores dangling links.
+        env:
+          TAR_OPTIONS: --dereference
         with:
           path: ${{ runner.tool_cache }}/go/${{ steps.sdk.outputs.version }}
-          key: go-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
+          key: go-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
       - uses: actions/setup-go@v5
         if: steps.scope.outputs.unchanged != 'true'
         with:
