@@ -7491,6 +7491,7 @@ Object.defineProperty(window, 'TessTour', {
       cueFrame = requestAnimationFrame(step);
     }
     let size = 0, pixels = 0, visible = false, hovered = false, record = null, releaseTimer = 0;
+    let resizeTimer = 0;
     let rate = 0, target = 0, ramp = 0;
     function motor(on, stop) {
       const next = on ? 1 : 0;
@@ -7521,6 +7522,8 @@ Object.defineProperty(window, 'TessTour', {
       accelerate(start);
     }
     function release() {
+      clearTimeout(resizeTimer);
+      resizeTimer = 0;
       record?.dispose();
       record = null;
       pixels = 0;
@@ -7540,7 +7543,7 @@ Object.defineProperty(window, 'TessTour', {
       clearTimeout(releaseTimer);
       releaseTimer = 0;
       const dpr = devicePixelRatio;
-      if (!showing || pixels === Math.round(size * dpr) || !window.TessRecord3D) return;
+      if (!showing || resizeTimer || pixels === Math.round(size * dpr) || !window.TessRecord3D) return;
       pixels = Math.round(size * dpr);
       record?.dispose();
       // Keep the last good face until its replacement has actually drawn.
@@ -7556,7 +7559,16 @@ Object.defineProperty(window, 'TessTour', {
         disc.classList.add('pressed');
       } });
     }
-    const resize = new ResizeObserver(([e]) => { size = e.contentRect.width; update(); });
+    const resize = new ResizeObserver(([e]) => {
+      // The wax already fills the platter. On Windows, keep it spinning through a drag
+      // and redraw the grooves once at the final resolution. Rebuilding can restart the GPU worker.
+      if (window.__tessWin && record && size !== e.contentRect.width) {
+        clearTimeout(resizeTimer);
+        resizeTimer = later(120, () => { resizeTimer = 0; update(); });
+      }
+      size = e.contentRect.width;
+      update();
+    });
     // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
     const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
     resize.observe(disc);
@@ -8681,8 +8693,9 @@ Object.defineProperty(window, 'TessTour', {
     const centre = r.width < 360 ? '' : Math.round(r.left + r.width / 2) + 'px';
     const width = r.width < 360 ? 0 : Math.min(920, Math.round(r.width - 32));
     setVar(stockPlayer(), '--tess-col-c', centre);
-    setVar(bar, '--tess-col-c', centre);
-    setVar(bar, '--tess-col-w', width ? width + 'px' : '');
+    // Only the box moves. Inheriting new dimensions restyles every control during a Windows drag.
+    setVar(bar, window.__tessWin ? 'left' : '--tess-col-c', centre);
+    setVar(bar, window.__tessWin ? 'width' : '--tess-col-w', width ? width + 'px' : '');
     fitBar(width || bar.offsetWidth);
   }
   function fitBar(w) {
@@ -8779,10 +8792,11 @@ Object.defineProperty(window, 'TessTour', {
   listen(document, 'pointerdown', (e) => { if (e.target instanceof Element && !e.target.closest('#tess-more, .tb-more')) closeMore(); }, true);
 
   // the full-screen player's left pill follows the player's edge
+  const pillEdge = window.__tessWin ? q(np, '.tn-pill.tl') : np;
   const npWatch = new ResizeObserver(() => {
     const left = q(np, '.tn-player').offsetLeft;
     // only in the two-column looks: a centred player would drag the pill into the one on the right
-    if (left) np.style.setProperty('--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
+    if (left) setVar(pillEdge, '--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
   });
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));

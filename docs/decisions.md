@@ -1818,3 +1818,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   picture. Considered: a middle one (1.15, 10%, 50%; smoother behind the words, and what the agent recommended), the
   softest (1.0, 18%, 50%; loses the picture's colours), one hue with a light in it (built, then set
   aside for this), a CSS blur of the real cover (too heavy for a weak laptop, and skin turns it brown).
+- **D-266 · 29 Dec 2026 · Resizing on Windows (#347)** — Give the corner controls their own position and set the
+  floating bar’s width and position directly. Passing those values down through the player made the browser
+  restyle lyrics and controls as the window moved. Keep the first vinyl draw immediate. During a drag the existing
+  grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
+  without a size change. The grooves can look slightly softer during the drag. Drawing every intermediate size
+  created 40 canvases in a 40-step test on Windows, compared with one at the end.

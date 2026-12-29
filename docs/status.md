@@ -2,18 +2,21 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
-## Windows, 28 Dec 2026
+## Windows, 29 Dec 2026
 
-A draft ([#346](https://github.com/Flame119052/tess-music/pull/346)) installs, updates and removes Tess on Windows
-(#34). It passes on GitHub's Windows machines against a fake Spotify. It has not run against a real Spotify, so nothing
-is known yet about how it looks or whether the patcher handles Windows' own files. Not merged, not released. The test
-steps are in [the research note](research/windows-port-2026-12-28.md#what-still-needs-a-real-pc).
+Stable 3.1.2 includes Windows support (#34) and the toolbar and panel fixes in
+[#348](https://github.com/Flame119052/tess-music/pull/348). In a sandbox on Windows 11, the signed installer
+applied to a copy of Spotify 1.3.14.3042. The updater waited through a simulated open app and applied after a
+simulated quit. A locked file blocked removal safely. Retrying restored both original archives byte for byte.
 
-[Draft #348](https://github.com/Flame119052/tess-music/pull/348) covers the Windows toolbar, Now Playing panel
-and resizing (#347). Tested the theme in a copy of Spotify 1.3.14 on Windows 11. More and Expand received the
-pointer at both 280 and 420 px. Across three alternating runs, median Home resize speed rose from 5 to 18 fps.
-Six warm Home scrolls per build went from 54.5 to 59.5 fps. Resizing still varied, and a startup error and
-occasional long pauses when opening pages remain open. No installer changes are part of this test.
+Earlier tests in a copy of Spotify put median Home resize speed at 18 fps, up from 5. Six warm Home scrolls
+per build went from 54.5 to 59.5 fps. Resize times still varied. A startup error and occasional long pauses
+when opening pages remain open.
+
+A follow-up for #347 keeps the vinyl turning while the window changes size. In headless Edge on Windows,
+three runs per build on the stand-in page alternated between 3.1.2 and the change. Over 40 size changes, median
+main-thread work during the drag fell from 746 to 311 ms in the full-screen player and from 1,102 to 939 ms
+when dragging the queue panel on Home. A live comparison with stock Spotify is still due.
 
 ## macOS permission guidance, 28 Dec 2026
 
@@ -197,7 +200,7 @@ the owner's Mac. They await merge into `main` (#161, #162, #163, D-118).
 | #6 | `P2` | `installer` | Keep downloads off the Mac when the external drive is unplugged | Open (Phase 4). |
 | #8 | `P2` | `theme` | Phone remote for the Spotify app: researched, not built (`docs/research/phone-remote-2026-12-28.md`) | Put off by Krish. |
 | #2 | `P3` | `theme` | Word-by-word lyric highlight | Paused / deferred by Krish (Phase 4). |
-| #34 | `P3` | `installer`, `patcher`, `theme` | Windows version | Draft #346; needs a real-PC test and Krish's word on the trade-offs. |
+| #34 | `P3` | `installer`, `patcher`, `theme` | Windows version | Stable 3.1.2. Signed install, update and removal tested in a Windows sandbox. |
 | #1 | `P2` | `theme` | Tess Music v1 | Umbrella `spec`. |
 
 Closed on 13 Nov: #13 (Dial picking), #29 (DJ button), #30 (top bar), #31 (vinyl arm), #32 (no lyrics), #33 (Settings
