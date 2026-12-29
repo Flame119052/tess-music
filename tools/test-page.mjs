@@ -3373,6 +3373,21 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     }),
 
+    it('a superseded library refresh stops after the page already in flight', 'big-library', async (page) => {
+      assert.ok(await page.until('__tess.debug.libState().count === 1007', 15000));
+      const reads = '__fake.logs.filter(l => l.startsWith("LibraryAPI.getContents")).length';
+      const reload = "__fake.emitLibEvent('update', { list: 'playlists' })";
+      const before = await page.run(reads);
+      await page.run(`__fake.holdLib = 1; ${reload}`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000));
+      await page.run(reload);
+      // The new refresh needs eleven pages. Only the first page of the old one should run.
+      assert.ok(await page.until(`${reads} >= ${before + 12}`, 3000));
+      await page.run('new Promise(resolve => { __fake.answer(); requestAnimationFrame(() => resolve(true)); })');
+      assert.equal(await page.run(reads), before + 12);
+      assert.equal(await page.run('__tess.debug.libState().count'), 1007);
+    }),
+
     it('200 changes at once: coalesce to one update and appear together without rebuilding existing rows', 'big-library', async (page) => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000), 'all playlists are loaded');
       assert.ok(await page.run(`${rows} < 50`), 'offscreen items have no DOM cost');
