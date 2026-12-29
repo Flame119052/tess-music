@@ -97,8 +97,10 @@ jobs:
               [ "$(shasum -a 256 "$RUNNER_TEMP/tess-verify" | cut -d" " -f1)" = "$pin" ] || { echo "installer/verify/<sha> is stale; rebuild it, commit it under its hash, and update VERIFY_SHA"; exit 1; }
               go build ./... && go vet ./src/cmd/ && go test ./...
             )
-            node tools/test-rescue.mjs
           '
+          # Rescue builds a separate verifier in its own sandbox and spends time
+          # waiting for child processes. It can overlap the patcher tests.
+          run_bg rescue node tools/test-rescue.mjs
           run_bg updater node tools/test-updater.mjs
           run_bg cycle bash -c '
             set -euo pipefail
@@ -107,7 +109,7 @@ jobs:
             node tools/test-swap-recovery.mjs
           '
           fail=0
-          for g in safety updater cycle webgl; do wait_bg "$g" || fail=1; done
+          for g in safety rescue updater cycle webgl; do wait_bg "$g" || fail=1; done
           exit "$fail"
 
   sandboxes:
