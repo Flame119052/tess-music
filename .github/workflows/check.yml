@@ -167,18 +167,46 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Check whether the Windows installer fixtures can change
+        id: scope
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # test-windows supplies its own JavaScript but packages the real CSS and loader.
+          # Compare both sides of renames. Unknown paths or a missing base run all tests.
+          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
+            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
+            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude)theme/Tess/theme.js' \
+            ':(exclude)theme/notes.json' ':(exclude)tools/test-page.mjs' \
+            ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
+          then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v5
+        if: steps.scope.outputs.unchanged != 'true'
         with:
           go-version-file: patcher/go.mod
           cache: true
           cache-dependency-path: patcher/go.sum
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      # The full installer test builds the theme itself.
+      - name: Build and parse the theme on Windows
+        if: steps.scope.outputs.unchanged == 'true'
+        shell: bash
+        run: |
+          node tools/build.mjs
+          node --check theme/Tess/theme.js
       - name: Patcher folder switch
+        if: steps.scope.outputs.unchanged != 'true'
         run: |
           cd patcher
           go test ./src/cmd/ -run "^Test(SwapFolder|RecoverRefuses)"
       - name: Installer, updater, scheduled task and uninstaller
+        if: steps.scope.outputs.unchanged != 'true'
         run: node tools/test-windows.mjs
       # The committed checker must hold the real release key: it accepts what a release signed and nothing else.
       - name: The pinned checker accepts a real release signature and refuses a changed file
