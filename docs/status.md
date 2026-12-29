@@ -12,6 +12,10 @@ Lyrics without Vinyl showed little change. The effect in Spotify during playback
 On the offline test page, five live updates left 4.43 MB of extra JavaScript memory before the fix for #334 and
 0.48 MB after it (medians of three runs per build in Chrome on Linux). All five old players and Home views were
 collected. A repeat in Spotify on a Mac is still due.
+## Space and full screen, 29 Dec 2026
+
+In review: Space pauses after the player's buttons and in full screen (#383). Checked on the stand-in page only;
+still to check that real Spotify's own Space handling agrees.
 
 ## Player startup, 29 Dec 2026
 

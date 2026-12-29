@@ -5429,6 +5429,60 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     })),
+    // A button clicked with the mouse kept the focus: Space after Next skipped again, and did nothing in full screen.
+    it('Space pauses after the player\u2019s buttons, and a page chosen in search leaves full screen', 'long-queue', async (page) => {
+      const { click } = hands(page);
+      const key = async (key, code, vk, text) => {
+        for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) });
+        await wait(150);
+      };
+      const space = () => key(' ', 'Space', 32, ' ');
+      const heard = () => page.run(`(__fake.logs || []).filter((l) => /^(next|togglePlay)/.test(l)).map((l) => l.split(' ')[0])`);
+      const fresh = () => page.run('__fake.logs = []');
+      const open = 'document.getElementById("tess-np").classList.contains("open")';
+      const focus = 'document.activeElement.className || document.activeElement.tagName';
+      await fresh();
+      await click('#tess-bar .tb-next');
+      await space();
+      assert.deepEqual(await heard(), ['next'], 'Space does not press Next again');
+      await click('#tess-bar .tb-lyrics');
+      assert.ok(await page.until(open, 2000));
+      await settle(page, 700);
+      await fresh();
+      await space();
+      assert.deepEqual(await heard(), ['togglePlay'], 'Space pauses in full screen');
+      await click('#tess-np .tn-next');
+      await fresh();
+      await space();
+      assert.deepEqual(await heard(), ['togglePlay']);
+      await click('#tess-np .tn-q');
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-card[data-when=now]")?.checkVisibility()', 3000));
+      await settle(page, 900);
+      await click('#tess-np .tn-card[data-when=now]');
+      await wait(300);
+      await fresh();
+      await space();
+      assert.deepEqual(await heard(), ['togglePlay'], 'after a queue card too');
+      await key('ArrowRight', 'ArrowRight', 39);
+      assert.equal(await page.run(focus), 'tn-card', 'the arrows still move along the queue');
+      await page.press('Escape');
+      await settle(page, 900);
+      // from the keyboard the focus comes into the player and goes back
+      await page.run('document.querySelector("#tess-bar .tb-lyrics").focus()');
+      await key('Enter', 'Enter', 13, '\r');
+      assert.ok(await page.until(`${open} && document.activeElement.classList.contains('tn-play')`, 2000), 'Play has the focus');
+      await page.press('Escape');
+      assert.equal(await page.run(focus), 'tb-lyrics');
+      await click('#tess-bar .tb-art');
+      assert.ok(await page.until(open, 2000));
+      await settle(page, 700);
+      await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))');
+      await page.run(`(() => { const i = document.querySelector('#tess-spot input'); i.value = 'test'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      const all = '[...document.querySelectorAll("#tess-spot .ts-row")].find((r) => r.dataset.name.startsWith("See all results"))';
+      assert.ok(await page.until(`!!${all}`, 3000), 'the all-results row');
+      await page.run(`${all}.click()`);
+      assert.ok(await page.until(`!${open}`, 2000), 'the page chosen is not left behind the player');
+    }),
     // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
     ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });

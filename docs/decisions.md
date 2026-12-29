@@ -1884,3 +1884,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-283 · 29 Dec 2026 · One press response (#379)** — Every Tess control shrinks to 0.96 while held, as DESIGN.md
   already says, including the Dial's covers. On the Dial the picture shrinks inside its place: scaling the button
   would also pull a side cover toward the middle. The older 0.86 and 0.88 presses are gone.
+- **D-284 · 29 Dec 2026 · Agent** — A player button pressed with the mouse gives the keyboard focus back, so Space
+  pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
+  in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
+  change was tried and dropped: artist video counts on pages changing underneath it. (#383)
