@@ -11478,14 +11478,32 @@ Object.defineProperty(window, 'TessTour', {
     if (op === 'add' || op === 'save' || op === 'follow') {
       const items = Array.isArray(d.items) ? d.items.filter((x) => x && typeof x === 'object' && x.uri) : [];
       if (!items.length || items.some((x) => !x.name)) return false;
-      let changed = false;
+      if (items.length === 1) {
+        const raw = items[0];
+        libTombstones.delete(raw.uri);
+        if (!libItems.some((i) => i.uri === raw.uri)) {
+          libItems = [{ ...raw, _tessAdded: true }, ...libItems];
+          libLoadGen++; libSig = ''; scheduleLibApply(); return true;
+        }
+        return false;
+      }
+      // A bulk save must not scan and copy the whole library once per item (500 new albums on
+      // 10,000 took ~100 ms). Mark the incoming URIs, scan the library once, then prepend all new
+      // items in one copy: first occurrence wins, and existing or repeated items change nothing.
+      const wanted = new Set();
+      for (const raw of items) wanted.add(raw.uri);
+      const have = new Set();
+      for (const it of libItems) if (wanted.has(it.uri)) have.add(it.uri);
+      const added = [];
       for (const raw of items) {
         libTombstones.delete(raw.uri);
-        if (libItems.some((i) => i.uri === raw.uri)) continue;
-        libItems = [{ ...raw, _tessAdded: true }, ...libItems];
-        changed = true;
+        if (have.has(raw.uri)) continue;
+        have.add(raw.uri);
+        added.push({ ...raw, _tessAdded: true });
       }
-      if (changed) { libLoadGen++; libSig = ''; scheduleLibApply(); return true; }
+      if (!added.length) return false;
+      libItems = added.reverse().concat(libItems);
+      libLoadGen++; libSig = ''; scheduleLibApply(); return true;
     }
     return false;
   };

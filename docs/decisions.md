@@ -1895,3 +1895,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
   in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+- **D-289 · 29 Dec 2026 · Agent** — Bulk library saves (#407) mark the incoming URIs, scan the library once,
+  and prepend all new items in one copy instead of rescanning and copying the library for every item. The
+  single-item path stays the same. First occurrence still wins, new items keep their reverse prepend order,
+  tombstones still clear for every valid item, duplicate-only and malformed batches still return false, and
+  generation, signature and one coalesced apply are unchanged. On a 10,000-item stand-in library, 500 new
+  albums fell from 49.4 to 0.75 ms, 100 from 13.5 to 0.9 ms and 500 duplicates from 13.0 to 0.9 ms; a single
+  album stayed around 0.3 ms and a 9,993-item seed fell from 441 to 2 ms (median of three alternating rounds;
+  4x CPU: 173.8 to 1.6 ms for 500, 37.8 to 1.45 ms for 100, 55.1 to 2.2 ms for duplicates). Considered: a
+  persistent URI set across operations (more places to keep in sync); building a Set of all library URIs for
+  every batch (slower for 100 items). The separate TessTaste.feedback loop for operation_complete "save"
+  events still runs per URI (about 20 ms for 500 items in the stand-in page) and is outside this change.
