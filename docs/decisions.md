@@ -1841,3 +1841,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-270 · 29 Dec 2026 · Library refreshes (#360)** — A newer read owns the library as soon as it starts.
   Let the old read finish its current page, then stop. This keeps the same fallback and display rules
   while saving ten requests when two refreshes overlap in the 1,007-item test library.
+- **D-271 · 29 Dec 2026 · Test coverage (#356)** — Keep the tests that caught regressions in playback,
+  library updates, the Dial, installer recovery and verification. Exercise the current unknown-route
+  behaviour once per service. Drop checks for retired routes and the manifest fixture that only tested
+  itself. Measure each library operation by its median across five runs on the shared runner. Keep
+  the 10 ms budget and check frame delivery, scroll and row identity on every run.
