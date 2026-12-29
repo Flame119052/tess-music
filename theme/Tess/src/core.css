@@ -4385,7 +4385,8 @@ html.tess :is(#notistack-snackbar, [class*="encore-"][class*="snackbar"], [class
 
 /* ================= the song's colour =================
    One accent per song (--tess-accent, set by core.js) marks what is selected, switched on or playing. It is light
-   enough for dark text on it, and each surface fades to the next song's colour. */
+   enough for dark text on it. What is picked changes as fast as any control: one long ease for the song's colour and
+   for a click left a near-black label on the dark surface while the highlight arrived (#376). */
 html.tess [data-encore-id="chip"][aria-checked="true"] > span,
 html.tess [role="option"][aria-selected="true"] [data-encore-id="chip"] > span,
 html.tess .Root__right-sidebar-peek [data-encore-id="tabItem"][aria-selected="true"],
@@ -4396,7 +4397,7 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
 #tess-dial .td-play {
   background: var(--tess-accent) !important;
   color: #111 !important;
-  transition: background-color 0.9s ease;
+  transition: background-color 0.16s var(--tess-ease-out), color 0.16s var(--tess-ease-out), transform 0.16s var(--tess-ease-out);
 }
 #tess-np .tn-pill.br button.on {
   color: var(--tess-accent);

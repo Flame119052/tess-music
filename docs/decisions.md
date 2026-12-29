@@ -1849,3 +1849,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-280 · 29 Dec 2026 · A pick shows at once (#376)** — A picked tab, chip or switch takes 160 ms like other
+  controls, also when a new song changes its colour, as Play on the Dial and the full-screen switch already did. The
+  shared 0.9 s ease left a near-black label on the dark surface while the highlight arrived. Keeping 0.9 s for the
+  song's colour alone, with a mark on the page, cost about 5 ms more style work per song change.
