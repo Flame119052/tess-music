@@ -87,7 +87,7 @@ jobs:
           '
           # Rescue creates its own verifier in a separate sandbox.
           run_bg rescue node tools/test-rescue.mjs
-          run_bg updater node tools/test-updater.mjs --updates
+          run_bg updater node tools/test-updater.mjs --themes
           run_bg cycle bash -c '
             set -euo pipefail
             node tools/test-upgrade.mjs
@@ -162,6 +162,9 @@ jobs:
           # inside a lock test together on this runner.
           node tools/test-updater.mjs --locks &
           locks=$!
+          # Component and doctor cases use the fake patcher, so they can start before Go is ready.
+          node tools/test-updater.mjs --components &
+          components=$!
           (
             node tools/test-install.mjs
             node --test --test-concurrency=4 tools/test-install-failures.mjs
@@ -177,7 +180,7 @@ jobs:
           ) &
           shell=$!
           fail=0
-          for pid in "$locks" "$install" "$shell"; do
+          for pid in "$locks" "$components" "$install" "$shell"; do
             wait "$pid" || fail=1
           done
           exit "$fail"
