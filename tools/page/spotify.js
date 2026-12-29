@@ -1603,11 +1603,12 @@
     box.append(head);
     const field = head.querySelector('input'), over = field.nextElementSibling;
     const nodes = SETTINGS.map(([, title]) => {
-      const section = html('<div class="open"><h2></h2><hr></div>');
+      const section = html('<div class="set-section"><h2></h2><hr></div>');
       section.querySelector('h2').textContent = foreign(title);
       return scenario === 'settings-before' ? html('<div></div>').appendChild(section).parentElement : section;
     });
-    // as Spotify does: rows that do not match are taken out, and new ones made when they are back
+    // as Spotify does: rows that do not match are taken out and made anew when they are back, their section is hidden by a
+    // class, and the proxy's row stays in its hidden section
     const draw = () => {
       const words = field.value.trim().toLowerCase();
       over.innerHTML = words ? '<button type="button" aria-label="Clear">x</button>' : '';
@@ -1616,14 +1617,14 @@
         const outer = nodes[at], section = outer.querySelector('h2').parentElement;
         const match = rows.filter(([, label]) => !words || `${foreign(title)} ${foreign(label)}`.toLowerCase().includes(words));
         for (const row of section.querySelectorAll('[data-settings-row]')) row.remove();
-        section.className = words ? 'found' : 'open';
-        section.querySelector('hr').before(...match.map(settingRow));
-        if (match.length) box.append(outer); else outer.remove();
+        section.className = match.length ? 'set-section' : 'set-section set-gone';
+        section.querySelector('hr').before(...(match.length || title !== 'Proxy' ? match : rows).map(settingRow));
         any ||= !!match.length;
       });
       box.querySelector('[data-testid="no-filter-matches"]')?.remove();
       if (!any) box.append(html('<div data-testid="no-filter-matches"><h2>No results</h2></div>'));
     };
+    box.append(html('<style>.set-section { display: grid; gap: 8px; } .set-gone { display: none; } [data-settings-row] { display: grid; }</style>'), ...nodes);
     draw();
     field.addEventListener('input', () => setTimeout(draw));
     over.addEventListener('click', () => { field.value = ''; draw(); field.focus(); });

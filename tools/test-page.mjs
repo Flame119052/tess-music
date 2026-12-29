@@ -2758,6 +2758,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await finds('dimmer', ['Dimmer at night'], 'only Tess has it');
       assert.equal(await page.run('document.querySelector(\'[data-testid="no-filter-matches"]\').checkVisibility()'), false, 'so it does not say there is nothing');
       await finds('zzz', [], 'nobody has it');
+      assert.deepEqual(await page.run('[...document.querySelectorAll("[data-tess-set] h2")].filter((h) => h.checkVisibility()).map((h) => h.textContent)'), ['No results'], 'and no emptied section is left standing');
       assert.equal(await page.run('document.querySelector(\'[data-testid="no-filter-matches"]\').checkVisibility()'), true);
       await finds('dreams', ['Record dreams'], 'a section nobody knows is found too');
       await page.run('document.querySelector(\'.tess-set-nav [data-group="library"]\').click()');

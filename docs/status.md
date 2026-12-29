@@ -4,8 +4,9 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 
 ## Settings in one place, 29 Dec 2026
 
-In review (#413): Spotify's settings and Tess's share six groups, one search and one kind of row. Looked at on a copy of
-the real page in Chrome and tested on the stand-in page in both of Spotify's layouts; still to look at in Spotify itself.
+In review (#413): Spotify's settings and Tess's share six groups, one search and one kind of row. Checked in Spotify
+1.3.14 on a Mac by hot-loading it: all 45 of Spotify's rows are in a named group, and search, the keyboard and a link to
+one row work. Spotify's older layout and Windows were checked on the stand-in page only.
 
 ## Full-screen Vinyl, 29 Dec 2026
 

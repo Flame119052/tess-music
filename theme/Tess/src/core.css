@@ -3535,8 +3535,9 @@ html.tess .tess-set-nav button:hover { background: rgba(255, 255, 255, 0.06); co
 html.tess .tess-set-nav button[aria-current] { background: var(--tess-pill); color: #fff; }
 html.tess .tess-set-nav button[aria-current] svg { color: var(--tess-accent); }
 
+/* no `display` on Spotify's sections and rows: its search hides what does not match with a class of its own */
 html.tess [data-tess-set] [data-tess-pane] {
-  display: block;
+  gap: 0;
   margin: 0 0 16px;
   padding: 14px 20px 6px;
   border-radius: var(--tess-radius);
@@ -3551,21 +3552,34 @@ html.tess [data-tess-set] [data-tess-pane] h2 {
 }
 html.tess [data-tess-set] [data-tess-pane] h3 { margin: 12px 0 0 !important; font: 600 14px/20px var(--tess-font) !important; }
 html.tess [data-tess-set] [data-tess-pane] hr { display: none; }
+.tess-set-row { display: grid; }
 html.tess [data-tess-set] :is([data-settings-row], .tess-set-row) {
-  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 24px;
+  width: auto;
   min-height: 32px;
   padding: 10px 0;
   color: #fff;
 }
 html.tess [data-tess-set] :is([data-settings-row], .tess-set-row):not([data-tess-away]) ~ :is([data-settings-row], .tess-set-row) { border-top: 1px solid var(--tess-hairline); }
 /* a row that is a picture (zoom, equaliser) takes the whole width and belongs to the row above it */
-html.tess [data-tess-set] [data-settings-row][data-tess-wide] { display: block; padding: 4px 0 14px; border: 0 !important; background: none !important; }
+html.tess [data-tess-set] [data-settings-row][data-tess-wide] { grid-template-columns: minmax(0, 1fr); padding: 4px 0 14px; border: 0 !important; background: none !important; }
 html.tess [data-tess-set] [data-tess-wide] > * { background: none !important; }
+/* Spotify draws the equaliser's curve in its green, out of reach of any colour here */
+html.tess [data-tess-set] canvas { filter: grayscale(1) brightness(1.7); }
 html.tess [data-tess-set] [role="radiogroup"] :is(label, label > div) { background-color: transparent; }
 html.tess [data-tess-set] [data-settings-row] > :first-child { gap: 2px; }
+/* the proxy's rows are a form: name on the left, field at the end, as everywhere else */
+html.tess [data-tess-set] [data-settings-row] > [data-encore-id="formGroup"] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  padding: 0;
+}
 html.tess [data-tess-set] [data-settings-row] [data-encore-id="text"] { font: 13px/18px var(--tess-font) !important; }
 html.tess [data-tess-set] [data-settings-row]:not([data-tess-wide]) > :first-child > label[data-encore-id="text"] { color: #fff; font: 14px/20px var(--tess-font) !important; }
 .tess-set-row > div { min-width: 0; }
