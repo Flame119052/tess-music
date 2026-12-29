@@ -19,6 +19,21 @@ jobs:
         with:
           # A pull request checks out the merge commit. Its first parent is the base.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      # setup-go caches modules and build results, but the verifier also needs
+      # the exact compiler. Hosted Macs tend to ship a newer patch release.
+      - name: Locate the pinned Go toolchain
+        id: sdk
+        run: |
+          version=$(awk '$1 == "go" {print $2; exit}' patcher/go.mod)
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ! -d "$RUNNER_TOOL_CACHE/go/$version" ]]; then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Reuse the Go toolchain on macOS
+        if: steps.sdk.outputs.version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/go/${{ steps.sdk.outputs.version }}
+          key: go-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: patcher/go.mod
