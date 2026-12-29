@@ -16,6 +16,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request checks out the merge commit. Its first parent is the base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: patcher/go.mod
@@ -33,21 +36,47 @@ jobs:
           node tools/test-loader-perf.mjs
           (cd patcher && go build . ./tessverify)
       - name: Safety gate, verifier, patcher, installer, updater, rescue, Mini and WebGL tests
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          groups=()
+          pids=()
           run_bg() {
             local name=$1; shift
             local log="$RUNNER_TEMP/$name.log"
             ( "$@" ) >"$log" 2>&1 &
-            eval "pid_$name=$!"
+            groups+=("$name")
+            pids+=("$!")
           }
-          wait_bg() {
-            local name=$1 rc=0
-            eval "wait \$pid_$name" || rc=$?
-            echo "=== $name (exit $rc) ==="
-            cat "$RUNNER_TEMP/$name.log"
-            return $rc
+          finish() {
+            local i rc fail=0
+            for i in "${!pids[@]}"; do
+              rc=0
+              wait "${pids[$i]}" || rc=$?
+              echo "=== ${groups[$i]} (exit $rc) ==="
+              cat "$RUNNER_TEMP/${groups[$i]}.log"
+              if (( rc != 0 )); then fail=1; fi
+            done
+            exit "$fail"
           }
+
+          # These PRs change only theme inputs, page tests or notes. The installer
+          # sandboxes use their own fake theme. Run everything on main, mixed changes
+          # or a missing base. Check both sides of renames out of a sensitive path.
+          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
+            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
+            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
+            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
+            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
+            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
+          then
+            run_bg safety tools/check-safety.sh
+            run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
+            run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
+            finish
+          fi
+
           run_bg safety bash -c '
             set -euo pipefail
             tools/check-safety.sh
@@ -90,9 +119,7 @@ jobs:
             node tools/test-mini-gate.mjs
             node tools/test-mini-playback.mjs
           '
-          fail=0
-          for g in safety updater cycle perm shell; do wait_bg "$g" || fail=1; done
-          exit $fail
+          finish
 
   unit:
     runs-on: ubuntu-latest
