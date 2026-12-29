@@ -5261,6 +5261,47 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`document.body.insertAdjacentHTML('beforeend', '<div role="dialog" id="probe" style="position:fixed;left:100px;top:100px;width:320px;height:200px;background:#222"><h2>Probe</h2><button>OK</button></div>')`);
       assert.ok(await page.until('document.querySelector("#probe[data-tess-pop], #probe [data-tess-pop]")', 4000));
     }),
+    it('Windows keeps the spinning record during resize and redraws it at the final size', 'layout', async (page) => {
+      await openPlayer(page);
+      await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
+      const platter = 'document.querySelector("#tess-np .tn-platter.pressed")';
+      assert.ok(await page.until(`${platter}?.getAnimations({ subtree: true }).some(a => a.animationName === 'tn-spin' && a.playbackRate > 0)`, 12000), 'the first record is turning');
+      // Inspect the same paint as the resize. Even a slow machine can take longer than the settling time between frames.
+      const drag = await page.run(`new Promise(resolve => {
+        const disc = ${platter}, face = disc.querySelector('.tn-wax'), first = face.firstElementChild;
+        const spin = disc.getAnimations({ subtree: true }).find(a => a.animationName === 'tn-spin');
+        const wanted = disc.offsetWidth - 48;
+        const check = new ResizeObserver(() => {
+          check.disconnect();
+          resolve({ wanted, size: disc.offsetWidth, kept: face.childElementCount === 1 && face.firstElementChild === first,
+            turning: spin?.playState === 'running' && spin.playbackRate > 0 });
+        });
+        check.observe(disc);
+        disc.closest('.tn-player').style.width = wanted + 'px';
+      })`);
+      assert.equal(drag.size, drag.wanted);
+      assert.ok(drag.turning, 'the same animation keeps running');
+      assert.ok(drag.kept, 'no new canvas on the resize frame');
+      assert.ok(await page.until(`(() => {
+        const face = ${platter}?.querySelector('.tn-wax');
+        return face?.childElementCount === 1 && face.firstElementChild.width === Math.round(${drag.wanted} * devicePixelRatio);
+      })()`, 12000), 'the final canvas matches the new size');
+    }, windows),
+    it('Windows keeps the full-screen corner controls aligned without moving the lyrics', 'layout', async (page) => {
+      await openPlayer(page);
+      for (const width of [1440, 1120, 1640]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false });
+        await settle(page, 400);
+        const view = await page.run(`(() => {
+          const player = document.querySelector('#tess-np .tn-player');
+          const button = document.querySelector('#tess-np .tn-pill.tl');
+          return { left: button.offsetLeft, edge: player.offsetLeft, window: document.querySelector('#tess-np').offsetWidth,
+            inherited: getComputedStyle(document.querySelector('#tess-np .tn-lyrics')).getPropertyValue('--np-left') };
+        })()`);
+        assert.equal(view.left, Math.max(24, view.edge < view.window / 4 ? view.edge : 0) - 8);
+        assert.equal(view.inherited, '');
+      }
+    }, windows),
     it('Windows keeps caption space, clickable controls and both players centred through a resize', 'layout', async (page) => {
       await page.run(`document.head.insertAdjacentHTML('afterbegin', '<style>.main-globalNav-contentRight { padding-right:135px }</style>')`);
       for (const width of [1600, 900, 1260, 1600]) {
@@ -5278,6 +5319,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
                 !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
             }).map(b => b.ariaLabel),
             main: centre('#main-view'), bar: centre('#tess-bar'), stock: centre('[data-testid="now-playing-bar"]'),
+            mainWidth: box('#main-view').width, barWidth: box('#tess-bar').width,
             inherited: getComputedStyle(document.querySelector('#main-view')).getPropertyValue('--tess-col-c')
           };
         })()`);
@@ -5285,6 +5327,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.deepEqual(view.missed, [], width + 'px');
         assert.equal(view.main, view.bar);
         assert.equal(view.main, view.stock);
+        assert.equal(view.barWidth, Math.min(920, Math.round(view.mainWidth - 32)));
         assert.equal(view.inherited, '');
       }
     }, windows),
