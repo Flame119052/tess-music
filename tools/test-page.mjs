@@ -1354,6 +1354,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.save("Just Saved")');
       assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'library changes are followed');
     }),
+    it('Home stops an old Liked Songs scan when the next one finishes first', 'normal', async (page) => {
+      assert.ok(await page.until('__tessHome.debug.reads().otd === "done"', 10000));
+      const refresh = "window.dispatchEvent(new Event('tess:library-change'))";
+      await page.run(`(() => {
+        __fake.pages = [];
+        Spicetify.Platform.LibraryAPI.getTracks = ({ offset }) => {
+          __fake.pages.push(offset);
+          if (__fake.pages.length === 1) return new Promise(resolve => {
+            __fake.finishOld = () => resolve({ items: Array(500).fill(__fake.tracks.t1) });
+          });
+          return { items: [] };
+        };
+        ${refresh};
+      })()`);
+      assert.ok(await page.until('!!__fake.finishOld', 3000));
+      await page.run(refresh);
+      assert.ok(await page.until('__fake.pages.length === 2 && __tessHome.debug.reads().otd === "done"', 3000));
+      await page.run('new Promise(resolve => { __fake.finishOld(); requestAnimationFrame(() => resolve(true)); })');
+      assert.deepEqual(await page.run('__fake.pages'), [0, 0]);
+    }),
     it('late LibraryAPI: Home retries its unfinished reads and does not repeat finished ones', 'late-libraryapi', async (page) => {
       assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && __tessHome.debug.reads().otd === "incomplete"', 10000), 'Home tried while LibraryAPI was missing');
       // Count and arrive in one step: a retry already queued can run (and fail) between two separate calls, which adds a read.
@@ -3375,16 +3395,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('a superseded library refresh stops after the page already in flight', 'big-library', async (page) => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007', 15000));
-      const reads = '__fake.logs.filter(l => l.startsWith("LibraryAPI.getContents")).length';
+      // Home also reads offset zero. Hold the next page, which only the library requests.
       const reload = "__fake.emitLibEvent('update', { list: 'playlists' })";
-      const before = await page.run(reads);
-      await page.run(`__fake.holdLib = 1; ${reload}`);
+      const start = await page.run('__fake.logs.length');
+      await page.run(`__fake.holdLibAt = 100; __fake.holdLib = 1; ${reload}`);
       assert.ok(await page.until('__fake.waiting() > 0', 2000));
+      await page.run("window.dispatchEvent(new Event('tess:library-change'))");
+      const renamed = `__tess.debug.libItems().some(i => i.uri === 'spotify:playlist:big0100' && i.name === 'New name')`;
+      await page.run(`__fake.renamePlaylist('big0100', 'New name', { event: 'none' })`);
+      assert.equal(await page.run(renamed), false);
       await page.run(reload);
-      // The new refresh needs eleven pages. Only the first page of the old one should run.
-      assert.ok(await page.until(`${reads} >= ${before + 12}`, 3000));
+      assert.ok(await page.until(renamed, 3000), 'the new refresh commits');
       await page.run('new Promise(resolve => { __fake.answer(); requestAnimationFrame(() => resolve(true)); })');
-      assert.equal(await page.run(reads), before + 12);
+      const pages = await page.run(`__fake.logs.slice(${start}).filter(l => l.startsWith('LibraryAPI.getContents '))
+        .map(l => Number(l.split(' ')[1])).filter(offset => offset > 100)`);
+      assert.deepEqual(pages, [200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+      assert.equal(await page.run(renamed), true, 'the stale answer cannot replace the new name');
       assert.equal(await page.run('__tess.debug.libState().count'), 1007);
     }),
 
