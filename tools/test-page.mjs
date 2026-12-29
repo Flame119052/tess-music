@@ -2744,10 +2744,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`document.querySelector('#late [data-settings-row] > :last-child').innerHTML = '<select id="desktop.settings.downloadQuality2"></select>'`);
       assert.ok(await page.until(`${group} === 'playback'`, 2000), 'its control says what it is');
     }),
+    it('settings: a page an older Tess had marked is grouped all the same', 'settings', async (page) => {
+      // up to 3.1.9 Tess put this class on Spotify's sections and left it there; an update can arrive with Settings open
+      await page.run(`__fake.setPath('/preferences'); for (const h of document.querySelectorAll('[data-testid="settings-page"] h2')) h.parentElement.classList.add('tess-set-card')`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('[...document.querySelectorAll("[data-settings-row]")].every((n) => n.closest("[data-tess-pane]"))'), true);
+      assert.equal(await page.run('[...document.querySelectorAll(".tess-set-nav button")].filter((b) => b.checkVisibility()).length'), 7);
+    }),
     it('settings: works on a page that has lost its test name', 'normal', async (page) => {
       await page.run(`__fake.setPath('/preferences'); document.querySelector('[data-testid="settings-page"]').removeAttribute('data-testid')`);
       await page.run(oneFrame);
-      assert.ok(await page.run('!!document.querySelector("[data-tess-set] > .tess-set-nav") && !!document.querySelector(".tess-set-card")'));
+      assert.ok(await page.run('!!document.querySelector("[data-tess-set] > .tess-set-nav") && !!document.querySelector(".tess-set-own")'));
     }),
     it('settings: one search finds Spotify\u2019s rows and Tess\u2019s, and a group clears it', 'settings', async (page) => {
       await openSettings(page);
@@ -2811,7 +2818,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await openSettings(page);
       await page.run('document.querySelector(\'.tess-set-nav [data-group="app"]\').click()');
       await page.run('__tess.dispose()');
-      assert.deepEqual(await page.run(`({ mine: document.querySelectorAll('.tess-set-nav, .tess-set-card, [data-tess-pane], [data-tess-away], [data-tess-set], [data-tess-set-head], [data-tess-wide]').length,
+      assert.deepEqual(await page.run(`({ mine: document.querySelectorAll('.tess-set-nav, .tess-set-own, [data-tess-pane], [data-tess-away], [data-tess-set], [data-tess-set-head], [data-tess-wide]').length,
         shown: [...document.querySelectorAll('[data-settings-row]')].every((n) => n.checkVisibility()) })`), { mine: 0, shown: true });
     }),
     ...[1440, 1100, 800].map((width) => it(`settings: nothing is cut or overlaps at ${width}`, 'layout', async (page) => {
@@ -5949,9 +5956,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.deepEqual(await page.run(`[...document.querySelectorAll('.ts-heading')].map(h => h.querySelector('h3').textContent)`), ['Playlists', 'Blends', 'Albums', 'Artists', 'Podcasts & books']);
       assert.notEqual(shelf.title, shelf.paint);
       await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width','288'); __fake.setPath('/preferences')`);
-      assert.ok(await page.until('document.querySelector(".tess-set-nav") && document.querySelector(".tess-set-card")', 6000));
+      assert.ok(await page.until('document.querySelector(".tess-set-nav") && document.querySelector(".tess-set-own")', 6000));
       await settle(page, 500);
-      const offsets = await page.run(`['.tess-set-nav','.tess-set-card'].map(s => document.querySelector(s).getBoundingClientRect().top)`);
+      const offsets = await page.run(`['.tess-set-nav','.tess-set-own'].map(s => document.querySelector(s).getBoundingClientRect().top)`);
       assert.ok(Math.abs(offsets[0] - offsets[1]) <= 1, `Settings start together (${offsets})`);
     }),
     it('the resting artist line stays between words after the opening zoom finishes', 'layout', async (page) => {

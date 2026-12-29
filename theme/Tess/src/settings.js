@@ -73,7 +73,7 @@ window.TessSettings = (() => {
       return row(title, hint, button, words);
     }
     function card(group, title, rows) {
-      const node = el('<section class="tess-set-card"><h2></h2></section>');
+      const node = el('<section class="tess-set-own"><h2></h2></section>');
       node.firstElementChild.textContent = title;
       node.firstElementChild.id = `tess.settings.card.${++count}`;
       node.setAttribute('aria-labelledby', node.firstElementChild.id);
@@ -157,13 +157,13 @@ window.TessSettings = (() => {
     function findPage() {
       const known = document.querySelector(PAGE);
       if (known) return known;
-      const parts = [...document.querySelectorAll('#main-view :is(h2, [data-settings-row])')].filter((n) => !n.closest('.tess-set-card'));
+      const parts = [...document.querySelectorAll('#main-view :is(h2, [data-settings-row])')].filter((n) => !n.closest('.tess-set-own'));
       if (!parts.some((n) => n.matches('[data-settings-row]'))) return null;
       let box = parts[0].parentElement;
       while (box && !parts.every((n) => box.contains(n))) box = box.parentElement;
       return box?.closest('#main-view') && box.id !== 'main-view' ? box : null;
     }
-    const spotifys = (n) => !n.closest('.tess-set-card, .tess-set-nav, [data-testid="no-filter-matches"]');
+    const spotifys = (n) => !n.closest('.tess-set-own, .tess-set-nav, [data-testid="no-filter-matches"]');
     // a section is the largest box round a heading that holds no other section's heading
     function sections() {
       const out = new Set();
