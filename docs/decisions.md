@@ -1877,3 +1877,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   that did not have them, are placed without a transition. The glide is kept for following the song and for seeks.
   Before, they were painted where the last view had scrolled to and swept from there. A hand scroll also ends with
   the lines it was made on, so a new song is followed from its first line.
+- **D-282 · 29 Dec 2026 · Animations never swallow a click (#378)** — During a view transition a press lands on the
+  transition's picture. It now ends the animation and clicks the control under the pointer. The animations look and
+  last as before when nothing is pressed. Letting presses through instead would have meant dropping the page
+  cross-fade, which changes the look. With less motion asked for, the library does not morph and jumps do not glide.
