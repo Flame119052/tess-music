@@ -8,5 +8,5 @@ command 90672a3834225c5bf68569e222c14a6452c97923dafb9eb670749bed059eb92b https:/
 mini 6799f67c6157c0df57c41775e0965b7cb99f7d0a087129432f50cb5fec4b63b6 https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-mini.zip d4888a576e0e357f55c425e515a6194ac24983efb67b7393e9fa7f58sig1
 invite b90d0e0fe379ca70702210086dfa9db27cbb0673ce3660baa50ad16411560a8c https://github.com/Flame119052/tess-music/releases/download/v0.2.85/tess-invite e6ee24fdfdc5bf69c53836ab5457befb068ab5faec637f5df6fe1ff3sig1
 theme c927c49e5be4d1538fbb5fa3e6b017c6cee0ee32faf3f271f9ce15db69c5fc3c https://github.com/Flame119052/tess-music/releases/download/v3.1.4/tess-theme.tar.gz 2bcbd3c4f4b1a2e31f9119decfe2d225e3520effe67e43829925b24b4b9591ec
-version 3.1.10
-rev 79
+version 3.1.11
+rev 80
