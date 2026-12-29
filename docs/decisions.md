@@ -1799,3 +1799,22 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   click as their row fades in. Spotify clips the row to zero width before hover. When the cover has less than
   328 px of room, move the look switch and picture down 24 px together. Raising the header alone would leave
   part of Vinyl under More. Wide panels keep the original spacing.
+- **D-264 · 28 Dec 2026 · Krish / Agent** — The app wears the cover's own colour, one hue, everywhere (Krish, on a
+  lavender cover: near-black in the app, royal blue running to brown in full screen). Two causes, both by design until
+  now: D-253 switched colour off for every violet cover (hue 240 to 320) and every blue-to-pink one, and full screen
+  still used up to three hues, each forced to at least 65% HSL saturation and darkened in HSL, which turns lavender into
+  royal blue; the second hue was skin. Now `coverColour` finds one hue in OKLCH with the strength it really has, and
+  the window and the accent are shades of it (the full-screen room: D-265). *Replaces* D-253's grey for violet covers and the three hues in full
+  screen; its other rules (one hue, Spotify's tiles light nothing) stay. The full-screen room is lighter than before
+  and its waiting lyrics are brighter to match. Considered: the blurred cover itself (a second hue comes back, and
+  pale covers go grey, D-224; taken up again for full screen in D-265); a second hue when it is close to the first (hard to tell from an accident); keeping
+  violet grey (the report); Spotify's own extracted colour (a request per song, and one flat value).
+- **D-265 · 28 Dec 2026 · Krish / Agent** — The full-screen room is the cover itself, close up and out of focus (Krish, on
+  the one-hue room: "lacks sophistication", then "lets try putting the album image colors behind or a zoomed version").
+  Done in plain numbers on a 48x27 canvas once per song and prepared while idle, with a light behind the artwork and
+  shadow in the corners. Skin, hair and greys give way so that a lavender cover stays lavender. *Replaces* D-264's one hue,
+  in full screen only, and the room's endless drift (D-224): it stands still and crossfades. Krish picked the
+  closest of three strengths from pictures (zoom 1.7, blur 6% of the cover, corners at 46%), the most like the
+  picture. Considered: a middle one (1.15, 10%, 50%; smoother behind the words, and what the agent recommended), the
+  softest (1.0, 18%, 50%; loses the picture's colours), one hue with a light in it (built, then set
+  aside for this), a CSS blur of the real cover (too heavy for a weak laptop, and skin turns it brown).

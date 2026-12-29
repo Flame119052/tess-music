@@ -41,6 +41,11 @@ Fixed and tested on the stand-in page; not yet checked in real Spotify.
 
 Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share one glass lit by the playing cover
 (D-222; coverage in [screens.md](screens.md) section 7). Checked on the stand-in page only, not yet seen in real Spotify.
+## One true colour per cover, 28 Dec 2026
+
+A lavender cover gave a near-black app and a royal blue to brown full screen; now the app wears the cover's
+own colour, one hue (D-264), and full screen is the cover itself, close up and out of focus (D-265). Checked on the stand-in page with 13 real covers; not yet seen in real Spotify.
+
 ## The player and the song's colour, 27 Dec 2026
 
 After Krish's MacBook pass: the app takes its colour from the playing cover again, the bar begins at the cover, the

@@ -653,7 +653,7 @@ html.tess [data-tess-marquee][data-tess-scrolling] > [data-tess-marquee-text] {
   background: #121214;
 }
 .tn-glow, .tn-previous {
-  /* painted at 128x72 by the script and stretched: the stretch itself is the blur */
+  /* painted at 48x27 by the script and stretched: the stretch itself is the blur */
   position: absolute;
   inset: 0;
   width: 100%;
@@ -907,12 +907,14 @@ html.tess-win .tn-pill.tr { top: 44px; }
 }
 .tn-line {
   --p: 0%;
+  /* the lines waiting their turn are white with some of the song's colour, so they sit in its light instead of on it */
+  --tess-quiet: color-mix(in srgb, var(--tess-accent) 32%, #fff);
   padding: 14px 0;
   font-size: clamp(28px, 2.3vw, 52px);
   font-weight: 800;
   line-height: 1.18;
   letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.36);
+  color: color-mix(in srgb, var(--tess-quiet) 50%, transparent);
   cursor: pointer;
   transform-origin: left center;
   /* Depth-of-field blur is painted once into the glyph via text-shadow (zero extra GPU filter render passes
@@ -921,15 +923,15 @@ html.tess-win .tn-pill.tr { top: 44px; }
 }
 /* full screen only: the softness eases from one depth to the next instead of jumping */
 #tess-np .tn-line:not(.on) { transition: opacity 0.45s, transform 0.7s var(--tess-spring), color 0.3s, text-shadow 0.3s; }
-.tn-line.past { color: rgba(255, 255, 255, 0.3); }
-.tn-line[data-d="1"] { color: transparent; text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.42); }
-.tn-line[data-d="2"] { color: transparent; text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.38); }
-.tn-line[data-d="3"] { color: transparent; text-shadow: 0 0 5px rgba(255, 255, 255, 0.34); }
-.tn-line.past[data-d="1"] { text-shadow: 0 0 1.8px rgba(255, 255, 255, 0.34); }
-.tn-line.past[data-d="2"] { text-shadow: 0 0 3.4px rgba(255, 255, 255, 0.30); }
-.tn-line.past[data-d="3"] { text-shadow: 0 0 5px rgba(255, 255, 255, 0.26); }
+.tn-line.past { color: color-mix(in srgb, var(--tess-quiet) 38%, transparent); }
+.tn-line[data-d="1"] { color: transparent; text-shadow: 0 0 1.8px color-mix(in srgb, var(--tess-quiet) 54%, transparent); }
+.tn-line[data-d="2"] { color: transparent; text-shadow: 0 0 3.4px color-mix(in srgb, var(--tess-quiet) 46%, transparent); }
+.tn-line[data-d="3"] { color: transparent; text-shadow: 0 0 5px color-mix(in srgb, var(--tess-quiet) 42%, transparent); }
+.tn-line.past[data-d="1"] { text-shadow: 0 0 1.8px color-mix(in srgb, var(--tess-quiet) 42%, transparent); }
+.tn-line.past[data-d="2"] { text-shadow: 0 0 3.4px color-mix(in srgb, var(--tess-quiet) 38%, transparent); }
+.tn-line.past[data-d="3"] { text-shadow: 0 0 5px color-mix(in srgb, var(--tess-quiet) 34%, transparent); }
 .tn-line:hover,
-.tn-line[data-d]:hover { color: rgba(255, 255, 255, 0.6); text-shadow: none; }
+.tn-line[data-d]:hover { color: color-mix(in srgb, var(--tess-quiet) 60%, transparent); text-shadow: none; }
 .tn-line.on {
   /* white with a breath of the song's colour */
   --tess-lit: color-mix(in srgb, var(--tess-accent) 24%, #fff);
@@ -949,7 +951,7 @@ html.tess-win .tn-pill.tr { top: 44px; }
   color: inherit;
 }
 .tn-line.on .tn-word {
-  color: rgba(255, 255, 255, 0.45);
+  color: color-mix(in srgb, var(--tess-quiet) 56%, transparent);
 }
 .tn-line.on .tn-word.sung {
   color: var(--tess-lit);
@@ -959,7 +961,7 @@ html.tess-win .tn-pill.tr { top: 44px; }
   #tess-np .tn-line.on .tn-word,
   .tess-side-lyrics .tn-line.on .tn-word {
     color: transparent;
-    background: linear-gradient(90deg, var(--tess-lit) 40%, rgba(255, 255, 255, 0.4) 60%) 100% 0 / 250% 100% no-repeat;
+    background: linear-gradient(90deg, var(--tess-lit) 40%, color-mix(in srgb, var(--tess-quiet) 50%, transparent) 60%) 100% 0 / 250% 100% no-repeat;
     -webkit-background-clip: text;
     background-clip: text;
     transition: none;
@@ -1830,17 +1832,9 @@ html.tess {
 }
 /* the light drifts: drawn once, then only moved by the compositor. Attach the animation only while actively
    drifting on the visible canvas so resting and hidden canvases hold no animated GPU compositor layers. */
-.tn-glow,
-.tn-previous {
-  transform: scale(1.3);
-}
 #tess-ambient.moving canvas.on {
   /* one seamless 16 s drift back to scale(1.3), ~3 steps/s on a blurry 96x60 field so Liquid Glass re-blurs 3.5x less */
   animation: tess-drift 16s steps(12) 1;
-}
-#tess-np.open:not(.paused) .tn-glow,
-#tess-np.open:not(.paused) .tn-previous:not([hidden]) {
-  animation: tess-drift 38s steps(45) infinite;
 }
 @keyframes tess-drift {
   0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1.3); }
@@ -4409,7 +4403,7 @@ html.tess #main-view .tess-hero-switch[role="radiogroup"] button[aria-checked="t
   background: color-mix(in srgb, var(--tess-accent) 22%, transparent);
 }
 #tess-bar .tb-tools > button[aria-pressed="true"] { color: var(--tess-accent); }
-#tess-np .tn-card[data-when="now"] small { color: var(--tess-accent); }
+#tess-np .tn-card[data-when="now"] small { color: color-mix(in srgb, var(--tess-accent) 60%, #fff); } /* small words on the lit room */
 #tess-bar :is(.tb-heart, .tb-shuffle, .tb-repeat, .tb-quality),
 #tess-np :is(.tn-heart, .tn-shuffle, .tn-repeat) {
   transition: color 0.9s ease, transform 0.16s var(--tess-ease-out), background-color 0.16s;
