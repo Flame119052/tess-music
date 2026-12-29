@@ -117,7 +117,7 @@ family is designed once, then checked on each of its members.
 
 | Screen | Address | Today | What it should become |
 | --- | --- | --- | --- |
-| Settings | `/preferences`, `/settings` | Own | Reworked in the new look |
+| Settings | `/preferences`, `/settings` | Own | One place for Spotify's settings and Tess's: six groups, one at a time, one search (#413) |
 | Premium, lossless, downloads | `/premium`, `/lossless-onboarding`, `/music-downloads` | General | Readable and unbroken; Spotify's offer stays as Spotify wrote it |
 | Web pages shown inside Spotify | webview, Wrapped clips | General | Left alone inside; the edges and bar are Tess's |
 

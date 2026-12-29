@@ -1899,3 +1899,15 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
   go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
   The covers still move for the same length of time. The listener test keeps its original limits and waits.
+- **D-290 · 29 Dec 2026 · One Settings (#413)** — Spotify's settings and Tess's are one page of six groups, one shown at
+  a time, and Tess's rows sit beside Spotify's about the same thing. A section is recognised by the ids of its controls,
+  then by its heading's translation key, so language does not matter; what is not recognised shows under "Other".
+  Spotify's controls stay the real ones: Tess marks sections and hides the other groups, so an update to Spotify can
+  at worst put a section in "Other". Spotify's own search is kept and Tess's rows answer the same words, which gives
+  one search but means Spotify's rows are found only by their own words. *Tried and dropped:* one long page with a
+  list that follows the scroll (long, and the list was often wrong), a "Tess Music" group of its own (two places
+  to look for Canvas), coloured icon tiles (colour comes from the cover). The account menu's second item, "Tess Music
+  settings", is gone: "Settings" leads to the same place.
+  Spotify's links to one row (`?highlight=`) use words of their own, not control ids, so Tess keeps a list of the
+  seven it knows and opens that row's group once the row is there. *Dropped:* opening the group of whatever took the
+  focus first (a stray focus chose the wrong one). A word that is not on the list leaves every group in view.
