@@ -1899,7 +1899,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and prepend all new items in one copy instead of rescanning and copying the library for every item. The
   single-item path stays the same. First occurrence still wins, new items keep their reverse prepend order,
   tombstones still clear for every valid item, duplicate-only and malformed batches still return false, and
-  generation, signature and one coalesced apply are unchanged. On a 10,000-item stand-in library, 500 new
+  generation, signature and one coalesced apply are unchanged. The scan stops as soon as every incoming URI has
+  been seen (the whole incoming loop still runs to clear tombstones), so saving a few existing albums near the top
+  of a 100,000-item library does not walk the rest: adding 2 front items fell from 0.71 to 0.008 ms and 10 from
+  1.34 to 0.011 ms, while 100k single, 100k mixed and 10k 500-add cases stayed equal or faster (median of 31
+  paired Node runs after 9 warmups; base was 0.0003 and 0.001 ms for the front cases). On a 10,000-item stand-in library, 500 new
   albums fell from 49.4 to 0.75 ms, 100 from 13.5 to 0.9 ms and 500 duplicates from 13.0 to 0.9 ms; a single
   album stayed around 0.3 ms and a 9,993-item seed fell from 441 to 2 ms (median of three alternating rounds;
   4x CPU: 173.8 to 1.6 ms for 500, 37.8 to 1.45 ms for 100, 55.1 to 2.2 ms for duplicates). Considered: a

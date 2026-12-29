@@ -11493,7 +11493,13 @@ Object.defineProperty(window, 'TessTour', {
       const wanted = new Set();
       for (const raw of items) wanted.add(raw.uri);
       const have = new Set();
-      for (const it of libItems) if (wanted.has(it.uri)) have.add(it.uri);
+      // Stop once every incoming URI is found: a few existing items at the top of a 100,000-item
+      // library must not scan the whole library (the old linear check found them near the front).
+      for (const it of libItems) {
+        if (!wanted.has(it.uri)) continue;
+        have.add(it.uri);
+        if (have.size === wanted.size) break;
+      }
       const added = [];
       for (const raw of items) {
         libTombstones.delete(raw.uri);
