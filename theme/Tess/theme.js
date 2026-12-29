@@ -11091,6 +11091,7 @@ Object.defineProperty(window, 'TessTour', {
         const L = Spicetify.Platform.LibraryAPI;
         while (off < total && off < 2000) {
           const r = await within(8000, L.getContents({ limit: 100, offset: off }));
+          if (gen !== libLoadGen || stale()) return;
           total = r.totalLength; all = all.concat(r.items || []); off += 100;
         }
       } catch {
