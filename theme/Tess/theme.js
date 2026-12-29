@@ -7193,6 +7193,7 @@ Object.defineProperty(window, 'TessTour', {
       runClock();
       if (asleep) later(300, () => np.classList.remove('landing'));
     });
+    if (asleep) views[0].place = true;
     setMode(mode || 'lyrics');
     if (asleep) fitMarqueeBox(q(np, '.tn-text p')); // before the first frame, so a long line never starts cut short
   }
@@ -7280,6 +7281,7 @@ Object.defineProperty(window, 'TessTour', {
     np.classList.toggle('cover-back', !!parting && playingIndex === focusIndex && npLook() === 'cover');
     flowBox.style.translate = '';
     if (queue) wordsLeave();
+    if (m === 'lyrics' && !words.checkVisibility()) views[0].place = true;
     changeStage(() => {
       np.classList.remove('mode-lyrics', 'mode-queue', 'mode-none');
       np.classList.add('mode-' + m);
@@ -9487,11 +9489,13 @@ Object.defineProperty(window, 'TessTour', {
     if (none !== np.classList.contains('no-lyrics')) changeStage(() => np.classList.toggle('no-lyrics', none));
     q(np, '.tn-nolyr').hidden = !none;
     noteEl.textContent = '';
-    syncLabel();
     for (const v of views) {
       stopFill(v);
+      clearTimeout(v.resume);
+      v.manualUntil = 0;
+      v.place = true;
       v.lines.innerHTML = '';
-      v.lines.style.transform = '';
+      v.lines.style.transform = v.lines.style.transition = '';
       v.last = -2;
       v.wordK = -1;
       v.wordLine = -1;
@@ -9529,6 +9533,7 @@ Object.defineProperty(window, 'TessTour', {
         v.lines.appendChild(line);
       }
     }
+    syncLabel(); // a hand scroll of the old lines is over, so the pill says so
     lastLine = -2;
     renderRibbon();
     updateLyrics(progress());
@@ -9739,7 +9744,16 @@ Object.defineProperty(window, 'TessTour', {
         }
         if (shift !== null) {
           v.lastShift = shift;
-          if (!(v.manualUntil > performance.now())) v.lines.style.transform = `translateY(${-shift}px)`;
+          if (!(v.manualUntil > performance.now())) {
+            // lines that were not on screen are already in place when they come: only following the song glides (#377)
+            if (v.place) v.lines.style.transition = 'none';
+            v.lines.style.transform = `translateY(${-shift}px)`;
+            if (v.place) {
+              getComputedStyle(v.lines).transform; // the place is taken before the glide comes back
+              v.lines.style.transition = '';
+              v.place = false;
+            }
+          }
         }
       }
       if (i < 0) stopFill(v);

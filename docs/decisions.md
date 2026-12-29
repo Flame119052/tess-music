@@ -1849,3 +1849,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-281 · 29 Dec 2026 · Lyrics are already in place (#377)** — Rebuilt lines, and lines coming back to a screen
+  that did not have them, are placed without a transition. The glide is kept for following the song and for seeks.
+  Before, they were painted where the last view had scrolled to and swept from there. A hand scroll also ends with
+  the lines it was made on, so a new song is followed from its first line.
