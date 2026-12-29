@@ -3900,8 +3900,8 @@ window.TessSidebar = (() => {
       detailList?.dispose();
       press.clear();
     });
-    return (items, expanded, collapsed) => {
-      library = new Map(items.map(item => [item.uri, item]));
+    return (byUri, expanded, collapsed) => {
+      library = byUri;
       const changed = wide !== expanded || rail !== collapsed;
       wide = expanded;
       rail = collapsed;
@@ -4133,7 +4133,7 @@ window.TessSidebar = (() => {
       },
     });
     let rendering = false;
-    function render(items, filtered, expanded, collapsed) {
+    function render(byUri, filtered, expanded, collapsed) {
       const mode = expanded !== wide || collapsed !== rail;
       const reset = mode || needle !== filter.value;
       needle = filter.value;
@@ -4151,7 +4151,7 @@ window.TessSidebar = (() => {
         compact = !wide && !rail ? viewport(list, false, update, { release: releaseRow, coverOf }) : null;
       }
       rendering = true;
-      try { showWeek(items, wide, rail); } finally { rendering = false; }
+      try { showWeek(byUri, wide, rail); } finally { rendering = false; }
       renderRows(reset);
     }
     function markPlaying() {
@@ -10804,7 +10804,17 @@ Object.defineProperty(window, 'TessTour', {
   let libDirty = false;
   let libNeedsRefresh = false;
   let libApplyQueued = false;
-  let libUrisSeen = new Set();
+  // Membership changes replace the list. Renames, pins and covers update the same objects in place.
+  let indexedItems = libItems, byLibraryUri = new Map();
+  let appliedLibrary = byLibraryUri;
+  function libraryIndex() {
+    if (indexedItems !== libItems) {
+      byLibraryUri = new Map();
+      for (const item of libItems) byLibraryUri.set(item.uri, item);
+      indexedItems = libItems;
+    }
+    return byLibraryUri;
+  }
   let libApplyCount = 0;
   let libLastApplyMs = 0;
   let libLastSyncAt = 0;
@@ -10838,13 +10848,13 @@ Object.defineProperty(window, 'TessTour', {
   }
   function applyLibraryUpdate() {
     const t0 = performance.now();
-    const old = libUrisSeen;
-    const now = new Set();
-    for (let i = 0; i < libItems.length; i++) now.add(libItems[i].uri);
+    const old = appliedLibrary, now = libraryIndex();
     const changed = [];
-    for (const u of now) if (!old.has(u)) changed.push(u);
-    for (const u of old) if (!now.has(u)) changed.push(u);
-    libUrisSeen = now;
+    if (old !== now) {
+      for (const u of now.keys()) if (!old.has(u)) changed.push(u);
+      for (const u of old.keys()) if (!now.has(u)) changed.push(u);
+      appliedLibrary = now;
+    }
     if (!libSig) libSig = libSigOf(libItems);
     // Scroll position needs no save/restore: both scroll containers have overflow-anchor off, so adding, removing
     // or moving a row leaves scrollTop alone. Reading or writing it here forced a layout of all 1,000 rows.
@@ -10861,7 +10871,7 @@ Object.defineProperty(window, 'TessTour', {
     if (sig === libSig) return;
     // Reuse the existing item objects for rows whose data did not change, so their row, group and path caches
     // survive a full LibraryAPI read (only the changed rows need work).
-    const prev = new Map(libItems.map((i) => [i.uri, i]));
+    const prev = libraryIndex();
     libItems = all.map((raw) => {
       const old = prev.get(raw.uri);
       return old && old._tessLibSig === raw._tessLibSig ? old : raw;
@@ -11066,7 +11076,7 @@ Object.defineProperty(window, 'TessTour', {
       if (stale() || rgen !== rootReadGen) return false;
     }
     let changed = mergeRootlist(list);
-    if (owned && !libTombstones.has(uri) && route() === libPath(uri) && !libItems.some((i) => i.uri === uri)) {
+    if (owned && !libTombstones.has(uri) && route() === libPath(uri) && !libraryIndex().has(uri)) {
       libItems = [{ ...item, _tessRoot: true }, ...libItems];
       changed = true;
     }
@@ -11215,7 +11225,7 @@ Object.defineProperty(window, 'TessTour', {
       if (!chip) {
         chip = el(`<button class="tt-chip" role="checkbox"><span></span><small></small></button>`);
         q(chip, 'span').textContent = label;
-        chip.onclick = () => { libFilter.has(k) ? libFilter.delete(k) : libFilter.add(k); saveLibFilter(); renderChips(); renderTimeline(); };
+        chip.onclick = () => { libFilter.has(k) ? libFilter.delete(k) : libFilter.add(k); saveLibFilter(); renderTimeline(); };
         chipEls.set(k, chip);
       }
       chip.setAttribute('aria-checked', String(libFilter.has(k)));
@@ -11231,15 +11241,15 @@ Object.defineProperty(window, 'TessTour', {
     q(timeline, '.tt-filter i').textContent = hiddenKinds ? String(present.size - hiddenKinds) : '';
     q(timeline, '.tt-filter').classList.toggle('narrowed', hiddenKinds > 0);
   }
-  q(ttPop, '.tt-all').onclick = () => { KINDS.forEach(([k]) => libFilter.add(k)); saveLibFilter(); renderChips(); renderTimeline(); };
-  q(ttPop, '.tt-none').onclick = () => { libFilter.clear(); saveLibFilter(); renderChips(); renderTimeline(); };
+  q(ttPop, '.tt-all').onclick = () => { KINDS.forEach(([k]) => libFilter.add(k)); saveLibFilter(); renderTimeline(); };
+  q(ttPop, '.tt-none').onclick = () => { libFilter.clear(); saveLibFilter(); renderTimeline(); };
   q(timeline, '.tt-filter').onclick = (e) => {
     e.stopPropagation();
     ttPop.hidden = !ttPop.hidden;
     q(timeline, '.tt-filter').setAttribute('aria-expanded', String(!ttPop.hidden));
   };
   listen(document, 'click', (e) => { if (!ttPop.hidden && !ttPop.contains(e.target)) { ttPop.hidden = true; q(timeline, '.tt-filter').setAttribute('aria-expanded', 'false'); } });
-  listen(ttSearch, 'input', () => renderTimeline());
+  listen(ttSearch, 'input', renderRows);
 
   // pinned first, then most recently played by time (not by text)
   const playedAt = (i) => {
@@ -11254,11 +11264,14 @@ Object.defineProperty(window, 'TessTour', {
   });
   const markTimeline = sidebar.markPlaying;
   function renderTimeline() {
-    startLibraryDay();
     renderChips();
+    renderRows();
+  }
+  function renderRows() {
+    startLibraryDay();
     const needle = ttSearch.value.trim().toLowerCase();
     const shown = libItems.filter(i => libFilter.has(kindOf(i)) && (!needle || i.name.toLowerCase().includes(needle)));
-    sidebar.render(libItems, shown, html.classList.contains('tess-lib-wide'), html.classList.contains('tess-lib-rail'));
+    sidebar.render(libraryIndex(), shown, html.classList.contains('tess-lib-wide'), html.classList.contains('tess-lib-rail'));
   }
 
   // Put the timeline in place of Spotify's list (when the library is at its normal width).
@@ -11415,7 +11428,7 @@ Object.defineProperty(window, 'TessTour', {
       return;
     }
     let changed = false;
-    const have = new Map(libItems.map((i) => [i.uri, i]));
+    let have = libraryIndex();
     let added = false;
     for (const raw of items) {
       const it = have.get(raw.uri);
@@ -11433,6 +11446,8 @@ Object.defineProperty(window, 'TessTour', {
       } else if ((op === 'add' || op === 'create') && raw.type === 'playlist' && raw.name && raw.isOwnedBySelf !== false && !raw.folderUri) {
         libTombstones.delete(raw.uri);
         libItems = [{ ...raw, _tessRoot: true }, ...libItems];
+        // Keep new keys private to this batch until Home has been told which ones changed.
+        if (!added) have = new Map(have);
         have.set(raw.uri, raw);
         changed = true;
         added = true;
@@ -11469,7 +11484,7 @@ Object.defineProperty(window, 'TessTour', {
     const m = path.match(/^\/playlist\/([A-Za-z0-9]+)/);
     if (m) {
       const uri = 'spotify:playlist:' + m[1];
-      if (!libItems.some((i) => i.uri === uri)) {
+      if (!libraryIndex().has(uri)) {
         syncRoutePlaylist(uri).then((found) => {
           if (!found && !stale() && route() === path) later(700, () => { if (route() === path) syncRoutePlaylist(uri); });
         });
@@ -11650,7 +11665,7 @@ Object.defineProperty(window, 'TessTour', {
     const at = { clientX: e.clientX, clientY: e.clientY };
     let row = findSpotifyRow(it.uri);
     let filtered = null;
-    if (!row && it.name && libItems.some((i) => i.uri === it.uri)) {
+    if (!row && it.name && libraryIndex().has(it.uri)) {
       filtered = libFilterInput();
       if (filtered) {
         setReactValue(filtered, it.name);

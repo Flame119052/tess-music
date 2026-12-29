@@ -1841,6 +1841,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-270 · 29 Dec 2026 · Library refreshes (#360)** — A newer read owns the library as soon as it starts.
   Let the old read finish its current page, then stop. This keeps the same fallback and display rules
   while saving ten requests when two refreshes overlap in the 1,007-item test library.
+- **D-273 · 29 Dec 2026 · Library search (#374)** — Share the URI lookup between listening history, navigation
+  and library updates. Keep the last applied lookup for Home's change list, even if a search sees new items first.
+  Replacing the list rebuilds the lookup. Pinning and renaming keep the same objects. Rebuilding on every search
+  wrote 3,021 entries for three keystrokes in the test library. Category counts also stay put while typing.
 - **D-271 · 29 Dec 2026 · Queue history (#363)** — After each page of a playlist or Liked Songs, check that
   the queue still owns the read. Reopening the same playlist starts a new read. A redraw keeps the current one.
   Switching away during the first page of a 10,000-song list left one request in the test, down from 20.
