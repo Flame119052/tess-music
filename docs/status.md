@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Bulk library feedback, 29 Dec 2026
+
+In review: a library save, unsave or remove event records its feedback once in order instead of rewriting the
+stored taste record for every URI. On the stand-in page at 4x CPU, 500 unique URIs fell from 44.6 to 1.2 ms for
+unsave and 38.9 to 0.4 ms for save, with one write in place of 500 and no network; a 5,000-URI unsave took 0.9 ms
+at 1x. Real Spotify still needs checking; local Node and headless Chrome numbers are in D-290.
+
 ## Closing the queue, 29 Dec 2026
 
 Across eight opens and closes on the stand-in page in Chrome, 108 cancelled animations still pointed at queue

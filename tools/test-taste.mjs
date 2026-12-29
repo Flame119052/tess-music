@@ -14,8 +14,10 @@ const song = n => ({ uri: 'spotify:track:' + n, artist: 'Artist ' + (n % 23), al
   kind: 'track', title: 'Song ' + n, source: 'library', saved: true, durationMs: 180000 });
 const songs = Array.from({ length: 5000 }, (_, i) => song(i));
 function memory() {
-  const data = new Map();
-  return { data, getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  const data = new Map(), writes = [];
+  return { data, writes, getItem: k => data.get(k),
+    setItem: (k, v) => { writes.push({ key: k, value: v }); data.set(k, v); },
+    removeItem: k => data.delete(k) };
 }
 function rig() {
   let time = start;
@@ -375,4 +377,151 @@ test('DJ responds to skip timing, replays, saves, artist, genre, decade and time
   advance(12*hour);
   assert.equal(first({genre:'rock'},{genre:'soul'}),songs[19].uri);
   assert.ok(brain.rediscover().some(t => t.uri === a.uri && t.replayed));
+});
+
+test('bulk feedback keeps the exact stored JSON, order, trials, timestamps and hides of individual calls', () => {
+  const events = [
+    { type: 'save', uri: a.uri },
+    { type: 'save', uri: a.uri, at: start + 5 },
+    { type: 'unsave', uri: a.uri },
+    { type: 'queue', uri: b.uri },
+    { type: 'skip', uri: b.uri, artist: b.artist, genre: 'soul', album: b.album },
+    { type: 'finish', uri: c.uri, artist: c.artist,
+      discovery: { name: 'Song 2', cover: 'https://i.scdn.co/image/feed', year: 2020, tempo: 120, energy: 0.5, source: 'radio' },
+      heard: 160000, duration: 180000 },
+    { type: 'save', uri: c.uri },
+    { type: 'unsave', uri: c.uri },
+    { type: 'finish', uri: c.uri, artist: c.artist, discovery: { name: 'Song 2', source: 'radio' }, heard: 90000, duration: 180000 },
+    { type: 'hide', uri: d.uri },
+    { type: 'unhide', uri: d.uri },
+    { type: 'hide', uri: d.uri },
+    { type: 'save', uri: '' },
+    { type: 'other', uri: a.uri },
+    null,
+  ];
+  const clock = () => { let n = 0; return () => start + (++n) * 7; };
+  const singleStorage = memory(), bulkStorage = memory();
+  const single = window.TessTaste.create({ now: clock(), storage: singleStorage });
+  for (const event of events) single.feedback(event);
+  const bulk = window.TessTaste.create({ now: clock(), storage: bulkStorage });
+  bulk.feedbackMany(events.map(event => event && { ...event }));
+  const key = 'tess:taste:1:';
+  const expected = singleStorage.data.get(key);
+  assert.equal(bulkStorage.data.get(key), expected, 'the stored JSON is byte for byte the same');
+  const state = JSON.parse(expected);
+  assert.deepEqual(state.events.map(e => [e.type, e.uri]), [
+    ['save', a.uri], ['save', a.uri], ['unsave', a.uri], ['queue', b.uri], ['skip', b.uri],
+    ['finish', c.uri], ['save', c.uri], ['unsave', c.uri], ['finish', c.uri],
+  ]);
+  assert.deepEqual(state.events.map(e => e.at), [
+    start + 7, start + 5, start + 14, start + 21, start + 28, start + 35, start + 42, start + 49, start + 56,
+  ]);
+  assert.equal(state.trials.length, 1);
+  assert.equal(state.trials[0].uri, c.uri);
+  assert.equal(state.trials[0].saved, false);
+  assert.equal(state.trials[0].plays, 2);
+  assert.deepEqual(state.hides, [[d.uri, []]]);
+  assert.equal(singleStorage.writes.length, 12);
+  assert.equal(bulkStorage.writes.length, 1, 'one synchronous write for the whole batch');
+  const emptyStorage = memory();
+  const empty = window.TessTaste.create({ now: clock(), storage: emptyStorage });
+  empty.feedbackMany([null, {}, { type: 'save', uri: '' }, { type: 'other', uri: a.uri }]);
+  assert.equal(emptyStorage.writes.length, 0, 'a batch with no valid feedback writes nothing');
+});
+
+test('bulk feedback survives throwing storage, isolated bad events and a cap over 400', () => {
+  const writes = [];
+  let fail = true;
+  const storage = {
+    getItem() { return null; },
+    setItem(key, value) { writes.push({ key, value }); if (fail) throw new Error('quota'); },
+    removeItem() { throw new Error('denied'); },
+  };
+  const brain = window.TessTaste.create({ now: () => start, storage });
+  assert.doesNotThrow(() => brain.feedbackMany([
+    { type: 'save', uri: a.uri },
+    { get type() { throw new Error('bad event'); } },
+    { type: 'save', uri: b.uri },
+    { type: 'unsave', uri: a.uri },
+  ]));
+  assert.equal(writes.length, 1, 'one attempt even though the store threw');
+  const first = JSON.parse(writes[0].value);
+  assert.deepEqual(first.events.map(e => [e.type, e.uri]), [['save', a.uri], ['save', b.uri], ['unsave', a.uri]]);
+  assert.equal(brain.order([a, b, c])[0].item.uri, b.uri, 'all events still applied in memory');
+  fail = false;
+  brain.feedback({ type: 'save', uri: c.uri });
+  assert.equal(writes.length, 2);
+  assert.deepEqual(JSON.parse(writes[1].value).events.map(e => e.uri), [a.uri, b.uri, a.uri, c.uri]);
+  const brokenLoad = window.TessTaste.create({
+    now: () => start,
+    storage: { getItem() { throw new Error('unreadable'); }, setItem() { throw new Error('full'); }, removeItem() {} },
+  });
+  assert.doesNotThrow(() => brokenLoad.feedbackMany([{ type: 'unsave', uri: a.uri }]));
+
+  const big = memory();
+  const capped = window.TessTaste.create({ now: () => start, storage: big });
+  const uris = Array.from({ length: 500 }, (_, i) => 'spotify:track:bulk' + String(i).padStart(4, '0'));
+  capped.feedbackMany(uris.map(uri => ({ type: 'unsave', uri })));
+  assert.equal(big.writes.length, 1);
+  const stored = JSON.parse(big.data.get('tess:taste:1:'));
+  assert.deepEqual(stored.events.map(e => e.uri), uris.slice(100));
+});
+
+test('bulk feedback is per account, and single-item feedback still writes at once', () => {
+  const storage = memory();
+  window.localStorage = storage;
+  const api = window.TessTaste;
+  api.dispose();
+  window.__tessListening = { account: 'one' };
+  const first = Array.from({ length: 420 }, (_, i) => 'spotify:track:acct' + String(i).padStart(4, '0'));
+  api.feedbackMany(first.map(uri => ({ type: 'unsave', uri })));
+  assert.equal(storage.writes.length, 1);
+  assert.equal(storage.writes[0].key, 'tess:taste:1:one');
+  const one = storage.data.get('tess:taste:1:one');
+  assert.equal(JSON.parse(one).events.length, 400);
+  window.__tessListening = { account: 'two' };
+  api.feedbackMany([{ type: 'save', uri: b.uri }]);
+  assert.equal(storage.writes.length, 2);
+  assert.equal(storage.writes[1].key, 'tess:taste:1:two');
+  assert.deepEqual(JSON.parse(storage.data.get('tess:taste:1:two')).events.map(e => [e.type, e.uri]), [['save', b.uri]]);
+  window.__tessListening = { account: 'one' };
+  assert.equal(storage.data.get('tess:taste:1:one'), one, 'the other account stays untouched');
+  const before = storage.writes.length;
+  api.feedback({ type: 'save', uri: c.uri });
+  assert.equal(storage.writes.length, before + 1);
+  api.feedback({ type: 'unsave', uri: c.uri });
+  assert.equal(storage.writes.length, before + 2);
+  const last = JSON.parse(storage.data.get('tess:taste:1:one'));
+  assert.equal(last.events.length, 400);
+  assert.deepEqual(last.events.slice(-2).map(e => [e.type, e.uri]), [['save', c.uri], ['unsave', c.uri]]);
+  window.__tessListening = {};
+  const anonymous = storage.writes.length;
+  assert.doesNotThrow(() => api.feedbackMany([{ type: 'save', uri: a.uri }]));
+  assert.equal(storage.writes.length, anonymous, 'no account never writes to disk');
+  api.dispose();
+  delete window.__tessListening;
+});
+
+test('huge accounts keep prior trials and hides while a 5,000-URI bulk event writes once', () => {
+  const storage = memory();
+  const key = 'tess:taste:1:';
+  const oldTrials = Array.from({ length: 96 }, (_, i) => ({
+    uri: 'spotify:track:Trial' + i, artist: 'Artist', at: start - i * 1000, value: 0.5,
+    saved: false, early: false, plays: 1, share: 0.5,
+  }));
+  const oldEvents = Array.from({ length: 400 }, (_, i) => ({
+    type: i % 2 ? 'save' : 'unsave', uri: 'spotify:track:Old' + i, at: start - 100000 - i,
+  }));
+  storage.data.set(key, JSON.stringify({ hides: [['spotify:artist:Hidden', []]], events: oldEvents, trials: oldTrials }));
+  const uris = Array.from({ length: 5000 }, (_, i) => 'spotify:track:Huge' + String(i).padStart(5, '0'));
+  const brain = window.TessTaste.create({ now: () => start, storage });
+  brain.feedbackMany(uris.map(uri => ({ type: 'save', uri })));
+  assert.equal(storage.writes.length, 1);
+  const stored = JSON.parse(storage.data.get(key));
+  assert.equal(stored.events.length, 400);
+  assert.deepEqual(stored.events.map(e => e.uri), uris.slice(4600));
+  assert.equal(stored.events.every(e => e.type === 'save' && e.at === start), true);
+  assert.equal(stored.trials.length, 96);
+  assert.equal(stored.trials[0].uri, oldTrials[0].uri);
+  assert.deepEqual(stored.hides, [['spotify:artist:Hidden', []]]);
 });

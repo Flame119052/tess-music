@@ -1899,3 +1899,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
   go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
   The covers still move for the same length of time. The listener test keeps its original limits and waits.
+- **D-290 · 29 Dec 2026 · Agent** — Bulk library events record every feedback in order, then persist that account
+  once. `core.js` passes all `operation_complete` save/unsave/remove URIs to `TessTaste.feedbackMany`, and
+  `taste.js` applies each event exactly as `feedback()` would (ordered events, trials, timestamps and the 400
+  cap) before one synchronous write. Single-item `feedback()` and an older `TessTaste` with only `feedback`
+  keep their old behavior, account isolation is unchanged, and storage failures stay non-fatal. On 500 unique URIs
+  in Node, unsave fell from 44.3 ms and 9.87 MB across 500 writes to 0.21 ms and 32.8 KB in one write; in the
+  stand-in Chrome page at 4x CPU, unsave fell from 44.6 to 1.2 ms and save from 38.9 to 0.4 ms, with one write
+  instead of 500 and no network. Considered: saving on a timer (loses immediate durability) and touching the
+  library add path (#407).
