@@ -5196,7 +5196,11 @@ Object.defineProperty(window, 'TessTour', {
   if (!hasGlobals()) await boot;
   if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
   if (!hasGlobals()) return; // Spotify never came up; leave it stock
-  const nextTurn = () => new Promise((r) => setTimeout(r, 0));
+  // Nested timers start adding 4 ms between steps. Yield to input and rendering without that delay.
+  const nextTurn = async () => {
+    try { if (window.scheduler?.yield) return await window.scheduler.yield(); } catch {}
+    return new Promise((r) => setTimeout(r, 0));
+  };
   // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
   // only the new one is told about songs. On a slow start Tess is already running by then, so a kept copy would
   // stay without a title, artwork or lyrics for good (#220). Always ask for whichever one is there now.
@@ -8848,9 +8852,14 @@ Object.defineProperty(window, 'TessTour', {
   function lensMaps(w, h, r, bezel) {
     const profile = refractionProfile(bezel * 1.5, bezel);
     const max = Math.max(1, ...profile.map(Math.abs));
-    const canvas = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-    const map = canvas(), spec = canvas();
-    const mapData = map.getContext('2d').createImageData(w, h), specData = spec.getContext('2d').createImageData(w, h);
+    // These canvases only take CPU pixels and encode them as PNGs. Avoid a round trip to the GPU.
+    const context = () => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c.getContext('2d', { willReadFrequently: true });
+    };
+    const map = context(), spec = context();
+    const mapData = map.createImageData(w, h), specData = spec.createImageData(w, h);
     const lx = Math.cos(Math.PI / 3), ly = Math.sin(Math.PI / 3);
     // The map is neutral except at the rim. Skip the interior even on a large menu.
     const band = Math.ceil(Math.max(bezel, r));
@@ -8898,9 +8907,9 @@ Object.defineProperty(window, 'TessTour', {
         }
       }
     }
-    map.getContext('2d').putImageData(mapData, 0, 0);
-    spec.getContext('2d').putImageData(specData, 0, 0);
-    return { map, spec, max };
+    map.putImageData(mapData, 0, 0);
+    spec.putImageData(specData, 0, 0);
+    return { map: map.canvas, spec: spec.canvas, max };
   }
   const glassCache = new Map();
   let glassSerial = 0;

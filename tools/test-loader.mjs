@@ -40,6 +40,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   const saved = new Map(Object.entries(initStore).map(([k, v]) => [k, JSON.stringify(v)]));
   const events = [], requests = [], writes = [];
   const checks = { verify: 0, digest: 0 };
+  const scriptSources = [];
   const headChildren = [];
   const stockLinks = [{ href: 'https://xpui.app.spotify.com/user.css', disabled: false }];
   const CRASH = Symbol('page-died');
@@ -60,8 +61,14 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     } },
     TextEncoder,
     Uint8Array,
-    Blob: class { constructor(parts) { this.text = parts.join(''); } },
-    URL: { createObjectURL: (b) => b.text, revokeObjectURL: () => {} },
+    // Use the browser path for verified bytes, including a rollback after those bytes are released.
+    Blob: class {
+      constructor(parts, options) {
+        this.size = new Blob(parts).size;
+        this.text = parts.map(part => typeof part === 'string' ? part : new TextDecoder().decode(part)).join('');
+        if (options?.type === 'text/javascript') scriptSources.push(typeof parts[0] === 'string' ? 'text' : 'bytes');
+      }
+    },
     TESS_BASELINE: () => {
       events.push('ran:baseline');
       (ctx.window.__ran = ctx.window.__ran || []).push('baseline');
@@ -133,7 +140,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
   } catch (err) {
     if (err !== CRASH) throw err;
   }
-  return { window: ctx.window, polls, announced, ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks, checks };
+  return { window: ctx.window, polls, announced, ran: Array.from(ctx.window.__ran || []), saved, requests, writes, events, headChildren, stockLinks, checks, scriptSources };
 }
 const toStore = (saved) => Object.fromEntries([...saved.entries()].map(([k, v]) => [k, JSON.parse(v)]));
 
@@ -585,8 +592,18 @@ console.log('loader mirror tests passed (12 cases)');
   const off = await runLoader({ served, store: { 'tess:live-apply': 0 } });
   await settle();
   assert.equal(off.window.__tessUpdate.offer, null, 'nothing newer, nothing offered');
+  const warm = await runLoader({ served, store: toStore(off.saved) });
+  await settle();
+  assert.deepEqual(warm.checks, { verify: 4, digest: 2 }, 'starting the update timer does not recheck an identical release');
+  assert.equal(warm.window.__tessUpdate.offer, null);
+  assert.equal(warm.polls.length, 1, 'a cache hit still starts the update timer');
   assert.equal(await off.window.__tessUpdate.check(), true, 'asking by hand reports that the check worked');
   await publish(b);
+  const staged = await runLoader({ served, store: { ...toStore(off.saved), 'tess:live-apply': 1 } });
+  await settle();
+  assert.equal(staged.window.__tessVersion, '3.0', 'a cached start runs immediately');
+  assert.equal(staged.window.__tessUpdate.offer?.version, '4.0', 'a background update during startup still gets offered');
+  assert.equal(await staged.window.__tessUpdate.apply('4.0'), true, 'the offer still applies after startup cleanup');
   await poll(off);
   assert.deepEqual(JSON.parse(JSON.stringify(off.window.__tessUpdate.offer)), { version: '4.0', notes: ['4.0 notes'], live: false, seconds: 0 });
   assert.equal(await off.window.__tessUpdate.apply('4.0'), false, 'no live swap when switched off');
@@ -612,6 +629,7 @@ console.log('loader mirror tests passed (12 cases)');
   await poll(on);
   assert.equal(await on.window.__tessUpdate.apply('5.0'), false, 'a release that never starts');
   assert.equal(on.window.__tessVersion, '4.0', 'leaves the one before it running');
+  assert.deepEqual(on.scriptSources, ['bytes', 'bytes', 'bytes', 'text'], 'each new release reuses its bytes once and rollback uses the original text');
   assert.deepEqual([stored(on, 'tess:bad'), stored(on, 'tess:good').version, floor(on.saved), stored(on, 'tess:starting')], ['5.0', '4.0', 4, null]);
   assert.equal(on.window.__tessUpdate.offer, null, 'and is not offered again');
 

@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Player startup, 29 Dec 2026
+
+In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page
+mounted in both builds. Median time from that mount until Tess finished setup fell from 61 to 34 ms. The
+page kept about 2 MB less JavaScript data after startup. The glass images matched at all nine sizes checked.
+These are local test results for #58. Real Spotify launch time, playback costs and Windows still need checking.
+
 ## Windows, 28 Dec 2026
 
 A draft ([#346](https://github.com/Flame119052/tess-music/pull/346)) installs, updates and removes Tess on Windows

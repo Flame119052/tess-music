@@ -381,6 +381,16 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         bar.querySelector('.tb-art').click();
       });
       firstBar.observe(document, { childList: true, subtree: true });` }),
+    it('startup: the player still finishes if the browser cancels a yield or has no scheduler', 'real-start', async page => {
+      assert.equal(await page.run('window.__yieldCancelled'), true);
+      assert.ok(await page.run('!!window.__tess.debug'), 'the remaining steps ran on timers');
+    }, { first: `Object.defineProperty(window, 'scheduler', { configurable: true, value: {
+      yield() {
+        window.__yieldCancelled = true;
+        Object.defineProperty(window, 'scheduler', { value: undefined });
+        return Promise.reject(new Error('cancelled'));
+      }
+    } });` }),
     it('live updates: song, pause and player events share one read before the next frame', 'normal', async page => {
       const result = await page.run(`(async () => {
         const reads = __fake.volumeReads || 0;
@@ -1992,7 +2002,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await settle(page, 700);
       assert.ok(await page.until(`${inked} > 0.8`, 4000), 'and a new size is drawn too');
     }, { webgl: true, first: `window.Worker = undefined; window.__gls = []; { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !__gls.includes(c)) __gls.push(c); return c; }; }` }),
-    it('paused, hidden or closed, the player draws nothing', 'long-queue', async (page) => {
+    it('paused, hidden or closed, the player draws nothing when the subtitle fits', 'long-queue', async (page) => {
+      // The default artist and album overflow on some Macs. A visible long line should keep scrolling.
+      await page.run(`{ const t = __fake.tracks.t1; __fake.setTrack({ ...t, metadata: { ...t.metadata, album_title: '' } }); }`);
       await openPlayer(page);
       await page.run('document.querySelector("#tess-np [data-look=vinyl]").click()');
       assert.ok(await page.until('document.querySelector("#tess-np .tn-platter.pressed")', 6000), 'the record is drawn');
@@ -5521,6 +5533,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`(() => { const t = __fake.tracks.t1; __fake.setTrack({ ...t, uri: 'spotify:track:long', metadata: { ...t.metadata, artist_name: 'An Artist With A Very Long Name Indeed And Friends', album_title: 'An Album Title That Also Goes On' } }); })()`);
       await page.run('document.querySelector("#tess-bar .tb-art").click()');
       assert.ok(await page.until('document.querySelector("#tess-np .tn-text p").classList.contains("scrolling")', 4000));
+      await page.run('__fake.setPaused(true)');
+      assert.ok(await page.run(`document.querySelector('#tess-np .tn-text p span').getAnimations()
+        .some(a => a.animationName === 'tess-marquee' && a.playState === 'running')`), 'the visible artist line keeps moving while paused');
       const m = await page.run(`(() => { const p = document.querySelector('#tess-np .tn-text p'), span = p.firstElementChild, a = span.getAnimations()[0];
         a.pause(); a.currentTime = 2500;
         // The text ranges and the mask must be compared at the same point in the opening animation.
