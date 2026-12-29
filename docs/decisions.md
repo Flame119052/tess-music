@@ -1838,3 +1838,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
   without a size change. The grooves can look slightly softer during the drag. Drawing every intermediate size
   created 40 canvases in a 40-step test on Windows, compared with one at the end.
+
+- **D-270 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
+  needs it. Keep formatting the original date because two plays in the same Gregorian month can fall in
+  different months on the listener’s calendar. Reuse the existing per-item result until the local day changes.

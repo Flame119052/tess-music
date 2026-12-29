@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Library month headings, 29 Dec 2026
+
+For #355, grouping 2,000 fresh plays from earlier months this year took 15 ms instead of 435 ms
+in a Node test (median of seven runs). This measures grouping alone. Real Spotify remains untested.
+
 ## Player startup, 29 Dec 2026
 
 In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page

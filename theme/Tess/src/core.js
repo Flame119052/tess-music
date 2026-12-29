@@ -5773,12 +5773,15 @@
     return p;
   };
   // Today's group label depends on the date, not on every item; compute the day once per update and remember
-  // each item's group so a 1,000-row update does not parse 1,000 dates and call toLocaleDateString 1,000 times.
-  let libDayKey = 0, libTodayStart = 0;
+  // each item's group so a 1,000-row update does not parse and format 1,000 dates again.
+  let libDayKey = 0, libTodayStart = 0, libYear, libMonthFormat;
   const startLibraryDay = () => {
     const now = new Date();
-    libDayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
-    libTodayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    libYear = now.getFullYear();
+    // Share setup across fresh rows, but let the next render pick up locale or time zone changes.
+    libMonthFormat = undefined;
+    libDayKey = libYear * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    libTodayStart = new Date(libYear, now.getMonth(), now.getDate()).getTime();
   };
   const forgetLibItem = (it) => { delete it._tessKind; delete it._tessGroup; delete it._tessGroupDay; delete it._tessPlayed; delete it._tessLibSig; };
   const groupOf = (it) => {
@@ -5795,7 +5798,12 @@
     else if (days === 1) g = 'Yesterday';
     else if (days < 7) g = 'This week';
     else if (days < 31) g = 'This month';
-    else g = then.getFullYear() === new Date(libTodayStart).getFullYear() ? then.toLocaleDateString(undefined, { month: 'long' }) : String(then.getFullYear());
+    else if (then.getFullYear() !== libYear) g = String(then.getFullYear());
+    else {
+      // A local calendar month can change partway through a Gregorian month.
+      libMonthFormat ??= new Intl.DateTimeFormat(undefined, { month: 'long' });
+      g = libMonthFormat.format(then);
+    }
     it._tessGroupDay = libDayKey;
     it._tessGroup = g;
     return g;
