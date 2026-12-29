@@ -1302,6 +1302,14 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const art = window.__art;
         const counts = () => ({ a: __imgCount(art('a')), b: __imgCount(art('b')), c: __imgCount(art('c')), d: __imgCount(art('d')), e: __imgCount(art('e')), empty: __images.filter((img) => !img.getAttribute('src')).length });
         const c1 = await __updateShelf(__items(['a', 'a', 'b', ''], 'a1'), true);
+        await new Promise((resolve) => {
+          const end = performance.now() + 3000;
+          const tick = () => {
+            if ((__imgCount(art('a')) > 0 && __imgCount(art('b')) > 0) || performance.now() >= end) resolve();
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
         const afterA = counts();
         const c2 = await __updateShelf(__items(['a', 'c', 'c', 'a', ''], 'b1'), true);
         const afterB = counts();
