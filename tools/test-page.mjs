@@ -445,7 +445,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         return {clean:__clean, end:__shelf.hasAttribute('data-at-end'), start:__shelf.hasAttribute('data-at-start')};
       })()`), {clean:true, end:true, start:false});
     }),
-    it('live updates: reloading Tess keeps one set of Spotify listeners', 'normal', async page => {
+    it('live updates: reloading Tess releases old views and keeps one set of Spotify listeners', 'normal', async page => {
       const counts = () => page.run(`(() => {
         const s = __fake.state;
         return [s.historyListeners.size, ...[Object.values(Spicetify.Player.eventListeners),
@@ -453,8 +453,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           .map(lists => [...lists].reduce((sum, list) => sum + list.length, 0))];
       })()`);
       const before = await counts();
-      for (let i = 0; i < 2; i++) {
+      const filling = 'document.querySelector(".tess-side-lyrics .tn-line.on .tn-word")?.getAnimations().length';
+      for (let i = 0; i < 5; i++) {
+        assert.ok(await page.until(filling), 'the current copy animates the words');
         await page.run(`{
+          (window.oldViews ??= []).push(new WeakRef(__tess), new WeakRef(__tessHome));
           window.__tessReady = false;
           const script = document.createElement('script');
           script.onload = () => script.remove();
@@ -464,6 +467,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.ok(await page.until('window.__tessReady', 14000));
         assert.deepEqual(await counts(), before);
       }
+      assert.ok(await page.until(filling), 'the replacement still animates the words');
+      // Give one-shot timers from the last copy time to finish, then check reachability directly.
+      await wait(2000);
+      await page.send('HeapProfiler.collectGarbage');
+      assert.equal(await page.run('oldViews.filter(ref => ref.deref()).length'), 0, 'old player and Home copies were collected');
+      await page.run('__fake.setTrack(__fake.tracks.t2, { paused: true })');
+      assert.ok(await page.until(`${title} === "Paper Planes"`));
+      await page.run('__fake.save("NewAlbum")');
+      const saved = `document.querySelector('.tt-item[data-uri="spotify:album:NewAlbum"]')`;
+      assert.ok(await page.until(saved), 'the new library follows saves');
+      await page.run(`${saved}.click()`);
+      assert.ok(await page.until(`${saved}?.classList.contains('here')`), 'the new library follows navigation');
     }),
     it('library: changing one playing title checks only its row', 'normal', async page => {
       const result = await page.run(`(async () => {

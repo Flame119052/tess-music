@@ -1838,6 +1838,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
   without a size change. The grooves can look slightly softer during the drag. Drawing every intermediate size
   created 40 canvases in a 40-step test on Windows, compared with one at the end.
+- **D-274 · 29 Dec 2026 · Live updates (#334)** — Use the window's document as the visibility boundary for
+  records, Home, lyrics and video. With the default viewport, Chrome kept callbacks from disconnected observers
+  alive. Explicitly cancelling the old lyric fills also releases paused words on the document timeline. Both
+  changes were needed. A wrapper that clears each callback worked too, but added a second set of cleanup rules.
 - **D-270 · 29 Dec 2026 · Library refreshes (#360)** — A newer read owns the library as soon as it starts.
   Let the old read finish its current page, then stop. This keeps the same fallback and display rules
   while saving ten requests when two refreshes overlap in the 1,007-item test library.

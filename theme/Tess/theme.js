@@ -3003,7 +3003,7 @@ Object.defineProperty(window, 'TessRecord3D', {
       x: spring(), y: spring(), slide: spring(), angle: 0, total: 0, list: [],
       rows: 0, dirty: 0, capacity: 0, pending: 0, pitch: 1, now: null };
     if (!observer) {
-      observer = new IntersectionObserver(observe);
+      observer = new IntersectionObserver(observe, { root: document });
       document.addEventListener('visibilitychange', visibility);
     }
     records.set(target, s);
@@ -3766,7 +3766,7 @@ window.TessSidebar = (() => {
           mini.paint(week, week.segments.at(-1)?.cover);
         }
       }
-    }, { rootMargin: '240px' });
+    }, { root: document, rootMargin: '240px' });
     function clearHistory() {
       seen.disconnect();
       for (const mini of miniatures.values()) mini.dispose();
@@ -7576,7 +7576,9 @@ Object.defineProperty(window, 'TessTour', {
       update();
     });
     // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
-    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
+    // Use this window's document for visibility throughout Tess. With the implicit viewport Chrome
+    // kept disconnected observers and their entire old player alive after live updates (#334).
+    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); }, { root: document });
     resize.observe(disc);
     seen.observe(disc);
     if (!full) {
@@ -9368,7 +9370,7 @@ Object.defineProperty(window, 'TessTour', {
     sideSeen = vis;
     if (!vis) stopFill(views[1]);
     else if (!npOpen && !document.hidden) updateLyrics(progress());
-  });
+  }, { root: document });
   sideObs.observe(side);
   onDispose(() => sideObs.disconnect());
   const views = [
@@ -9423,7 +9425,8 @@ Object.defineProperty(window, 'TessTour', {
   // the fill itself, so it is smooth between clock ticks; the clock only puts it right after a seek, pause or stall.
   let fillTimer = 0;
   const stopFillTimer = () => { clearTimeout(fillTimer); fillTimer = 0; };
-  onDispose(stopFillTimer);
+  // Paused fills on the document timeline still hold their detached words and click handlers.
+  onDispose(() => views.forEach(stopFill));
   function stopFill(v) {
     if (v === views[0]) stopFillTimer();
     for (const a of v.fill || []) a.cancel();
@@ -9811,7 +9814,7 @@ Object.defineProperty(window, 'TessTour', {
   const previewObserver = new IntersectionObserver(entries => {
     previewVisible = entries.at(-1).isIntersecting;
     syncFilms();
-  });
+  }, { root: document });
   previewObserver.observe(sideCover);
   onDispose(() => previewObserver.disconnect());
   listen(document, 'visibilitychange', syncFilms);
@@ -14212,7 +14215,7 @@ Object.defineProperty(window, 'TessDialPick', {
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
-  const seen = new IntersectionObserver((list) => list.forEach(e => e.target.classList.toggle('offscreen', !e.isIntersecting)));
+  const seen = new IntersectionObserver((list) => list.forEach(e => e.target.classList.toggle('offscreen', !e.isIntersecting)), { root: document });
   seen.observe(dial);
   seen.observe(djCard);
   onDispose(() => seen.disconnect());
@@ -14849,7 +14852,7 @@ Object.defineProperty(window, 'TessDialPick', {
     };
     // the white line moves about a point a second at most, so a slow clock is enough
     let inView = true;
-    const watch = new IntersectionObserver((news) => { inView = news.at(-1).isIntersecting; if (inView) { follow(); ask(); } });
+    const watch = new IntersectionObserver((news) => { inView = news.at(-1).isIntersecting; if (inView) { follow(); ask(); } }, { root: document });
     watch.observe(stage);
     function follow() {
       if (gone || document.hidden || !inView || !songs.length) return;

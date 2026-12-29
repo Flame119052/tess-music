@@ -7,6 +7,11 @@ What's true right now, what's open, and what's waiting on whom. Update this when
 In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
 filter cut median GPU time from 101 to 70 ms per second and CPU from 30.2% to 27.0% of one core.
 Lyrics without Vinyl showed little change. The effect in Spotify during playback still needs checking (#58).
+## Memory after live updates, 29 Dec 2026
+
+On the offline test page, five live updates left 4.43 MB of extra JavaScript memory before the fix for #334 and
+0.48 MB after it (medians of three runs per build in Chrome on Linux). All five old players and Home views were
+collected. A repeat in Spotify on a Mac is still due.
 
 ## Player startup, 29 Dec 2026
 
