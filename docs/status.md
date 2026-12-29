@@ -26,6 +26,11 @@ three runs per build on the stand-in page alternated between 3.1.2 and the chang
 main-thread work during the drag fell from 746 to 311 ms in the full-screen player and from 1,102 to 939 ms
 when dragging the queue panel on Home. A live comparison with stock Spotify is still due.
 
+## Links on the playing song, 29 Dec 2026
+
+In review: the names open their pages and right-click gives the song menu (#391). Checked on the stand-in page only;
+Spotify's own menu needs one look on a real Mac.
+
 ## macOS permission guidance, 28 Dec 2026
 
 A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
