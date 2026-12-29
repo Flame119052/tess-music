@@ -71,6 +71,8 @@ jobs:
             node tools/test-login-cycle.mjs
             node tools/test-swap-recovery.mjs
             node tools/test-install.mjs
+            node tools/test-mini-gate.mjs
+            node tools/test-mini-playback.mjs
           '
           run_bg perm bash -c '
             set -euo pipefail
@@ -87,8 +89,6 @@ jobs:
             node tools/test-forwarder-gate.mjs
             node tools/test-uninstall.mjs
             node --test --test-concurrency=4 tools/test-install-failures.mjs
-            node tools/test-mini-gate.mjs
-            node tools/test-mini-playback.mjs
           '
           fail=0
           for g in safety updater cycle perm shell; do wait_bg "$g" || fail=1; done
@@ -142,7 +142,7 @@ jobs:
           fi
 
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     if: always()
     needs: [macos, unit, page]
     steps:
