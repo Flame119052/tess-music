@@ -19,6 +19,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   selected item and its two neighbours; a play elsewhere makes the next Home visit pick a fresh ring.
   *Each fixes a documented weakness behind "what's playing isn't shown, picks feel off".* Owner asked for every open
   item to be finished; any of the three can be reversed.
+- **D-285 · 29 Dec 2026 · Agent** — The song and artist names in Tess's bar and full screen open their pages, and
+  right-click on the bar's song asks Spotify's hidden bar for its own song menu, with Tess's small menu if none
+  opens. *Spotify has both and Tess had dropped them.* Only the words already shown are links; further artists of a
+  song are not added. (#391)
 
 ## Architecture
 
