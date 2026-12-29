@@ -1,5 +1,5 @@
 [
   "Covers colour the app again",
   "Faster start, fewer library and queue reads",
-  "Smoother Windows resize, lighter live updates"
+  "Smoother resizing on Windows"
 ]
