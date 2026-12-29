@@ -19,6 +19,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   blocked-mac:
+    # Repeat the unchanged conditional suite for the baseline only.
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -70,13 +76,13 @@ jobs:
           for screen in permission permissionWait; do "$RUNNER_TEMP/tess-invite" --snapshot "$screen" "$RUNNER_TEMP/cards/$screen.png"; done
       - uses: actions/upload-artifact@v4
         with:
-          name: permission-card
+          name: permission-card-${{ matrix.sample }}
           path: ${{ runner.temp }}/cards
       - name: Keep the sandbox logs when this fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: blocked-mac-logs
+          name: blocked-mac-logs-${{ matrix.sample }}
           path: |
             ${{ runner.temp }}/blocked-mac-*/prompts.log
             ${{ runner.temp }}/blocked-mac-*/permissions.log

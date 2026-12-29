@@ -163,12 +163,6 @@ jobs:
 
   # The Windows installer, updater and uninstaller on a fake Spotify, plus the patcher's Windows folder switch.
   windows:
-    # Baseline on the unchanged test suite. Remove this matrix before review.
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
