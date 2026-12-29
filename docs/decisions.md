@@ -1849,3 +1849,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-273 · 29 Dec 2026 · Search glass under the full-screen player (#58)** — The player covers the search
+  field. Drop its lens after 380 ms so the 340 ms fade has time to finish. Restore it at the start of closing.
+  Browsers without delayed discrete transitions keep the lens. This saved GPU time in the Vinyl test while
+  leaving the record, word fills and visible glass alone. Lyrics without Vinyl showed little change.

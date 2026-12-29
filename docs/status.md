@@ -2,6 +2,12 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Full-screen Vinyl, 29 Dec 2026
+
+In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
+filter cut median GPU time from 101 to 70 ms per second and CPU from 30.2% to 27.0% of one core.
+Lyrics without Vinyl showed little change. The effect in Spotify during playback still needs checking (#58).
+
 ## Player startup, 29 Dec 2026
 
 In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page
