@@ -1873,3 +1873,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   controls, also when a new song changes its colour, as Play on the Dial and the full-screen switch already did. The
   shared 0.9 s ease left a near-black label on the dark surface while the highlight arrived. Keeping 0.9 s for the
   song's colour alone, with a mark on the page, cost about 5 ms more style work per song change.
+- **D-281 · 29 Dec 2026 · Lyrics are already in place (#377)** — Rebuilt lines, and lines coming back to a screen
+  that did not have them, are placed without a transition. The glide is kept for following the song and for seeks.
+  Before, they were painted where the last view had scrolled to and swept from there. A hand scroll also ends with
+  the lines it was made on, so a new song is followed from its first line.

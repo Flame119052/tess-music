@@ -411,6 +411,43 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const lit = await page.run(`(() => { const n = ${tab}; for (const a of n.getAnimations()) a.finish(); return getComputedStyle(n).backgroundColor; })()`);
       assert.equal(seen, lit);
     }),
+    it('new and returning lyrics are already in place, and only following the song glides (#377)', 'normal', async (page) => {
+      // where the lines are in the first frames after a change, and once everything has stopped
+      const place = (act) => page.run(`(async () => {
+        const L = document.querySelector('#tess-np .tn-lines');
+        const y = () => Math.round(new DOMMatrix(getComputedStyle(L).transform).m42);
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        ${act};
+        await frame(); await frame();
+        const first = y();
+        for (const a of L.getAnimations()) a.finish();
+        return { first, settled: y() };
+      })()`);
+      const later = 'Spicetify.Player.seek(61000)';
+      await page.run(later);
+      await openPlayer(page);
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-line.on")', 3000));
+      await settle(page, 300);
+      const followed = await place('Spicetify.Player.seek(1000); await new Promise((r) => setTimeout(r, 250))');
+      assert.notEqual(followed.first, followed.settled, 'a seek still glides');
+      await page.run(later);
+      await settle(page, 1200);
+      const changed = await place(`__fake.setTrack(__fake.tracks.t2); for (let i = 0; i < 100 && !document.querySelector('#tess-np .tn-line.on, #tess-np .tn-line'); i++) await frame()`);
+      assert.equal(changed.first, changed.settled, 'a new song');
+      for (const [away, back, how] of [
+        ['.tn-close', '#tess-bar .tb-lyrics', 'reopened'],
+        ['#tess-np .tn-q', '#tess-np .tn-lyr', 'back from the queue'],
+      ]) {
+        await page.run(later);
+        await settle(page, 1200);
+        await page.run(`document.querySelector('${away}').click()`);
+        await settle(page, 900);
+        await page.run('Spicetify.Player.seek(1000)');
+        await settle(page, 900);
+        const seen = await place(`document.querySelector('${back}').click()`);
+        assert.equal(seen.first, seen.settled, how);
+      }
+    }),
 
     it('Home: visits never add a scroll listener', 'normal', async page => {
       const { result } = await page.send('Runtime.evaluate', {
