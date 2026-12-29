@@ -1,14 +1,12 @@
 // Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, playing deferral,
 // and the signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card).
-// Usage: node tools/test-updater.mjs
+// Usage: node tools/test-updater.mjs [--locks|--updates]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { once } from 'node:events';
-import { isMainThread, Worker, workerData } from 'node:worker_threads';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
@@ -1036,28 +1034,15 @@ esac
   }
 }
 
-const groups = { locks, updates };
-if (isMainThread && process.env.CI) {
-  // Each worker owns its sandbox list. Keep the competing processes in each lock test together.
-  const results = await Promise.allSettled(Object.keys(groups).map(async (name) => {
-    console.time(name);
-    const worker = new Worker(new URL(import.meta.url), { workerData: name });
-    const [code] = await once(worker, 'exit');
-    console.timeEnd(name);
-    assert.equal(code, 0, name + ' worker exited unsuccessfully');
-  }));
-  const failures = results.filter((r) => r.status === 'rejected');
-  if (failures.length) throw new AggregateError(failures.map((r) => r.reason), 'updater tests failed');
-} else {
-  try {
-    if (isMainThread) {
-      for (const test of Object.values(groups)) await test();
-    } else {
-      await groups[workerData]();
-    }
-  } finally {
-    for (const box of boxes) rmSync(box, { recursive: true, force: true });
-  }
+// Only the update cases build the real patcher. Run both groups by default.
+const group = process.argv[2];
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ['--locks', '--updates'].includes(group)),
+  'usage: node tools/test-updater.mjs [--locks|--updates]');
+try {
+  if (group !== '--updates') await locks();
+  if (group !== '--locks') updates();
+} finally {
+  for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }
 
-if (isMainThread) console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, invite card part install/rollback, stale support marker tidy-up, one owner for installing, updating and removing)');
+console.log('updater tests passed', group ?? '(locks and updates)');
