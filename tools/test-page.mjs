@@ -402,6 +402,16 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(result, [1, 'Paper Planes', false]);
     }),
+    it('a picked tab is lit at once (#376)', 'normal', async (page) => {
+      const tab = 'document.querySelector("#t376")';
+      await page.run(`document.querySelector('.Root__right-sidebar-peek').insertAdjacentHTML('afterbegin', '<button id="t376" data-encore-id="tabItem" aria-selected="false">Queue</button>')`);
+      await page.run(`getComputedStyle(${tab}).backgroundColor; ${tab}.setAttribute('aria-selected', 'true')`);
+      // where the change stands after 170 ms of its own time, however busy the machine is
+      const seen = await page.run(`(() => { const n = ${tab}; getComputedStyle(n).backgroundColor; for (const a of n.getAnimations()) { a.pause(); a.currentTime = 170; } return getComputedStyle(n).backgroundColor; })()`);
+      const lit = await page.run(`(() => { const n = ${tab}; for (const a of n.getAnimations()) a.finish(); return getComputedStyle(n).backgroundColor; })()`);
+      assert.equal(seen, lit);
+    }),
+
     it('Home: visits never add a scroll listener', 'normal', async page => {
       const { result } = await page.send('Runtime.evaluate', {
         expression: 'document.querySelector(".main-view-container__scroll-node")',

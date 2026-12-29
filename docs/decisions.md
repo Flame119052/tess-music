@@ -1869,3 +1869,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   field. Drop its lens after 380 ms so the 340 ms fade has time to finish. Restore it at the start of closing.
   Browsers without delayed discrete transitions keep the lens. This saved GPU time in the Vinyl test while
   leaving the record, word fills and visible glass alone. Lyrics without Vinyl showed little change.
+- **D-280 · 29 Dec 2026 · A pick shows at once (#376)** — A picked tab, chip or switch takes 160 ms like other
+  controls, also when a new song changes its colour, as Play on the Dial and the full-screen switch already did. The
+  shared 0.9 s ease left a near-black label on the dark surface while the highlight arrived. Keeping 0.9 s for the
+  song's colour alone, with a mark on the page, cost about 5 ms more style work per song change.
