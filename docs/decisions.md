@@ -1895,3 +1895,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
   in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+- **D-290 · 29 Dec 2026 · One Settings (#413)** — Spotify's settings and Tess's are one page of six groups, one shown at
+  a time, and Tess's rows sit beside Spotify's about the same thing. A section is recognised by the ids of its controls,
+  then by its heading's translation key, so language does not matter; what is not recognised shows under "Other".
+  Spotify's controls stay the real ones: Tess marks sections and hides the other groups, so an update to Spotify can
+  at worst put a section in "Other". Spotify's own search is kept and Tess's rows answer the same words, which gives
+  one search but means Spotify's rows are found only by their own words. *Tried and dropped:* one long page with a
+  list that follows the scroll (long, and the list was often wrong), a "Tess Music" group of its own (two places
+  to look for Canvas), coloured icon tiles (colour comes from the cover). The account menu's second item, "Tess Music
+  settings", is gone: "Settings" leads to the same place.
