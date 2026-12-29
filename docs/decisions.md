@@ -1809,10 +1809,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   and its waiting lyrics are brighter to match. Considered: the blurred cover itself (a second hue comes back, and
   pale covers go grey, D-224; taken up again for full screen in D-265); a second hue when it is close to the first (hard to tell from an accident); keeping
   violet grey (the report); Spotify's own extracted colour (a request per song, and one flat value).
-- **D-265 · 28 Dec 2026 · Krish / Agent** — The full-screen room is the cover itself, zoomed and far out of focus (Krish, on
+- **D-265 · 28 Dec 2026 · Krish / Agent** — The full-screen room is the cover itself, close up and out of focus (Krish, on
   the one-hue room: "lacks sophistication", then "lets try putting the album image colors behind or a zoomed version").
   Done in plain numbers on a 48x27 canvas once per song and prepared while idle, with a light behind the artwork and
   shadow in the corners. Skin, hair and greys give way so that a lavender cover stays lavender. *Replaces* D-264's one hue,
-  in full screen only, and the room's endless drift (D-224): it stands still and crossfades. Considered: softer (loses
-  the picture's colours), closer and sharper (blotchy behind the words), one hue with a light in it (built, then set
+  in full screen only, and the room's endless drift (D-224): it stands still and crossfades. Krish picked the
+  closest of three strengths from pictures (zoom 1.7, blur 6% of the cover, corners at 46%), the most like the
+  picture. Considered: a middle one (1.15, 10%, 50%; smoother behind the words, and what the agent recommended), the
+  softest (1.0, 18%, 50%; loses the picture's colours), one hue with a light in it (built, then set
   aside for this), a CSS blur of the real cover (too heavy for a weak laptop, and skin turns it brown).

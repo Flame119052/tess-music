@@ -44,7 +44,7 @@ Menus, dialogs, "Add to playlist", pop-overs, tooltips and small messages share 
 ## One true colour per cover, 28 Dec 2026
 
 A lavender cover gave a near-black app and a royal blue to brown full screen; now the app wears the cover's
-own colour, one hue (D-264), and full screen is the cover itself, far out of focus (D-265). Checked on the stand-in page with 13 real covers; not yet seen in real Spotify.
+own colour, one hue (D-264), and full screen is the cover itself, close up and out of focus (D-265). Checked on the stand-in page with 13 real covers; not yet seen in real Spotify.
 
 ## The player and the song's colour, 27 Dec 2026
 

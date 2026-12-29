@@ -1537,17 +1537,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       // the shares of a portrait on a coloured ground: what the owner saw go blue and brown in full screen, and black elsewhere
       const portrait = (ground) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${ground}"/><ellipse cx="150" cy="130" rx="55" ry="85" fill="#2b211f"/><ellipse cx="150" cy="120" rx="30" ry="42" fill="#d9a88a"/><rect x="85" y="200" width="130" height="100" fill="#cf9c7c"/><rect x="110" y="280" width="80" height="20" fill="#4c9aa8"/></svg>`)}`;
       // hue and strength as the eye sees them (OKLCH), and how the quietest words of each place read
-      const field = (canvas, words) => page.run(`(() => {
+      // `shade` is what the words are made of (white unless given), `start` how far across the window they begin
+      const field = (canvas, words, shade = [255, 255, 255], start = 0) => page.run(`(() => {
         const c = document.querySelector('${canvas}'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
         const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
         const lum = (rgb) => rgb.reduce((t, v, i) => t + lin(v) * [0.2126, 0.7152, 0.0722][i], 0);
         let from = 999, to = -999, strongest = 0, worst = 99;
         for (let i = 0; i < d.length; i += 4) {
           const rgb = [d[i], d[i + 1], d[i + 2]], [r, g, b] = rgb.map(lin);
+          if (i / 4 % c.width < c.width * ${start}) continue;
           const l = Math.cbrt(.4122 * r + .5363 * g + .0514 * b), m = Math.cbrt(.2119 * r + .6807 * g + .1074 * b), s = Math.cbrt(.0883 * r + .2817 * g + .63 * b);
           const x = 1.978 * l - 2.4286 * m + .4506 * s, y = .0259 * l + .7828 * m - .8087 * s, h = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
           from = Math.min(from, h); to = Math.max(to, h); strongest = Math.max(strongest, Math.hypot(x, y));
-          worst = Math.min(worst, (lum(rgb.map((v) => v * (1 - ${words}) + 255 * ${words})) + .05) / (lum(rgb) + .05));
+          worst = Math.min(worst, (lum(rgb.map((v, n) => v * (1 - ${words}) + ${JSON.stringify(shade)}[n] * ${words})) + .05) / (lum(rgb) + .05));
         }
         return { from: Math.round(from), to: Math.round(to), strongest, worst };
       })()`);
@@ -1572,6 +1574,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await page.until(`!document.querySelector('#tess-np .tn-previous')?.getAnimations().length`, 3000);
         const f = await field('#tess-np .tn-glow', 0.74);
         assert.ok(f.worst >= 4.5, `${ground}: ${f.worst.toFixed(1)}:1`);
+        // waiting lyrics, on the brightest spot of the half they stand on: white with a third of the accent, at half strength
+        const accent = await page.run(`document.documentElement.style.getPropertyValue('--tess-accent')`), ink = accent.startsWith('rgb') ? accent.match(/\d+/g).map(Number) : [255, 255, 255];
+        const lines = await field('#tess-np .tn-glow', 0.5, ink.map((v) => 0.32 * v + 0.68 * 255), 0.5);
+        assert.ok(lines.worst >= 3, `${ground}: waiting lyrics at ${lines.worst.toFixed(2)}:1`);
       }
       // the room is the picture: blue sky above red sand stays blue above and red below, with no hue of its own between
       await play(`data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="150" fill="#3f8fd0"/><rect y="150" width="300" height="150" fill="#c8452f"/></svg>')}`, 20);

@@ -509,11 +509,11 @@
       ctx.fillRect(0, 0, w, h);
     });
   }
-  // The full-screen room is the cover itself, zoomed in and far out of focus, so its colours stand where they stand in the
+  // The full-screen room is the cover itself, seen close up and out of focus, so its colours stand where they stand in the
   // picture. Worked out once per song in plain numbers on a tiny canvas that the GPU stretches: no blur on the page.
   // zoom: how close; soft: how far out of focus, as a share of the cover; shade: how much light is left in the corners.
   const SIDE = 24, GRID_X = 16, GRID_Y = 10;
-  const ROOM = { zoom: 1.15, soft: 0.1, shade: 0.5, wide: 48, tall: 27 };
+  const ROOM = { zoom: 1.7, soft: 0.06, shade: 0.46, wide: 48, tall: 27 };
   const rooms = new WeakMap();
   // the cover's colours on a coarse grid over the window
   function roomOf(img) {
@@ -537,7 +537,8 @@
       }
       spots[i * 5] = L; spots[i * 5 + 1] = x * weight; spots[i * 5 + 2] = y * weight; spots[i * 5 + 3] = C * weight; spots[i * 5 + 4] = weight;
     }
-    // The blur, one direction and then the other, straight onto a coarse grid over the window. The cover's whole height goes in: out of focus nobody sees it squeezed, and cropped it would lose its sky
+    // The blur, one direction and then the other, straight onto a coarse grid over the window. As much of the
+    // cover's height goes in as of its width: out of focus nobody sees it squeezed, and cropped to the window it would lose its sky
     const reach = (n) => Array.from({ length: n }, (_, i) => {
       const taps = new Float64Array(SIDE), at = 0.5 + (i / (n - 1) - 0.5) / ROOM.zoom;
       let all = 0;

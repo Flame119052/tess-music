@@ -53,8 +53,8 @@ cover lights the window. The Tess DJ card under the Dial is lit by its current c
 tiles (Liked Songs, Daily Mix) light nothing. The light is painted once into a tiny picture and stretched, so only the
 compositor moves it, and in the window it falls off into `--tess-floor`.
 
-**The full-screen room is the cover itself** (D-265), a little zoomed and far out of focus, so each colour stands where it
-stands in the picture. Then it is lit like a stage: a light behind the artwork, which goes along when the artwork moves
+**The full-screen room is the cover itself** (D-265), seen close up (its middle three fifths) and out of
+focus, so each colour stands where it stands in the picture. Then it is lit like a stage: a light behind the artwork, which goes along when the artwork moves
 to the middle, a dim one toward the words, and shadow in the corners. It is worked out once per song on a 48x27 canvas
 while nothing else goes on, never with a CSS blur, and stands still; a new song crossfades. Blurs turn muddy, so skin and
 hair on a cover of another colour take that colour on, greys give only their light, shades near the cover's colour are
