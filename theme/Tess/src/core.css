@@ -159,11 +159,11 @@ html.tess .main-view-container__scroll-node [data-overlayscrollbars-viewport] {
   display: inline-grid;
   place-items: center;
   color: inherit;
-  transition: transform 0.25s var(--tess-spring), color 0.2s, opacity 0.2s;
+  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1), color 0.2s, opacity 0.2s;
 }
 #tess-bar button:active,
 #tess-np button:active {
-  transform: scale(0.86);
+  transform: scale(0.96);
 }
 #tess-bar svg,
 #tess-np svg {
@@ -2158,7 +2158,7 @@ html.tess.tess-artist:not(.tess-hero-past) .main-topBar-topbarContentContainer {
   color: #fff;
 }
 .tsl-open:active {
-  transform: scale(0.88);
+  transform: scale(0.96);
 }
 .tsl-window {
   position: relative;
@@ -2359,7 +2359,7 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
 .tess-cover-wrap:hover .tess-side-mini,
 .tess-cover-wrap .tess-side-mini:focus-visible { opacity: 1; pointer-events: auto; }
 .tess-cover-wrap .tess-side-mini:hover { transform: scale(1.06); }
-.tess-cover-wrap .tess-side-mini:active { transform: scale(0.94); }
+.tess-cover-wrap .tess-side-mini:active { transform: scale(0.96); }
 .tess-cover-wrap .tess-side-mini:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tess-cover-wrap .tess-side-mini[hidden] { display: none; }
 /* The two Spotify actions reach 64px in from the right. On narrow panels they

@@ -160,11 +160,11 @@ html.tess .main-view-container__scroll-node [data-overlayscrollbars-viewport] {
   display: inline-grid;
   place-items: center;
   color: inherit;
-  transition: transform 0.25s var(--tess-spring), color 0.2s, opacity 0.2s;
+  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1), color 0.2s, opacity 0.2s;
 }
 #tess-bar button:active,
 #tess-np button:active {
-  transform: scale(0.86);
+  transform: scale(0.96);
 }
 #tess-bar svg,
 #tess-np svg {
@@ -2159,7 +2159,7 @@ html.tess.tess-artist:not(.tess-hero-past) .main-topBar-topbarContentContainer {
   color: #fff;
 }
 .tsl-open:active {
-  transform: scale(0.88);
+  transform: scale(0.96);
 }
 .tsl-window {
   position: relative;
@@ -2360,7 +2360,7 @@ html.tess .tess-npv-root.tess-mv-mode > :not(.tess-npv-col) {
 .tess-cover-wrap:hover .tess-side-mini,
 .tess-cover-wrap .tess-side-mini:focus-visible { opacity: 1; pointer-events: auto; }
 .tess-cover-wrap .tess-side-mini:hover { transform: scale(1.06); }
-.tess-cover-wrap .tess-side-mini:active { transform: scale(0.94); }
+.tess-cover-wrap .tess-side-mini:active { transform: scale(0.96); }
 .tess-cover-wrap .tess-side-mini:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tess-cover-wrap .tess-side-mini[hidden] { display: none; }
 /* The two Spotify actions reach 64px in from the right. On narrow panels they
@@ -5550,7 +5550,13 @@ html.tess [data-testid="home-page"] [data-tess-home-hidden] {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+  border-radius: inherit;
+  transition: scale .16s var(--tess-ease-out);
 }
+/* a press shrinks the picture where it stands: the button's transform is the ring's, and scaling the button would
+   also pull a side cover toward the middle (#379) */
+.td-cover:not(.noart):active { background: transparent; }
+.td-cover:active img { scale: .96; }
 .td-cover.noart {
   background: #2c2c2e url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23fff" stroke-opacity=".6" stroke-width="1.6"%3E%3Cpath d="M9 18V5l12-2v13"/%3E%3Ccircle cx="6" cy="18" r="3"/%3E%3Ccircle cx="18" cy="16" r="3"/%3E%3C/svg%3E') center / 45% no-repeat;
 }

@@ -1881,3 +1881,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   transition's picture. It now ends the animation and clicks the control under the pointer. The animations look and
   last as before when nothing is pressed. Letting presses through instead would have meant dropping the page
   cross-fade, which changes the look. With less motion asked for, the library does not morph and jumps do not glide.
+- **D-283 · 29 Dec 2026 · One press response (#379)** — Every Tess control shrinks to 0.96 while held, as DESIGN.md
+  already says, including the Dial's covers. On the Dial the picture shrinks inside its place: scaling the button
+  would also pull a side cover toward the middle. The older 0.86 and 0.88 presses are gone.
