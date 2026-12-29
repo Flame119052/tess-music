@@ -7164,6 +7164,7 @@ Object.defineProperty(window, 'TessTour', {
     travelTo(controls, buttons);
     if (glow.width) setBackdrop(npArt, true);
   }
+  let npReturn = null; // the bar control to give the focus back to
   function openNP(mode, source = q(bar, '.tb-art')) {
     if (stale()) return;
     clearTimeout(npSleep);
@@ -7195,6 +7196,10 @@ Object.defineProperty(window, 'TessTour', {
     });
     setMode(mode || 'lyrics');
     if (asleep) fitMarqueeBox(q(np, '.tn-text p')); // before the first frame, so a long line never starts cut short
+    // Opened from the keyboard, the focus would stay on the bar behind the player: it comes along, to Play.
+    const held = document.activeElement;
+    const inMore = !!held?.closest?.('#tess-more');
+    if (inMore || bar.contains(held)) { npReturn = inMore ? q(bar, '.tb-more') : held; q(np, '.tn-play').focus({ preventScroll: true }); }
   }
   function closeNP() {
     if (!npOpen) return;
@@ -7215,6 +7220,12 @@ Object.defineProperty(window, 'TessTour', {
     if (target.width) travelTo(npDisc, from, target);
     else cancelMove(npBody);
     npOpen = false;
+    // and it goes back where it was
+    if (np.contains(document.activeElement)) {
+      if (npReturn?.isConnected && !npReturn.hidden) npReturn.focus({ preventScroll: true });
+      else document.activeElement.blur();
+    }
+    npReturn = null;
     html.classList.remove('tess-np-open');
     ambientSuppressed = false;
     runClock();
@@ -8244,8 +8255,19 @@ Object.defineProperty(window, 'TessTour', {
   listen(document, 'keydown', (e) => {
     if (!npOpen) return;
     if (e.key === 'Escape') closeNP();
-    if (e.key === ' ' && e.target === document.body) { e.preventDefault(); P.togglePlay(); }
+    // the player itself and the queue's track can hold the focus without being a control that Space presses
+    if (e.key === ' ' && (e.target === document.body || e.target === np || e.target === q(np, '.tn-track'))) { e.preventDefault(); P.togglePlay(); }
   });
+  // A button pressed with the mouse keeps the keyboard focus, so the next Space presses it again (Next skips a second
+  // song) instead of pausing. Keyboard presses (no detail) keep their focus. A queue card hands it to its track, so
+  // the arrow keys still move along the queue.
+  listen(document, 'click', (e) => {
+    if (!e.detail || !(e.target instanceof Element)) return;
+    const b = e.target.closest('#tess-bar button, #tess-np button, #tess-more button');
+    if (!b) return;
+    if (b.classList.contains('tn-card')) b.parentElement.focus({ preventScroll: true });
+    else b.blur();
+  }, true);
 
   // A subtitle only scrolls when it is too long to fit; the scroll loops while it is on screen and restarts
   // from the left whenever the text changes (the animation only resets if 'scrolling' leaves and returns).
@@ -8789,7 +8811,7 @@ Object.defineProperty(window, 'TessTour', {
     if (!item) return;
     q(bar, '.tb-' + item.dataset.k).click();
     if (item.dataset.k === 'shuffle' || item.dataset.k === 'repeat') later(200, syncMore);
-    else closeMore(e.detail === 0);
+    else closeMore(e.detail === 0 && !npOpen); // the player, if this opened it, keeps the focus
   });
   moreMenu.addEventListener('keydown', (e) => {
     const all = moreItems(), i = all.indexOf(document.activeElement);
@@ -11597,9 +11619,10 @@ Object.defineProperty(window, 'TessTour', {
     if (!it) return;
     closeSpot();
     if (it.act) { it.act(); return; }
-    if (it.all) { Spicetify.Platform.History.push('/search/' + encodeURIComponent(it.all)); return; }
-    if (it.isTrack || playNow) Spicetify.Player.playUri(it.uri);
-    else Spicetify.Platform.History.push(Spicetify.URI.fromString(it.uri).toURLPath(true));
+    if (!it.all && (it.isTrack || playNow)) { Spicetify.Player.playUri(it.uri); return; }
+    // a page chosen from here while the full-screen player is up would open unseen behind it
+    closeNP();
+    Spicetify.Platform.History.push(it.all ? '/search/' + encodeURIComponent(it.all) : Spicetify.URI.fromString(it.uri).toURLPath(true));
   }
   let spotTimer = 0;
   listen(spotInput, 'input', () => { clearTimeout(spotTimer); spotTimer = setTimeout(() => runSpot(spotInput.value), 140); });
