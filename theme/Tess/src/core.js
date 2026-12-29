@@ -622,7 +622,9 @@
     }
     sampleCtx.clearRect(0, 0, size, size);
     sampleCtx.drawImage(img, 0, 0, size, size);
-    return sampleCtx.getImageData(0, 0, size, size).data;
+    try { return sampleCtx.getImageData(0, 0, size, size).data; }
+    // A picture that may not be read locks the canvas for good: every cover after it came out grey. Start a new one.
+    catch (error) { sampleCanvas = sampleCtx = null; throw error; }
   }
   const item = () => P.data?.item;
   const progress = () => (item() ? safe(() => P.getProgress(), 0) : 0);

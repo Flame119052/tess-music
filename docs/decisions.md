@@ -1818,3 +1818,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   picture. Considered: a middle one (1.15, 10%, 50%; smoother behind the words, and what the agent recommended), the
   softest (1.0, 18%, 50%; loses the picture's colours), one hue with a light in it (built, then set
   aside for this), a CSS blur of the real cover (too heavy for a weak laptop, and skin turns it brown).
+- **D-266 · 29 Dec 2026 · Agent** — A cover canvas that refuses to be read is thrown away. One picture from a server
+  that gives no leave to read it (a tile on Home) locked the shared sampling canvas, and every cover after it came out
+  grey until Spotify was restarted. Considered: never sampling pictures marked unreadable (misses `spotify:` addresses
+  that turn out unreadable); a new canvas for every read (needless work on each song).
