@@ -2,7 +2,8 @@
 // local file server, Chrome, and its DevTools protocol. Set CHROME to use a particular browser.
 import { spawn } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import http from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -251,9 +252,9 @@ export async function openBrowser(chromePath) {
       await gone;
       server.close();
       server.closeAllConnections();
-      // Chrome's helpers can still be writing here for a moment after it has gone. What is left is only a temporary folder,
-      // so it must not fail tests that passed.
-      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
+      // A Chrome helper can still write to Default on exit. On Node 22 rmSync can spend all
+      // 5.5 seconds retrying and still leave it behind. Await recursive cleanup before returning.
+      try { await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
     },
   };
 }
