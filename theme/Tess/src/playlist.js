@@ -339,7 +339,7 @@
         lay(); tell(); follow();
       },
       dispose() { clearInterval(clock); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
-      debug: () => ({ mode: 'run', first: songs[0]?.uri, songs: songs.length, artists, at, now, down, covers: arts.size, art: (url) => arts.get(url) }),
+      debug: () => ({ mode: 'run', first: songs[0]?.uri, songs: songs.length, artists, at, now, down }),
     };
   }
 
@@ -583,7 +583,7 @@
         lay(); tell(); follow();
       },
       dispose() { clearInterval(clock); size.disconnect(); watch.disconnect(); cancelAnimationFrame(frame); root.remove(); },
-      debug: () => ({ mode: 'mix', songs: songs.length, full, width, now, at, joint, shaped: songs.filter((s) => s.shape).length, covers: arts.size, art: (url) => arts.get(url) }),
+      debug: () => ({ mode: 'mix', songs: songs.length, full, width, now, at, joint, shaped: songs.filter((s) => s.shape).length }),
     };
   }
 
@@ -720,7 +720,7 @@
   }
   onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header', 'tp-record')));
   onDispose(() => document.querySelectorAll('#tess-shelf, #tess-mix, .tp-disc').forEach((n) => n.remove()));
-  self.debug = { shelf: () => shelf?.debug(), update: (uri, tracks) => shelf?.update(uri, tracks) };
+  self.debug = { shelf: () => shelf?.debug() };
   onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
   onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));
   const unlisten = Spicetify.Platform.History.listen(() => {
