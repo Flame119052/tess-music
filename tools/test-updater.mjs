@@ -1,6 +1,6 @@
 // Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, playing deferral,
 // and the signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card).
-// Usage: node tools/test-updater.mjs [--locks|--updates]
+// Usage: node tools/test-updater.mjs [--locks|--updates|--components|--themes]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -395,7 +395,12 @@ async function locks() {
   }
 }
 
-function updates() {
+const doctorCalls = (s) => {
+  const file = join(s.box, 'doctor.log');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+};
+
+function components() {
   {
     const s = sandbox({ realDoctor: true });
     s.run();
@@ -491,10 +496,6 @@ function updates() {
     s.run({ TESS_APPLY_FAIL: '1' });
     assert.equal(readFileSync(patcherLog, 'utf8'), 'apply\n', 'a genuine failure does not retry again');
   }
-  const doctorCalls = (s) => {
-    const file = join(s.box, 'doctor.log');
-    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
-  };
   {
     const s = sandbox({ realDoctor: true });
     s.run();
@@ -642,7 +643,9 @@ esac
     assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), installer, 'later parts use the new doctor as the baseline');
     assert.ok(!existsSync(join(s.state, `bad-installer-${sha(installer)}`)), 'a pre-existing doctor failure does not ban the next part');
   }
+}
 
+function themes() {
   {
     const s = sandbox();
     const src = join(s.tess, 'bin', 'patcher', 'rescue');
@@ -1034,13 +1037,14 @@ esac
   }
 }
 
-// Only the update cases build the real patcher. Run both groups by default.
+// --updates still runs both non-lock groups. Only the theme cases build the real patcher.
 const group = process.argv[2];
-assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ['--locks', '--updates'].includes(group)),
-  'usage: node tools/test-updater.mjs [--locks|--updates]');
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ['--locks', '--updates', '--components', '--themes'].includes(group)),
+  'usage: node tools/test-updater.mjs [--locks|--updates|--components|--themes]');
 try {
-  if (group !== '--updates') await locks();
-  if (group !== '--locks') updates();
+  if (!group || group === '--locks') await locks();
+  if (!group || group === '--updates' || group === '--components') components();
+  if (!group || group === '--updates' || group === '--themes') themes();
 } finally {
   for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }
