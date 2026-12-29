@@ -444,14 +444,15 @@ test('bulk feedback survives throwing storage, isolated bad events and a cap ove
     { type: 'save', uri: b.uri },
     { type: 'unsave', uri: a.uri },
   ]));
-  assert.equal(writes.length, 1, 'one attempt even though the store threw');
+  assert.equal(writes.length, 2, 'one attempt and one synchronous retry even though the store threw');
+  assert.equal(writes[0].value, writes[1].value, 'the retry writes the same snapshot');
   const first = JSON.parse(writes[0].value);
   assert.deepEqual(first.events.map(e => [e.type, e.uri]), [['save', a.uri], ['save', b.uri], ['unsave', a.uri]]);
   assert.equal(brain.order([a, b, c])[0].item.uri, b.uri, 'all events still applied in memory');
   fail = false;
   brain.feedback({ type: 'save', uri: c.uri });
-  assert.equal(writes.length, 2);
-  assert.deepEqual(JSON.parse(writes[1].value).events.map(e => e.uri), [a.uri, b.uri, a.uri, c.uri]);
+  assert.equal(writes.length, 3, 'the next single feedback writes once');
+  assert.deepEqual(JSON.parse(writes[2].value).events.map(e => e.uri), [a.uri, b.uri, a.uri, c.uri]);
   const brokenLoad = window.TessTaste.create({
     now: () => start,
     storage: { getItem() { throw new Error('unreadable'); }, setItem() { throw new Error('full'); }, removeItem() {} },
@@ -524,4 +525,155 @@ test('huge accounts keep prior trials and hides while a 5,000-URI bulk event wri
   assert.equal(stored.trials.length, 96);
   assert.equal(stored.trials[0].uri, oldTrials[0].uri);
   assert.deepEqual(stored.hides, [['spotify:artist:Hidden', []]]);
+});
+
+test('bulk feedback retries once synchronously when the first write throws', () => {
+  const T = 1700000000000;
+  const uris = Array.from({ length: 500 }, (_, i) => 'spotify:track:T' + String(i).padStart(21, '0'));
+  assert.equal(uris[0].length, 36);
+  const events = uris.map(uri => ({ type: 'save', uri }));
+  const good = memory();
+  const control = window.TessTaste.create({ now: () => T, storage: good, account: 'one' });
+  control.feedbackMany(events);
+  const expected = good.data.get('tess:taste:1:one');
+  assert.equal(good.writes.length, 1, 'a successful bulk event still writes once');
+  const attempts = [];
+  const data = new Map();
+  let fail = true;
+  const storage = {
+    getItem: k => data.get(k),
+    setItem(k, v) {
+      attempts.push({ key: k, value: v });
+      if (fail) { fail = false; throw new Error('transient'); }
+      data.set(k, v);
+    },
+    removeItem: k => data.delete(k),
+  };
+  const brain = window.TessTaste.create({ now: () => T, storage, account: 'one' });
+  brain.feedbackMany(events);
+  assert.equal(attempts.length, 2, 'one initial attempt and one synchronous retry');
+  assert.deepEqual(attempts.map(x => x.key), ['tess:taste:1:one', 'tess:taste:1:one']);
+  assert.equal(attempts[0].value, attempts[1].value);
+  assert.equal(data.get('tess:taste:1:one'), expected, 'the recovered snapshot matches a first-try success');
+  assert.equal(JSON.parse(expected).events.length, 400);
+  assert.equal(JSON.parse(expected).events[0].uri, uris[100]);
+  assert.equal(JSON.parse(expected).events[399].uri, uris[499]);
+  assert.equal(JSON.parse(expected).events.every(e => e.at === T), true);
+  assert.equal(data.has('tess:taste:1:two'), false, 'the retry stays on its own account key');
+});
+
+test('persistent denial makes one bounded retry, keeps prior state and recovers on the next event', () => {
+  const T = 1700000000000;
+  const key = 'tess:taste:1:denied';
+  const uris = Array.from({ length: 500 }, (_, i) => 'spotify:track:T' + String(i).padStart(21, '0'));
+  const events = uris.map(uri => ({ type: 'save', uri }));
+  const next = { type: 'queue', uri: 'spotify:track:next' };
+  const priorState = JSON.stringify({
+    hides: [['spotify:artist:Hidden', []]],
+    events: [{ type: 'queue', uri: 'spotify:track:prior', at: T - 1000000 }],
+    trials: [{ uri: 'spotify:track:trial1', artist: 'Artist', at: T - 2000000, value: 0.5,
+      saved: false, early: false, plays: 1, share: 0.5 }],
+  });
+  const attempts = [];
+  let deny = true;
+  const data = new Map([[key, priorState]]);
+  const storage = {
+    getItem: k => data.get(k),
+    setItem(k, v) { attempts.push({ key: k, length: v.length }); if (deny) throw new Error('denied'); data.set(k, v); },
+    removeItem: k => data.delete(k),
+  };
+  const brain = window.TessTaste.create({ now: () => T, storage, account: 'denied' });
+  brain.feedbackMany(events);
+  assert.equal(attempts.length, 2, 'one retry for 500 events, never per-item retries');
+  assert.deepEqual(attempts.map(a => a.key), [key, key]);
+  assert.equal(data.get(key), priorState, 'durable preferences and prior snapshot are untouched');
+  assert.deepEqual(brain.hides(), ['spotify:artist:Hidden']);
+  deny = false;
+  brain.feedback(next);
+  assert.equal(attempts.length, 3, 'the next event makes one successful write');
+  assert.equal(attempts[2].key, key);
+  const good = memory();
+  good.data.set(key, priorState);
+  const control = window.TessTaste.create({ now: () => T, storage: good, account: 'denied' });
+  control.feedbackMany(events);
+  control.feedback(next);
+  assert.equal(data.get(key), good.data.get(key), 'the next event persists the complete byte-identical state');
+  const stored = JSON.parse(data.get(key));
+  assert.equal(stored.events.length, 400);
+  assert.equal(stored.events[0].uri, uris[101]);
+  assert.equal(stored.events[398].uri, uris[499]);
+  assert.equal(stored.events[399].uri, next.uri);
+  assert.deepEqual(stored.hides, [['spotify:artist:Hidden', []]]);
+  assert.equal(stored.trials.length, 1);
+  assert.equal(stored.trials[0].uri, 'spotify:track:trial1');
+});
+
+test('quota ceiling makes one bounded retry, never writes truncated preferences, and recovers later', () => {
+  const T = 1700000000000;
+  const key = 'tess:taste:1:quota';
+  const emptyKey = 'tess:taste:1:qempty';
+  const uris = Array.from({ length: 500 }, (_, i) => 'spotify:track:T' + String(i).padStart(21, '0'));
+  const events = uris.map(uri => ({ type: 'save', uri }));
+  const next = { type: 'queue', uri: 'spotify:track:next' };
+  const priorState = JSON.stringify({
+    hides: [['spotify:artist:Hidden', []]],
+    events: [{ type: 'queue', uri: 'spotify:track:prior', at: T - 1000000 }],
+    trials: [{ uri: 'spotify:track:trial1', artist: 'Artist', at: T - 2000000, value: 0.5,
+      saved: false, early: false, plays: 1, share: 0.5 }],
+  });
+  let ceiling = 20000;
+  const limited = (initial) => {
+    const data = new Map(initial ? [[key, initial]] : []);
+    const attempts = [];
+    const storage = {
+      getItem: k => data.get(k),
+      setItem(k, v) {
+        const text = String(v);
+        attempts.push({ key: k, length: text.length });
+        if (text.length > ceiling) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+        data.set(k, v);
+      },
+      removeItem: k => data.delete(k),
+    };
+    return { data, attempts, storage };
+  };
+  const seeded = limited(priorState);
+  const brain = window.TessTaste.create({ now: () => T, storage: seeded.storage, account: 'quota' });
+  brain.feedbackMany(events);
+  assert.equal(seeded.attempts.length, 2, 'one retry, not one write per URI');
+  assert.equal(seeded.attempts[0].length > ceiling, true);
+  assert.equal(seeded.attempts[1].length, seeded.attempts[0].length);
+  assert.deepEqual(seeded.attempts.map(a => a.key), [key, key]);
+  assert.equal(seeded.data.get(key), priorState, 'prior durable hides and trials are not replaced by truncated data');
+  assert.deepEqual(brain.hides(), ['spotify:artist:Hidden']);
+
+  const blank = limited(null);
+  const empty = window.TessTaste.create({ now: () => T, storage: blank.storage, account: 'qempty' });
+  empty.feedbackMany(events);
+  assert.equal(blank.attempts.length, 2);
+  assert.deepEqual(blank.attempts.map(a => a.key), [emptyKey, emptyKey]);
+  assert.equal(blank.data.has(emptyKey), false, 'an empty account stores no truncated fallback');
+
+  ceiling = 1e9;
+  brain.feedback(next);
+  empty.feedback(next);
+  assert.equal(seeded.attempts.length, 3);
+  assert.equal(blank.attempts.length, 3);
+  const goodSeeded = memory();
+  goodSeeded.data.set(key, priorState);
+  const controlSeeded = window.TessTaste.create({ now: () => T, storage: goodSeeded, account: 'quota' });
+  controlSeeded.feedbackMany(events);
+  controlSeeded.feedback(next);
+  assert.equal(seeded.data.get(key), goodSeeded.data.get(key));
+  const goodEmpty = memory();
+  const controlEmpty = window.TessTaste.create({ now: () => T, storage: goodEmpty, account: 'qempty' });
+  controlEmpty.feedbackMany(events);
+  controlEmpty.feedback(next);
+  assert.equal(blank.data.get(emptyKey), goodEmpty.data.get(emptyKey));
+  const recovered = JSON.parse(seeded.data.get(key));
+  assert.deepEqual(recovered.hides, [['spotify:artist:Hidden', []]]);
+  assert.equal(recovered.trials.length, 1);
+  assert.equal(recovered.trials[0].uri, 'spotify:track:trial1');
+  assert.equal(recovered.events.length, 400);
+  assert.equal(recovered.events[399].uri, next.uri);
 });

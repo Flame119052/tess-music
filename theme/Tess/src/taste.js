@@ -321,8 +321,16 @@
       } catch {}
       members = new Set([...hides.values()].flat());
     }
-    function save() {
-      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] })); } catch {}
+    function save(retry = false) {
+      if (!storage) return;
+      let text;
+      try { text = JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] }); } catch { return; }
+      try { storage.setItem(key, text); } catch {
+        if (!retry) return;
+        // One synchronous retry finishes a bulk event after a transient failure. Persistent
+        // denial or quota keeps the prior snapshot untouched; no truncated fallback is written.
+        try { storage.setItem(key, text); } catch {}
+      }
     }
     function syncHides() {
       members = new Set([...hides.values()].flat());
@@ -386,7 +394,7 @@
       for (const e of list) {
         try { if (record(e)) changed = true; } catch {}
       }
-      if (changed) save();
+      if (changed) save(true);
     }
     // Hides are choices, not history: clearing what was heard must not bring back what the listener sent away.
     function erase() {
