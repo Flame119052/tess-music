@@ -124,14 +124,16 @@ jobs:
           mini=$!
           pids=("$webgl" "$mini")
           if ! bash tools/ci-theme-only.sh; then
-            node tools/test-permission.mjs &
-            perm=$!
+            node tools/test-permission.mjs --prompts &
+            prompts=$!
+            node tools/test-permission.mjs --installation &
+            installation=$!
             (
               node tools/test-wake.mjs
               node tools/test-rescue-control.mjs
             ) &
             wake=$!
-            pids+=("$perm" "$wake")
+            pids+=("$prompts" "$installation" "$wake")
           fi
           fail=0
           for pid in "${pids[@]}"; do
