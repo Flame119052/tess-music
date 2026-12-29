@@ -3336,6 +3336,45 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(after.mutations, 0, 'no DOM churn while idle');
     }),
 
+    it('1000 playlists: search reuses the library index and keeps filters and saves current', 'big-library', async page => {
+      assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000));
+      const work = await page.run(`(() => {
+        const search = document.querySelector('.tt-search input');
+        const chips = new MutationObserver(() => {});
+        chips.observe(document.querySelector('.tt-chips'), { subtree: true, attributes: true, childList: true });
+        const set = Map.prototype.set;
+        let indexed = 0;
+        Map.prototype.set = function (key, value) {
+          if (typeof key === 'string' && key.startsWith('spotify:') && value?.uri === key) indexed++;
+          return set.call(this, key, value);
+        };
+        try {
+          for (const term of ['Big Playlist 9', 'Big Playlist 99', 'Big Playlist 999']) {
+            search.value = term;
+            search.dispatchEvent(new Event('input'));
+          }
+          return { indexed, changes: chips.takeRecords().length };
+        } finally { Map.prototype.set = set; chips.disconnect(); }
+      })()`);
+      assert.deepEqual(work, { indexed: 0, changes: 0 });
+      assert.equal(await page.run(`${rows} === 1 && document.querySelector('.tt-item b').textContent`), 'Big Playlist 999');
+      await page.run('document.querySelector(".tt-none").click()');
+      assert.equal(await page.run(rows), 0);
+      await page.run('document.querySelector(".tt-all").click()');
+      assert.equal(await page.run(rows), 1);
+      const albumCount = `[...document.querySelectorAll('.tt-chip')].find(n => n.textContent.startsWith('Albums')).querySelector('small').textContent`;
+      await page.run(`window.changes = [];
+        window.addEventListener('tess:library-change', e => changes.push(e.detail.uris));
+        __fake.saveItem({ uri: 'spotify:album:extra', type: 'album', name: 'Big Playlist 999 album' })`);
+      assert.ok(await page.until(`${rows} === 2 && ${albumCount} === '2'`));
+      await page.run('__fake.removeItem("spotify:album:extra")');
+      assert.ok(await page.until(`${rows} === 1 && ${albumCount} === '1'`));
+      assert.deepEqual(await page.run('changes'), [['spotify:album:extra'], ['spotify:album:extra']]);
+      await page.run('__fake.renamePlaylist("big0999", "Renamed")');
+      assert.ok(await page.until(`${rows} === 0`));
+      assert.deepEqual(await page.run('changes.at(-1)'), [], 'a rename still notifies Home without adding a URI');
+    }),
+
     it('1000 playlists: scrolling one row inserts just one row and keeps focus', 'big-library', async page => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000));
       await page.run(`(() => {
@@ -3442,7 +3481,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000), 'all playlists are loaded');
       assert.ok(await page.run(`${rows} < 50`), 'offscreen items have no DOM cost');
       await settle(page, 300);
-      await page.run(`window.__keep = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0001"]'); window.__applies = __tess.debug.libState().applies;`);
+      await page.run(`window.__keep = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0001"]'); window.__applies = __tess.debug.libState().applies;
+        window.addEventListener('tess:library-change', e => window.__added = e.detail.uris, { once: true });`);
       const action = `(() => {
         const items = [];
         for (let i = 0; i < 200; i++) {
@@ -3458,6 +3498,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(state.applies, (await page.run('window.__applies')) + 1, 'all 200 changes are one update');
       assert.equal(state.same, true, 'unaffected rows keep their nodes');
       assert.equal(state.count, 1207, 'all rows are present');
+      assert.equal(await page.run('new Set(__added).size'), 200, 'Home hears about every new playlist');
       await page.run(`(() => { const input = document.querySelector('.tt-search input'); input.value = 'Burst 199'; input.dispatchEvent(new Event('input')); })()`);
       assert.ok(await page.until(`document.querySelector('.tt-list .tt-item b')?.textContent === 'Burst 199'`));
     }),

@@ -20,6 +20,12 @@ mounted in both builds. Median time from that mount until Tess finished setup fe
 page kept about 2 MB less JavaScript data after startup. The glass images matched at all nine sizes checked.
 These are local test results for #58. Real Spotify launch time, playback costs and Windows still need checking.
 
+## Library search, 29 Dec 2026
+
+With 1,007 test items, handling 100 search inputs took 55.5 ms in place of 81.1 ms in Chrome on Linux (#374).
+This measures the search handler before painting. The results, filters and live library changes were checked
+on the offline page. Real Spotify still needs checking.
+
 ## Windows, 28 Dec 2026
 ## Windows, 29 Dec 2026
 
