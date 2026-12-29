@@ -247,6 +247,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
   const homeRead = '__tessHome.debug.reads().dial !== "pending"';
+  const windows = { first: "Object.defineProperty(navigator, 'platform', { value: 'Win32' })" };
   const shown = (what) => `document.querySelector('${what}').checkVisibility()`;
   const lyricLines = 'document.querySelectorAll("#tess-np .tn-line").length';
   const barWatch = `window.__barAt = 0;
@@ -693,6 +694,29 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.ok(m.inside, `${look}: ${JSON.stringify(m)}`);
       }
     }),
+    it('Windows keeps More and Expand clear of the look switch on a narrow panel', 'normal', async (page) => {
+      await sideReady(page);
+      await page.run(`(() => {
+        const panel = document.querySelector('.Root__right-sidebar-peek');
+        panel.setAttribute('data-npv-root', '');
+        panel.style.top = '96px';
+        panel.insertAdjacentHTML('beforeend', '<div class="main-nowPlayingView-headerButtonWrapperWrapper" ' +
+          'style="position:absolute;top:16px;right:16px;width:0;overflow:clip;display:flex;justify-content:flex-end;z-index:1">' +
+          '<button style="flex:none;width:32px;height:32px">More</button>' +
+          '<button style="flex:none;width:32px;height:32px">Expand</button></div>');
+      })()`);
+      const actions = '.main-nowPlayingView-headerButtonWrapperWrapper button';
+      await settle(page, 300);
+      assert.deepEqual(await page.run(`(() => {
+        const controls = [...document.querySelectorAll('${actions}, .tess-side-look button')];
+        const switcher = document.querySelector('.tess-side-look').getBoundingClientRect();
+        return controls.filter(b => {
+          const r = b.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return !b.contains(hit) || (b.matches('${actions}') && r.bottom > switcher.top);
+        }).map(b => b.textContent);
+      })()`), []);
+    }, windows),
     // ---- related music videos in the side panel (#192) ----
     it('one related video fills the panel, two share it, more scroll with the next one showing', 'normal', async (page) => {
       await videoRow(page, 1);
@@ -5205,6 +5229,33 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`document.body.insertAdjacentHTML('beforeend', '<div role="dialog" id="probe" style="position:fixed;left:100px;top:100px;width:320px;height:200px;background:#222"><h2>Probe</h2><button>OK</button></div>')`);
       assert.ok(await page.until('document.querySelector("#probe[data-tess-pop], #probe [data-tess-pop]")', 4000));
     }),
+    it('Windows keeps caption space, clickable controls and both players centred through a resize', 'layout', async (page) => {
+      await page.run(`document.head.insertAdjacentHTML('afterbegin', '<style>.main-globalNav-contentRight { padding-right:135px }</style>')`);
+      for (const width of [1600, 900, 1260, 1600]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+        await settle(page, 450);
+        const view = await page.run(`(() => {
+          const box = s => document.querySelector(s).getBoundingClientRect();
+          const centre = s => { const r = box(s); return Math.round(r.x + r.width / 2); };
+          const buttons = [...document.querySelectorAll('#global-nav-bar button, #global-nav-bar input')];
+          return {
+            caption: innerWidth - box('[data-testid="user-widget-link"]').right,
+            missed: buttons.filter(b => {
+              const r = b.getBoundingClientRect();
+              return getComputedStyle(b).webkitAppRegion !== 'no-drag' ||
+                !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            }).map(b => b.ariaLabel),
+            main: centre('#main-view'), bar: centre('#tess-bar'), stock: centre('[data-testid="now-playing-bar"]'),
+            inherited: getComputedStyle(document.querySelector('#main-view')).getPropertyValue('--tess-col-c')
+          };
+        })()`);
+        assert.ok(view.caption >= 135, JSON.stringify(view));
+        assert.deepEqual(view.missed, [], width + 'px');
+        assert.equal(view.main, view.bar);
+        assert.equal(view.main, view.stock);
+        assert.equal(view.inherited, '');
+      }
+    }, windows),
     it('side panels keep any width that leaves the page 640, and only the dragged one gives way', 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
       const widths = `[Math.round(document.querySelector('.Root__nav-bar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__right-sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.Root__main-view').getBoundingClientRect().width)]`;

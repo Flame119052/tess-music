@@ -5524,7 +5524,7 @@ Object.defineProperty(window, 'TessTour', {
   // Everything that takes its colour from the artwork reads it from here: one accent (--tess-accent), and one deep
   // colour in a few strengths for the light behind the window. The full-screen room is the picture itself (roomOf).
   // It is done in OKLCH, where lightness, strength and hue are what the eye sees: darkening a lavender in HSL, as
-  // before, turned it royal blue and a yellow olive (D-262).
+  // before, turned it royal blue and a yellow olive (D-264).
   const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   const luminance = (rgb) => rgb.reduce((t, v, i) => t + linear(v / 255) * [0.2126, 0.7152, 0.0722][i], 0);
   const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
@@ -5951,10 +5951,16 @@ Object.defineProperty(window, 'TessTour', {
   const pruneArrowSubs = () => {
     for (const sub of arrowSubs) if (!sub.car.isConnected) unwireCarouselArrows(sub);
   };
-  listen(window, 'resize', () => {
+  function resizeShelves() {
     pruneArrowSubs();
-    for (const sub of arrowSubs) sub.sync();
-  });
+    if (window.__tessWin) {
+      // Changing one shelf's arrows can invalidate layout for the next shelf.
+      const shelves = Array.from(arrowSubs, ({ car }) => car.__tessArrows);
+      const sizes = shelves.map(shelf => shelf.measure());
+      shelves.forEach((shelf, i) => shelf.show(sizes[i]));
+    } else for (const sub of arrowSubs) sub.sync();
+  }
+  if (!window.__tessWin) listen(window, 'resize', resizeShelves);
   onDispose(() => arrowSubs.forEach(unwireCarouselArrows));
   function wireCarouselArrows(car, sc) {
     if (car.hasAttribute('data-tess-arrows')) return;
@@ -8285,7 +8291,16 @@ Object.defineProperty(window, 'TessTour', {
     });
     document.querySelectorAll('[data-tess-marquee-text]').forEach((n) => n.removeAttribute('data-tess-marquee-text'));
   });
-  listen(window, 'resize', fitMarquees);
+  if (window.__tessWin) {
+    // Reading every shelf and word forces a second layout while Spotify resizes.
+    // Horizontal scrolls still update their own arrows immediately.
+    let refit;
+    listen(window, 'resize', () => {
+      clearTimeout(refit);
+      refit = later(100, () => { resizeShelves(); fitMarquees(); });
+    });
+    onDispose(() => clearTimeout(refit));
+  } else listen(window, 'resize', fitMarquees);
 
   // ---------------- the record's grooves (the welcome and the update card) ----------------
   // A cover's own pixels wound round a record: a groove is one row of the picture, there and back, so it has no seam.
@@ -8577,7 +8592,11 @@ Object.defineProperty(window, 'TessTour', {
   const floating = () => html.dataset.tessLayout === 'float';
   const sidePanel = () => document.querySelector('.Root__right-sidebar');
   const sideShown = () => (sidePanel()?.offsetWidth || 0) > 60;
-  const setVar = (name, value) => { if (html.style.getPropertyValue(name) !== value) html.style.setProperty(name, value); };
+  // A change on html makes thousands of unrelated cards inherit a new value on every pixel of a drag.
+  const setVar = (node, name, value) => {
+    if (node && node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+  };
+  const stockPlayer = () => document.querySelector('[data-testid="now-playing-bar"]');
   function setSheet(open) {
     if (!floating()) return;
     html.dataset.tessSheet = open ? 'open' : 'closed';
@@ -8588,6 +8607,8 @@ Object.defineProperty(window, 'TessTour', {
   const sheetChanged = () => soon(() => updateLyrics(progress()));
   let sideWas;
   const columnWatch = new ResizeObserver(() => fitLayout());
+  // Windows sends resize before Spotify has laid out its columns. Wait for the browser's measurements.
+  if (window.__tessWin) columnWatch.observe(html);
   // a capped library keeps its size when Spotify asks for another width, so the request itself is watched too
   const askWatch = new MutationObserver(() => fitLayout());
   // the bar's artist line scrolls only while it does not fit, and the bar's width settles after the window's
@@ -8600,7 +8621,9 @@ Object.defineProperty(window, 'TessTour', {
     subWatch.disconnect();
     delete html.dataset.tessLayout;
     delete html.dataset.tessSheet;
-    for (const v of ['--tess-lib-cap', '--tess-side-cap', '--tess-col-c', '--tess-col-w']) html.style.removeProperty(v);
+    document.querySelector('.Root__nav-bar')?.style.removeProperty('--tess-lib-cap');
+    sidePanel()?.style.removeProperty('--tess-side-cap');
+    stockPlayer()?.style.removeProperty('--tess-col-c');
     html.removeAttribute('data-tess-narrow');
   });
   const LEAST = { lib: 250, side: 280 };
@@ -8639,8 +8662,8 @@ Object.defineProperty(window, 'TessTour', {
     else if (want.side !== lastAsk.side) mover = 'side';
     lastAsk = { ...want, w: innerWidth };
     const caps = fitPanels(want, room, mover);
-    setVar('--tess-lib-cap', expanded || caps.lib >= want.lib ? 'none' : caps.lib + 'px');
-    setVar('--tess-side-cap', float || caps.side >= want.side ? 'none' : caps.side + 'px');
+    setVar(nav, '--tess-lib-cap', expanded || caps.lib >= want.lib ? '' : caps.lib + 'px');
+    setVar(sidePanel(), '--tess-side-cap', float || caps.side >= want.side ? '' : caps.side + 'px');
     if (float !== floating()) {
       html.dataset.tessLayout = float ? 'float' : 'dock';
       if (float) setSheet(false);
@@ -8654,17 +8677,14 @@ Object.defineProperty(window, 'TessTour', {
     // When the library takes over, the right panel can still be docked. Centre on the visible shelf.
     const r = (expanded ? nav : main).getBoundingClientRect();
     html.toggleAttribute('data-tess-narrow', r.width < 760);
-    if (r.width < 360) {
-      html.style.removeProperty('--tess-col-c');
-      html.style.removeProperty('--tess-col-w');
-    } else {
-      setVar('--tess-col-c', Math.round(r.left + r.width / 2) + 'px');
-      setVar('--tess-col-w', Math.min(920, Math.round(r.width - 32)) + 'px');
-    }
-    fitBar();
+    const centre = r.width < 360 ? '' : Math.round(r.left + r.width / 2) + 'px';
+    const width = r.width < 360 ? 0 : Math.min(920, Math.round(r.width - 32));
+    setVar(stockPlayer(), '--tess-col-c', centre);
+    setVar(bar, '--tess-col-c', centre);
+    setVar(bar, '--tess-col-w', width ? width + 'px' : '');
+    fitBar(width || bar.offsetWidth);
   }
-  function fitBar() {
-    const w = bar.offsetWidth;
+  function fitBar(w) {
     if (!w) return;
     const fit = String(w >= 860 ? 0 : w >= 720 ? 1 : w >= 600 ? 2 : 3);
     if (bar.dataset.fit === fit) return;
@@ -8766,8 +8786,8 @@ Object.defineProperty(window, 'TessTour', {
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));
   onDispose(() => npWatch.disconnect());
-  listen(window, 'resize', () => { closeMore(); fitLayout(); });
-  onDraw(fitLayout, { selectors: ['.Root__nav-bar', '.Root__main-view', '.Root__right-sidebar', '.Root__top-container'], roots: ['.Root__right-sidebar'] });
+  listen(window, 'resize', () => { closeMore(); if (!window.__tessWin) fitLayout(); });
+  onDraw(fitLayout, { selectors: ['.Root__nav-bar', '.Root__main-view', '.Root__right-sidebar', '.Root__top-container', '[data-testid="now-playing-bar"]'], roots: ['.Root__right-sidebar'] });
   // The shared placement timer also covers columns that appear late.
   fitLayout();
 
@@ -12024,12 +12044,14 @@ Object.defineProperty(window, 'TessTour', {
     if (!scrollFrame) scrollFrame = requestAnimationFrame(flushScroll);
   }, { capture: true, passive: true });
   onDispose(() => { cancelAnimationFrame(scrollFrame); scrollFrame = 0; scrollTargets.clear(); });
+  let heroResize;
   const unlisten = Spicetify.Platform.History.listen(() => later(0, onRoute));
   onDispose(() => typeof unlisten === 'function' && unlisten());
   listen(window, 'resize', () => {
     if (!html.classList.contains('tess-artist')) return;
     setHeroHeight();
-    later(100, () => {
+    if (window.__tessWin) clearTimeout(heroResize);
+    heroResize = later(100, () => {
       if (!html.classList.contains('tess-artist')) return;
       if (route() === lastRoutedPath) { setHeroHeight(); heroScroll(artistScroller()); return; }
       onRoute();

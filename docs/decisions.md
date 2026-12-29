@@ -1783,20 +1783,36 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   background updater never closes Spotify (*considered:* guessing from the window title whether music plays). The
   checker for signatures is the Mac's Go program built for Windows. Left out: Tess Mini, rescue, health reports, doctor.
   *Open for Krish:* the two-rename gap is weaker than the Mac's promise.
-- **D-262 · 28 Dec 2026 · Krish / Agent** — The app wears the cover's own colour, one hue, everywhere (Krish, on a
+- **D-261 · 28 Dec 2026 · Windows toolbar and resizing (#347)** — Keep Spotify’s own space for the window buttons
+  because a fixed inset could double it. Exclude interactive controls from window dragging so the gaps still work as
+  drag handles. During a resize, measure all shelves before changing their arrows, keep the artist header moving
+  and let the final header check and word measurements wait for 100 ms of quiet. Keep the glass effects until
+  measurements in Spotify show whether they contribute to lag.
+- **D-262 · 28 Dec 2026 · Keep resize work near the player (#347)** — Put each width and centre on the elements
+  that use it. Changing the page root made thousands of unrelated cards inherit new values. Both players keep the
+  same centre so Spotify's own menus still open in the right place. Let the selection colour inherit from the root
+  too. On Windows, follow the browser's column measurements during a drag and check shelf arrows after 100 ms of
+  quiet. Measuring them even once per resize forced layout. Scrolling a shelf still updates its arrows immediately.
+  Keep the glass and motion. In three alternating runs on Windows, median resize frame rate rose from 5 to 18 fps,
+  though one run still fell to 3 fps.
+- **D-263 · 28 Dec 2026 · Leave room for the Windows panel buttons (#347)** — Let More and Expand receive a
+  click as their row fades in. Spotify clips the row to zero width before hover. When the cover has less than
+  328 px of room, move the look switch and picture down 24 px together. Raising the header alone would leave
+  part of Vinyl under More. Wide panels keep the original spacing.
+- **D-264 · 28 Dec 2026 · Krish / Agent** — The app wears the cover's own colour, one hue, everywhere (Krish, on a
   lavender cover: near-black in the app, royal blue running to brown in full screen). Two causes, both by design until
   now: D-253 switched colour off for every violet cover (hue 240 to 320) and every blue-to-pink one, and full screen
   still used up to three hues, each forced to at least 65% HSL saturation and darkened in HSL, which turns lavender into
   royal blue; the second hue was skin. Now `coverColour` finds one hue in OKLCH with the strength it really has, and
-  the window and the accent are shades of it (the full-screen room: D-263). *Replaces* D-253's grey for violet covers and the three hues in full
+  the window and the accent are shades of it (the full-screen room: D-265). *Replaces* D-253's grey for violet covers and the three hues in full
   screen; its other rules (one hue, Spotify's tiles light nothing) stay. The full-screen room is lighter than before
   and its waiting lyrics are brighter to match. Considered: the blurred cover itself (a second hue comes back, and
-  pale covers go grey, D-224; taken up again for full screen in D-263); a second hue when it is close to the first (hard to tell from an accident); keeping
+  pale covers go grey, D-224; taken up again for full screen in D-265); a second hue when it is close to the first (hard to tell from an accident); keeping
   violet grey (the report); Spotify's own extracted colour (a request per song, and one flat value).
-- **D-263 · 28 Dec 2026 · Krish / Agent** — The full-screen room is the cover itself, zoomed and far out of focus (Krish, on
+- **D-265 · 28 Dec 2026 · Krish / Agent** — The full-screen room is the cover itself, zoomed and far out of focus (Krish, on
   the one-hue room: "lacks sophistication", then "lets try putting the album image colors behind or a zoomed version").
   Done in plain numbers on a 48x27 canvas once per song and prepared while idle, with a light behind the artwork and
-  shadow in the corners. Skin, hair and greys give way so that a lavender cover stays lavender. *Replaces* D-262's one hue,
+  shadow in the corners. Skin, hair and greys give way so that a lavender cover stays lavender. *Replaces* D-264's one hue,
   in full screen only, and the room's endless drift (D-224): it stands still and crossfades. Considered: softer (loses
   the picture's colours), closer and sharper (blotchy behind the words), one hue with a light in it (built, then set
   aside for this), a CSS blur of the real cover (too heavy for a weak laptop, and skin turns it brown).

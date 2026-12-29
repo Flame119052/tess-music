@@ -43,7 +43,7 @@ generous between groups, more space above a heading than below it.
 One palette per cover (`paletteOf` in `core.js`, worked out once per song), and **one hue in it**: the colour a person
 would name the cover by. It is measured in OKLCH, so hue and strength are what the eye sees: a lavender cover gives
 lavender, a dusty one stays dusty. Area, vividness and the ground at the edges count; skin, hair and wood give way to
-any other colour. Everything else is that hue, darker or lighter; a second hue is never added (D-262). Only
+any other colour. Everything else is that hue, darker or lighter; a second hue is never added (D-264). Only
 the full-screen room shows more of the cover, and then where the picture has it.
 
 The window takes its light from one cover: the page you are on (playlist, album, artist), otherwise the playing song;
@@ -53,7 +53,7 @@ cover lights the window. The Tess DJ card under the Dial is lit by its current c
 tiles (Liked Songs, Daily Mix) light nothing. The light is painted once into a tiny picture and stretched, so only the
 compositor moves it, and in the window it falls off into `--tess-floor`.
 
-**The full-screen room is the cover itself** (D-263), a little zoomed and far out of focus, so each colour stands where it
+**The full-screen room is the cover itself** (D-265), a little zoomed and far out of focus, so each colour stands where it
 stands in the picture. Then it is lit like a stage: a light behind the artwork, which goes along when the artwork moves
 to the middle, a dim one toward the words, and shadow in the corners. It is worked out once per song on a 48x27 canvas
 while nothing else goes on, never with a CSS blur, and stands still; a new song crossfades. Blurs turn muddy, so skin and
