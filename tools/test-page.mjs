@@ -1364,6 +1364,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.save("Just Saved")');
       assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'library changes are followed');
     }),
+    it('Home stops an old Liked Songs scan when the next one finishes first', 'normal', async (page) => {
+      assert.ok(await page.until('__tessHome.debug.reads().otd === "done"', 10000));
+      const refresh = "window.dispatchEvent(new Event('tess:library-change'))";
+      await page.run(`(() => {
+        __fake.pages = [];
+        Spicetify.Platform.LibraryAPI.getTracks = ({ offset }) => {
+          __fake.pages.push(offset);
+          if (__fake.pages.length === 1) return new Promise(resolve => {
+            __fake.finishOld = () => resolve({ items: Array(500).fill(__fake.tracks.t1) });
+          });
+          return { items: [] };
+        };
+        ${refresh};
+      })()`);
+      assert.ok(await page.until('!!__fake.finishOld', 3000));
+      await page.run(refresh);
+      assert.ok(await page.until('__fake.pages.length === 2 && __tessHome.debug.reads().otd === "done"', 3000));
+      await page.run('new Promise(resolve => { __fake.finishOld(); requestAnimationFrame(() => resolve(true)); })');
+      assert.deepEqual(await page.run('__fake.pages'), [0, 0]);
+    }),
     it('late LibraryAPI: Home retries its unfinished reads and does not repeat finished ones', 'late-libraryapi', async (page) => {
       assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && __tessHome.debug.reads().otd === "incomplete"', 10000), 'Home tried while LibraryAPI was missing');
       // Count and arrive in one step: a retry already queued can run (and fail) between two separate calls, which adds a read.

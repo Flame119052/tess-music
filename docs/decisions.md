@@ -652,6 +652,11 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   exhausted quota window, and retries the next configured provider only when the CLI reports a usage limit.
   *This makes later release-note ranges exact and keeps model fallback deterministic without a network usage query.*
   Trade-off: the first declaration's range is time-based because old beta branches did not record their source.
+- **D-273 · 29 Dec 2026 · Agent · Test coverage (#356)** — Keep the tests that caught regressions in playback,
+  library updates, the Dial, installer recovery and verification. Exercise the current unknown-route
+  behaviour once per service. Drop checks for retired routes and the manifest fixture that only tested
+  itself. Measure each library operation by its median across five runs on the shared runner. Keep
+  the 10 ms budget and check frame delivery, scroll and row identity on every run.
 
 ## Design and performance
 
@@ -1844,8 +1849,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-271 · 29 Dec 2026 · Queue history (#363)** — After each page of a playlist or Liked Songs, check that
   the queue still owns the read. Reopening the same playlist starts a new read. A redraw keeps the current one.
   Switching away during the first page of a 10,000-song list left one request in the test, down from 20.
-- **D-272 · 29 Dec 2026 · Agent · Test coverage (#356)** — Keep the tests that caught regressions in playback,
-  library updates, the Dial, installer recovery and verification. Exercise the current unknown-route
-  behaviour once per service. Drop checks for retired routes and the manifest fixture that only tested
-  itself. Measure each library operation by its median across five runs on the shared runner. Keep
-  the 10 ms budget and check frame delivery, scroll and row identity on every run.
+- **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
+  another try after a failure. A late reply from an old scan could make a new save look like an unsave.
+  Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.

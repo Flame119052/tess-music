@@ -13993,18 +13993,23 @@ Object.defineProperty(window, 'TessDialPick', {
     const today = new Date();
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
-    otdReads++;
+    const run = ++otdReads;
     const reader = signIns;
+    const superseded = () => gone || reader !== signIns || run !== otdReads;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
-        if (gone || reader !== signIns) return;
+        if (superseded()) return;
         const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
+        if (superseded()) return;
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
-    } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
-    if (gone || reader !== signIns) return;
+    } catch {
+      if (!superseded()) { otdDay = ''; otdDone = false; }
+      return; // try again next time instead of hiding it until tomorrow
+    }
+    if (superseded()) return;
     const saves = new Set(all.map(t => t.uri));
     // Initial contents are evidence of a save, not evidence it happened
     // today. Only record a new action after a successful previous read.
