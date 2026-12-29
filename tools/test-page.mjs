@@ -265,6 +265,12 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   };
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
+  // The CSS box is visible before ResizeObserver draws the first frame into the canvas.
+  const shelfDrawn = `(() => {
+    const canvas = document.querySelector('#tess-shelf .sh-stage canvas');
+    return canvas?.clientWidth > 100 && canvas.width === Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio))
+      && canvas.height === Math.round(canvas.clientHeight * Math.min(2, devicePixelRatio));
+  })()`;
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
   // Loading listening history starts a writer and can reorder the Dial after the first library read.
   const homeReady = async (page) => {
@@ -2050,8 +2056,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
               const side = document.querySelector('.tess-cover-wrap .tess-disc')?.getAnimations({ subtree: true }).filter((a) => a.animationName === 'tn-spin' || a.animationName === 'tn-sheen') || [];
               return !side.length || side.every((a) => a.playState !== 'running' || a.playbackRate === 1);
             })()`;
-        await page.until(spinReady, 3000);
-        await settle(page, 150);
+        assert.ok(await page.until(spinReady, 3000), 'the record reached its steady speed');
+        await settle(page, 0);
+        // A slow worker can finish the initial print after the CSS transition ends.
+        assert.ok(await page.until('performance.now() - __lastFrame >= 150', 3000), 'the player settled');
         return page.run(`(async () => {
           window.__frames = []; let changes = 0;
           const np = document.getElementById('tess-np'), mo = new MutationObserver((l) => { changes += l.length; });
@@ -2076,7 +2084,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('document.querySelector("#tess-np .tn-close").click()');
       await page.until('document.getElementById("tess-np").classList.contains("asleep")', 3000);
       assert.deepEqual(await busy(false), nothing, 'closed');
-    }, { first: `window.__frames = []; { const raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { __frames.push(f.name || String(f).slice(0, 60)); f(t); }); }` }),
+    }, { first: `window.__frames = []; window.__lastFrame = 0; { const raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { __lastFrame = performance.now(); __frames.push(f.name || String(f).slice(0, 60)); f(t); }); }` }),
     it('the queue shows in all three looks and gives the record back when closed', 'normal', async (page) => {
       await openQueue(page);
       for (const look of ['cover', 'canvas', 'vinyl']) {
@@ -3033,8 +3041,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('playlist run: pointing along a short playlist moves nothing and leaves no gap', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until('document.querySelector("#tess-shelf .sh-stage canvas")?.getBoundingClientRect().width > 100', 5000));
-      await wait(500);
+      assert.ok(await page.until(shelfDrawn, 5000));
       // which columns of the drawing hold a song, along its foot
       const painted = `(() => { const c = document.querySelector('#tess-shelf canvas'), d = c.getContext('2d').getImageData(0, c.height - 6, c.width, 1).data;
         let out = ''; for (let x = 0; x < c.width; x += 2) out += d[x * 4 + 3] ? '1' : '0'; return out; })()`;
@@ -3272,9 +3279,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`${rows} > 3`));
       await homeReady(page);
       await page.run(`__fake.setPaused(true); __fake.setPath('/playlist/pl1')`);
-      assert.ok(await page.until(`document.getElementById('tess-shelf') && document.querySelector('.sh-stage')`, 5000));
-      // Wait for the first ResizeObserver draw to replace the default canvas size.
-      assert.ok(await page.until(`document.querySelector('#tess-shelf canvas')?.width === Math.round(document.querySelector('.sh-stage').clientWidth * Math.min(2, devicePixelRatio))`, 5000));
+      assert.ok(await page.until(shelfDrawn, 5000));
       await settle(page, 250);
       await page.run(`(() => {
         __fake.logs.length = 0;
