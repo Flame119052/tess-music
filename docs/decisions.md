@@ -1823,7 +1823,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   grey until Spotify was restarted. Considered: never sampling pictures marked unreadable (misses `spotify:` addresses
   that turn out unreadable); a new canvas for every read (needless work on each song).
 
-- **D-266 · 29 Dec 2026 · Player startup and memory (#58)** — Keep the first paint and the short steps that follow
+- **D-268 · 29 Dec 2026 · Player startup and memory (#58)** — Keep the first paint and the short steps that follow
   it. Between those steps, let the browser schedule input and drawing with `scheduler.yield()`. A chain of timers
   adds a delay even when there is nothing else to do. Keep timers for browsers where a yield fails or is missing.
   Once the loader hands the verified files to the browser, release their temporary byte arrays. Keep the current
@@ -1832,7 +1832,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-267 · 29 Dec 2026 · Glass images (#58)** — Let the browser keep the two temporary canvases for each glass
   filter in CPU memory. The code writes every pixel there and immediately reads the result back to encode it.
   Only the finished images reach the filter. Both images matched byte for byte at nine sizes on macOS.
-- **D-266 · 29 Dec 2026 · Resizing on Windows (#347)** — Give the corner controls their own position and set the
+- **D-269 · 29 Dec 2026 · Resizing on Windows (#347)** — Give the corner controls their own position and set the
   floating bar’s width and position directly. Passing those values down through the player made the browser
   restyle lyrics and controls as the window moved. Keep the first vinyl draw immediate. During a drag the existing
   grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
