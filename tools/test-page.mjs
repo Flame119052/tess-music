@@ -2757,6 +2757,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`document.querySelector('#late [data-settings-row] > :last-child').innerHTML = '<select id="desktop.settings.downloadQuality2"></select>'`);
       assert.ok(await page.until(`${group} === 'playback'`, 2000), 'its control says what it is');
     }),
+    it('settings: a box that held one section and then two hides neither', 'settings', async (page) => {
+      await openSettings(page);
+      const section = (id, control) => `<div id="${id}"><h2>${id}</h2><div data-settings-row="true"><div><label>Row</label></div><div>${control}</div></div></div>`;
+      await page.run(`document.querySelector('[data-tess-set]').insertAdjacentHTML('beforeend', '<div id="box">' + ${JSON.stringify(section('sound', '<select id="desktop.settings.downloadQuality2"></select>'))} + '</div>')`);
+      assert.ok(await page.until('document.getElementById("box").dataset.tessPane === "playback" && document.getElementById("box").hasAttribute("data-tess-away")', 2000), 'alone, the box is the section');
+      await page.run(`document.getElementById('box').insertAdjacentHTML('beforeend', ${JSON.stringify(section('unknown', '<button type="button">Open</button>'))})`);
+      assert.ok(await page.until('document.getElementById("unknown").dataset.tessPane === "other"', 2000));
+      const seen = () => page.run(`(() => {
+        const out = {};
+        for (const b of document.querySelectorAll('.tess-set-nav button')) {
+          b.click();
+          for (const id of ['sound', 'unknown']) if (document.getElementById(id)?.checkVisibility()) (out[id] ??= []).push(b.dataset.group);
+        }
+        return out;
+      })()`);
+      assert.deepEqual(await seen(), { sound: ['playback'], unknown: ['other'] });
+      await page.run('document.getElementById("unknown").remove()');
+      assert.ok(await page.until('document.getElementById("box").dataset.tessPane === "playback" && !document.querySelector("#box [data-tess-pane]")', 2000), 'alone again, it is one section, marked once');
+      assert.deepEqual(await seen(), { sound: ['playback'] });
+    }),
     it('settings: a page an older Tess had marked is grouped all the same', 'settings', async (page) => {
       // up to 3.1.9 Tess put this class on Spotify's sections and left it there; an update can arrive with Settings open
       await page.run(`__fake.setPath('/preferences'); for (const h of document.querySelectorAll('[data-testid="settings-page"] h2')) h.parentElement.classList.add('tess-set-card')`);
@@ -2788,15 +2808,54 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('document.querySelector(\'[role="search"] input\').value'), '');
     }),
     it('settings: a link to one row opens its group with the row in focus', 'settings', async (page) => {
-      await page.run(`__fake.setPath('/preferences?highlight=desktop.settings.privateSession')`);
+      await page.run(`__fake.setPath('/preferences?highlight=publish_listening_activity')`);
       const current = 'document.querySelector(".tess-set-nav [aria-current]")?.dataset.group';
-      assert.ok(await page.until(`document.activeElement.id === 'desktop.settings.privateSession' && ${current} === 'privacy'`, 3000));
+      assert.ok(await page.until(`document.activeElement.id === 'desktop.settings.shareListeningActivityInChats' && ${current} === 'privacy'`, 3000));
       assert.equal(await page.run('document.activeElement.closest("[data-settings-row]").checkVisibility()'), true);
       await page.run(`__fake.setPath('/preferences?highlight=gone.next.year')`);
       await wait(400);
       assert.equal(await page.run('[...document.querySelectorAll("[data-settings-row]")].every((n) => n.checkVisibility())'), true, 'a row Tess cannot find hides nothing');
       await page.run(`__fake.setPath('/home'); __fake.setPath('/preferences')`);
       assert.ok(await page.until(`${current} === 'display'`, 2000), 'and the next visit starts at the top');
+    }),
+    it('settings: a link opens the group it names, whatever else takes the focus', 'settings', async (page) => {
+      const current = 'document.querySelector(".tess-set-nav [aria-current]")?.dataset.group';
+      const wander = 'document.getElementById("tess.settings.coverVideo").focus()';
+      await page.run(`__fake.setPath('/preferences?highlight=publish_listening_activity')`);
+      assert.ok(await page.until('document.getElementById("tess.settings.coverVideo")', 2000));
+      await page.run(wander);
+      assert.ok(await page.until(`document.activeElement.id === 'desktop.settings.shareListeningActivityInChats' && ${current} === 'privacy'`, 2000), 'the row Spotify focuses later is there to take it');
+      assert.equal(await page.run('document.activeElement.checkVisibility()'), true);
+
+      await page.run(`__fake.setPath('/preferences?highlight=crossfade')`);
+      assert.ok(await page.until('document.getElementById("tess.settings.coverVideo")?.checkVisibility()', 2000));
+      await page.run(wander);
+      await wait(300);
+      assert.equal(await page.run(`${current} || ''`), '', 'the row is not made yet: nothing is chosen and nothing hidden');
+      await page.run(`(() => {
+        const row = document.createElement('div'); row.setAttribute('data-settings-row', 'true');
+        row.innerHTML = '<div><label>Crossfade</label></div><div><input type="checkbox" id="desktop.settings.crossfadeTracks"></div>';
+        document.getElementById('desktop.settings.gapless').closest('[data-settings-row]').after(row);
+      })()`);
+      assert.ok(await page.until(`${current} === 'playback'`, 2000), 'then its group opens');
+
+      await page.run(`__fake.setPath('/preferences?highlight=publish_new_playlists')`);
+      assert.ok(await page.until(`${current} === 'privacy' && document.getElementById('desktop.settings.newPlaylistsPublic').checkVisibility()`, 2000), 'also for the row Spotify never focuses');
+    }),
+    it('settings: closing it lets go of its controls', 'settings', async (page) => {
+      await openSettings(page);
+      await page.run('window.__old = ["tess.settings.coverVideo", "tess.settings.early"].map((id) => new WeakRef(document.getElementById(id))); __fake.setPath("/home")');
+      assert.ok(await page.until('!document.querySelector(".tess-set-own")', 2000));
+      let held;
+      for (let i = 0; i < 20; i++) {
+        await wait(50);
+        await page.send('HeapProfiler.collectGarbage');
+        held = await page.run('__old.filter((ref) => ref.deref()).length');
+        if (!held) break;
+      }
+      assert.equal(held, 0);
+      await openSettings(page);
+      assert.equal(await page.run('document.getElementById("tess.settings.panelVideo").checked'), true, 'and the next visit has them again');
     }),
     it('settings: all of it by keyboard', 'settings', async (page) => {
       await openSettings(page);

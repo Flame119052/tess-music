@@ -12,7 +12,7 @@ window.TessSettings = (() => {
       ids: ['desktop.settings.selectLanguage', 'settings.npv', 'settings.expandedVideoView', 'settings.videos-and-canvas.', 'settings.showMusicAnnouncements', 'settings.trackNotifications', 'settings.systemMediaControlsEnabled', 'settings.miniplayerAutoOpen', 'settings.showFriendActivity', 'web-player.settings.zoom.'],
       titles: ['web-player.settings.display-preferences.title', 'settings.display', 'desktop.settings.language', 'web-player.settings.video-and-canvas.title', 'settings.videos-and-canvas.title', 'web-player.settings.zoom.title'] },
     { id: 'playback', name: 'Playback', icon: 'play',
-      ids: ['desktop.settings.outputDevice', 'desktop.settings.streamingQuality', 'desktop.settings.downloadQuality', 'desktop.settings.automatic-downgrade', 'desktop.settings.normalize', 'desktop.settings.loudnessEnvironment', 'global.settings.autoplayInfo', 'desktop.settings.crossfadeTracks', 'desktop.settings.gapless', 'desktop.settings.automixInfo', 'desktop.settings.monoDownmixer', 'desktop.settings.smartShuffle', 'shuffle-mode-dropdown', 'settings.equalizer'],
+      ids: ['desktop.settings.outputDevice', 'desktop.settings.streamingQuality', 'desktop.settings.remoteStreamingQuality', 'desktop.settings.downloadQuality', 'desktop.settings.automatic-downgrade', 'desktop.settings.normalize', 'desktop.settings.loudnessEnvironment', 'global.settings.autoplayInfo', 'desktop.settings.crossfadeTracks', 'desktop.settings.gapless', 'desktop.settings.automixInfo', 'desktop.settings.monoDownmixer', 'desktop.settings.smartShuffle', 'shuffle-mode-dropdown', 'settings.equalizer'],
       titles: ['web-player.settings.audio-output.title', 'desktop.settings.musicQuality', 'web-player.settings.volume-controls.title', 'web-player.settings.listening-controls.title', 'web-player.settings.track-transitions.title', 'desktop.settings.playback', 'desktop.settings.autoplay', 'desktop.settings.shuffle.title'] },
     { id: 'library', name: 'Library and storage', icon: 'stack',
       ids: ['settings.showLocalFiles', 'settings.local-files.', 'library-import.', 'desktop.settings.downloads', 'desktop.settings.cache', 'desktop.settings.offline-storage'],
@@ -29,12 +29,23 @@ window.TessSettings = (() => {
     { id: 'other', name: 'Other', icon: 'more', ids: [], titles: [] },
   ];
 
+  // The words Spotify's own links use for a row (`/preferences?highlight=…`), and the controls they mean.
+  const LINKS = {
+    audio_quality_streaming: ['desktop.settings.streamingQuality', 'desktop.settings.remoteStreamingQuality'],
+    audio_quality_streaming_remote: ['desktop.settings.remoteStreamingQuality'],
+    crossfade: ['desktop.settings.crossfadeTracks'],
+    dsa: ['settings.dsaMode'],
+    output_device_selection: ['desktop.settings.outputDevice'],
+    publish_listening_activity: ['desktop.settings.shareListeningActivityInChats'],
+    publish_new_playlists: ['desktop.settings.newPlaylistsPublic'],
+  };
+
   const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
   function connect({ el, safe, settings, changed, icons, onDispose, erase, version, update, copyInstall, news, guide, welcome }) {
     const history = Spicetify.Platform.History;
     const syncs = [];
-    let page = null, nav = null, cards = [], view = 'display', arriving = false, arrivedKey = '';
+    let page = null, nav = null, cards = [], view = 'display', wanted = [], arrivedKey = '';
 
     // ---------- Tess's own rows ----------
     let count = 0;
@@ -189,7 +200,13 @@ window.TessSettings = (() => {
     }
     function markSections() {
       for (const picture of page.querySelectorAll('[data-settings-row] :is(canvas, [role="radiogroup"])')) picture.closest('[data-settings-row]').setAttribute('data-tess-wide', '');
-      for (const section of sections()) {
+      const found = sections();
+      // a box that held one section can come to hold two; a mark left on it would put away both
+      for (const n of page.querySelectorAll('[data-tess-pane]:not(.tess-set-own)')) if (!found.has(n)) {
+        n.removeAttribute('data-tess-pane');
+        n.removeAttribute('data-tess-away');
+      }
+      for (const section of found) {
         const now = section.dataset.tessPane;
         // rows can arrive after their heading, so only a name is final
         if (now && now !== 'other') continue;
@@ -242,7 +259,7 @@ window.TessSettings = (() => {
       }
     }
     function pick(id) {
-      arriving = false;
+      wanted = [];
       view = id;
       if (!page?.isConnected) return;
       clearSearch();
@@ -250,24 +267,24 @@ window.TessSettings = (() => {
       page.scrollIntoView({ block: 'start' });
     }
 
-    // A link from elsewhere in Spotify (`?highlight=`) focuses one row, which it cannot do in a group that is put away.
-    // Everything stays out until the focus lands, then its group is the one shown.
+    // A link from elsewhere in Spotify focuses one row, which it cannot do in a group that is put away. Everything stays
+    // out until that row is there, then its group is the one shown. For a word Tess does not know, everything stays out.
     function arrive() {
       const at = history.location;
       if (!at?.pathname?.startsWith('/preferences') || at.key === arrivedKey) return;
       arrivedKey = at.key;
-      if (!/[?&]highlight=/.test(at.search || '')) { if (view === 'all') pick('display'); return; }
-      arriving = true;
+      const word = new URLSearchParams(at.search || '').get('highlight');
+      if (!word) { if (view === 'all') pick('display'); return; }
+      wanted = LINKS[word] || [];
       view = 'all';
-      if (page?.isConnected) show();
+      if (page?.isConnected) land();
     }
-    function land(target) {
-      const group = arriving && target?.closest?.('[data-tess-pane]')?.dataset.tessPane;
-      if (!group || !page.contains(target)) return;
-      arriving = false;
-      view = group;
+    function land() {
+      const target = wanted.map((id) => document.getElementById(id)).find((n) => n && page.contains(n));
+      const group = target?.closest('[data-tess-pane]')?.dataset.tessPane;
+      if (group) { wanted = []; view = group; }
       show();
-      target.scrollIntoView({ block: 'center' });
+      if (group) target.scrollIntoView({ block: 'center' });
     }
 
     function build() {
@@ -287,20 +304,16 @@ window.TessSettings = (() => {
         next.focus();
         next.click();
       };
-      syncs.length = 0;
       cards = tessCards();
       const head = [...page.children].find((n) => n.matches('h1') || n.querySelector('h1'));
       if (head) { head.setAttribute('data-tess-set-head', ''); head.after(nav, ...cards); }
       else page.prepend(nav, ...cards);
       page.setAttribute('data-tess-set', '');
-      page.addEventListener('focusin', focused);
       page.addEventListener('input', typed);
     }
-    const focused = (e) => land(e.target);
     const typed = (e) => { if (e.target === field()) show(); };
     function leave() {
       if (!page) return;
-      page.removeEventListener('focusin', focused);
       page.removeEventListener('input', typed);
       nav.remove();
       for (const node of cards) node.remove();
@@ -308,6 +321,7 @@ window.TessSettings = (() => {
       for (const attr of ['data-tess-pane', 'data-tess-away', 'data-tess-wide', 'data-tess-set-head']) for (const n of page.querySelectorAll(`[${attr}]`)) n.removeAttribute(attr);
       page = nav = null;
       cards = [];
+      syncs.length = 0;
     }
 
     const sync = () => { if (page) for (const fn of syncs) fn(); };
@@ -319,8 +333,7 @@ window.TessSettings = (() => {
       if (found !== page || !nav.isConnected) { leave(); page = found; build(); }
       markSections();
       sync();
-      show();
-      land(document.activeElement);
+      land();
     }
     const unlisten = history.listen(arrive);
     onDispose(() => { unlisten?.(); leave(); });

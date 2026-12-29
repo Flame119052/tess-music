@@ -1559,7 +1559,7 @@
       ['web-player.settings.content-preferences', 'Content preferences', [['desktop.settings.explicitContentFilter', 'Allow explicit songs', 'switch']]],
       ['web-player.settings.video-and-canvas.title', 'Video and Canvas', [['settings.videos-and-canvas.canvas', 'Canvas', 'switch']]],
       ['web-player.settings.profile-visibility.title-short', 'Profile visibility', [['desktop.settings.newPlaylistsPublic', 'Public playlists', 'switch']]],
-      ['web-player.settings.listening-visibility.title', 'Listening visibility', [['desktop.settings.privateSession', 'Private session', 'switch']]],
+      ['web-player.settings.listening-visibility.title', 'Listening visibility', [['desktop.settings.privateSession', 'Private session', 'switch'], ['desktop.settings.shareListeningActivityInChats', 'Listening activity', 'switch']]],
       ['web-player.settings.listening-controls.title', 'Listening controls', [['desktop.settings.autoplay', 'Autoplay', 'switch'], ['settings.brandNew', 'A row from next year', 'switch']]],
       ['web-player.settings.track-transitions.title', 'Track transitions', [['desktop.settings.gapless', 'Gapless', 'switch']]],
       ['desktop.settings.startupAndWindowBehavior', 'Startup', [['desktop.settings.autostart', 'Open at login', 'select']]],
@@ -1629,7 +1629,8 @@
     draw();
     field.addEventListener('input', () => setTimeout(draw));
     over.addEventListener('click', () => { field.value = ''; draw(); field.focus(); });
-    const wanted = /highlight=([^&]+)/.exec(History.location.search)?.[1];
+    // Spotify's links name a row by a word of their own, not by its control's id; `publish_new_playlists` it never focuses
+    const wanted = { publish_listening_activity: 'desktop.settings.shareListeningActivityInChats', audio_quality_streaming: 'desktop.settings.streamingQuality' }[/highlight=([^&]+)/.exec(History.location.search)?.[1]];
     if (wanted) setTimeout(() => document.getElementById(wanted)?.focus(), 150);
   }
 

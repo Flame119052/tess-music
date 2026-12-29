@@ -1908,3 +1908,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   list that follows the scroll (long, and the list was often wrong), a "Tess Music" group of its own (two places
   to look for Canvas), coloured icon tiles (colour comes from the cover). The account menu's second item, "Tess Music
   settings", is gone: "Settings" leads to the same place.
+  Spotify's links to one row (`?highlight=`) use words of their own, not control ids, so Tess keeps a list of the
+  seven it knows and opens that row's group once the row is there. *Dropped:* opening the group of whatever took the
+  focus first (a stray focus chose the wrong one). A word that is not on the list leaves every group in view.
