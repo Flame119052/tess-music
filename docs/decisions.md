@@ -1895,3 +1895,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
   in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+
+- **D-289 · 29 Dec 2026 · Playlist artwork cache (#408)** — Both playlist shelves drop covers no song uses with one
+  linear pass: copy the cached URLs, clear each cover as the songs are walked once, stop when none remain, and leave
+  kept Image objects untouched. Empty caches return at once and one-cover caches skip the set. A changed song with
+  10,000 unique covers fell from 274 to 2.3 ms on the run shelf and 273 to 1.1 ms on the mix wave (1,118 to 11.8 ms
+  and 1,150 to 4.8 ms at 4x CPU). Considered: scanning every song for each cached cover (quadratic).

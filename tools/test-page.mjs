@@ -1248,6 +1248,116 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector("#tess-shelf") && !document.querySelector("#tess-mix")'), 'an ordinary playlist gets the shelf');
     }),
 
+    it('playlist shelves prune stale covers in one pass and keep retained cover images', 'normal', async page => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "run" && __tessPlaylist.debug.shelf().songs === 3', 5000), 'ordinary playlist shelf is up');
+      await page.run(`(() => {
+        window.__waitCovers = async (want) => {
+          for (let i = 0; i < 40; i++) {
+            if (__tessPlaylist.debug.shelf().covers === want) return true;
+            await new Promise((r) => requestAnimationFrame(r));
+          }
+          return __tessPlaylist.debug.shelf().covers === want;
+        };
+      })()`);
+      const first = await page.run(`(async () => {
+        const cover = (name) => location.origin + '/art/' + name + '.svg';
+        const song = (id, name, c) => ({ uri: 'spotify:track:' + id, uid: id, row: 0, name, artist: 'Artist', album: '', albumName: '', cover: c, ms: 180000, shape: null });
+        const tracks = [song('a1', 'A1', cover('a')), song('a2', 'A2', cover('a')), song('b1', 'B1', cover('b')), song('c1', 'C1', '')];
+        __tessPlaylist.debug.update('spotify:playlist:pl1', tracks);
+        const empty = __tessPlaylist.debug.shelf().covers;
+        await __waitCovers(2);
+        const shelf = __tessPlaylist.debug.shelf();
+        window.__keptA = shelf.art(cover('a'));
+        window.__keptB = shelf.art(cover('b'));
+        return { empty, covers: shelf.covers, kept: !!__keptA && !!__keptB, emptyArt: shelf.art('') || null };
+      })()`);
+      assert.deepEqual(first, { empty: 0, covers: 2, kept: true, emptyArt: null }, 'repeated covers are cached once and an empty cover is not cached');
+      const pruned = await page.run(`(() => {
+        const cover = (name) => location.origin + '/art/' + name + '.svg';
+        const song = (id, name, c) => ({ uri: 'spotify:track:' + id, uid: id, row: 0, name, artist: 'Artist', album: '', albumName: '', cover: c, ms: 180000, shape: null });
+        const tracks = [song('a1', 'A1', cover('a')), song('c2', 'C2', cover('c'))];
+        const some = Array.prototype.some;
+        let calls = 0;
+        Array.prototype.some = function (...args) { calls++; return some.apply(this, args); };
+        try { __tessPlaylist.debug.update('spotify:playlist:pl1', tracks); }
+        finally { Array.prototype.some = some; }
+        const shelf = __tessPlaylist.debug.shelf();
+        return { covers: shelf.covers, someCalls: calls, sameA: shelf.art(cover('a')) === window.__keptA,
+          bGone: shelf.art(cover('b')) == null, cBeforeDraw: shelf.art(cover('c')) == null };
+      })()`);
+      assert.equal(pruned.covers, 1, 'the removed cover is pruned before the next draw');
+      assert.equal(pruned.bGone, true, 'the dropped cover image leaves the cache');
+      assert.equal(pruned.sameA, true, 'the kept cover image is the same object');
+      assert.equal(pruned.cBeforeDraw, true, 'a new cover is loaded on the next draw');
+      assert.ok(pruned.someCalls <= 1, 'a multi-cover update does not scan all songs once per cached cover: ' + pruned.someCalls);
+      const afterDraw = await page.run(`(async () => {
+        const cover = (name) => location.origin + '/art/' + name + '.svg';
+        await __waitCovers(2);
+        const shelf = __tessPlaylist.debug.shelf();
+        const repeated = [];
+        for (let i = 0; i < 2; i++) {
+          __tessPlaylist.debug.update('spotify:playlist:pl1', [
+            { uri: 'spotify:track:a1', uid: 'a1', row: 0, name: 'A1', artist: 'Artist', album: '', albumName: '', cover: cover('a'), ms: 180000 },
+            { uri: 'spotify:track:c2', uid: 'c2', row: 1, name: 'C2', artist: 'Artist', album: '', albumName: '', cover: cover('c'), ms: 180000 }]);
+          repeated.push(__tessPlaylist.debug.shelf().covers);
+        }
+        return { covers: shelf.covers, sameA: shelf.art(cover('a')) === window.__keptA, repeated,
+          sameCAfterDraw: !!shelf.art(cover('c')) };
+      })()`);
+      assert.deepEqual(afterDraw, { covers: 2, sameA: true, repeated: [2, 2], sameCAfterDraw: true }, 'a repeated identical list keeps both covers and the same image');
+      // A one-cover cache uses the tiny path, then an empty list clears the cache.
+      const tiny = await page.run(`(async () => {
+        const cover = (name) => location.origin + '/art/' + name + '.svg';
+        const song = (id, c) => ({ uri: 'spotify:track:' + id, uid: id, row: 0, name: id, artist: 'Artist', album: '', albumName: '', cover: c, ms: 180000 });
+        __tessPlaylist.debug.update('spotify:playlist:pl1', [song('a1', cover('a'))]);
+        const kept = __tessPlaylist.debug.shelf().covers;
+        await __waitCovers(1);
+        const img = __tessPlaylist.debug.shelf().art(cover('a'));
+        __tessPlaylist.debug.update('spotify:playlist:pl1', [song('a2', cover('a'))]);
+        const same = __tessPlaylist.debug.shelf().art(cover('a')) === img;
+        const still = __tessPlaylist.debug.shelf().covers;
+        __tessPlaylist.debug.update('spotify:playlist:pl1', [song('d1', cover('d'))]);
+        const dropped = __tessPlaylist.debug.shelf().covers;
+        const gone = __tessPlaylist.debug.shelf().art(cover('a')) == null;
+        await __waitCovers(1);
+        const newOne = !!__tessPlaylist.debug.shelf().art(cover('d'));
+        __tessPlaylist.debug.update('spotify:playlist:pl1', []);
+        const cleared = __tessPlaylist.debug.shelf().covers;
+        return { kept, same, still, dropped, gone, newOne, cleared };
+      })()`);
+      assert.deepEqual(tiny, { kept: 1, same: true, still: 1, dropped: 0, gone: true, newOne: true, cleared: 0 }, 'a single cover is kept by identity, swapped one, and an empty list clears all covers');
+      // The mixed playlist wave shares the same pruning rules (drop the shelf, then build a mix shelf).
+      await page.run(`(() => {
+        const songs = [0, 1, 2, 3].map(i => ({ type: 'track', uid: 'mx' + i, uri: 'spotify:track:mx' + i, name: 'Mix ' + i,
+          artists: [{ name: 'Artist ' + i }], album: { images: [{ url: location.origin + '/art/mx' + i + '.svg' }] }, duration: { milliseconds: 180000 } }));
+        const api = Spicetify.Platform.PlaylistAPI;
+        api.getMetadata = async () => ({ formatListData: { attributes: { mix: 'true' } } });
+        api.getContents = async (uri, options = {}) => ({ items: options.offset ? [] : songs, totalLength: songs.length });
+        __fake.setPath('/playlist/pl2');
+      })()`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "mix" && __tessPlaylist.debug.shelf().width > 100', 6000), 'mixed playlist wave is up');
+      const mix = await page.run(`(async () => {
+        const cover = (name) => location.origin + '/art/' + name + '.svg';
+        const song = (id, c) => ({ uri: 'spotify:track:' + id, uid: id, row: 0, name: id, artist: 'Artist', cover: c, ms: 180000, shape: null });
+        const list = (names) => names.map((n, i) => song(n + i, n === '' ? '' : cover(n)));
+        __tessPlaylist.debug.update('spotify:playlist:pl2', list(['m0', 'm1', 'm2', 'm3']));
+        await __waitCovers(4);
+        const shelf = __tessPlaylist.debug.shelf();
+        const kept = shelf.art(cover('m0'));
+        const some = Array.prototype.some;
+        let calls = 0;
+        Array.prototype.some = function (...args) { calls++; return some.apply(this, args); };
+        try { __tessPlaylist.debug.update('spotify:playlist:pl2', list(['m0', 'm2', 'm3', 'm4', ''])); }
+        finally { Array.prototype.some = some; }
+        const after = __tessPlaylist.debug.shelf();
+        return { filled: shelf.covers, covers: after.covers, sameM0: after.art(cover('m0')) === kept,
+          m1Gone: after.art(cover('m1')) == null, someCalls: calls };
+      })()`);
+      assert.deepEqual(mix, { filled: 4, covers: 3, sameM0: true, m1Gone: true, someCalls: 0 }, 'the mix wave prunes one removed cover in a pass and keeps the rest');
+      await page.run('__waitCovers(4)');
+      assert.equal(await page.run('__tessPlaylist.debug.shelf().covers'), 4, 'the new mix cover is cached on the next draw');
+    }),
     it('listening record: nothing draws while the window is hidden, and the new total lands on return', 'layout', async page => {
       assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
       assert.ok(await page.run('document.getElementById("tess-timeline").classList.contains("tw-new")'), 'a library with no record gives each name the whole row');

@@ -14631,6 +14631,21 @@ Object.defineProperty(window, 'TessDialPick', {
   // Spotify serves every cover at 640, 300 and 64 points
   const sized = (url, size) => url.replace(/(scdn\.co\/image\/ab67616d)0000[0-9a-f]{4}/, '$1' + (size === 64 ? '00004851' : '00001e02'));
   const RUN = 72;
+  // Keep only the covers still in the list. Scanning every song once per cached cover was quadratic: one changed
+  // song took about 1 s with 10,000 covers at 4x CPU. Copy the cached URLs, clear each cover while walking the songs
+  // once, and stop early when none are left; kept Image objects stay untouched, so nothing reloads or recolours.
+  function pruneArts(arts, songs) {
+    if (!arts.size) return;
+    if (!songs.length) { arts.clear(); return; }
+    if (arts.size === 1) {
+      const url = arts.keys().next().value;
+      if (!songs.some((s) => s.cover === url)) arts.delete(url);
+      return;
+    }
+    const stale = new Set(arts.keys());
+    for (const s of songs) if (stale.delete(s.cover) && !stale.size) return;
+    for (const url of stale) arts.delete(url);
+  }
   const clockText = (ms) => { const min = Math.floor(ms / 60000), h = Math.floor(min / 60); return h ? `${h} h ${min % 60} min` : `${min} min`; };
 
   function buildRun() {
@@ -14769,7 +14784,7 @@ Object.defineProperty(window, 'TessDialPick', {
         total = from;
         most = Math.max(1, ...count.values());
         artists = count.size;
-        for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
+        pruneArts(arts, songs);
         stage.setAttribute('aria-valuemax', String(songs.length));
         const regulars = [...count].filter(([name, n]) => name && n > 1).sort((a, b) => b[1] - a[1]).slice(0, 4);
         cast.replaceChildren(...regulars.map(([name, n]) => {
@@ -14787,7 +14802,7 @@ Object.defineProperty(window, 'TessDialPick', {
         lay(); tell(); follow();
       },
       dispose() { clearInterval(clock); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
-      debug: () => ({ mode: 'run', first: songs[0]?.uri, songs: songs.length, artists, at, now, down }),
+      debug: () => ({ mode: 'run', first: songs[0]?.uri, songs: songs.length, artists, at, now, down, covers: arts.size, art: (url) => arts.get(url) }),
     };
   }
 
@@ -15025,13 +15040,13 @@ Object.defineProperty(window, 'TessDialPick', {
         total = songs.reduce((n, s) => n + s.ms, 0);
         const min = Math.round(total / 60000), h = Math.floor(min / 60);
         summary = `${songs.length} songs mixed into one, ${h ? h + ' h ' : ''}${min % 60} min`;
-        for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
+        pruneArts(arts, songs);
         stage.setAttribute('aria-valuemax', String(songs.length));
         at = -1; now = -1;
         lay(); tell(); follow();
       },
       dispose() { clearInterval(clock); size.disconnect(); watch.disconnect(); cancelAnimationFrame(frame); root.remove(); },
-      debug: () => ({ mode: 'mix', songs: songs.length, full, width, now, at, joint, shaped: songs.filter((s) => s.shape).length }),
+      debug: () => ({ mode: 'mix', songs: songs.length, full, width, now, at, joint, shaped: songs.filter((s) => s.shape).length, covers: arts.size, art: (url) => arts.get(url) }),
     };
   }
 
@@ -15168,7 +15183,7 @@ Object.defineProperty(window, 'TessDialPick', {
   }
   onDispose(() => document.querySelectorAll('.tp-header').forEach((n) => n.classList.remove('tp-header', 'tp-record')));
   onDispose(() => document.querySelectorAll('#tess-shelf, #tess-mix, .tp-disc').forEach((n) => n.remove()));
-  self.debug = { shelf: () => shelf?.debug() };
+  self.debug = { shelf: () => shelf?.debug(), update: (uri, tracks) => shelf?.update(uri, tracks) };
   onDispose(() => document.querySelectorAll('[data-tess-add-row]').forEach((n) => n.removeAttribute('data-tess-add-row')));
   onDispose(() => document.querySelectorAll('[data-tess-empty-cover]').forEach((n) => n.removeAttribute('data-tess-empty-cover')));
   const unlisten = Spicetify.Platform.History.listen(() => {
