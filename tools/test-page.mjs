@@ -2,6 +2,7 @@
 // Spotify page in headless Chrome, several pages at once. Build first: node tools/build.mjs
 // Run: node tools/test-page.mjs   (about 20 s; set CHROME to pick the browser, SHOTS=<folder> to keep screenshots,
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -1532,6 +1533,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       for (const url of ['https://misc.scdn.co/liked-songs/liked-songs-300.jpg', 'https://daily-mix.scdn.co/covers/1.jpg', 'https://pickasso.spotifycdn.com/image/x']) assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(url)})`), '', url);
       assert.equal(await page.run(`__tess.tintOf(${JSON.stringify(two('#1f9a4a', '#177a3a'))})`), '', 'no green patch on an orange window');
       assert.match(await page.run(`__tess.tintOf(${JSON.stringify(two('#d8501a', '#b04010'))})`), /^rgb/, 'one of the same hue is welcome');
+    }),
+    it('a picture the browser may not read never turns the covers after it grey', 'normal', async (page) => {
+      // Some mix and collage tiles come from servers that give no leave to read them. Sampling one locks the canvas
+      // it is drawn on, so that canvas must not be used again.
+      const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+      const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'image/png' }); res.end(dot); });
+      await new Promise((done) => server.listen(0, '127.0.0.1', done));
+      try {
+        assert.equal(await page.run(`__tess.tintOf('http://127.0.0.1:${server.address().port}/tile.png').then(() => 'read')`), 'read');
+        await page.run(`(() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#a89ad0'; x.fillRect(0, 0, 64, 64);
+          const t = __fake.tracks.t1, url = c.toDataURL(); __fake.setTrack({ ...t, uri: 'spotify:track:after', metadata: { ...t.metadata, image_xlarge_url: url }, album: { ...t.album, images: [{ url }] } }); })()`);
+        assert.ok(await page.until(`document.documentElement.style.getPropertyValue('--tess-accent').startsWith('rgb')`, 4000), 'the next cover still gives its colour');
+      } finally { server.close(); }
     }),
     it('a lavender cover with skin and dark hair gives lavender everywhere, never royal blue or brown, and a cover of several colours keeps them in full screen', 'normal', async (page) => {
       // the shares of a portrait on a coloured ground: what the owner saw go blue and brown in full screen, and black elsewhere
