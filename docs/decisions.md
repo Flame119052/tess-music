@@ -1844,3 +1844,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-271 · 29 Dec 2026 · Queue history (#363)** — After each page of a playlist or Liked Songs, check that
   the queue still owns the read. Reopening the same playlist starts a new read. A redraw keeps the current one.
   Switching away during the first page of a 10,000-song list left one request in the test, down from 20.
+- **D-272 · 29 Dec 2026 · Live updates (#334)** — Use the window's document as the visibility boundary for
+  records, Home, lyrics and video. With the default viewport, Chrome kept callbacks from disconnected observers
+  alive. Explicitly cancelling the old lyric fills also releases paused words on the document timeline. Both
+  changes were needed. A wrapper that clears each callback worked too, but added a second set of cleanup rules.

@@ -2,6 +2,12 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Memory after live updates, 29 Dec 2026
+
+On the offline test page, five live updates left 4.43 MB of extra JavaScript memory before the fix for #334 and
+0.48 MB after it (medians of three runs per build in Chrome on Linux). All five old players and Home views were
+collected. A repeat in Spotify on a Mac is still due.
+
 ## Player startup, 29 Dec 2026
 
 In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page

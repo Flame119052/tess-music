@@ -671,7 +671,7 @@ window.TessSidebar = (() => {
           mini.paint(week, week.segments.at(-1)?.cover);
         }
       }
-    }, { rootMargin: '240px' });
+    }, { root: document, rootMargin: '240px' });
     function clearHistory() {
       seen.disconnect();
       for (const mini of miniatures.values()) mini.dispose();

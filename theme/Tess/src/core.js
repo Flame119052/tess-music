@@ -2437,7 +2437,9 @@
       update();
     });
     // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
-    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
+    // Use this window's document for visibility throughout Tess. With the implicit viewport Chrome
+    // kept disconnected observers and their entire old player alive after live updates (#334).
+    const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); }, { root: document });
     resize.observe(disc);
     seen.observe(disc);
     if (!full) {
@@ -4229,7 +4231,7 @@
     sideSeen = vis;
     if (!vis) stopFill(views[1]);
     else if (!npOpen && !document.hidden) updateLyrics(progress());
-  });
+  }, { root: document });
   sideObs.observe(side);
   onDispose(() => sideObs.disconnect());
   const views = [
@@ -4284,7 +4286,8 @@
   // the fill itself, so it is smooth between clock ticks; the clock only puts it right after a seek, pause or stall.
   let fillTimer = 0;
   const stopFillTimer = () => { clearTimeout(fillTimer); fillTimer = 0; };
-  onDispose(stopFillTimer);
+  // Paused fills on the document timeline still hold their detached words and click handlers.
+  onDispose(() => views.forEach(stopFill));
   function stopFill(v) {
     if (v === views[0]) stopFillTimer();
     for (const a of v.fill || []) a.cancel();
@@ -4672,7 +4675,7 @@
   const previewObserver = new IntersectionObserver(entries => {
     previewVisible = entries.at(-1).isIntersecting;
     syncFilms();
-  });
+  }, { root: document });
   previewObserver.observe(sideCover);
   onDispose(() => previewObserver.disconnect());
   listen(document, 'visibilitychange', syncFilms);

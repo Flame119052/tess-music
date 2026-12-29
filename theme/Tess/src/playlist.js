@@ -535,7 +535,7 @@
     };
     // the white line moves about a point a second at most, so a slow clock is enough
     let inView = true;
-    const watch = new IntersectionObserver((news) => { inView = news.at(-1).isIntersecting; if (inView) { follow(); ask(); } });
+    const watch = new IntersectionObserver((news) => { inView = news.at(-1).isIntersecting; if (inView) { follow(); ask(); } }, { root: document });
     watch.observe(stage);
     function follow() {
       if (gone || document.hidden || !inView || !songs.length) return;
