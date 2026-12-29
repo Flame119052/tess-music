@@ -2581,7 +2581,8 @@
   };
   let trail = { context: '', songs: [] };
   let source = { uri: '', songs: null };
-  async function sourceSongs(uri) {
+  async function sourceSongs(asked) {
+    const { uri } = asked;
     const [, kind, id] = uri.split(':');
     const link = window.TessLink;
     if (/:playlist:/.test(uri)) {
@@ -2589,6 +2590,7 @@
       const songs = [];
       for (let off = 0; off < 10000; off += 500) {
         const r = await within(8000, api.getContents(uri, { limit: 500, offset: off }));
+        if (stale() || source !== asked) return [];
         const chunk = r?.items || [];
         for (const t of chunk) if (isSong(t)) songs.push(slimSong(t));
         if (chunk.length < 500) break;
@@ -2599,6 +2601,7 @@
       const songs = [];
       for (let off = 0; off < 10000; off += 500) {
         const r = await within(8000, Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
+        if (stale() || source !== asked) return [];
         const chunk = r?.items || [];
         for (const t of chunk) if (isSong(t)) songs.push(slimSong(t));
         if (chunk.length < 500) break;
@@ -2625,7 +2628,7 @@
     if (safe(() => P.getShuffle(), false)) return remembered;
     if (source.uri !== uri) {
       const asked = source = { uri, songs: null };
-      sourceSongs(uri).then((songs) => {
+      sourceSongs(asked).then((songs) => {
         if (stale() || source !== asked) return;
         asked.songs = songs;
         renderFlow();
@@ -5952,6 +5955,7 @@
         const L = Spicetify.Platform.LibraryAPI;
         while (off < total && off < 2000) {
           const r = await within(8000, L.getContents({ limit: 100, offset: off }));
+          if (gen !== libLoadGen || stale()) return;
           total = r.totalLength; all = all.concat(r.items || []); off += 100;
         }
       } catch {

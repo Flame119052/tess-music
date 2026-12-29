@@ -600,7 +600,7 @@
       log('LibraryAPI.getContents', offset);
       if (scenario === 'empty-library' || scenario === 'empty-library-both') return { items: [], totalLength: 0 };
       const snapshot = { items: libItems.slice(offset, offset + limit).map((x) => ({ ...x })), totalLength: libItems.length };
-      if (offset === 0 && window.__fake.holdLib) { window.__fake.holdLib--; return hold(snapshot); }
+      if (offset === (window.__fake.holdLibAt ?? 0) && window.__fake.holdLib) { window.__fake.holdLib--; return hold(snapshot); }
       return snapshot;
     },
     async getTracks({ limit = 500, offset = 0 } = {}) {

@@ -1838,3 +1838,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
   without a size change. The grooves can look slightly softer during the drag. Drawing every intermediate size
   created 40 canvases in a 40-step test on Windows, compared with one at the end.
+- **D-270 · 29 Dec 2026 · Library refreshes (#360)** — A newer read owns the library as soon as it starts.
+  Let the old read finish its current page, then stop. This keeps the same fallback and display rules
+  while saving ten requests when two refreshes overlap in the 1,007-item test library.
+  In the regression test (#370), hold the second page because Home can request the first page independently.
+  Check the later page offsets and a renamed playlist to confirm the new read finishes and the old one stops.
+- **D-271 · 29 Dec 2026 · Queue history (#363)** — After each page of a playlist or Liked Songs, check that
+  the queue still owns the read. Reopening the same playlist starts a new read. A redraw keeps the current one.
+  Switching away during the first page of a 10,000-song list left one request in the test, down from 20.
+- **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
+  another try after a failure. A late reply from an old scan could make a new save look like an unsave.
+  Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
