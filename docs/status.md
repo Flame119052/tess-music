@@ -2,12 +2,33 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Full-screen Vinyl, 29 Dec 2026
+
+In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
+filter cut median GPU time from 101 to 70 ms per second and CPU from 30.2% to 27.0% of one core.
+Lyrics without Vinyl showed little change. The effect in Spotify during playback still needs checking (#58).
+## Memory after live updates, 29 Dec 2026
+
+On the offline test page, five live updates left 4.43 MB of extra JavaScript memory before the fix for #334 and
+0.48 MB after it (medians of three runs per build in Chrome on Linux). All five old players and Home views were
+collected. A repeat in Spotify on a Mac is still due.
+## Space and full screen, 29 Dec 2026
+
+In review: Space pauses after the player's buttons and in full screen (#383). Checked on the stand-in page only;
+still to check that real Spotify's own Space handling agrees.
+
 ## Player startup, 29 Dec 2026
 
 In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page
 mounted in both builds. Median time from that mount until Tess finished setup fell from 61 to 34 ms. The
 page kept about 2 MB less JavaScript data after startup. The glass images matched at all nine sizes checked.
 These are local test results for #58. Real Spotify launch time, playback costs and Windows still need checking.
+
+## Library search, 29 Dec 2026
+
+With 1,007 test items, handling 100 search inputs took 55.5 ms in place of 81.1 ms in Chrome on Linux (#374).
+This measures the search handler before painting. The results, filters and live library changes were checked
+on the offline page. Real Spotify still needs checking.
 
 ## Windows, 28 Dec 2026
 ## Windows, 29 Dec 2026
@@ -26,6 +47,11 @@ three runs per build on the stand-in page alternated between 3.1.2 and the chang
 main-thread work during the drag fell from 746 to 311 ms in the full-screen player and from 1,102 to 939 ms
 when dragging the queue panel on Home. A live comparison with stock Spotify is still due.
 
+## Links on the playing song, 29 Dec 2026
+
+In review: the names open their pages and right-click gives the song menu (#391). Checked on the stand-in page only;
+Spotify's own menu needs one look on a real Mac.
+
 ## macOS permission guidance, 28 Dec 2026
 
 A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
@@ -42,6 +68,10 @@ window's own buttons over side A, side B on the real pages, a real song's video,
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
 Home (D-229, D-230). Checked on the stand-in page only. Still to judge in real Spotify: the look and the cost.
+## Queue from search, 29 Dec 2026
+
+In review: ⌘K queues a song with Shift+Return and finds settings and updates (#394). Checked on the stand-in page only.
+
 ## Buttons that did the wrong thing (27 Dec 2026, in review)
 
 The plus could press Spotify's "Hide in this playlist" and skip the song; full-screen Shuffle and Repeat never looked

@@ -1,6 +1,6 @@
 // Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, playing deferral,
 // and the signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card).
-// Usage: node tools/test-updater.mjs
+// Usage: node tools/test-updater.mjs [--locks|--updates]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ const waitFor = (file, what) => {
 
 const launchLog = (s) => (existsSync(join(s.box, 'launchctl.log')) ? readFileSync(join(s.box, 'launchctl.log'), 'utf8') : '');
 
-try {
+async function locks() {
   for (const loseOwnership of [false, true]) {
     const s = sandbox({ realDoctor: true });
     const pause = join(s.box, 'curl-pause');
@@ -393,6 +393,9 @@ try {
     assert.ok(existsSync(pause + '.done'), 'the swap finished although the update was told to stop');
     assert.ok(!existsSync(join(s.tess, '.installing')), 'and the stopped update left no marker behind');
   }
+}
+
+function updates() {
   {
     const s = sandbox({ realDoctor: true });
     s.run();
@@ -1029,8 +1032,17 @@ esac
     assert.match(release, /codesign\(`\$\{build\}tess-invite`, 'music\.tess\.invite'\)/, 'signs it as music.tess.invite');
     assert.match(release, /`\$\{build\}tess-invite`/, 'and uploads it as a release asset');
   }
+}
 
-  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, invite card part install/rollback, stale support marker tidy-up, one owner for installing, updating and removing)');
+// Only the update cases build the real patcher. Run both groups by default.
+const group = process.argv[2];
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ['--locks', '--updates'].includes(group)),
+  'usage: node tools/test-updater.mjs [--locks|--updates]');
+try {
+  if (group !== '--updates') await locks();
+  if (group !== '--locks') updates();
 } finally {
   for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }
+
+console.log('updater tests passed', group ?? '(locks and updates)');
