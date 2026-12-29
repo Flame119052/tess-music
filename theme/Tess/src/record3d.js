@@ -968,7 +968,7 @@
       x: spring(), y: spring(), slide: spring(), angle: 0, total: 0, list: [],
       rows: 0, dirty: 0, capacity: 0, pending: 0, pitch: 1, now: null };
     if (!observer) {
-      observer = new IntersectionObserver(observe);
+      observer = new IntersectionObserver(observe, { root: document });
       document.addEventListener('visibilitychange', visibility);
     }
     records.set(target, s);
