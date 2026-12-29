@@ -1354,6 +1354,26 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run('__fake.save("Just Saved")');
       assert.ok(await page.until('document.getElementById("tess-timeline").textContent.includes("Just Saved")', 2000), 'library changes are followed');
     }),
+    it('Home stops an old Liked Songs scan when the next one finishes first', 'normal', async (page) => {
+      assert.ok(await page.until('__tessHome.debug.reads().otd === "done"', 10000));
+      const refresh = "window.dispatchEvent(new Event('tess:library-change'))";
+      await page.run(`(() => {
+        __fake.pages = [];
+        Spicetify.Platform.LibraryAPI.getTracks = ({ offset }) => {
+          __fake.pages.push(offset);
+          if (__fake.pages.length === 1) return new Promise(resolve => {
+            __fake.finishOld = () => resolve({ items: Array(500).fill(__fake.tracks.t1) });
+          });
+          return { items: [] };
+        };
+        ${refresh};
+      })()`);
+      assert.ok(await page.until('!!__fake.finishOld', 3000));
+      await page.run(refresh);
+      assert.ok(await page.until('__fake.pages.length === 2 && __tessHome.debug.reads().otd === "done"', 3000));
+      await page.run('new Promise(resolve => { __fake.finishOld(); requestAnimationFrame(() => resolve(true)); })');
+      assert.deepEqual(await page.run('__fake.pages'), [0, 0]);
+    }),
     it('late LibraryAPI: Home retries its unfinished reads and does not repeat finished ones', 'late-libraryapi', async (page) => {
       assert.ok(await page.until('__tessHome.debug.reads().dial === "incomplete" && __tessHome.debug.reads().otd === "incomplete"', 10000), 'Home tried while LibraryAPI was missing');
       // Count and arrive in one step: a retry already queued can run (and fail) between two separate calls, which adds a read.
@@ -1458,6 +1478,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await click(0, 1), 1201, 'the word "two," has its own time');
       assert.equal(await click(0, 2), 4001);
       assert.equal(await click(1, 2), 6001, 'no word times: the line starts over');
+    }),
+    it('changing playlists stops the old queue after the pending page', 'window-queue', async (page) => {
+      await page.run(`Spicetify.Platform.PlayerAPI.getState().context.uri = 'spotify:playlist:old'; __fake.queueSongs(411); __fake.holdPlaylist = 1`);
+      await openQueue(page);
+      assert.ok(await page.until('__fake.waiting() === 1', 2000), 'the first playlist page is in flight');
+      await page.run(`Spicetify.Platform.PlayerAPI.getState().context.uri = 'spotify:playlist:new'; __fake.queueSongs(0)`);
+      assert.ok(await page.until(`__fake.logs.includes('PlaylistAPI.getContents spotify:playlist:new 500')`, 3000), 'the new playlist finishes');
+      await page.run(`(async () => { __fake.answer(); await new Promise(r => requestAnimationFrame(r)); })()`);
+      assert.deepEqual(await page.run(`__fake.logs.filter(l => l.startsWith('PlaylistAPI.getContents spotify:playlist:old '))`),
+        ['PlaylistAPI.getContents spotify:playlist:old 0']);
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-card[data-when=played]").length'), 30);
     }),
     it('going back along the queue reaches the first song of the list, though Spotify hands over only the last three', 'window-queue', async (page) => {
       await openQueue(page);
@@ -3360,6 +3391,27 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.equal(state.keep, true, `${label}: an unaffected row keeps its node`);
       }
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }),
+
+    it('a superseded library refresh stops after the page already in flight', 'big-library', async (page) => {
+      assert.ok(await page.until('__tess.debug.libState().count === 1007', 15000));
+      // Home also reads offset zero. Hold the next page, which only the library requests.
+      const reload = "__fake.emitLibEvent('update', { list: 'playlists' })";
+      const start = await page.run('__fake.logs.length');
+      await page.run(`__fake.holdLibAt = 100; __fake.holdLib = 1; ${reload}`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000));
+      await page.run("window.dispatchEvent(new Event('tess:library-change'))");
+      const renamed = `__tess.debug.libItems().some(i => i.uri === 'spotify:playlist:big0100' && i.name === 'New name')`;
+      await page.run(`__fake.renamePlaylist('big0100', 'New name', { event: 'none' })`);
+      assert.equal(await page.run(renamed), false);
+      await page.run(reload);
+      assert.ok(await page.until(renamed, 3000), 'the new refresh commits');
+      await page.run('new Promise(resolve => { __fake.answer(); requestAnimationFrame(() => resolve(true)); })');
+      const pages = await page.run(`__fake.logs.slice(${start}).filter(l => l.startsWith('LibraryAPI.getContents '))
+        .map(l => Number(l.split(' ')[1])).filter(offset => offset > 100)`);
+      assert.deepEqual(pages, [200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+      assert.equal(await page.run(renamed), true, 'the stale answer cannot replace the new name');
+      assert.equal(await page.run('__tess.debug.libState().count'), 1007);
     }),
 
     it('200 changes at once: coalesce to one update and appear together without rebuilding existing rows', 'big-library', async (page) => {

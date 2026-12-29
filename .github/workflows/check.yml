@@ -55,25 +55,18 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          groups=()
-          pids=()
           run_bg() {
             local name=$1; shift
             local log="$RUNNER_TEMP/$name.log"
             ( "$@" ) >"$log" 2>&1 &
-            groups+=("$name")
-            pids+=("$!")
+            eval "pid_$name=$!"
           }
-          finish() {
-            local i rc fail=0
-            for i in "${!pids[@]}"; do
-              rc=0
-              wait "${pids[$i]}" || rc=$?
-              echo "=== ${groups[$i]} (exit $rc) ==="
-              cat "$RUNNER_TEMP/${groups[$i]}.log"
-              if (( rc != 0 )); then fail=1; fi
-            done
-            exit "$fail"
+          wait_bg() {
+            local name=$1 rc=0
+            eval "wait \$pid_$name" || rc=$?
+            echo "=== $name (exit $rc) ==="
+            cat "$RUNNER_TEMP/$name.log"
+            return $rc
           }
 
           # These PRs change only theme inputs, page tests or notes. The installer
@@ -89,7 +82,9 @@ jobs:
             run_bg safety tools/check-safety.sh
             run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
             run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
-            finish
+            fail=0
+            for g in safety webgl mini; do wait_bg "$g" || fail=1; done
+            exit "$fail"
           fi
 
           run_bg safety bash -c '
@@ -134,7 +129,9 @@ jobs:
             node tools/test-mini-gate.mjs
             node tools/test-mini-playback.mjs
           '
-          finish
+          fail=0
+          for g in safety updater cycle perm shell; do wait_bg "$g" || fail=1; done
+          exit $fail
 
   unit:
     runs-on: ubuntu-latest
