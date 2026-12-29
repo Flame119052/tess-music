@@ -11,6 +11,20 @@ const cut = (text, at) => { // splits outside brackets
 const bare = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const PART_OF_A_CLASS = /\[\s*class\s*[*^$~|]?=/i;
 
+// Keep source line numbers for DevTools. Only omit ordinary notes on their own lines.
+// In particular, a backslash can continue a quoted value onto what looks like a comment line.
+export function desktopCss(css) {
+  return css.replace(/(?:^[ \t]*)?\/\*[\s\S]*?\*\//gm, (block, start) => {
+    const end = start + block.length;
+    if (start && css[start - 1] !== '\n') return block;
+    if (end < css.length && !/[\r\n]/.test(css[end])) return block;
+    const previous = css[start - 2] === '\r' ? start - 3 : start - 2;
+    if (css[previous] === '\\') return block;
+    if (!block.trimStart().startsWith('/* ') || /©|copyright|licen[cs]e|@preserve|SPDX/i.test(block)) return block;
+    return block.replace(/[^\r\n]/g, '');
+  });
+}
+
 /** Selectors that match part of a class name and then go deeper (D-200). */
 export function deepClassRules(css) {
   const bad = [];

@@ -4,7 +4,7 @@
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -6255,6 +6255,23 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(result.repeat, 0, 'a second rotation writes nothing');
       assert.equal(result.writes, 2, 'one failed write and one retry');
       assert.ok(result.restored, 'the retry restores the externally changed history');
+    }),
+    it('the smaller desktop stylesheet keeps every rule in source order', 'normal', async page => {
+      const read = file => readFileSync(new URL('../theme/Tess/' + file, import.meta.url), 'utf8');
+      const source = ['core', 'tour', 'sidebar', 'home', 'playlist'].map(name => read('src/' + name + '.css')).join('\n');
+      const built = read('user.css');
+      const rules = css => page.run(`(() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(${JSON.stringify(css)});
+        return Array.from(sheet.cssRules, rule => rule.cssText);
+      })()`);
+      const expected = await rules(source);
+      assert.ok(expected.length > 0);
+      const actual = await rules(built);
+      assert.equal(actual.length, expected.length);
+      expected.forEach((rule, i) => assert.equal(actual[i], rule, 'rule ' + (i + 1)));
+      assert.equal(built.split('\n').length, source.split('\n').length + 1, 'one extra line for the banner');
+      assert.ok(Buffer.byteLength(built) < Buffer.byteLength(source), 'smaller even with the banner and ASCII escapes');
     }),
   ]);
   if (webglOnly) assert.ok(ran > 0, 'WEBGL_ONLY ran at least one WebGL test');

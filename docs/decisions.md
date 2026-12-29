@@ -1564,6 +1564,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
   and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
   when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
+- **D-275 · 29 Dec 2026 · Desktop stylesheet (#381)** — Leave explanations in the five source files and
+  omit standalone notes in the generated desktop CSS. Keep their line breaks so DevTools still points to
+  the same lines. This saves 33,198 bytes without a minifier or a change to login CSS. Chrome parsed all
+  1,504 rules in the same order with identical text.
 - **D-215 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
   placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
   title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
