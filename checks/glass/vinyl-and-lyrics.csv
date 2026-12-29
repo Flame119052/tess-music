@@ -1,0 +1,22 @@
+source,version,view,condition,sample,seconds (nominal),CPU % one core,main CPU %,renderer CPU %,GPU helper CPU %,Metal ms/s
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,no theme,1,5.8,2.88,0.17,2.03,0.68,0.26
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,unchanged,2,5.8,31.65,0.67,13.63,17.34,101.62
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,search filter trial,3,5.8,27.09,0.67,12.62,13.8,71.01
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,search filter trial,4,5.8,26.91,0.85,13.37,12.69,59.82
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,unchanged,5,5.8,30.51,0.68,13.22,16.44,91.09
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,no theme,6,5.8,3.05,0.34,2.03,0.68,0.23
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,no theme,7,5.8,2.87,0.34,1.69,0.84,0.27
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,unchanged,8,5.8,29.97,0.68,13.04,16.25,102.81
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,search filter trial,9,5.8,29.77,0.51,14.97,14.29,71.2
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,search filter trial,10,5.8,26.09,0.51,12.54,13.04,69.69
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,unchanged,11,5.8,26.4,0.68,11,14.72,100.87
+isolated browser,3.1.6,Vinyl at 2x 2240x1260,no theme,12,5.8,3.05,0.34,1.69,0.85,0.27
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,no theme,1,5.8,3.57,0.34,2.21,1.02,0.26
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,unchanged,2,5.8,19.28,0.49,9.97,8.66,35.38
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,search filter trial,3,5.8,21,0.67,11.26,9.07,35.01
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,search filter trial,4,5.8,20.73,0.92,10.44,9.21,31.95
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,unchanged,5,5.8,20.93,0.83,10.63,9.3,37.14
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,no theme,6,5.8,4.29,0.66,2.31,1.16,0.27
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,no theme,7,5.8,1.13,0.64,0.16,0.16,0
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,unchanged,8,5.8,20.29,0.5,10.73,9.05,33.38
+isolated browser,3.1.7,Full-screen lyrics at 2x 2240x1260,search filter trial,9,5.8,19.7,0.51,10.78,8.42,33.53
