@@ -220,8 +220,8 @@
   };
   const goodHere = () => { const g = readGood(); return g && g.channel === channel ? g : null; };
   const bad = ls('tess:bad');
-  const cachedText = stored('tess:bundle');
-  const cached = parse(cachedText);
+  let cachedText = stored('tess:bundle');
+  let cached = parse(cachedText);
   const starting = ls('tess:starting');
   const isStarting = (v) => !!(starting && starting.version === v && starting.channel === channel);
   const sameBundle = (a, b) => !!a && !!b && a.version === b.version && a.channel === b.channel
@@ -295,6 +295,8 @@
     // link.userCSS stays active until the verified stylesheet blob finishes loading (zero unstyled flash, #200).
     // If the blob <link> fails to load, fall back to an inline <style> with the exact same verified CSS.
     const bytes = verifiedBytes.get(b);
+    // The blobs take their own copies. A rollback can still use the verified strings.
+    verifiedBytes.delete(b);
     const s = document.createElement('script');
     s.src = URL.createObjectURL(new Blob([bytes ? bytes.jsBytes : b.js], { type: 'text/javascript' }));
     const scriptUrl = s.src;
@@ -335,6 +337,11 @@
   function follow(running) {
     const EVERY = 300000;
     let current = running, staged = null, busy = false, wait = EVERY;
+    // If the exact cache we started is still on disk, there is no update to offer.
+    const unchanged = running === cached && stored('tess:bundle') === cachedText;
+    // The startup check has finished. A long-lived update timer otherwise retains the entire
+    // cache string and old releases, even after switching to a newer one.
+    cachedText = cached = bundle = goodCache = null;
     const channelNow = () => ls('tess:settings')?.channel || 'stable';
     // Proven on a Mac with a song playing: no pause or jump through six swaps (#323, D-254). '0' turns it off.
     const canSwap = () => stored('tess:live-apply') !== '0';
@@ -401,8 +408,7 @@
         const began = Date.now();
         const ok = await swap(b);
         if (ok) {
-          current = goodCache = b;
-          goodLoaded = true;
+          current = b;
           // The floor rises only once B is the saved fallback, or a later failure could find nothing it may run.
           if (put('tess:good', b) && b.rev > floor()) put(floorKey, b.rev);
           put('tess:swap-ms', Date.now() - began);
@@ -422,7 +428,8 @@
     window.__tessUpdate = api;
     // one timer for the life of the page; it backs off while GitHub cannot be reached
     const tick = async () => { await check(); setTimeout(tick, wait); };
-    offerStored().then(() => setTimeout(tick, wait));
+    if (unchanged) setTimeout(tick, wait);
+    else offerStored().then(() => setTimeout(tick, wait));
   }
 
   run(bundle);

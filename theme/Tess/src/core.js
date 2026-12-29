@@ -57,7 +57,11 @@
   if (!hasGlobals()) await boot;
   if (disposed || window.__tess !== self) return; // unloaded, or a newer copy started, while this one waited
   if (!hasGlobals()) return; // Spotify never came up; leave it stock
-  const nextTurn = () => new Promise((r) => setTimeout(r, 0));
+  // Nested timers start adding 4 ms between steps. Yield to input and rendering without that delay.
+  const nextTurn = async () => {
+    try { if (window.scheduler?.yield) return await window.scheduler.yield(); } catch {}
+    return new Promise((r) => setTimeout(r, 0));
+  };
   // The wrapper replaces Spicetify.Player with a new object once Spotify's own code has loaded, and from then on
   // only the new one is told about songs. On a slow start Tess is already running by then, so a kept copy would
   // stay without a title, artwork or lyrics for good (#220). Always ask for whichever one is there now.
@@ -2354,6 +2358,7 @@
       cueFrame = requestAnimationFrame(step);
     }
     let size = 0, pixels = 0, visible = false, hovered = false, record = null, releaseTimer = 0;
+    let resizeTimer = 0;
     let rate = 0, target = 0, ramp = 0;
     function motor(on, stop) {
       const next = on ? 1 : 0;
@@ -2384,6 +2389,8 @@
       accelerate(start);
     }
     function release() {
+      clearTimeout(resizeTimer);
+      resizeTimer = 0;
       record?.dispose();
       record = null;
       pixels = 0;
@@ -2403,7 +2410,7 @@
       clearTimeout(releaseTimer);
       releaseTimer = 0;
       const dpr = devicePixelRatio;
-      if (!showing || pixels === Math.round(size * dpr) || !window.TessRecord3D) return;
+      if (!showing || resizeTimer || pixels === Math.round(size * dpr) || !window.TessRecord3D) return;
       pixels = Math.round(size * dpr);
       record?.dispose();
       // Keep the last good face until its replacement has actually drawn.
@@ -2419,7 +2426,16 @@
         disc.classList.add('pressed');
       } });
     }
-    const resize = new ResizeObserver(([e]) => { size = e.contentRect.width; update(); });
+    const resize = new ResizeObserver(([e]) => {
+      // The wax already fills the platter. On Windows, keep it spinning through a drag
+      // and redraw the grooves once at the final resolution. Rebuilding can restart the GPU worker.
+      if (window.__tessWin && record && size !== e.contentRect.width) {
+        clearTimeout(resizeTimer);
+        resizeTimer = later(120, () => { resizeTimer = 0; update(); });
+      }
+      size = e.contentRect.width;
+      update();
+    });
     // A busy page hands over "hidden" and "visible" in one batch, oldest first: only the last one is still true.
     const seen = new IntersectionObserver((news) => { visible = news.at(-1).isIntersecting; update(); });
     resize.observe(disc);
@@ -3544,8 +3560,9 @@
     const centre = r.width < 360 ? '' : Math.round(r.left + r.width / 2) + 'px';
     const width = r.width < 360 ? 0 : Math.min(920, Math.round(r.width - 32));
     setVar(stockPlayer(), '--tess-col-c', centre);
-    setVar(bar, '--tess-col-c', centre);
-    setVar(bar, '--tess-col-w', width ? width + 'px' : '');
+    // Only the box moves. Inheriting new dimensions restyles every control during a Windows drag.
+    setVar(bar, window.__tessWin ? 'left' : '--tess-col-c', centre);
+    setVar(bar, window.__tessWin ? 'width' : '--tess-col-w', width ? width + 'px' : '');
     fitBar(width || bar.offsetWidth);
   }
   function fitBar(w) {
@@ -3642,10 +3659,11 @@
   listen(document, 'pointerdown', (e) => { if (e.target instanceof Element && !e.target.closest('#tess-more, .tb-more')) closeMore(); }, true);
 
   // the full-screen player's left pill follows the player's edge
+  const pillEdge = window.__tessWin ? q(np, '.tn-pill.tl') : np;
   const npWatch = new ResizeObserver(() => {
     const left = q(np, '.tn-player').offsetLeft;
     // only in the two-column looks: a centred player would drag the pill into the one on the right
-    if (left) np.style.setProperty('--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
+    if (left) setVar(pillEdge, '--np-left', Math.max(window.__tessWin ? 24 : 92, left < np.offsetWidth / 4 ? left : 0) + 'px');
   });
   npWatch.observe(q(np, '.tn-player'));
   npWatch.observe(q(np, '.tn-stage'));
@@ -3711,9 +3729,14 @@
   function lensMaps(w, h, r, bezel) {
     const profile = refractionProfile(bezel * 1.5, bezel);
     const max = Math.max(1, ...profile.map(Math.abs));
-    const canvas = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-    const map = canvas(), spec = canvas();
-    const mapData = map.getContext('2d').createImageData(w, h), specData = spec.getContext('2d').createImageData(w, h);
+    // These canvases only take CPU pixels and encode them as PNGs. Avoid a round trip to the GPU.
+    const context = () => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c.getContext('2d', { willReadFrequently: true });
+    };
+    const map = context(), spec = context();
+    const mapData = map.createImageData(w, h), specData = spec.createImageData(w, h);
     const lx = Math.cos(Math.PI / 3), ly = Math.sin(Math.PI / 3);
     // The map is neutral except at the rim. Skip the interior even on a large menu.
     const band = Math.ceil(Math.max(bezel, r));
@@ -3761,9 +3784,9 @@
         }
       }
     }
-    map.getContext('2d').putImageData(mapData, 0, 0);
-    spec.getContext('2d').putImageData(specData, 0, 0);
-    return { map, spec, max };
+    map.putImageData(mapData, 0, 0);
+    spec.putImageData(specData, 0, 0);
+    return { map: map.canvas, spec: spec.canvas, max };
   }
   const glassCache = new Map();
   let glassSerial = 0;
