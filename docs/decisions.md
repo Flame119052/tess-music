@@ -1897,7 +1897,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
 - **D-289 · 29 Dec 2026 · Agent** — Bulk library saves (#407) mark the incoming URIs, scan the library once,
   and prepend all new items in one copy instead of rescanning and copying the library for every item. The
-  single-item path stays the same. First occurrence still wins, new items keep their reverse prepend order,
+  single-item path keeps its early linear check and prepends with concat: spreading a 100,000-item array was
+  about twice as slow in Chrome (first add 2.6 to 1.1 ms, warm 0.9 to 0.6 ms; 2k first add 0.2 to 0.1 ms;
+  500 new on 2k unchanged). First occurrence still wins, new items keep their reverse prepend order,
   tombstones still clear for every valid item, duplicate-only and malformed batches still return false, and
   generation, signature and one coalesced apply are unchanged. The scan stops as soon as every incoming URI has
   been seen (the whole incoming loop still runs to clear tombstones), so saving a few existing albums near the top
