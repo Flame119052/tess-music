@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Space and full screen, 29 Dec 2026
+
+In review: Space pauses after the player's buttons and in full screen (#383). Checked on the stand-in page only;
+still to check that real Spotify's own Space handling agrees.
+
 ## Player startup, 29 Dec 2026
 
 In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page
