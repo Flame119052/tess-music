@@ -1849,3 +1849,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-273 · 29 Dec 2026 · Dial history (#398)** — When the three visible picks were already shown today,
+  skip writing history only if the current array was saved successfully and the stored text still matches.
+  This lets a failed save retry and restores a missing or changed copy on the next turn. With 400 entries,
+  60 wheel events in the test made 300 storage reads in place of 300 writes and 10.6 million serialized characters.
