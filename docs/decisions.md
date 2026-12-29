@@ -1822,3 +1822,13 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   that gives no leave to read it (a tile on Home) locked the shared sampling canvas, and every cover after it came out
   grey until Spotify was restarted. Considered: never sampling pictures marked unreadable (misses `spotify:` addresses
   that turn out unreadable); a new canvas for every read (needless work on each song).
+
+- **D-266 · 29 Dec 2026 · Player startup and memory (#58)** — Keep the first paint and the short steps that follow
+  it. Between those steps, let the browser schedule input and drawing with `scheduler.yield()`. A chain of timers
+  adds a delay even when there is nothing else to do. Keep timers for browsers where a yield fails or is missing.
+  Once the loader hands the verified files to the browser, release their temporary byte arrays. Keep the current
+  release text for rollback. When the background check finishes, compare the stored copy with the exact one we
+  started before dropping the startup data. Any changed copy still goes through verification before an offer.
+- **D-267 · 29 Dec 2026 · Glass images (#58)** — Let the browser keep the two temporary canvases for each glass
+  filter in CPU memory. The code writes every pixel there and immediately reads the result back to encode it.
+  Only the finished images reach the filter. Both images matched byte for byte at nine sizes on macOS.
