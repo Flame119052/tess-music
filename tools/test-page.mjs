@@ -1459,6 +1459,17 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await click(0, 2), 4001);
       assert.equal(await click(1, 2), 6001, 'no word times: the line starts over');
     }),
+    it('changing playlists stops the old queue after the pending page', 'window-queue', async (page) => {
+      await page.run(`Spicetify.Platform.PlayerAPI.getState().context.uri = 'spotify:playlist:old'; __fake.queueSongs(411); __fake.holdPlaylist = 1`);
+      await openQueue(page);
+      assert.ok(await page.until('__fake.waiting() === 1', 2000), 'the first playlist page is in flight');
+      await page.run(`Spicetify.Platform.PlayerAPI.getState().context.uri = 'spotify:playlist:new'; __fake.queueSongs(0)`);
+      assert.ok(await page.until(`__fake.logs.includes('PlaylistAPI.getContents spotify:playlist:new 500')`, 3000), 'the new playlist finishes');
+      await page.run(`(async () => { __fake.answer(); await new Promise(r => requestAnimationFrame(r)); })()`);
+      assert.deepEqual(await page.run(`__fake.logs.filter(l => l.startsWith('PlaylistAPI.getContents spotify:playlist:old '))`),
+        ['PlaylistAPI.getContents spotify:playlist:old 0']);
+      assert.equal(await page.run('document.querySelectorAll("#tess-np .tn-card[data-when=played]").length'), 30);
+    }),
     it('going back along the queue reaches the first song of the list, though Spotify hands over only the last three', 'window-queue', async (page) => {
       await openQueue(page);
       assert.ok(await page.until('document.querySelector("#tess-np .tn-card b").textContent === "Running order song 0"', 3000), 'the row starts at the start of the list');
