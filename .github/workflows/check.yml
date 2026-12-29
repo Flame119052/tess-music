@@ -285,16 +285,26 @@ jobs:
           if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && ! -d "$RUNNER_TOOL_CACHE/go/$version" ]]; then
             echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
+      # Retain setup-go's original ZIP. Restoring the expanded tree on Windows
+      # takes nearly as long as installing Go. A miss uses setup-go as usual.
       - name: Reuse the Go toolchain on Windows
-        if: steps.sdk.outputs.version
+        id: archive
+        if: steps.sdk.outputs.version && runner.arch == 'X64'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        # setup-go links the SDK and its completion marker to a second drive.
-        # Save the actual files so a new runner never restores dangling links.
-        env:
-          TAR_OPTIONS: --dereference
         with:
-          path: ${{ runner.tool_cache }}/go/${{ steps.sdk.outputs.version }}
-          key: go-sdk-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
+          path: ${{ runner.temp }}/go-${{ steps.sdk.outputs.version }}-win32-x64.zip
+          key: go-zip-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}
+      - name: Extract the Go toolchain on Windows
+        if: steps.archive.outputs.cache-hit == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.sdk.outputs.version }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "go-$env:VERSION-win32-x64.zip"
+          $dest = Join-Path $env:RUNNER_TOOL_CACHE "go/$env:VERSION/x64"
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dest)
+          if ((Get-Content "$dest/VERSION" -First 1) -ne "go$env:VERSION") { throw "Unexpected Go version" }
+          New-Item -ItemType File -Path "$dest.complete"
       - uses: actions/setup-go@v5
         if: steps.scope.outputs.unchanged != 'true'
         with:
