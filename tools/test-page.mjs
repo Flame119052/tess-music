@@ -2082,6 +2082,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
       }
     }),
+    it('closing the queue releases the covers held by its animations', 'long-queue', async (page) => {
+      await openPlayer(page);
+      const count = await page.run(`(() => {
+        const player = document.getElementById('tess-np');
+        player.querySelector('.tn-q').click();
+        window.__coverMoves = [...player.querySelectorAll('.tn-card')].flatMap(c => c.getAnimations()).filter(a => a.constructor === Animation);
+        player.querySelector('.tn-lyr').click();
+        return __coverMoves.length;
+      })()`);
+      assert.ok(count > 0, 'caught the animations while the queue was opening');
+      assert.ok(await page.until('!document.querySelector("#tess-np .tn-card")', 4000), 'the covers left the player');
+      assert.equal(await page.run('__coverMoves.filter(a => a.effect?.target || a.onfinish).length'), 0, 'discarded animations release their targets and callbacks');
+    }),
     it('opening and closing the player over and over leaves no canvas, drawing context, timer frame or listener behind', 'long-queue', async (page) => {
       const lap = `(async () => {
         const $ = (s) => document.querySelector(s).click(), pause = (ms) => new Promise((r) => setTimeout(r, ms));

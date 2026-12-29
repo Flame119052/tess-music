@@ -2,6 +2,12 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Closing the queue, 29 Dec 2026
+
+Across eight opens and closes on the stand-in page in Chrome, 108 cancelled animations still pointed at queue
+covers just after cancellation. With the change for #396, none of 108 did. Chrome could release the old covers
+on a later frame. The effect on memory in Spotify on a Mac is still unmeasured.
+
 ## Full-screen Vinyl, 29 Dec 2026
 
 In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
