@@ -402,6 +402,25 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(result, [1, 'Paper Planes', false]);
     }),
+    it('every control answers a press the same way (#379)', 'normal', async (page) => {
+      await page.send('DOM.enable');
+      await page.send('CSS.enable');
+      const pressed = async (selector, on = selector) => {
+        const { root } = await page.send('DOM.getDocument', { depth: 0 });
+        const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        assert.ok(nodeId, selector);
+        await page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['active'] });
+        const size = await page.run(`(() => { const n = document.querySelector(${JSON.stringify(on)}); getComputedStyle(n).transform; for (const a of n.getAnimations()) a.finish(); const s = getComputedStyle(n); return s.scale !== 'none' ? Number(s.scale) : Math.round(new DOMMatrix(s.transform).a * 100) / 100; })()`);
+        await page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+        return size;
+      };
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-cover.on img") && document.querySelector(".tsl-open")', 6000));
+      assert.equal(await pressed('#tess-dial .td-cover.on', '#tess-dial .td-cover.on img'), 0.96, 'the front cover of the Dial');
+      for (const s of ['.tsl-open', '.tess-side-mini', '#tess-bar .tb-play']) assert.equal(await pressed(s), 0.96, s);
+      await openPlayer(page);
+      assert.equal(await pressed('#tess-np .tn-sync button[data-d]'), 0.96, 'the lyric timing buttons');
+    }),
+
     it('Home: visits never add a scroll listener', 'normal', async page => {
       const { result } = await page.send('Runtime.evaluate', {
         expression: 'document.querySelector(".main-view-container__scroll-node")',

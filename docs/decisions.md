@@ -1849,3 +1849,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-283 · 29 Dec 2026 · One press response (#379)** — Every Tess control shrinks to 0.96 while held, as DESIGN.md
+  already says, including the Dial's covers. On the Dial the picture shrinks inside its place: scaling the button
+  would also pull a side cover toward the middle. The older 0.86 and 0.88 presses are gone.
