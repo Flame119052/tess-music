@@ -3396,16 +3396,22 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
 
     it('a superseded library refresh stops after the page already in flight', 'big-library', async (page) => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007', 15000));
-      const reads = '__fake.logs.filter(l => l.startsWith("LibraryAPI.getContents")).length';
+      // Home also reads offset zero. Hold the next page, which only the library requests.
       const reload = "__fake.emitLibEvent('update', { list: 'playlists' })";
-      const before = await page.run(reads);
-      await page.run(`__fake.holdLib = 1; ${reload}`);
+      const start = await page.run('__fake.logs.length');
+      await page.run(`__fake.holdLibAt = 100; __fake.holdLib = 1; ${reload}`);
       assert.ok(await page.until('__fake.waiting() > 0', 2000));
+      await page.run("window.dispatchEvent(new Event('tess:library-change'))");
+      const renamed = `__tess.debug.libItems().some(i => i.uri === 'spotify:playlist:big0100' && i.name === 'New name')`;
+      await page.run(`__fake.renamePlaylist('big0100', 'New name', { event: 'none' })`);
+      assert.equal(await page.run(renamed), false);
       await page.run(reload);
-      // The new refresh needs eleven pages. Only the first page of the old one should run.
-      assert.ok(await page.until(`${reads} >= ${before + 12}`, 3000));
+      assert.ok(await page.until(renamed, 3000), 'the new refresh commits');
       await page.run('new Promise(resolve => { __fake.answer(); requestAnimationFrame(() => resolve(true)); })');
-      assert.equal(await page.run(reads), before + 12);
+      const pages = await page.run(`__fake.logs.slice(${start}).filter(l => l.startsWith('LibraryAPI.getContents '))
+        .map(l => Number(l.split(' ')[1])).filter(offset => offset > 100)`);
+      assert.deepEqual(pages, [200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+      assert.equal(await page.run(renamed), true, 'the stale answer cannot replace the new name');
       assert.equal(await page.run('__tess.debug.libState().count'), 1007);
     }),
 
