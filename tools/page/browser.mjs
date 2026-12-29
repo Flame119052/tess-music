@@ -210,10 +210,14 @@ export async function openBrowser(chromePath) {
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   // Subscribe before startup. The browser may already have exited by the time we clean up.
-  const gone = new Promise((done) => chrome.once('close', done));
+  const gone = new Promise((done) => chrome.once('exit', done));
   async function close(signal) {
-    if (chrome.pid && chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
-    await gone;
+    // A failed spawn has no pid and emits no exit. A helper can keep stderr open after Chrome exits.
+    if (chrome.pid) {
+      if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
+      await gone;
+    }
+    chrome.stderr.destroy();
     server.close();
     server.closeAllConnections();
     // Chrome's helpers can still be writing here for a moment after it has gone. What is left is only a temporary folder,
