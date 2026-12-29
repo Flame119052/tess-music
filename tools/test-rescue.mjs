@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spa } from './spa.mjs';
+import { running } from './rescue-test-process.mjs';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -42,18 +43,6 @@ const serial = () => Number(readFileSync(join(R, 'serial'), 'utf8'));
 const log = () => (existsSync(join(R, 'rescue.log')) ? readFileSync(join(R, 'rescue.log'), 'utf8') : '');
 const marker = join(box, 'PWNED');
 const slowChild = join(box, 'slow-child.pid');
-// An exited child can still have a PID until it is reaped. Check for a live process
-// immediately, including one that ignored TERM, without giving a late exit extra time.
-const running = (pid) => {
-  assert.ok(Number.isInteger(pid) && pid > 1, 'the driver recorded a child PID');
-  try {
-    const stat = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
-    return stat !== '' && !stat.startsWith('Z');
-  } catch (error) {
-    if (error.status === 1 && !error.stderr?.trim()) return false; // no matching PID
-    throw error;
-  }
-};
 const pidIn = (file) => { try { return Number(readFileSync(file, 'utf8').trim()); } catch { return 0; } };
 
 try {
