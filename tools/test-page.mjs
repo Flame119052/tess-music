@@ -219,7 +219,9 @@ const only = process.env.ONLY && new RegExp(process.env.ONLY, 'i');
 const shardMatch = /^(\d+)\/(\d+)$/.exec(process.env.SHARD || '');
 const shard = shardMatch ? { index: Number(shardMatch[1]) - 1, total: Number(shardMatch[2]) } : null;
 
-const pagesAtOnce = Math.max(1, Math.min(6, availableParallelism()));
+// Overlap animation waits on the four-core Linux runners. Keep local and unsharded runs unchanged.
+const cores = availableParallelism();
+const pagesAtOnce = process.env.GITHUB_ACTIONS && shard && cores === 4 ? 5 : Math.max(1, Math.min(6, cores));
 
 test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, async (t) => {
   assert.ok(chrome, 'Chrome is installed');
