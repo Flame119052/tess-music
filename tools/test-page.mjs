@@ -1150,6 +1150,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector(".tw-confirm") && document.querySelector(".tw-line b").textContent.includes("2")'));
       await page.run(`document.querySelector('.tw-erase').click()`);
       assert.ok(await page.run('document.querySelector(".tw-confirm").open'));
+      assert.match(await page.run('getComputedStyle(document.querySelector(".tw-confirm")).backgroundColor'), /^rgb\(/, 'the question hides the rows under it');
       await page.press('Escape');
       assert.ok(await page.until('!document.querySelector(".tw-confirm").open'));
       assert.equal(await page.run('__tessListening.store.week().totalMs'), 7200000);
@@ -2757,12 +2758,13 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('document.querySelectorAll(".tess-set-nav [aria-current]").length'), 0, 'no group is the one shown');
       await finds('dimmer', ['Dimmer at night'], 'only Tess has it');
       assert.equal(await page.run('document.querySelector(\'[data-testid="no-filter-matches"]\').checkVisibility()'), false, 'so it does not say there is nothing');
+      await finds('permanently', [], 'the words of a question not asked yet are not found');
       await finds('zzz', [], 'nobody has it');
       assert.deepEqual(await page.run('[...document.querySelectorAll("[data-tess-set] h2")].filter((h) => h.checkVisibility()).map((h) => h.textContent)'), ['No results'], 'and no emptied section is left standing');
       assert.equal(await page.run('document.querySelector(\'[data-testid="no-filter-matches"]\').checkVisibility()'), true);
       await finds('dreams', ['Record dreams'], 'a section nobody knows is found too');
       await page.run('document.querySelector(\'.tess-set-nav [data-group="library"]\').click()');
-      assert.ok(await page.until(`${lines} === ${JSON.stringify(JSON.stringify(['Offline songs folder', 'Show local files']))}`, 2000), `the rows Spotify made again are in their group: ${await page.run(lines)}`);
+      assert.ok(await page.until(`${lines} === ${JSON.stringify(JSON.stringify(['Bring music over', 'Offline songs folder', 'Show local files']))}`, 2000), `the rows Spotify made again are in their group: ${await page.run(lines)}`);
       assert.equal(await page.run('document.querySelector(\'[role="search"] input\').value'), '');
     }),
     it('settings: a link to one row opens its group with the row in focus', 'settings', async (page) => {
@@ -2797,6 +2799,13 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.run(`(() => { const a = document.activeElement; return document.getElementById(a.getAttribute('aria-labelledby')).textContent + '|' + document.getElementById(a.getAttribute('aria-describedby')).textContent; })()`), 'it says its name and what it does');
       // the player bar is not drawn here, so Tab must not stop in it
       assert.ok(await page.until('[...document.querySelectorAll("#tess-bar button")].every((b) => !b.checkVisibility({ visibilityProperty: true }))', 2000));
+    }),
+    it('settings: a link at the end of a row is a button, one inside a sentence is not', 'settings', async (page) => {
+      await openSettings(page);
+      await page.run('document.querySelector(\'.tess-set-nav [data-group="library"]\').click()');
+      const look = (n) => page.run(`(() => { const s = getComputedStyle(document.querySelector('[data-tess-pane="library"] ${n}')); return [s.paddingLeft, s.backgroundColor !== 'rgba(0, 0, 0, 0)']; })()`);
+      assert.deepEqual(await look('#library-import\\\\.settings\\\\.title'), ['14px', true]);
+      assert.deepEqual(await look('span > a'), ['0px', false]);
     }),
     it('settings: leaving Tess leaves Spotify\u2019s page as it was', 'settings', async (page) => {
       await openSettings(page);

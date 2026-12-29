@@ -214,7 +214,8 @@ window.TessSettings = (() => {
         const title = plain(node.firstElementChild.textContent);
         let shown = false;
         for (const line of node.querySelectorAll('.tess-set-row')) {
-          const text = `${title} ${plain(line.textContent)} ${line.dataset.words}`;
+          const [name, small] = line.firstElementChild.children;
+          const text = `${title} ${plain(`${name.textContent} ${small.textContent}`)} ${line.dataset.words}`;
           const hit = words.every((word) => text.includes(word));
           line.toggleAttribute('data-tess-away', !hit);
           shown ||= hit;

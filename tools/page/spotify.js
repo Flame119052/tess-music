@@ -1555,7 +1555,7 @@
       ['web-player.settings.display-preferences.title', 'Display preferences', [['desktop.settings.selectLanguage', 'Language', 'select'], ['', 'Zoom', 'none'], ['', 'Zoom picture', 'zoom'], ['settings.npv', 'Open the panel on play', 'switch']]],
       ['desktop.settings.musicQuality', 'Audio quality', [['desktop.settings.streamingQuality', 'Streaming quality', 'select'], ['desktop.settings.downloadQuality', 'Download quality', 'select']]],
       ['web-player.settings.volume-controls.title', 'Volume controls', [['desktop.settings.normalize', 'Same volume for every song', 'switch'], ['settings.equalizer', 'Equaliser', 'switch'], ['', 'Equaliser picture', 'equaliser']]],
-      ['web-player.settings.library-preferences.title', 'Library preferences', [['settings.showLocalFiles', 'Show local files', 'switch']]],
+      ['web-player.settings.library-preferences.title', 'Library preferences', [['settings.showLocalFiles', 'Show local files', 'switch'], ['library-import.settings.title', 'Bring music over', 'link']]],
       ['web-player.settings.content-preferences', 'Content preferences', [['desktop.settings.explicitContentFilter', 'Allow explicit songs', 'switch']]],
       ['web-player.settings.video-and-canvas.title', 'Video and Canvas', [['settings.videos-and-canvas.canvas', 'Canvas', 'switch']]],
       ['web-player.settings.profile-visibility.title-short', 'Profile visibility', [['desktop.settings.newPlaylistsPublic', 'Public playlists', 'switch']]],
@@ -1587,12 +1587,13 @@
       switch: `<label><input type="checkbox" ${ref}${on ? ' checked' : ''}><span><span></span></span></label>`,
       select: `<span><select ${ref}><option>One</option><option>Two</option></select></span>`,
       button: `<button type="button" data-encore-id="buttonSecondary" ${ref}>Open</button>`,
+      link: `<a href="#" ${ref}>Open</a>`,
       zoom: '<div role="radiogroup" aria-label="Zoom level"><label><input type="radio" name="zoom"><div>90%</div></label><label data-selected="true"><input type="radio" name="zoom" checked><div>100%</div></label></div>',
       equaliser: '<canvas width="300" height="100"></canvas><input type="range" min="-12" max="12" value="0" aria-label="60Hz">',
       none: '',
     }[kind];
     const picture = kind === 'zoom' || kind === 'equaliser';
-    const row = html(`<div data-settings-row="true"><div style="display:flex;flex-direction:column">${picture ? control : `<label data-encore-id="text"${id ? ` for="${id}"` : ''}>${name}</label><span data-encore-id="text">${foreign('About')} ${at}</span>`}</div>${picture ? '' : `<div>${control}</div>`}</div>`);
+    const row = html(`<div data-settings-row="true"><div style="display:flex;flex-direction:column">${picture ? control : `<label data-encore-id="text"${id ? ` for="${id}"` : ''}>${name}</label><span data-encore-id="text">${foreign('About')} ${at} <a href="#">${foreign('Learn more')}</a></span>`}</div>${picture ? '' : `<div>${control}</div>`}</div>`);
     row.addEventListener('change', (e) => { state.settings[id || label] = e.target.checked; log('setting', id || label); });
     row.addEventListener('click', (e) => { if (e.target.closest('button')) log('setting-button', id || label); });
     return row;
