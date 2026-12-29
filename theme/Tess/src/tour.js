@@ -459,16 +459,15 @@
         while (Math.abs(wheeled) >= 60) { turnBy(Math.sign(wheeled)); wheeled -= Math.sign(wheeled) * 60; }
       }, { passive: false });
 
-      // ---- a playlist as one strip: heights stand for how often an artist turns up, widths for how long the song is
+      // ---- a playlist as a row of spines cut from its covers, widths for how long the song is
       const bars = all('.ob-strip i');
-      bars.forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); bar.style.setProperty('--h', `${34 + ((i * 37) % 11) * 6}%`); });
+      bars.forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); });
       const songOf = (i) => songs[Math.floor(i / 3) % songs.length]; // a few in a row from each, as playlists are
       let along = -1, pressed = false;
       function point(i, user = true) {
         i = between(i, 0, bars.length - 1);
         if (i === along) return;
         along = i;
-        bars.forEach((bar, n) => bar.classList.toggle('on', n <= i));
         const box = strip.getBoundingClientRect(), b = bars[i].getBoundingClientRect(), x = b.left - box.left + b.width / 2, song = songOf(i);
         one('.ob-at').style.transform = `translateX(${x.toFixed(1)}px)`;
         strip.setAttribute('aria-valuenow', String(i + 1));
@@ -596,7 +595,8 @@
             if (['dial', 'run', 'dj'].includes(page())) stale = true; else return paint();
           }
           images.forEach((img, i) => { const { hue: h } = paletteOf(img); if (h !== null) hue.set(songs[i].art, h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
-          bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
+          // each spine is the middle of its cover, as on a real playlist; a cover that never came leaves a plain one
+          bars.forEach((bar, i) => { const img = images[Math.floor(i / 3) % songs.length]; bar.style.background = img ? `url("${img.src}") center / cover` : songOf(i).ink; });
         });
         enter(true);
       }

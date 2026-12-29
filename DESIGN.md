@@ -104,11 +104,13 @@ taken from that day's most played cover and darkened like dyed vinyl.
   under the pointer. Opened wide, the record is large with the most played beside it, then finished weeks and shelves. Under the record, what
   Spotify itself remembers (top artists and songs, recent plays), always said to be Spotify's and never given minutes;
   beside the narrow library's list only the artists show.
-- **Playlist**: cover, title and actions, then its run: every song in order as one still strip, as wide as it is long,
-  in its cover's colour, standing as tall as its artist is frequent in this playlist. Drag through it and let go to
-  play. Under it, one line for what you point at and the few artists it leans on. Nothing moves under the pointer. A
-  disc slides out of the cover only on an album page.
-- **Mixed playlist**: the run becomes one wave, each song in its cover's colour and as long as it lasts. The height is
+- **Playlist**: a smaller cover than an album's and a close header, so the songs start high; then its crate: every song
+  in order as a record spine cut from its own cover (the picture itself, never tinted), as wide as it is long. The song
+  pointed at, else the one playing, has its whole cover pulled out of the strip. Drag along and let go to play; arrows
+  and Page keys do the same from the keyboard. Under it, one line about that song, and the three artists it leans on:
+  pointing at one underlines their songs, clicking plays their next one. The strip itself never moves. A disc slides
+  out of the cover only on an album page.
+- **Mixed playlist**: the crate is instead one wave, each song in its cover's colour and as long as it lasts. The height is
   Spotify's own loudness data; without it a plain even band, never an invented wave. A join opens Spotify's editor.
 - **Panels**: the right panel (side cover, live lyrics, queue) sits on the same surface. Its actions are quiet grey.
 - **Top strip** on pages: appears together with the page's name once the page title scrolls under it. It is the only

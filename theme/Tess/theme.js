@@ -4636,16 +4636,15 @@ Object.defineProperty(window, 'TessTour', {
         while (Math.abs(wheeled) >= 60) { turnBy(Math.sign(wheeled)); wheeled -= Math.sign(wheeled) * 60; }
       }, { passive: false });
 
-      // ---- a playlist as one strip: heights stand for how often an artist turns up, widths for how long the song is
+      // ---- a playlist as a row of spines cut from its covers, widths for how long the song is
       const bars = all('.ob-strip i');
-      bars.forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); bar.style.setProperty('--h', `${34 + ((i * 37) % 11) * 6}%`); });
+      bars.forEach((bar, i) => { bar.style.flexGrow = 3 + ((i * 5) % 7); });
       const songOf = (i) => songs[Math.floor(i / 3) % songs.length]; // a few in a row from each, as playlists are
       let along = -1, pressed = false;
       function point(i, user = true) {
         i = between(i, 0, bars.length - 1);
         if (i === along) return;
         along = i;
-        bars.forEach((bar, n) => bar.classList.toggle('on', n <= i));
         const box = strip.getBoundingClientRect(), b = bars[i].getBoundingClientRect(), x = b.left - box.left + b.width / 2, song = songOf(i);
         one('.ob-at').style.transform = `translateX(${x.toFixed(1)}px)`;
         strip.setAttribute('aria-valuenow', String(i + 1));
@@ -4773,7 +4772,8 @@ Object.defineProperty(window, 'TessTour', {
             if (['dial', 'run', 'dj'].includes(page())) stale = true; else return paint();
           }
           images.forEach((img, i) => { const { hue: h } = paletteOf(img); if (h !== null) hue.set(songs[i].art, h); songs[i].ink = `rgb(${inkOf(img).join(' ')})`; });
-          bars.forEach((bar, i) => { bar.style.background = songOf(i).ink; });
+          // each spine is the middle of its cover, as on a real playlist; a cover that never came leaves a plain one
+          bars.forEach((bar, i) => { const img = images[Math.floor(i / 3) % songs.length]; bar.style.background = img ? `url("${img.src}") center / cover` : songOf(i).ink; });
         });
         enter(true);
       }
@@ -14462,8 +14462,8 @@ Object.defineProperty(window, 'TessDialPick', {
 })();
 
 // Tess Music \u2014 playlist and album pages.
-// The record slides half out of the cover in the header. On a playlist, its run stands under the action bar: the whole
-// list at once, in order, to drag through and play from. Everything is read from Spotify's playlist data.
+// The record slides half out of the cover in the header. On a playlist, its crate stands under the action bar: the whole
+// list at once, in order, to flip through and play from. Everything is read from Spotify's playlist data.
 (async function tessPlaylist() {
   window.__tessPlaylist?.dispose?.();
   const disposers = [];
@@ -14622,130 +14622,187 @@ Object.defineProperty(window, 'TessDialPick', {
     });
   }
 
-  // ---------- the run ----------
-  // The list below says what is in the playlist, one song at a time. This says how it goes, all at once: every song in
-  // playlist order, as wide as it is long, in its cover's colour, standing as tall as its artist is frequent here. So
-  // the artists the playlist leans on rise, and where they cluster shows. Drag through it and let go to play.
-  // Nothing moves under the pointer: only the light on the songs and the line of words under them change.
+  // ---------- the crate ----------
+  // The list below says what is in the playlist, one song at a time. This is all of it at once: every song in order as a
+  // record spine cut from its own cover, as wide as the song is long. Flip along it and the cover under your finger is
+  // pulled out; let go to play. The pictures are Spotify's, cropped, never tinted: the only colour here is the covers'.
+  // The spines are drawn once. Pointing moves one picture and nothing else, and nothing moves by itself.
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   // Spotify serves every cover at 640, 300 and 64 points
   const sized = (url, size) => url.replace(/(scdn\.co\/image\/ab67616d)0000[0-9a-f]{4}/, '$1' + (size === 64 ? '00004851' : '00001e02'));
-  const RUN = 72;
+  const SPINE = 52, OPEN = 72, SLOT = 8, THINNEST = 6;
   const clockText = (ms) => { const min = Math.floor(ms / 60000), h = Math.floor(min / 60); return h ? `${h} h ${min % 60} min` : `${min} min`; };
+  const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   function buildRun() {
     const root = el(`
-      <section id="tess-shelf" aria-label="How this playlist runs">
-        <div class="sh-stage" role="slider" tabindex="0" aria-label="Look through the playlist" aria-valuemin="1">
-          <canvas aria-hidden="true"></canvas>
+      <section id="tess-shelf" aria-label="Flip through this playlist">
+        <div class="sh-stage" role="slider" tabindex="0" aria-label="Flip through the playlist" aria-valuemin="1">
+          <canvas class="sh-spines" aria-hidden="true"></canvas>
+          <canvas class="sh-theirs" aria-hidden="true"></canvas>
+          <i class="sh-here" aria-hidden="true" hidden><b></b></i>
+          <img class="sh-pull" alt="" decoding="async" draggable="false" hidden>
         </div>
         <div class="sh-now">
-          <img alt="" decoding="async" draggable="false" hidden>
-          <p class="sh-say" role="status"></p>
+          <p class="sh-say"></p>
+          <div class="sh-cast" role="group" aria-label="The artists it leans on"></div>
         </div>
-        <div class="sh-cast" role="group" aria-label="The artists it leans on"></div>
       </section>`);
-    const stage = root.querySelector('.sh-stage'), canvas = root.querySelector('canvas'), say = root.querySelector('.sh-say');
-    const face = root.querySelector('.sh-now img'), cast = root.querySelector('.sh-cast');
-    const ctx = canvas.getContext('2d');
+    const stage = root.querySelector('.sh-stage'), say = root.querySelector('.sh-say'), cast = root.querySelector('.sh-cast');
+    const spines = root.querySelector('.sh-spines'), theirs = root.querySelector('.sh-theirs');
+    const here = root.querySelector('.sh-here'), pull = root.querySelector('.sh-pull');
     const arts = new Map();
-    let uri = '', songs = [], total = 0, width = 0, most = 1, artists = 0, shownList = '';
-    let at = -1, lit = '', down = false, now = -1, frame = 0;
+    let uri = '', songs = [], total = 0, width = 0, artists = 0, shownList = '';
+    let at = -1, lit = '', down = false, now = -1, played = 0, frame = 0, sharpen = 0, missed = false;
 
     function art(url) {
-      if (!url) return;
       let a = arts.get(url);
       if (!a) {
         a = new Image();
-        a.crossOrigin = 'anonymous'; // the picture is read for its colour
         a.decoding = 'async';
-        a.onload = () => { if (!colours.has(url)) colours.set(url, safe(() => colourOf(a), '30 8%')); ask(); };
+        a.onload = ask;
         a.src = sized(url, 64);
         arts.set(url, a);
       }
+      return a.complete && a.naturalWidth ? a : null;
     }
+    const songAt = (x) => {
+      let lo = 0, hi = songs.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (x < songs[mid].x + songs[mid].w) hi = mid; else lo = mid + 1; }
+      return lo;
+    };
     function lay() {
       if (!width || !songs.length) return;
       let left = 0;
       for (const s of songs) { s.x = left; s.w = (s.ms / total) * width; left += s.w; }
-      ask();
+      ask(); theirSpines(); place();
+    }
+    // A canvas as wide as the stage, sharp on this screen, and empty.
+    function blank(canvas, height) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = Math.round(height * dpr);
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      return ctx;
     }
     function draw() {
       frame = 0;
       if (gone || !root.isConnected || !width) return;
-      const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(width * dpr), H = RUN * dpr;
-      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, RUN);
-      const chosen = at >= 0 ? songs[at].artist : lit;
-      songs.forEach((s, k) => {
-        art(s.cover);
-        const tall = RUN * (most < 2 ? 0.62 : 0.34 + 0.66 * Math.sqrt((s.times - 1) / (most - 1)));
-        const gap = s.w > 4 ? 1.5 : 0;
-        ctx.globalAlpha = k === at || k === now ? 1 : !chosen ? 0.82 : s.artist === chosen ? 0.82 : 0.22;
-        ctx.fillStyle = `hsl(${colours.get(s.cover) || '30 8%'} ${k === at ? 74 : 56}%)`;
+      const ctx = blank(spines, SPINE);
+      // A very long playlist would be a barcode: past a point each spine is a fixed slot showing the song at its middle
+      // (pointing still finds every song), and only as many pictures are fetched as can be told apart.
+      const slots = Math.floor(width / SLOT), crowded = songs.length * THINNEST > width;
+      for (let k = 0; k < (crowded ? slots : songs.length); k++) {
+        const x = crowded ? k * (width / slots) : songs[k].x, w = crowded ? width / slots : songs[k].w;
+        const s = crowded ? songs[songAt(x + w / 2)] : songs[k];
+        const wide = Math.max(0.5, w - (w > 4 ? 1.5 : 0)), pic = s.cover && art(s.cover);
+        ctx.save();
         ctx.beginPath();
-        ctx.roundRect(s.x, RUN - tall, Math.max(0.5, s.w - gap), tall, Math.min(3, s.w / 3));
-        ctx.fill();
-      });
-      ctx.globalAlpha = 1;
-      // where you are pointing, and where the music is
-      const mark = (x, wide) => { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(Math.max(0, Math.min(width - wide, x - wide / 2)), 0, wide, RUN, wide / 2); ctx.fill(); };
-      if (now >= 0 && now !== at) mark(songs[now].x + songs[now].w / 2, 2);
-      if (at >= 0) mark(songs[at].x + songs[at].w / 2, 2);
+        ctx.roundRect(x, 0, wide, SPINE, Math.min(4, wide / 3));
+        if (!pic) { ctx.fillStyle = '#34343a'; ctx.fill(); ctx.restore(); continue; }
+        ctx.clip();
+        // the middle of the cover, never stretched
+        const iw = pic.naturalWidth, ih = pic.naturalHeight, shape = wide / SPINE;
+        const sw = Math.min(iw, ih * shape), sh = Math.min(ih, iw / shape);
+        ctx.drawImage(pic, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, 0, wide, SPINE);
+        ctx.restore();
+      }
     }
-    function ask() { if (!frame && width && !document.hidden) frame = requestAnimationFrame(draw); }
-    // The line under the run: the song you point at, else the artist, else the song playing, else the whole.
+    // asked while the window is hidden, it draws when the clock next finds it shown
+    function ask() { missed = document.hidden; if (!missed && !frame && width) frame = requestAnimationFrame(draw); }
+    // a line under every song of the artist pointed at below
+    function theirSpines() {
+      if (!width) return;
+      const ctx = blank(theirs, 3);
+      ctx.fillStyle = '#fff';
+      if (lit) for (const s of songs) if (s.artist === lit) ctx.fillRect(s.x, 0, Math.max(2, s.w - 1.5), 3);
+    }
+    // Which cover stands out of the strip (the one pointed at, else the one playing), and where the music is.
+    function place() {
+      if (!width || !songs.length) return;
+      const k = at >= 0 ? at : lit ? -1 : now, s = songs[k];
+      const left = (song) => Math.round(Math.max(0, Math.min(width - OPEN, song.x + song.w / 2 - OPEN / 2)));
+      clearTimeout(sharpen);
+      if (s?.cover) {
+        if (pull.dataset.url !== s.cover) {
+          pull.dataset.url = s.cover;
+          pull.src = sized(s.cover, 64);
+          // the small picture is already here; the sharp one only for a cover you stay on
+          sharpen = setTimeout(() => { if (!gone && pull.dataset.url === s.cover) pull.src = sized(s.cover, 300); }, 140);
+        } else if (pull.src !== sized(s.cover, 300)) pull.src = sized(s.cover, 300);
+        pull.style.transform = `translateX(${left(s)}px)`;
+      }
+      pull.hidden = !s?.cover;
+      const playing = songs[now];
+      here.hidden = !playing || !!lit;
+      if (!playing) return;
+      const open = k === now && !pull.hidden;
+      here.style.transform = `translateX(${open ? left(playing) : Math.round(playing.x)}px)`;
+      here.style.width = `${Math.round(open ? OPEN : Math.max(6, playing.w - 1.5))}px`;
+      // under the pulled cover the line fills as the song goes
+      here.firstElementChild.style.transform = `scaleX(${open ? Math.max(0.02, Math.min(1, played / playing.ms)).toFixed(3) : 1})`;
+    }
+    // The line under the strip: the song you point at, else the artist, else the song playing, else the whole.
     function tell() {
       const s = songs[at] || (!lit && songs[now]);
-      say.replaceChildren();
       const bold = (text) => { const b = document.createElement('b'); b.textContent = text; return b; };
-      const summary = `${songs.length} songs from ${artists} artist${artists === 1 ? '' : 's'}`;
-      if (s) say.append(bold(s.title), ` ${s.artist} \u00b7 ${s === songs[at] ? clockText(s.from) + ' in' : 'playing now'}`);
-      else if (lit) { const n = songs.find((x) => x.artist === lit)?.times || 0; say.append(bold(lit), ` ${n} song${n === 1 ? '' : 's'} here`); }
-      else say.append(bold(summary), ' Drag through to find your place');
-      const cover = s?.cover || (lit && songs.find((x) => x.artist === lit)?.cover);
-      face.hidden = !cover;
-      if (cover && face.dataset.url !== cover) { face.dataset.url = cover; face.src = sized(cover, 64); }
+      const summary = `${many(songs.length, 'song')} from ${many(artists, 'artist')}, ${clockText(total)}`;
+      let head, rest;
+      if (s) {
+        head = s.title;
+        // "left" means something only while the list is played in this order
+        const left = s === songs[now] && !safe(() => Spicetify.Player.getShuffle(), false) ? total - s.from - played : 0;
+        rest = ` ${s.artist} \u00b7 ${s === songs[at] ? (at ? `${clockText(s.from)} in` : 'first song') : left ? `playing, ${clockText(Math.ceil(left / 60000) * 60000)} left` : 'playing now'}`;
+      } else if (lit) {
+        const theirSongs = songs.filter((x) => x.artist === lit);
+        head = lit;
+        rest = ` ${many(theirSongs.length, 'song')}, ${clockText(theirSongs.reduce((n, x) => n + x.ms, 0))}`;
+      } else { head = summary; rest = ' \u00b7 flip through to find your place'; }
+      if (say.textContent !== head + rest) say.replaceChildren(bold(head), rest);
       const k = Math.max(0, at);
       stage.setAttribute('aria-valuenow', String(k + 1));
-      stage.setAttribute('aria-valuetext', songs[at] ? `${songs[at].title} by ${songs[at].artist}, ${clockText(songs[at].from)} in` : summary);
+      stage.setAttribute('aria-valuetext', songs[at] ? `${songs[at].title} by ${songs[at].artist}, ${at ? clockText(songs[at].from) + ' in' : 'first song'}` : summary);
     }
-    function point(k) { if (k !== at) { at = k; tell(); ask(); } }
-    function light(name) { if (name !== lit) { lit = name; tell(); ask(); } }
+    function point(k) { if (k !== at) { at = k; tell(); place(); } }
+    function light(name) { if (name !== lit) { lit = name; tell(); theirSpines(); place(); } }
     function play(k) { const s = songs[k]; if (s) playFrom(uri, s); }
-    const under = (e) => {
-      const x = e.clientX - stage.getBoundingClientRect().left;
-      const k = songs.findIndex((s) => x < s.x + s.w);
-      return k < 0 ? songs.length - 1 : k;
-    };
+    const under = (e) => songAt(e.clientX - stage.getBoundingClientRect().left);
     const within = (e) => { const r = stage.getBoundingClientRect(); return e.clientY > r.top - 40 && e.clientY < r.bottom + 40; };
     stage.onpointerdown = (e) => {
       if (e.button || !songs.length) return;
       down = true;
+      stage.classList.add('held');
       safe(() => stage.setPointerCapture(e.pointerId));
       point(under(e));
     };
     stage.onpointermove = (e) => { if (songs.length) point(!down || within(e) ? under(e) : -1); };
+    const release = () => { down = false; stage.classList.remove('held'); };
     // let go to play; dragged well away first, nothing plays
-    stage.onpointerup = (e) => { if (!down) return; down = false; if (within(e)) { point(under(e)); play(at); } else point(-1); };
-    stage.onpointercancel = stage.onlostpointercapture = () => { down = false; };
+    stage.onpointerup = (e) => { if (!down) return; release(); if (within(e)) { point(under(e)); play(at); } else point(-1); };
+    stage.onpointercancel = stage.onlostpointercapture = release;
     stage.onpointerleave = () => { if (!down) point(-1); };
+    // reached with Tab, it opens where you are
+    stage.onfocus = () => { if (songs.length && at < 0 && stage.matches(':focus-visible')) point(Math.max(0, now)); };
     stage.onblur = () => point(-1);
     stage.onkeydown = (e) => {
-      const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: songs.length - 1 }[e.key];
+      const from = at >= 0 ? at : now;
+      const to = { ArrowRight: from + 1, ArrowUp: from + 1, ArrowLeft: from - 1, ArrowDown: from - 1, PageUp: from + 10, PageDown: from - 10, Home: 0, End: songs.length - 1 }[e.key];
       if (to !== undefined) { e.preventDefault(); point(Math.max(0, Math.min(songs.length - 1, to))); }
       else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); play(at); }
-      else if (e.key === 'Escape') { down = false; point(-1); }
+      else if (e.key === 'Escape') { release(); point(-1); }
     };
     function follow() {
       if (gone || document.hidden || !songs.length) return;
+      if (missed) ask();
       const data = Spicetify.Player.data, item = data?.item;
-      const here = (data?.context?.uri || data?.context_uri) === uri && item;
-      const k = here ? songs.findIndex((s) => (item.uid && s.uid === item.uid) || s.uri === item.uri) : -1;
-      if (k === now) return;
-      now = k;
-      tell(); ask();
+      const playingThis = (data?.context?.uri || data?.context_uri) === uri && item;
+      const k = playingThis ? songs.findIndex((s) => (item.uid && s.uid === item.uid) || s.uri === item.uri) : -1;
+      const ms = k < 0 ? 0 : safe(() => Spicetify.Player.getProgress(), 0);
+      // the line under the cover is 72 points for a whole song: a second or two moves it less than a point
+      if (k === now && Math.abs(ms - played) * OPEN < (songs[k]?.ms || 0)) return;
+      now = k; played = ms;
+      tell(); place();
     }
     const clock = setInterval(follow, 1000);
     const size = new ResizeObserver(([entry]) => { const w = Math.round(entry.contentRect.width); if (w && w !== width) { width = w; lay(); } });
@@ -14753,7 +14810,7 @@ Object.defineProperty(window, 'TessDialPick', {
     return {
       root, kind: 'run',
       update(listUri, tracks) {
-        // the slow backup read usually brings the same list: leave the run as it is under the pointer
+        // the slow backup read usually brings the same list: leave the strip as it is under the pointer
         const key = listUri + tracks.map((t) => t.uid || t.uri).join();
         if (key === shownList) return;
         shownList = key;
@@ -14762,31 +14819,37 @@ Object.defineProperty(window, 'TessDialPick', {
         for (const t of tracks) count.set(t.artist, (count.get(t.artist) || 0) + 1);
         let from = 0;
         songs = tracks.map(({ uri, uid, name, artist, cover, ms }) => {
-          const s = { uri, uid, title: name, artist, cover, ms, from, times: count.get(artist) };
+          const s = { uri, uid, title: name, artist, cover, ms, from };
           from += ms;
           return s;
         });
         total = from;
-        most = Math.max(1, ...count.values());
         artists = count.size;
         for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
         stage.setAttribute('aria-valuemax', String(songs.length));
-        const regulars = [...count].filter(([name, n]) => name && n > 1).sort((a, b) => b[1] - a[1]).slice(0, 4);
+        const regulars = [...count].filter(([name, n]) => name && n > 1).sort((a, b) => b[1] - a[1]).slice(0, 3);
         cast.replaceChildren(...regulars.map(([name, n]) => {
-          const b = el('<button type="button"><span></span><small></small></button>');
-          b.firstElementChild.textContent = name;
-          b.lastElementChild.textContent = n;
-          b.title = `Play ${name} from here`;
+          const b = el('<button type="button"><img alt="" decoding="async" draggable="false"><span></span><small></small></button>');
+          const [face, label, count] = b.children;
+          const cover = songs.find((s) => s.artist === name && s.cover)?.cover;
+          if (cover) face.src = sized(cover, 64); else face.remove();
+          label.textContent = name;
+          count.textContent = n;
+          b.title = `Play ${name}: the next of their ${n} songs here`;
           b.onpointerenter = b.onfocus = () => light(name);
           b.onpointerleave = b.onblur = () => light('');
-          b.onclick = () => play(songs.findIndex((s) => s.artist === name));
+          // their next song after the one playing, round to their first
+          b.onclick = () => {
+            const next = songs.findIndex((s, i) => i > now && s.artist === name);
+            play(next < 0 ? songs.findIndex((s) => s.artist === name) : next);
+          };
           return b;
         }));
         cast.hidden = !regulars.length;
-        at = -1; now = -1; lit = '';
+        at = -1; now = -1; lit = ''; played = 0;
         lay(); tell(); follow();
       },
-      dispose() { clearInterval(clock); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
+      dispose() { clearInterval(clock); clearTimeout(sharpen); size.disconnect(); cancelAnimationFrame(frame); root.remove(); },
       debug: () => ({ mode: 'run', first: songs[0]?.uri, songs: songs.length, artists, at, now, down }),
     };
   }
