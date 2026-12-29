@@ -2,6 +2,11 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Playlist page, 29 Dec 2026
+
+In review: songs start higher and the strip under the buttons is cut from the real covers (D-290). Checked on the
+stand-in page only; Spotify's real header and very large playlists still need a look on a Mac.
+
 ## Full-screen Vinyl, 29 Dec 2026
 
 In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search

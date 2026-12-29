@@ -3175,7 +3175,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.deepEqual(paths.filter((p) => /-\d+$/.test(p)), [], 'no row number in any address');
     }),
 
-    it('playlist run: pointing along a short playlist moves nothing and leaves no gap', 'normal', async (page) => {
+    it('playlist run: its covers fill the width, and pointing pulls one out without moving the rest', 'normal', async (page) => {
       await page.run(`__fake.setPath('/playlist/pl1')`);
       assert.ok(await page.until('document.querySelector("#tess-shelf .sh-stage canvas")?.getBoundingClientRect().width > 100', 5000));
       await wait(500);
@@ -3191,7 +3191,50 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const over = await page.run(painted);
         assert.ok([...over].filter((v, i) => v !== rest[i]).length <= 3, `nothing moves with the pointer at ${at}`);
       }
-      assert.equal(await page.run('document.querySelectorAll("#tess-shelf .sh-stage img").length'), 0, 'no cover pops up over the songs');
+      // the last one pointed at is the third song: its cover, whole, held inside the strip
+      const pulled = `(() => { const i = document.querySelector('#tess-shelf .sh-pull'), r = i.getBoundingClientRect(), s = i.parentNode.getBoundingClientRect(), c = getComputedStyle(i);
+        return { shown: !i.hidden, square: r.width === r.height, inside: r.left >= s.left - 1 && r.right <= s.right + 1, filter: c.filter + ' ' + c.opacity, src: i.getAttribute('src') }; })()`;
+      const up = await page.run(pulled);
+      assert.deepEqual([up.shown, up.square, up.inside, up.filter], [true, true, true, 'none 1'], 'one whole cover stands out, as it is');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+      assert.ok(await page.until('document.querySelector("#tess-shelf .sh-pull").hidden || __tessPlaylist.debug.shelf().now >= 0'), 'it goes back when the pointer leaves, unless a song is playing');
+    }),
+
+    it('playlist run: the keyboard flips through from the song playing, and Enter plays', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "run"', 5000));
+      await page.run(`window.__played = []; Spicetify.Platform.PlayerAPI.play = async (...a) => { __played.push(a[2].skipTo.uri); };
+        document.querySelector('#tess-shelf .sh-stage').focus()`);
+      const value = 'document.querySelector("#tess-shelf .sh-stage").getAttribute("aria-valuetext")';
+      await page.press('Home');
+      assert.match(await page.run(value), /^Midnight City Lights by The Testers, first song$/);
+      await page.press('ArrowRight');
+      assert.match(await page.run(value), /^Paper Planes by Second Artist, 3 min in$/);
+      await page.press('PageDown');
+      assert.match(await page.run(value), /^Midnight/);
+      await page.press('End');
+      assert.match(await page.run(value), /^Long Song/);
+      await page.press('Enter');
+      assert.ok(await page.until('__played.length === 1'));
+      assert.deepEqual(await page.run('__played'), ['spotify:track:t3']);
+      await page.press('Escape');
+      assert.equal(await page.run('__tessPlaylist.debug.shelf().at'), -1);
+      assert.match(await page.run(value), /^3 songs from 2 artists/);
+    }),
+
+    it('playlist run: a playlist far longer than its strip fetches only the covers there is room to draw', 'normal', async (page) => {
+      await page.run(`(() => {
+        const list = Array.from({ length: 1500 }, (_, i) => ({ type: 'track', uri: 'spotify:track:l' + i, uid: 'l' + i, name: 'Long ' + i, artists: [{ name: 'A' + (i % 40) }],
+          album: { images: [{ url: location.origin + '/art/long' + i + '.svg' }] }, duration: { milliseconds: 200000 } }));
+        Spicetify.Platform.PlaylistAPI.getContents = async (u, { limit = 500, offset = 0 } = {}) => ({ items: list.slice(offset, offset + limit), totalLength: list.length });
+        performance.setResourceTimingBufferSize(4000);
+        __fake.setPath('/playlist/pl1');
+      })()`);
+      assert.ok(await page.until('__tessPlaylist.debug.shelf()?.songs === 1500', 8000));
+      await wait(1500);
+      const [fetched, room] = await page.run(`[performance.getEntriesByType('resource').filter((e) => e.name.includes('/art/long')).length, Math.floor(document.querySelector('#tess-shelf .sh-stage').clientWidth / 8)]`);
+      // (a few more than the room when the strip changes width while loading; never one for every song)
+      assert.ok(fetched > 20 && fetched <= room * 1.3, `${fetched} covers for room enough for ${room}`);
     }),
 
     it('playlist run: drag through it and let go to play; dragged away, nothing plays', 'normal', async (page) => {
@@ -3215,10 +3258,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await mouse('mouseReleased', 0.1, box[1] + 300);
       await wait(200);
       assert.equal(await page.run('__played.length'), 1, 'let go far away: nothing');
-      // the artist with two songs is named under it, and plays from their first
+      // the artist with two songs is named under it, and plays their next one after the song playing (the first)
       assert.equal(await page.run('document.querySelector("#tess-shelf .sh-cast button").textContent'), 'The Testers2');
       await page.run('document.querySelector("#tess-shelf .sh-cast button").click()');
-      assert.ok(await page.until('__played.at(-1) === "spotify:track:t1"'));
+      assert.ok(await page.until('__played.at(-1) === "spotify:track:t3"'));
     }),
 
     it('library: what Spotify remembers fills the panel, without minutes, and erasing hides it', 'spotify-stats', async (page) => {

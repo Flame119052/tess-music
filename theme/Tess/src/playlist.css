@@ -76,46 +76,72 @@ html.tess #main-view .tp-header + * > div:empty:first-child {
   .tp-disc { animation: none; }
 }
 
-/* ================= the run ================= */
+/* A playlist's songs are what you came for: its cover is smaller than an album's and the header closer (an album keeps
+   the big cover and its record). */
+html.tess #main-view [data-testid="playlist-page"] .main-entityHeader-container:not([data-tess-empty-cover]) { --cover: 152px; }
+html.tess[data-tess-narrow] #main-view [data-testid="playlist-page"] .main-entityHeader-container:not([data-tess-empty-cover]) { --cover: 128px; }
+html.tess #main-view [data-testid="playlist-page"] .main-entityHeader-contentWrapper { padding-top: 24px; }
+html.tess #main-view [data-testid="playlist-page"] [data-testid="action-bar"] { padding-block: 10px; }
+
+/* ================= the crate ================= */
 #tess-shelf {
-  margin: 18px var(--tess-margin) 14px;
+  margin: 0 var(--tess-margin) 8px;
   font-family: var(--tess-font);
 }
+/* 72 for the pulled cover, and the line under it */
 .sh-stage {
   position: relative;
-  height: 72px;
+  height: 77px;
   cursor: pointer;
   outline: none;
   touch-action: pan-y;
   user-select: none;
 }
-.sh-stage canvas {
-  display: block;
-  width: 100%;
+.sh-stage canvas { position: absolute; left: 0; display: block; width: 100%; pointer-events: none; }
+.sh-spines { top: 10px; height: 52px; }
+.sh-theirs { top: 74px; height: 3px; }
+.sh-stage:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 8px; }
+/* the cover as it is; only a shadow outside it sets it in front */
+.sh-pull {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 72px;
   height: 72px;
+  border-radius: 8px;
+  box-shadow: 0 10px 22px -6px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+  transition: transform 0.14s var(--tess-ease-out);
 }
-.sh-stage:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 6px; }
-/* fixed height, so pointing along the run never pushes the list */
+/* under a dragging finger it follows with no easing */
+.sh-stage.held .sh-pull { transition: none; }
+.sh-pull[hidden], .sh-here[hidden] { display: none; }
+.sh-here { position: absolute; top: 74px; left: 0; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
+.sh-here b { display: block; height: 100%; background: var(--tess-accent); transform-origin: left; }
+@media (prefers-reduced-motion: reduce) {
+  .sh-pull { transition: none; }
+}
+/* fixed heights, so pointing along the strip never pushes the list */
 .sh-now {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  height: 32px;
-  margin-top: 10px;
-  min-width: 0;
+  column-gap: 16px;
+  row-gap: 8px;
+  margin-top: 6px;
+  min-height: 28px;
 }
-.sh-now img { width: 32px; height: 32px; flex: none; border-radius: 6px; }
-.sh-now img[hidden] { display: none; }
-.sh-now .sh-say { flex: 1; min-width: 0; margin: 0; }
-.sh-cast { display: flex; gap: 8px; margin-top: 8px; min-width: 0; overflow: hidden; }
+.sh-now .sh-say { flex: 1 1 320px; min-width: 0; margin: 0; }
+.sh-cast { display: flex; gap: 8px; min-width: 0; max-width: 100%; }
 .sh-cast[hidden] { display: none; }
 .sh-cast button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 190px;
   height: 28px;
-  padding: 0 12px;
+  padding: 0 12px 0 4px;
   border: none;
   border-radius: 999px;
   background: var(--tess-pill);
@@ -123,6 +149,7 @@ html.tess #main-view .tp-header + * > div:empty:first-child {
   font: 500 13px var(--tess-font);
   cursor: pointer;
 }
+.sh-cast img { width: 20px; height: 20px; flex: none; border-radius: 50%; }
 .sh-cast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-cast small { color: var(--tess-dim); font-size: 12px; }
 .sh-cast button:hover { background: rgba(255, 255, 255, 0.2); }

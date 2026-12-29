@@ -200,17 +200,16 @@
 .ob-cap b, .ob-lift b { display: block; font: 700 clamp(18px, 2vw, 28px)/1.2 var(--tess-font); letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ob-cap span, .ob-lift span { font: 14px/1.5 var(--tess-font); color: rgba(255, 255, 255, 0.78); }
 
-.ob-strip { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); right: -3vw; bottom: 15vh; z-index: 40; height: 40vh; display: flex; align-items: flex-end; gap: 3px; cursor: grab; touch-action: none; }
+.ob-strip { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); right: -3vw; bottom: 17vh; z-index: 40; height: 28vh; display: flex; align-items: flex-end; gap: 3px; cursor: grab; touch-action: none; }
 .ob-strip:active { cursor: grabbing; }
-.ob-strip > i { flex: 1 1 0; min-width: 0; height: var(--h); border-radius: 4px 4px 2px 2px; background: #2a2727; transform-origin: bottom; opacity: 0.3; }
-.ob-strip > i.on { opacity: 1; }
+.ob-strip > i { flex: 1 1 0; min-width: 0; height: 100%; border-radius: 4px; background: #2a2727; transform-origin: bottom; }
 .on > .ob-strip > i { animation: ob-grow 0.8s var(--tess-ease-out) backwards; }
 .on > .ob-strip > i:nth-child(n+10) { animation-delay: 0.06s; }
 .on > .ob-strip > i:nth-child(n+20) { animation-delay: 0.12s; }
 .on > .ob-strip > i:nth-child(n+30) { animation-delay: 0.18s; }
 @keyframes ob-grow { from { transform: scaleY(0.04); } }
 .ob-at { position: absolute; left: -2px; top: -2vh; bottom: -14px; width: 4px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 3px var(--room); }
-.ob-lift { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); bottom: calc(57vh + 22px); z-index: 41; display: flex; align-items: center; gap: 18px; max-width: 460px; pointer-events: none; }
+.ob-lift { position: absolute; left: calc(var(--edge) + clamp(220px, 27vw, 420px) + 4vw); bottom: calc(47vh + 22px); z-index: 41; display: flex; align-items: center; gap: 18px; max-width: 460px; pointer-events: none; }
 .on > .ob-lift { animation: ts-fade 0.6s 0.3s both; }
 .ob-lift img { flex: none; width: calc(var(--u) * 0.2); height: calc(var(--u) * 0.2); border-radius: 12px; box-shadow: 0 30px 44px -18px rgba(0, 0, 0, 0.75); }
 .ob-lift p { margin: 0; min-width: 0; }

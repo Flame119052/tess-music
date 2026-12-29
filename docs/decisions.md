@@ -1895,3 +1895,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
   in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+- **D-290 · 29 Dec 2026 · Krish asked, agent designed** — The playlist strip is a crate of record spines cut from the
+  real covers, the pointed song's cover pulled out; the playlist header is compact so songs start about 180 px higher.
+  *Krish: the old strip was "good but we can do better"; its height meant "how often this artist appears", which nothing
+  said.* Widths still mean length. A very long list draws 8 px spines, each the song at its middle, so it stays
+  readable and fetches about a hundred covers, not thousands. Considered: a grid of covers (pushes the list down again);
+  a coverflow (moves, and shows few songs); sections per artist (breaks the playlist's order). Album pages keep their
+  big cover and record; the mixed playlist's wave is unchanged.
