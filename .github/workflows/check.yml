@@ -48,7 +48,7 @@ jobs:
           # Run the 5 ms loader perf budget check alone before background streams start.
           node tools/test-loader-perf.mjs
           (cd patcher && go build . ./tessverify)
-      - name: Safety gate, verifier, patcher, updater, rescue, WebGL and upgrade tests
+      - name: Safety gate, verifier, patcher, updater, rescue and upgrade tests
         env:
           PR_BASE: ${{ !github.event.created && github.event.before || '' }}
         run: |
@@ -67,7 +67,6 @@ jobs:
             return $rc
           }
 
-          run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
           # These PRs change only theme inputs, page tests or notes. The installer
           # sandboxes use their own fake theme. Run everything on main, mixed changes
           # or a missing base. Check both sides of renames out of a sensitive path.
@@ -80,7 +79,7 @@ jobs:
           then
             run_bg safety tools/check-safety.sh
             fail=0
-            for g in safety webgl; do wait_bg "$g" || fail=1; done
+            for g in safety; do wait_bg "$g" || fail=1; done
             exit "$fail"
           fi
 
@@ -109,7 +108,7 @@ jobs:
             node tools/test-swap-recovery.mjs
           '
           fail=0
-          for g in safety rescue updater cycle webgl; do wait_bg "$g" || fail=1; done
+          for g in safety rescue updater cycle; do wait_bg "$g" || fail=1; done
           exit "$fail"
 
   sandboxes:
@@ -133,7 +132,7 @@ jobs:
           path: ${{ runner.temp }}/mini-tests
           key: mini-tests-v1-${{ runner.arch }}-${{ steps.mini.outputs.toolchain }}-${{ hashFiles('mini/*.swift', 'tools/*mini*.mjs', '.github/workflows/check.yml') }}
       - run: node tools/build.mjs
-      - name: Mini, permissions and installer fixtures
+      - name: Mini, WebGL, permission and wake tests
         env:
           PR_BASE: ${{ !github.event.created && github.event.before || '' }}
         run: |
@@ -152,6 +151,7 @@ jobs:
             return $rc
           }
 
+          run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
           run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
           # These PRs change only theme inputs, page tests or notes. The installer
           # sandboxes use their own fake theme. Run everything on main, mixed changes
@@ -164,19 +164,63 @@ jobs:
             ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
           then
             fail=0
-            for g in mini; do wait_bg "$g" || fail=1; done
+            for g in mini webgl; do wait_bg "$g" || fail=1; done
             exit "$fail"
           fi
-          run_bg install bash -c '
-            set -euo pipefail
-            node tools/test-install.mjs
-            node --test --test-concurrency=4 tools/test-install-failures.mjs
-          '
           run_bg perm node tools/test-permission.mjs
           run_bg wake bash -c '
             set -euo pipefail
             node tools/test-wake.mjs
             node tools/test-rescue-control.mjs
+          '
+          fail=0
+          for g in mini webgl perm wake; do wait_bg "$g" || fail=1; done
+          exit "$fail"
+
+  installers:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Installer, uninstall and shell tests
+        env:
+          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          run_bg() {
+            local name=$1; shift
+            local log="$RUNNER_TEMP/$name.log"
+            ( started=$SECONDS; rc=0; "$@" || rc=$?; echo "$name took $((SECONDS-started))s"; exit "$rc" ) >"$log" 2>&1 &
+            eval "pid_$name=$!"
+          }
+          wait_bg() {
+            local name=$1 rc=0
+            eval "wait \$pid_$name" || rc=$?
+            echo "=== $name (exit $rc) ==="
+            cat "$RUNNER_TEMP/$name.log"
+            return $rc
+          }
+
+          # These PRs change only theme inputs, page tests or notes. The installer
+          # sandboxes use their own fake theme. Run everything on main, mixed changes
+          # or a missing base. Check both sides of renames out of a sensitive path.
+          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
+            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
+            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
+            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
+            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
+            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
+          then
+            echo "Installer fixtures unchanged"
+            exit 0
+          fi
+          run_bg install bash -c '
+            set -euo pipefail
+            node tools/test-install.mjs
+            node --test --test-concurrency=4 tools/test-install-failures.mjs
           '
           run_bg shell bash -c '
             set -euo pipefail
@@ -188,7 +232,7 @@ jobs:
             node tools/test-uninstall.mjs
           '
           fail=0
-          for g in mini install perm wake shell; do wait_bg "$g" || fail=1; done
+          for g in install shell; do wait_bg "$g" || fail=1; done
           exit "$fail"
 
   unit:
@@ -236,7 +280,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     if: always()
-    needs: [macos, sandboxes, unit, page]
+    needs: [macos, sandboxes, installers, unit, page]
     steps:
       - name: Require every check job to pass
         env:
