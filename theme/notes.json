@@ -1,5 +1,5 @@
 [
-  "Covers colour the app again",
-  "Faster start, fewer library and queue reads",
+  "Cover colours return and Tess starts faster",
+  "Fewer library, queue and Liked Songs reads",
   "Smoother resizing on Windows"
 ]
