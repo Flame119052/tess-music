@@ -1,5 +1,4 @@
-# Temporary measurement branch only. Replay a single-commit PR against its exact
-# predecessor on each push. Branch creation exercises the full suite.
+# Temporary benchmark. Each push compares the tested revision to the previous one.
 name: check
 on:
   push:
@@ -56,7 +55,7 @@ jobs:
           run_bg() {
             local name=$1; shift
             local log="$RUNNER_TEMP/$name.log"
-            ( started=$SECONDS; rc=0; "$@" || rc=$?; echo "$name took $((SECONDS-started))s"; exit "$rc" ) >"$log" 2>&1 &
+            ( "$@" ) >"$log" 2>&1 &
             eval "pid_$name=$!"
           }
           wait_bg() {
@@ -66,23 +65,10 @@ jobs:
             cat "$RUNNER_TEMP/$name.log"
             return $rc
           }
-
-          # These PRs change only theme inputs, page tests or notes. The installer
-          # sandboxes use their own fake theme. Run everything on main, mixed changes
-          # or a missing base. Check both sides of renames out of a sensitive path.
-          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
-            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
-            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
-            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
-            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
-            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
-          then
-            run_bg safety tools/check-safety.sh
-            fail=0
-            for g in safety; do wait_bg "$g" || fail=1; done
-            exit "$fail"
+          if bash tools/ci-theme-only.sh; then
+            tools/check-safety.sh
+            exit 0
           fi
-
           run_bg safety bash -c '
             set -euo pipefail
             tools/check-safety.sh
@@ -97,8 +83,7 @@ jobs:
               go build ./... && go vet ./src/cmd/ && go test ./...
             )
           '
-          # Rescue builds a separate verifier in its own sandbox and spends time
-          # waiting for child processes. It can overlap the patcher tests.
+          # Rescue creates its own verifier in a separate sandbox.
           run_bg rescue node tools/test-rescue.mjs
           run_bg updater node tools/test-updater.mjs --updates
           run_bg cycle bash -c '
@@ -116,53 +101,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # A pull request checks out the merge commit. Its first parent is the base.
           fetch-depth: 2
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node tools/build.mjs
-      - name: Mini, WebGL, permission and wake tests
+      - name: WebGL, Mini, permissions and wake tests
         env:
           PR_BASE: ${{ !github.event.created && github.event.before || '' }}
         run: |
           set -euo pipefail
-          run_bg() {
-            local name=$1; shift
-            local log="$RUNNER_TEMP/$name.log"
-            ( started=$SECONDS; rc=0; "$@" || rc=$?; echo "$name took $((SECONDS-started))s"; exit "$rc" ) >"$log" 2>&1 &
-            eval "pid_$name=$!"
-          }
-          wait_bg() {
-            local name=$1 rc=0
-            eval "wait \$pid_$name" || rc=$?
-            echo "=== $name (exit $rc) ==="
-            cat "$RUNNER_TEMP/$name.log"
-            return $rc
-          }
-
-          run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
-          run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
-          # These PRs change only theme inputs, page tests or notes. The installer
-          # sandboxes use their own fake theme. Run everything on main, mixed changes
-          # or a missing base. Check both sides of renames out of a sensitive path.
-          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
-            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
-            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
-            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
-            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
-            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
-          then
-            fail=0
-            for g in mini webgl; do wait_bg "$g" || fail=1; done
-            exit "$fail"
+          # Mini and WebGL both read the generated theme.
+          node tools/build.mjs
+          WEBGL_ONLY=1 node tools/test-page.mjs &
+          webgl=$!
+          (
+            node tools/test-mini-gate.mjs
+            node tools/test-mini-playback.mjs
+          ) &
+          mini=$!
+          pids=("$webgl" "$mini")
+          if ! bash tools/ci-theme-only.sh; then
+            node tools/test-permission.mjs &
+            perm=$!
+            (
+              node tools/test-wake.mjs
+              node tools/test-rescue-control.mjs
+            ) &
+            wake=$!
+            pids+=("$perm" "$wake")
           fi
-          run_bg perm node tools/test-permission.mjs
-          run_bg wake bash -c '
-            set -euo pipefail
-            node tools/test-wake.mjs
-            node tools/test-rescue-control.mjs
-          '
           fail=0
-          for g in mini webgl perm wake; do wait_bg "$g" || fail=1; done
+          for pid in "${pids[@]}"; do
+            wait "$pid" || fail=1
+          done
           exit "$fail"
 
   installers:
@@ -170,58 +141,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # A pull request checks out the merge commit. Its first parent is the base.
           fetch-depth: 2
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Installer, uninstall and shell tests
+      - name: Installer, updater locks, uninstall and shell tests
         env:
           PR_BASE: ${{ !github.event.created && github.event.before || '' }}
         run: |
           set -euo pipefail
-          run_bg() {
-            local name=$1; shift
-            local log="$RUNNER_TEMP/$name.log"
-            ( started=$SECONDS; rc=0; "$@" || rc=$?; echo "$name took $((SECONDS-started))s"; exit "$rc" ) >"$log" 2>&1 &
-            eval "pid_$name=$!"
-          }
-          wait_bg() {
-            local name=$1 rc=0
-            eval "wait \$pid_$name" || rc=$?
-            echo "=== $name (exit $rc) ==="
-            cat "$RUNNER_TEMP/$name.log"
-            return $rc
-          }
-
-          # These PRs change only theme inputs, page tests or notes. The installer
-          # sandboxes use their own fake theme. Run everything on main, mixed changes
-          # or a missing base. Check both sides of renames out of a sensitive path.
-          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
-            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
-            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
-            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
-            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
-            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
-          then
+          if bash tools/ci-theme-only.sh; then
             echo "Installer fixtures unchanged"
             exit 0
           fi
-          run_bg locks node tools/test-updater.mjs --locks
-          run_bg install bash -c '
-            set -euo pipefail
+          # Each suite creates its own fake Spotify. Keep competing processes
+          # inside a lock test together on this runner.
+          node tools/test-updater.mjs --locks &
+          locks=$!
+          (
             node tools/test-install.mjs
             node --test --test-concurrency=4 tools/test-install-failures.mjs
-          '
-          run_bg shell bash -c '
-            set -euo pipefail
+          ) &
+          install=$!
+          (
             node tools/test-script-guards.mjs
             node tools/test-installer-legacy.mjs
             node tools/test-installer-legacy.mjs --command
             node tools/test-install-line.mjs
             node tools/test-forwarder-gate.mjs
             node tools/test-uninstall.mjs
-          '
+          ) &
+          shell=$!
           fail=0
-          for g in install shell locks; do wait_bg "$g" || fail=1; done
+          for pid in "$locks" "$install" "$shell"; do
+            wait "$pid" || fail=1
+          done
           exit "$fail"
 
   unit:
@@ -233,19 +187,25 @@ jobs:
       - name: Theme build, JS unit tests, inbox, privacy filter, hosting, manifests and tool syntax
         run: |
           set -euo pipefail
-          node tools/build.mjs
-          node --check theme/Tess/theme.js
-          node --check theme/loader/loader.js
-          # Measure pick latency before the other tests compete for CPU.
+          node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
+          node tools/test-css-guard.mjs
+          node tools/test-live-player.mjs
           node tools/test-dial-pick.mjs
-          node --test --test-concurrency=4 \
-            tools/test-live-player.mjs tools/test-listening.mjs tools/test-link.mjs \
-            tools/test-css-guard.mjs tools/test-theme-part.mjs tools/test-dj.mjs \
-            tools/test-taste.mjs tools/test-inbox.mjs tools/test-inbox-support.mjs \
-            tools/test-redact.mjs tools/test-reports.mjs hosting/hosting.test.mjs \
-            tools/test-manifest.mjs tools/test-loader.mjs tools/test-release-revs.mjs \
-            tools/test-spicetify-upstream.mjs
-          printf '%s\0' tools/*.mjs | xargs -0 -P 4 -n 1 node --check
+          node tools/test-theme-part.mjs
+          node tools/test-dj.mjs
+          node tools/test-taste.mjs
+          node tools/test-link.mjs
+          node tools/test-listening.mjs
+          node tools/test-inbox.mjs
+          node tools/test-inbox-support.mjs
+          node tools/test-redact.mjs
+          node tools/test-reports.mjs
+          node --test hosting/hosting.test.mjs
+          node tools/test-manifest.mjs
+          node tools/test-loader.mjs
+          node tools/test-release-revs.mjs
+          node tools/test-spicetify-upstream.mjs
+          for f in tools/*.mjs; do node --check "$f"; done
 
   page:
     runs-on: ubuntu-latest

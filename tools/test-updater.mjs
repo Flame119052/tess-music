@@ -1,6 +1,6 @@
 // Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, playing deferral,
 // and the signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card).
-// Usage: node tools/test-updater.mjs
+// Usage: node tools/test-updater.mjs [--locks|--updates]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1034,9 +1034,7 @@ esac
   }
 }
 
-
-// Only the update cases build the real patcher. Standalone runs always run both
-// groups unless one group is explicitly requested.
+// Only the update cases build the real patcher. Run both groups by default.
 const group = process.argv[2];
 assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ['--locks', '--updates'].includes(group)),
   'usage: node tools/test-updater.mjs [--locks|--updates]');

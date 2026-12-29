@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-import test, { describe } from 'node:test';
+import test from 'node:test';
 import vm from 'node:vm';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -110,13 +110,7 @@ function spotify() {
     close: () => { open = false; timers.forEach(clearInterval); },
   };
 }
-
-const withPlayer = (run) => async () => {
-  const s = spotify();
-  try { await run(s); } finally { s.close(); }
-};
-const scenarios = [];
-const scenario = (name, run) => scenarios.push({ name, run });
+const scenario = (name, run) => test(name, async () => { const s = spotify(); try { await run(s); } finally { s.close(); } });
 
 scenario('Tess starts first, then Spotify finishes loading: every song shows', async (s) => {
   s.startTess();
@@ -250,8 +244,7 @@ scenario('an artist that arrives after the title still shows', async (s) => {
   assert.equal(s.page.shown.length, before + 1);
 });
 
-// The rejection listener observes the whole process. Run this case alone.
-test('lyrics and video asked for before Spotify can answer are asked for again', withPlayer(async (s) => {
+scenario('lyrics and video asked for before Spotify can answer are asked for again', async (s) => {
   const failures = [];
   const note = (e) => failures.push(String(e));
   process.on('unhandledRejection', note);
@@ -272,7 +265,7 @@ test('lyrics and video asked for before Spotify can answer are asked for again',
     assert.equal(s.page.shown.length, drawn, 'asked again once, not for ever');
     assert.deepEqual(failures, []);
   } finally { process.off('unhandledRejection', note); }
-}));
+});
 
 scenario('the video shows when Spotify gets ready for it in two steps', async (s) => {
   s.playerReady();
@@ -310,11 +303,6 @@ scenario('nothing playing stays quiet', async (s) => {
   await wait(600);
   assert.equal(s.page.shown.length, 1);
   assert.deepEqual(s.missed, []);
-});
-
-// Each player has its own VM, events and timers. Overlap the waits for Spotify.
-describe('Live player', { concurrency: 4 }, () => {
-  for (const { name, run } of scenarios) test(name, withPlayer(run));
 });
 
 test('Home reads the current player too', () => {

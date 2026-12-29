@@ -1,8 +1,9 @@
 // Tess Mini's localhost API must ignore a website, and only Spotify's page may learn the token.
 // Run: node tools/test-mini-gate.mjs
 import assert from 'node:assert/strict';
-import { runMiniTest } from './mini-test.mjs';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +25,10 @@ assert.doesNotMatch(swift, /PiSupportBridge|TESS_SUPPORT_ACTION/, 'Mini never st
 const gate = readFileSync(join(root, 'mini/MiniGate.swift'), 'utf8');
 assert.doesNotMatch(gate, /supportStatusJSON|\/internal\/spotify-cmd/, 'Mini has no Support or Pi bridge handler');
 
-const ran = runMiniTest('gate', ['-parse-as-library', join(root, 'mini/MiniGate.swift'), join(root, 'mini/MiniGateTest.swift')], { encoding: 'utf8' });
+const out = join(mkdtempSync(join(tmpdir(), 'tess-mini-gate-')), 'gate');
+execFileSync('swiftc', ['-parse-as-library', join(root, 'mini/MiniGate.swift'), join(root, 'mini/MiniGateTest.swift'), '-o', out], { stdio: 'inherit' });
+const ran = execFileSync(out, { encoding: 'utf8' });
 assert.match(ran, /mini gate tests passed/);
+
 
 console.log('mini gate tests passed (website ignored, token only for Spotify, theme sends it)');
