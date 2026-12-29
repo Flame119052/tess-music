@@ -1899,3 +1899,12 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
   go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
   The covers still move for the same length of time. The listener test keeps its original limits and waits.
+- **D-291 · 29 Dec 2026 · Library refresh merge (#420)** — A library refresh with route-added playlists looks up
+  each kept row's fresh rootlist item through the existing `order` URI-to-index map (`list[order.get(it.uri)] || it`)
+  instead of a linear `list.find` per kept row, which made the merge cost kept rows × rootlist size. `readRootlist`
+  dedupes by URI (first wins), so the index finds the same first item. With 2,000 albums, 10,000 distinct rootlist
+  playlists and 500 route-added playlists, the merge fell from 30.9 to 1.3 ms in Node and from 31 to 0.9 ms in
+  headless Chrome on macOS (116.5 to 3.3 ms at 4x CPU); 100 fell from 5.8 to 0.9 ms in Chrome and the full reload
+  from 38.6 to 4.6 ms (115 to 9.5 ms at 4x). Order, fresh names, nested duplicates, slow/failed rootlist fallback,
+  deletion and tombstones stay unchanged. Considered keeping a URI map across loads (more state to keep in sync);
+  the linear find in `syncRoutePlaylist` stays (paid once per opened link). (#420)
