@@ -2086,13 +2086,24 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const lap = `(async () => {
         const $ = (s) => document.querySelector(s).click(), pause = (ms) => new Promise((r) => setTimeout(r, ms));
         document.querySelector('#tess-bar .tb-art').click(); await pause(60);
-        $('#tess-np [data-look=vinyl]'); await pause(60); $('#tess-np .tn-q'); await pause(60); $('#tess-np .tn-lyr'); await pause(60); $('#tess-np .tn-close'); await pause(40);
+        $('#tess-np [data-look=vinyl]'); await pause(60); $('#tess-np .tn-q'); await pause(60);
+        for (const card of document.querySelectorAll('#tess-np .tn-card')) __queueCards.push(new WeakRef(card));
+        $('#tess-np .tn-lyr'); await pause(60); $('#tess-np .tn-close'); await pause(40);
       })()`;
       const count = async () => {
         await page.run('document.getElementById("tess-np").classList.contains("asleep") || 0');
         assert.ok(await page.until('document.getElementById("tess-np").classList.contains("asleep") && !document.querySelector("#tess-np .tn-wax canvas")', 4000), 'closed, the player sleeps and gives its record back');
         await wait(700);
-        await page.send('HeapProfiler.collectGarbage');
+        // A busy renderer can still hold the detached queue and its click handlers after the first collection.
+        // Require the cards to go away before either snapshot, even if their listener counts would match.
+        assert.ok(await page.run('__queueCards.length > 0'), 'the queue showed cards');
+        for (let attempt = 0; ; attempt++) {
+          await page.send('HeapProfiler.collectGarbage');
+          if (await page.run('__queueCards.every(ref => !ref.deref())')) break;
+          assert.ok(attempt < 10, 'the closed player released all queue cards');
+          await wait(100);
+        }
+        await page.run('__queueCards.length = 0');
         const { jsEventListeners } = await page.send('Memory.getDOMCounters');
         return { listeners: jsEventListeners, ...await page.run(`({ canvases: document.querySelectorAll('canvas').length, cards: document.querySelectorAll('.tn-card').length, gl: window.__gl, workers: window.__workers, nodes: document.querySelectorAll('#tess-np *').length })`) };
       };
@@ -2102,7 +2113,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       const last = await count();
       assert.ok(last.listeners <= first.listeners + 2, `listeners: ${first.listeners} -> ${last.listeners}`);
       assert.deepEqual({ ...last, listeners: 0 }, { ...first, listeners: 0 }, 'nothing piles up');
-    }, { first: `window.__gl = 0; window.__workers = 0;
+    }, { first: `window.__gl = 0; window.__workers = 0; window.__queueCards = [];
       for (const C of [HTMLCanvasElement, OffscreenCanvas]) { const get = C.prototype.getContext, had = new WeakSet(); C.prototype.getContext = function (t, ...a) { const c = get.call(this, t, ...a); if (/webgl/.test(t) && c && !had.has(this)) { had.add(this); __gl++; } return c; }; }
       window.Worker = class extends Worker { constructor(...a) { super(...a); __workers++; } };` }),
     it('without WebGL the record is still drawn and still has its arm', 'long-queue', async (page) => {
