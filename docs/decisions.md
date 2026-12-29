@@ -657,6 +657,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   behaviour once per service. Drop checks for retired routes and the manifest fixture that only tested
   itself. Measure each library operation by its median across five runs on the shared runner. Keep
   the 10 ms budget and check frame delivery, scroll and row identity on every run.
+  Run the installer and permission sandboxes on a second Mac so they can start during Go setup.
+  Check both results before passing CI. Revisit the split if waiting for a Mac takes longer than it saves.
 
 ## Design and performance
 

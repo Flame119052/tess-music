@@ -1,6 +1,6 @@
 # Runs on every pull request and every push to main: the same safety gate the release uses, plus builds and tests.
-# One macOS job (to avoid macOS runner queue serialization) runs safety, Go, installer/updater/rescue, Mini, perf and
-# WebGL tests in parallel streams while Ubuntu runs JS unit tests and 10 parallel stand-in Spotify page shards (#327).
+# The installer and permission sandboxes can start while the other Mac sets up Go.
+# Ubuntu runs JS unit tests and ten stand-in Spotify page shards.
 name: check
 on:
   push:
@@ -74,14 +74,26 @@ jobs:
             node tools/test-mini-gate.mjs
             node tools/test-mini-playback.mjs
           '
-          run_bg perm bash -c '
-            set -euo pipefail
+          fail=0
+          for g in safety updater cycle; do wait_bg "$g" || fail=1; done
+          exit $fail
+
+  sandboxes:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Permission and installer sandboxes
+        run: |
+          set -euo pipefail
+          (
             node tools/test-permission.mjs
             node tools/test-wake.mjs
             node tools/test-rescue-control.mjs
-          '
-          run_bg shell bash -c '
-            set -euo pipefail
+          ) &
+          perm=$!
+          (
             node tools/test-script-guards.mjs
             node tools/test-installer-legacy.mjs
             node tools/test-installer-legacy.mjs --command
@@ -89,9 +101,11 @@ jobs:
             node tools/test-forwarder-gate.mjs
             node tools/test-uninstall.mjs
             node --test --test-concurrency=4 tools/test-install-failures.mjs
-          '
+          ) &
+          shell=$!
           fail=0
-          for g in safety updater cycle perm shell; do wait_bg "$g" || fail=1; done
+          wait "$perm" || fail=1
+          wait "$shell" || fail=1
           exit $fail
 
   unit:
@@ -144,7 +158,7 @@ jobs:
   check:
     runs-on: ubuntu-slim
     if: always()
-    needs: [macos, unit, page]
+    needs: [macos, sandboxes, unit, page]
     steps:
       - name: Require every check job to pass
         env:
