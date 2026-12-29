@@ -440,16 +440,30 @@
   // account's cached ring, even for one paint.
   let history = [];
   const historyKey = () => window.__tessListening?.account && 'tess:dialHistory:' + window.__tessListening.account;
+  const savedHistory = new WeakMap();
   const readHistory = () => history;
   const writeHistory = h => {
     history = h.slice(-400);
     const key = historyKey();
-    if (key) safe(() => localStorage.setItem(key, JSON.stringify(history)));
+    if (key) safe(() => {
+      const raw = JSON.stringify(history);
+      localStorage.setItem(key, raw);
+      savedHistory.set(history, { key, raw });
+    });
   };
   function noteShown(list) {
     const h = readHistory();
     const day = new Date().toDateString();
-    for (const it of list) if (!h.some((e) => e.uri === it.uri && new Date(e.shownAt).toDateString() === day)) h.push({ uri: it.uri, shownAt: Date.now(), playedAt: null });
+    let added = 0;
+    for (const it of list) if (!h.some((e) => e.uri === it.uri && new Date(e.shownAt).toDateString() === day)) {
+      h.push({ uri: it.uri, shownAt: Date.now(), playedAt: null });
+      added++;
+    }
+    if (!added) {
+      const key = historyKey();
+      const saved = savedHistory.get(h);
+      if (key && saved && saved.key === key && safe(() => localStorage.getItem(key)) === saved.raw) return;
+    }
     writeHistory(h);
   }
   function notePlayed(uri) {

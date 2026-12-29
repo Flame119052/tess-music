@@ -368,7 +368,13 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   // Register before launching so slow cases can start while other tabs still have work.
   const it = (...args) => ({ args, slow: false });
   const slow = (...args) => ({ args, slow: true });
-  const cases = [
+  const runCases = (cases) => {
+    // Keep the original shard membership and the unsharded order, including for focused runs.
+    const selected = shard ? cases.filter((_, i) => i % shard.total === shard.index) : cases;
+    if (shard) selected.sort((a, b) => b.slow - a.slow);
+    return Promise.all(selected.map(({ args }) => runCase(...args)));
+  };
+  await runCases([
     it('startup: the first click works with the previous loader and optional APIs initialise only on demand', 'real-start', async (page) => {
       assert.equal(await page.run('__clickedBeforeRest'), true, 'the test clicked before the rest of the player was built');
       assert.ok(await page.until('document.querySelector("#tess-np.open") !== null'), 'the first click opened the player');
@@ -6160,10 +6166,41 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`window.__tessUpdate = { offer: null }; window.dispatchEvent(new Event('tess:update'))`);
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
-  ];
-  // Keep the original shard membership and the unsharded order, including for focused runs.
-  const selected = shard ? cases.filter((_, i) => i % shard.total === shard.index) : cases;
-  if (shard) selected.sort((a, b) => b.slow - a.slow);
-  await Promise.all(selected.map(({ args }) => runCase(...args)));
+    it('Home skips unchanged Dial history writes and retries a failed save', 'normal', async (page) => {
+      assert.ok(await page.until('window.__tessListening?.account && __tessHome.debug.reads().dial === "done" && document.querySelectorAll("#tess-dial .td-cover").length > 3', 10000));
+      const result = await page.run(`(() => {
+        const key = 'tess:dialHistory:' + __tessListening.account;
+        const wheel = document.querySelector('#tess-dial .td-wheel');
+        const turn = (steps) => wheel.dispatchEvent(new WheelEvent('wheel', { deltaX: steps * 60, cancelable: true }));
+        const count = wheel.querySelectorAll('.td-cover').length;
+        turn(count);
+        const saved = localStorage.getItem(key);
+        const set = Storage.prototype.setItem;
+        let writes = 0, blocked = false;
+        Storage.prototype.setItem = function (k, v) {
+          if (k === key) {
+            writes++;
+            if (blocked) throw new DOMException('full', 'QuotaExceededError');
+          }
+          return set.call(this, k, v);
+        };
+        try {
+          turn(count);
+          const repeat = writes;
+          set.call(localStorage, key, '[]');
+          blocked = true;
+          turn(1);
+          blocked = false;
+          turn(1);
+          turn(1);
+          return { count, repeat, writes, restored: !!saved && saved !== '[]' && localStorage.getItem(key) === saved };
+        } finally { Storage.prototype.setItem = set; }
+      })()`);
+      assert.ok(result.count > 3);
+      assert.equal(result.repeat, 0, 'a second rotation writes nothing');
+      assert.equal(result.writes, 2, 'one failed write and one retry');
+      assert.ok(result.restored, 'the retry restores the externally changed history');
+    }),
+  ]);
   if (webglOnly) assert.ok(ran > 0, 'WEBGL_ONLY ran at least one WebGL test');
 });
