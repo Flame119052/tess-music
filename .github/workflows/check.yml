@@ -70,13 +70,13 @@ jobs:
             node tools/test-upgrade.mjs
             node tools/test-login-cycle.mjs
             node tools/test-swap-recovery.mjs
+            node tools/test-install.mjs
           '
           run_bg perm bash -c '
             set -euo pipefail
             node tools/test-permission.mjs
             node tools/test-wake.mjs
             node tools/test-rescue-control.mjs
-            node tools/test-install.mjs
           '
           run_bg shell bash -c '
             set -euo pipefail
