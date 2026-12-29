@@ -3639,7 +3639,7 @@ html.tess [data-tess-set] input:is([type="text"], [type="number"], [type="passwo
   color: #fff;
 }
 .tess-set-link,
-html.tess [data-tess-set] [data-settings-row] :is(button, a):is([data-encore-id="button"], [data-encore-id="buttonSecondary"]) {
+html.tess [data-tess-set] [data-settings-row] :is([data-encore-id="button"], [data-encore-id="buttonSecondary"], :not(:first-child) > a) {
   min-height: 32px;
   padding: 0 14px;
   border: 0;
@@ -3652,7 +3652,7 @@ html.tess [data-tess-set] [data-settings-row] :is(button, a):is([data-encore-id=
   cursor: pointer;
 }
 .tess-set-link:hover,
-html.tess [data-tess-set] [data-settings-row] :is(button, a):is([data-encore-id="button"], [data-encore-id="buttonSecondary"]):hover { background: rgba(255, 255, 255, 0.18); }
+html.tess [data-tess-set] [data-settings-row] :is([data-encore-id="button"], [data-encore-id="buttonSecondary"], :not(:first-child) > a):hover { background: rgba(255, 255, 255, 0.18); }
 .tess-set-link:disabled { cursor: default; opacity: 0.6; }
 
 /* a narrow page has no room for a list beside it: the groups go above it, all in sight */
