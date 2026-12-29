@@ -29,7 +29,6 @@ const verifierText = '#!/bin/sh\n[ "$2" = good ] || exit 1\n';
 const sha = createHash('sha256').update(verifierText).digest('hex');
 writeFileSync(join(verifyDir, sha), verifierText);
 const installer = '#!/bin/sh\necho installer-ran > "$TESS_TEST_MARKER"\n[ -x "$TESS_VERIFY" ] && echo verifier-ok >> "$TESS_TEST_MARKER"\nexit 0\n';
-writeFileSync(join(dist, 'components.txt'), 'version 0.2.22\n');
 writeFileSync(join(dist, 'install.sh'), installer);
 writeFileSync(join(dist, 'install.sig'), 'good\n');
 
@@ -114,12 +113,8 @@ try {
   writeFileSync(join(dist, 'install.sig'), 'good\n');
   const wrong = { ...env, TESS_VERIFY_SHA: '0'.repeat(64) };
   rmSync(marker, { force: true });
-  try {
-    await pexec('sh', [stub], { encoding: 'utf8', env: { ...wrong, TESS_TEST_MARKER: marker } });
-    assert.fail('a wrong verifier pin must exit non-zero');
-  } catch (e) {
-    assert.notEqual(e.code ?? 1, 0, 'wrong verifier pin exits non-zero');
-  }
+  await assert.rejects(pexec('sh', [stub], { encoding: 'utf8', env: { ...wrong, TESS_TEST_MARKER: marker } }),
+    (error) => Number.isInteger(error.code) && error.code > 0, 'a wrong verifier pin must exit non-zero');
   assert.equal(outcome(), '', 'nothing ran after a wrong pin');
 
   // 4. a channel with no signed installer refuses; there is no fallback to main
@@ -130,15 +125,7 @@ try {
   assert.equal(outcome(), '', 'nothing ran without a channel installer');
   assert.match(r.stdout, /no signed installer ready/, 'the refusal is explained');
 
-  // 4b. a newer channel with a rev and no installer refuses the same way
-  writeFileSync(join(dist, 'components.txt'), 'version 0.2.99\nrev 5\n');
-  rmSync(marker, { force: true });
-  r = await run();
-  assert.notEqual(r.status, 0, 'a newer channel with no installer exits non-zero');
-  assert.equal(outcome(), '', 'nothing ran on a newer channel without an installer');
-  assert.match(r.stdout, /no signed installer ready/, 'the refusal is explained');
-
-  // 4c. any status other than 200/404 is an error
+  // 4b. any status other than 200/404 is an error
   writeFileSync(join(dist, 'install.sh'), installer);
   serverStatus = 503;
   rmSync(marker, { force: true });

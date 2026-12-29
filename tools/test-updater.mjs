@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,9 +14,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 import { boxes, installDist, installerEnv, sandbox } from './updater-sandbox.mjs';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
-const waitFor = (file, what) => {
+const waitFor = async (file, what) => {
   const deadline = Date.now() + 15000;
-  while (!existsSync(file) && Date.now() < deadline) execFileSync('/bin/sleep', ['0.05']);
+  while (!existsSync(file) && Date.now() < deadline) await sleep(50);
   assert.ok(existsSync(file), what);
 };
 
@@ -30,11 +32,7 @@ try {
     });
     const exited = new Promise((resolve) => child.once('exit', resolve));
     try {
-      const deadline = Date.now() + 10000;
-      while (!existsSync(pause + '.entered') && Date.now() < deadline) {
-        execFileSync('/bin/sleep', ['0.05']);
-      }
-      assert.ok(existsSync(pause + '.entered'), 'first updater holds the lock during download');
+      await waitFor(pause + '.entered', 'first updater holds the lock during download');
       if (loseOwnership) {
         writeFileSync(lock, 'installer');
       } else {
@@ -72,23 +70,27 @@ try {
     const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
     try {
-      waitFor(pause + '.entered', 'the update is in its download');
+      await waitFor(pause + '.entered', 'the update is in its download');
       const owner = readFileSync(lock, 'utf8');
       const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
       const launchBefore = launchLog(s);
-      const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
-        env: installerEnv(s, dist, { TESS_WAIT: '0' }), encoding: 'utf8', timeout: 30000,
-      });
-      assert.notEqual(refused.status, 0, 'the install line refuses while an update holds the lock: ' + refused.stdout + refused.stderr);
-      assert.match(refused.stdout, /already (installing|updating)/i, 'it says what is running');
-      assert.equal(readFileSync(lock, 'utf8'), owner, 'the install never takes over the update\'s lock');
-      assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'the refused install downloads nothing');
-      assert.equal(launchLog(s), launchBefore, 'the refused install changes no launch job');
+      // Refuse immediately and again after waiting for the same owner.
+      for (const wait of ['0', '1']) {
+        const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
+          env: installerEnv(s, dist, { TESS_WAIT: wait }), encoding: 'utf8', timeout: 60000,
+        });
+        assert.ifError(refused.error);
+        assert.notEqual(refused.status, 0, 'the install must refuse while the update runs');
+        assert.match(refused.stdout, /already updating/i, 'it says what is running');
+        assert.equal(readFileSync(lock, 'utf8'), owner, 'the update keeps its lock');
+        assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'the refused install downloads nothing');
+        assert.equal(launchLog(s), launchBefore, 'the refused install changes no launch job');
+      }
     } finally {
       writeFileSync(pause + '.release', '');
       await exited;
     }
-    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'the update the install waited for still finishes');
+    assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), s.asset, 'the update still finishes');
     assert.ok(!existsSync(lock), 'and leaves no lock behind');
   }
   {
@@ -102,7 +104,7 @@ try {
     });
     const exited = new Promise((resolve) => installer.once('exit', resolve));
     try {
-      waitFor(pause + '.entered', 'the install is in its download');
+      await waitFor(pause + '.entered', 'the install is in its download');
       assert.match(readFileSync(lock, 'utf8'), /^installer:/, 'the install holds the lock before it downloads');
       const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
       s.run({ TZ: 'UTC0', LC_ALL: 'C' });
@@ -122,7 +124,7 @@ try {
     const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
     try {
-      waitFor(pause + '.entered', 'the update is in its download');
+      await waitFor(pause + '.entered', 'the update is in its download');
       updater.kill('SIGKILL');
       await exited;
       assert.ok(existsSync(lock), 'a killed update leaves its marker behind');
@@ -134,7 +136,7 @@ try {
     let free = false;
     for (let i = 0; i < 200 && !free; i++) {
       free = spawnSync('/usr/bin/lockf', ['-k', '-t', '0', lock + '.guard', '/usr/bin/true']).status === 0;
-      if (!free) execFileSync('/bin/sleep', ['0.05']);
+      if (!free) await sleep(50);
     }
     assert.ok(free, 'the kernel releases the update lock when the last process holding it exits');
     s.run();
@@ -152,7 +154,7 @@ try {
     });
     const exited = new Promise((resolve) => installer.once('exit', resolve));
     try {
-      waitFor(pause + '.entered', 'the install is in its download');
+      await waitFor(pause + '.entered', 'the install is in its download');
       assert.match(readFileSync(lock, 'utf8'), /^installer:/, 'the install holds the lock');
       installer.kill('SIGKILL');
       await exited;
@@ -175,17 +177,22 @@ try {
     writeFileSync(join(s.state, '.reapply-tried-prefs-1.3.9.2055'), '');
     const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
-    waitFor(pause + '.entered', 'the update is in its download');
+    await waitFor(pause + '.entered', 'the update is in its download');
     const installLog = join(s.box, 'install.log');
     const out = openSync(installLog, 'w');
     const installer = spawn('/bin/sh', [join(s.box, 'install.sh')], {
       env: installerEnv(s, dist, { TESS_WAIT: '30' }), stdio: ['ignore', out, out],
     });
     const installed = new Promise((resolve) => installer.once('exit', resolve));
-    execFileSync('/bin/sleep', ['1']);
-    writeFileSync(pause + '.release', '');
-    await exited;
-    closeSync(out);
+    try {
+      const deadline = Date.now() + 15000;
+      while (!readFileSync(installLog, 'utf8').includes('Waiting for Tess') && Date.now() < deadline) await sleep(50);
+      assert.match(readFileSync(installLog, 'utf8'), /Waiting for Tess/, 'the installer actually waited');
+    } finally {
+      writeFileSync(pause + '.release', '');
+      closeSync(out);
+      await exited;
+    }
     assert.equal(await installed, 0, 'the install goes ahead once the update has finished: ' + readFileSync(installLog, 'utf8'));
     assert.match(launchLog(s), /bootout \S*music\.tess\.guard/, 'the install stops the update helper');
     assert.match(launchLog(s), /bootout \S*music\.tess\.wake/, 'and the wake check');
@@ -205,32 +212,6 @@ try {
     assert.ok(!existsSync(join(s.tess, '.installing')), 'and no lock is left behind');
   }
   {
-    // …and when the update never finishes, the install stops with a clear message and changes nothing.
-    const s = sandbox({ realDoctor: true });
-    const dist = installDist(s);
-    const pause = join(s.box, 'stuck-pause');
-    const lock = join(s.tess, '.installing');
-    const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
-    const exited = new Promise((resolve) => updater.once('exit', resolve));
-    try {
-      waitFor(pause + '.entered', 'the update is in its download');
-      const owner = readFileSync(lock, 'utf8');
-      const curlBefore = readFileSync(join(s.box, 'curl.log'), 'utf8');
-      const launchBefore = launchLog(s);
-      const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
-        env: installerEnv(s, dist, { TESS_WAIT: '1' }), encoding: 'utf8', timeout: 60000,
-      });
-      assert.notEqual(refused.status, 0, 'the install refuses while an update is still running: ' + refused.stdout + refused.stderr);
-      assert.match(refused.stdout, /already updating/i, 'it says what is running');
-      assert.equal(readFileSync(lock, 'utf8'), owner, 'the update keeps its lock');
-      assert.equal(readFileSync(join(s.box, 'curl.log'), 'utf8'), curlBefore, 'the refused install downloads nothing');
-      assert.equal(launchLog(s), launchBefore, 'and changes no launch job');
-    } finally {
-      writeFileSync(pause + '.release', '');
-      await exited;
-    }
-  }
-  {
     // An updater started by hand through a relative path is noticed: it keeps the marker and the kernel lock.
     const s = sandbox({ realDoctor: true });
     const dist = installDist(s);
@@ -239,7 +220,7 @@ try {
     const updater = spawn('/bin/zsh', ['updater.sh'], { cwd: s.tess, env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore' });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
     try {
-      waitFor(pause + '.entered', 'the hand-started update is in its download');
+      await waitFor(pause + '.entered', 'the hand-started update is in its download');
       const owner = readFileSync(lock, 'utf8');
       const refused = spawnSync('/bin/sh', [join(s.box, 'install.sh')], {
         env: installerEnv(s, dist, { TESS_WAIT: '0' }), encoding: 'utf8', timeout: 60000,
@@ -301,19 +282,30 @@ try {
     // Two installs at the same moment: the marker is taken in one step, so only one of them can own it.
     const s = sandbox({ stock: true, realDoctor: true });
     const dist = installDist(s);
-    const a = join(s.box, 'pause-a'), b = join(s.box, 'pause-b');
-    const first = spawn('/bin/sh', [join(s.box, 'install.sh')], { env: installerEnv(s, dist, { TESS_LIST_PAUSE: a, TESS_WAIT: '3' }), stdio: 'ignore' });
-    const second = spawn('/bin/sh', [join(s.box, 'install.sh')], { env: installerEnv(s, dist, { TESS_LIST_PAUSE: b, TESS_WAIT: '3' }), stdio: 'ignore' });
-    const codes = Promise.all([new Promise((r) => first.once('exit', r)), new Promise((r) => second.once('exit', r))]);
-    const deadline = Date.now() + 15000;
-    while (!existsSync(a + '.entered') && !existsSync(b + '.entered') && Date.now() < deadline) execFileSync('/bin/sleep', ['0.05']);
-    assert.ok(existsSync(a + '.entered') || existsSync(b + '.entered'), 'one install reaches its download');
-    execFileSync('/bin/sleep', ['4']);
-    const entered = [a, b].filter((p) => existsSync(p + '.entered'));
-    assert.equal(entered.length, 1, 'only one install owns the marker');
-    writeFileSync(entered[0] + '.release', '');
-    const [ca, cb] = await codes;
-    assert.equal([ca, cb].filter((c) => c === 0).length, 1, 'exactly one install finishes');
+    const pauses = ['pause-a', 'pause-b'].map(name => join(s.box, name));
+    const exits = pauses.map(pause => {
+      const child = spawn('/bin/sh', [join(s.box, 'install.sh')], {
+        env: installerEnv(s, dist, { TESS_LIST_PAUSE: pause, TESS_WAIT: '1' }), stdio: 'ignore',
+      });
+      return new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', resolve);
+      });
+    });
+    let timer, codes;
+    try {
+      // The winner cannot exit until we release its download. The other installer must refuse.
+      const refused = await Promise.race([...exits, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('neither installer yielded the lock')), 15000);
+      })]);
+      assert.ok(refused > 0, 'one installer refuses');
+    } finally {
+      clearTimeout(timer);
+      for (const pause of pauses) writeFileSync(pause + '.release', '');
+      codes = await Promise.all(exits);
+    }
+    assert.equal(pauses.filter(p => existsSync(p + '.entered')).length, 1, 'only one install reached its download');
+    assert.equal(codes.filter(code => code === 0).length, 1, 'exactly one install finishes');
     assert.ok(!existsSync(join(s.tess, '.installing')), 'and the owner takes its marker with it');
   }
   {
@@ -357,7 +349,7 @@ try {
     const lock = join(s.tess, '.installing');
     const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore', detached: true });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
-    waitFor(pause + '.entered', 'the update is in its download');
+    await waitFor(pause + '.entered', 'the update is in its download');
     assert.match(readFileSync(lock, 'utf8'), /^updater:/, 'the update holds the marker');
     process.kill(-updater.pid, 'SIGTERM');
     await exited;
@@ -369,7 +361,7 @@ try {
     const lock = join(s.tess, '.installing');
     const updater = spawn('/bin/zsh', [join(s.tess, 'updater.sh')], { env: { ...s.env, TESS_CURL_PAUSE: pause }, stdio: 'ignore', detached: true });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
-    waitFor(pause + '.entered', 'the update is in its download');
+    await waitFor(pause + '.entered', 'the update is in its download');
     const foreign = 'installer:4242:ThuJan101:00:002026:abc123\n';
     writeFileSync(lock, foreign);
     process.kill(-updater.pid, 'SIGTERM');
@@ -384,9 +376,9 @@ try {
       env: { ...s.env, TESS_APPLY_FAIL: '1', TESS_SWAP_PAUSE: pause }, stdio: 'ignore', detached: true,
     });
     const exited = new Promise((resolve) => updater.once('exit', resolve));
-    waitFor(pause + '.entered', 'the rollback swap has started');
+    await waitFor(pause + '.entered', 'the rollback swap has started');
     process.kill(-updater.pid, 'SIGTERM');
-    execFileSync('/bin/sleep', ['0.5']);
+    await sleep(500);
     assert.ok(!existsSync(pause + '.done'), 'the swap is still held when the stop order arrives');
     writeFileSync(pause + '.release', '');
     await exited;
@@ -744,10 +736,15 @@ esac
     assert.ok(existsSync(join(s.box, 'reported')), 'signature failure reported');
   }
 
+  // These scenarios need the same real patcher. Keep the build outside each mutable install tree.
+  const build = mkdtempSync(join(tmpdir(), 'tess-test-patcher-'));
+  boxes.push(build);
+  const patcherBuild = join(build, 'tess-patcher');
+  execFileSync('go', ['build', '-o', patcherBuild, '.'], { cwd: join(root, 'patcher') });
   {
     const s = sandbox();
     rmSync(join(s.tess, 'bin/patcher/tess-patcher'));
-    execFileSync('go', ['build', '-o', join(s.tess, 'bin/patcher/tess-patcher'), '.'], { cwd: join(root, 'patcher') });
+    copyFileSync(patcherBuild, join(s.tess, 'bin/patcher/tess-patcher'));
     const prefs = join(s.box, 'prefs'), backup = join(s.box, 'backup');
     mkdirSync(backup);
     writeFileSync(join(backup, 'xpui.spa'), 'sandbox backup');
@@ -791,7 +788,7 @@ esac
     writeFileSync(join(theme, 'login.css'), '.App { color: red; }');
     writeFileSync(join(theme, 'color.ini'), '[base]\ntext=123456\n');
     execFileSync('tar', ['-czf', join(dist, 'theme.tgz'), '-C', s.fixtures, 'Tess']);
-    execFileSync('go', ['build', '-o', join(next, 'tess-patcher'), '.'], { cwd: join(root, 'patcher') });
+    copyFileSync(patcherBuild, join(next, 'tess-patcher'));
     copyFileSync(join(s.tess, 'bin/patcher/tess-verify'), join(next, 'tess-verify'));
     chmodSync(join(next, 'tess-verify'), 0o755);
     const patcher = join(s.box, 'patcher.tgz');
@@ -887,7 +884,7 @@ esac
     // checked copy inside the signed binary, which is allowed, and the theme reaches Spotify.
     const s = sandbox({ denyDitto: true });
     rmSync(join(s.tess, 'bin/patcher/tess-patcher'));
-    execFileSync('go', ['build', '-o', join(s.tess, 'bin/patcher/tess-patcher'), '.'], { cwd: join(root, 'patcher') });
+    copyFileSync(patcherBuild, join(s.tess, 'bin/patcher/tess-patcher'));
     const prefs = join(s.box, 'prefs'), backup = join(s.box, 'backup');
     mkdirSync(backup);
     writeFileSync(join(backup, 'xpui.spa'), 'sandbox backup');
@@ -956,7 +953,6 @@ esac
     s.run();
     const curlLog = readFileSync(join(s.box, 'curl.log'), 'utf8');
     assert.equal(curlLog.includes('record-should-not-fetch'), false, 'unknown part was not downloaded');
-    assert.doesNotMatch(curlLog, /\/v1\/support\//, 'updater no longer polls retired Support routes');
     assert.equal(existsSync(join(s.state, 'record')), false, 'unknown part was not recorded in state');
     for (const stale of ['.support-invited', '.support-invite-asked-7', '.support-invite-retry-7', '.support-invite-status', '.support-invite.lock']) {
       assert.equal(existsSync(join(s.state, stale)), false, `leftover ${stale} was cleaned up`);

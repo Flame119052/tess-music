@@ -52,16 +52,10 @@ const theme = `
 `;
 
 const song = (n) => ({ uri: 'spotify:track:' + n, name: n, metadata: { title: n, image_url: 'spotify:image:' + n } });
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function spotify() {
   const events = new EventEmitter();
   const api = { _state: { item: null, isPaused: true, duration: 0 }, _events: events, seekTo() {} };
-  const timers = new Set();
-  const every = (fn, ms) => { const id = setInterval(fn, ms); timers.add(id); return id; };
-  // the wrapper retries for ever until it finds a player; closing the page has to end that
-  let open = true;
-  const later = (fn, ms) => setTimeout(() => { if (open) fn(); }, ms);
   const missed = [];
   const listenable = (target, onDispatch) => {
     const listeners = new Map();
@@ -72,9 +66,9 @@ function spotify() {
   };
   const doc = listenable({ hidden: false });
   const page = vm.createContext({
-    console, performance, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false, document: doc,
+    console, Date, performance, shown: [], shownLyrics: [], shownVideo: [], Event, onDispose() {}, stale: () => false, document: doc,
     np: { classList: { remove() {} } }, q: () => ({}), linesEl: {}, noteEl: {}, lyricEdits: {}, lrcLibLines: async () => null,
-    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout: later, clearTimeout, clearInterval, setInterval: every, every: (ms, fn) => every(() => { if (!doc.hidden) fn(); }, ms),
+    trackCanvasCache: new Map(), artistCanvas: async () => '', libCoverCache: new Map(), resolveMissingCovers() {}, setTimeout, clearTimeout, clearInterval, setInterval, every: (ms, fn) => setInterval(() => { if (!doc.hidden) fn(); }, ms),
     waitFor: () => new Promise(() => {}), localStorage: { getItem: () => null },
     route: () => '/', onRoute() {}, syncState() {}, npOpen: false, renderFlow() {}, markDjCard() {}, libItems: [], loadLibrary() {}, addMenuItem() {}, followLibrary() {},
     updateLyrics() {}, placeSideArm() {}, checkBarDrift() {}, syncProgress() {}, animateBarProgress() {},
@@ -107,12 +101,23 @@ function spotify() {
     },
     videoLookupKnown: () => { page.Spicetify.GraphQL.Definitions.canvas = {}; },
     detailsArrive: (metadata) => { api._state.item.metadata = metadata; },
-    close: () => { open = false; timers.forEach(clearInterval); },
   };
 }
-const scenario = (name, run) => test(name, async () => { const s = spotify(); try { await run(s); } finally { s.close(); } });
+const scenario = (name, run) => test(name, async (t) => {
+  // The wrapper retries until the player appears. Let promise continuations run between timer ticks.
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const wait = async (ms) => {
+    for (let left = ms; left > 0; left -= 10) {
+      await new Promise(setImmediate);
+      clock.tick(Math.min(left, 10));
+    }
+    await new Promise(setImmediate);
+  };
+  await run(spotify(), wait);
+});
 
-scenario('Tess starts first, then Spotify finishes loading: every song shows', async (s) => {
+scenario('Tess starts first, then Spotify finishes loading: every song shows', async (s, wait) => {
   s.startTess();
   s.playerReady();
   s.finishLoading();
@@ -126,7 +131,7 @@ scenario('Tess starts first, then Spotify finishes loading: every song shows', a
   assert.deepEqual(s.missed, [], 'songs the wrapper announced are not announced twice');
 });
 
-scenario('Spotify finishes loading first: every song shows, once', async (s) => {
+scenario('Spotify finishes loading first: every song shows, once', async (s, wait) => {
   s.playerReady();
   s.finishLoading();
   s.startTess();
@@ -138,7 +143,7 @@ scenario('Spotify finishes loading first: every song shows, once', async (s) => 
 });
 
 // A song that changed behind a hidden window must not leave the missed-song check switched off (#279, #220).
-scenario('a missed song is still caught after another one changed while the window was hidden', async (s) => {
+scenario('a missed song is still caught after another one changed while the window was hidden', async (s, wait) => {
   s.playerReady();
   s.finishLoading();
   s.startTess();
@@ -153,7 +158,7 @@ scenario('a missed song is still caught after another one changed while the wind
   assert.equal(s.shown.title, 'two');
 });
 
-scenario('a song already loaded when the wrapper connects shows without waiting for the next one', async (s) => {
+scenario('a song already loaded when the wrapper connects shows without waiting for the next one', async (s, wait) => {
   s.startTess();
   s.alreadyPlaying(song('one'));
   s.playerReady();
@@ -163,7 +168,7 @@ scenario('a song already loaded when the wrapper connects shows without waiting 
   assert.deepEqual(s.missed, ['tess:song'], 'Home hears about it too');
 });
 
-scenario('the wrapper never finds the player: Tess connects it', async (s) => {
+scenario('the wrapper never finds the player: Tess connects it', async (s, wait) => {
   s.playerReady();
   s.startTess();
   await wait(60);
@@ -173,7 +178,7 @@ scenario('the wrapper never finds the player: Tess connects it', async (s) => {
   assert.equal(s.shown.length, 1000);
 });
 
-scenario('details that arrive after the song still show', async (s) => {
+scenario('a blank title for a loaded song lasts only until the quick check, not the 2 s backup', async (s, wait) => {
   s.playerReady();
   s.finishLoading();
   s.startTess();
@@ -183,26 +188,10 @@ scenario('details that arrive after the song still show', async (s) => {
   assert.equal(s.shown.title, '');
   s.detailsArrive({ title: 'one' });
   await wait(350);
-  assert.equal(s.shown.title, 'one');
+  assert.equal(s.shown.title, 'one', 'the 250 ms check picked up the title');
 });
 
-scenario('a blank title for a loaded song lasts only until the quick check, not the 2 s backup', async (s) => {
-  s.playerReady();
-  s.finishLoading();
-  s.startTess();
-  await wait(60);
-  s.play({ uri: 'spotify:track:one', metadata: {} });
-  await wait(100);
-  assert.equal(s.shown.title, '');
-  const t0 = Date.now();
-  s.detailsArrive({ title: 'one' });
-  while (s.shown.title !== 'one' && Date.now() - t0 < 2500) await wait(10);
-  const ms = Date.now() - t0;
-  assert.equal(s.shown.title, 'one', `late details did not show within ${ms} ms`);
-  assert.ok(ms <= 450, `a blank title lasted ${ms} ms; expected a quick check within 250 ms`);
-});
-
-scenario('paused and hidden windows do not poll for late details, and catch up when they return', async (s) => {
+scenario('paused and hidden windows do not poll for late details, and catch up when they return', async (s, wait) => {
   s.playerReady();
   s.finishLoading();
   s.startTess();
@@ -231,7 +220,7 @@ scenario('paused and hidden windows do not poll for late details, and catch up w
   assert.equal(s.shown.title, 'two', 'showing the window catches the details that arrived while hidden');
 });
 
-scenario('an artist that arrives after the title still shows', async (s) => {
+scenario('an artist that arrives after the title still shows', async (s, wait) => {
   s.playerReady();
   s.finishLoading();
   s.startTess();
@@ -244,7 +233,7 @@ scenario('an artist that arrives after the title still shows', async (s) => {
   assert.equal(s.page.shown.length, before + 1);
 });
 
-scenario('lyrics and video asked for before Spotify can answer are asked for again', async (s) => {
+scenario('lyrics and video asked for before Spotify can answer are asked for again', async (s, wait) => {
   const failures = [];
   const note = (e) => failures.push(String(e));
   process.on('unhandledRejection', note);
@@ -267,7 +256,7 @@ scenario('lyrics and video asked for before Spotify can answer are asked for aga
   } finally { process.off('unhandledRejection', note); }
 });
 
-scenario('the video shows when Spotify gets ready for it in two steps', async (s) => {
+scenario('the video shows when Spotify gets ready for it in two steps', async (s, wait) => {
   s.playerReady();
   s.startTess();
   s.play(song('one'));
@@ -281,7 +270,7 @@ scenario('the video shows when Spotify gets ready for it in two steps', async (s
   assert.equal(s.page.shownVideo.at(-1), 'video-one');
 });
 
-scenario('lyrics already on screen stay there while Spotify gets ready', async (s) => {
+scenario('lyrics already on screen stay there while Spotify gets ready', async (s, wait) => {
   s.page.lrcLibLines = async () => [{ start: 0, end: 1000, text: 'from elsewhere' }];
   s.playerReady();
   s.startTess();
@@ -296,7 +285,7 @@ scenario('lyrics already on screen stay there while Spotify gets ready', async (
   assert.equal(s.page.shownLyrics.length, loads);
 });
 
-scenario('nothing playing stays quiet', async (s) => {
+scenario('nothing playing stays quiet', async (s, wait) => {
   s.playerReady();
   s.finishLoading();
   s.startTess();
