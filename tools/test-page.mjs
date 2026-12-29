@@ -2638,6 +2638,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(queued, [false, false], 'adding and evicting lens maps are internal to the glass');
     }),
+    it('glass: search loses its filter only behind the opaque player and gets it back on close', 'normal', async (page) => {
+      const filter = 'getComputedStyle(document.querySelector("#global-nav-bar form[role=search]")).backdropFilter';
+      assert.ok(await page.until(`${filter}.startsWith("url")`), 'the search lens is ready');
+      assert.match(await page.run(`(document.querySelector("#tess-bar .tb-lyrics").click(), ${filter})`), /^url/, 'the lens stays during opening');
+      assert.ok(await page.until(`${filter} === "none"`, 2000), 'the hidden lens stops drawing');
+      assert.equal(await page.run('getComputedStyle(document.querySelector(".tn-bg")).opacity'), '1');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      assert.match(await page.run(filter), /^url/, 'the lens is back before the closing fade');
+    }),
     it('glass: a search form in the top nav that gains role="search" is dressed by the next frame', 'normal', async (page) => {
       await page.run(`(() => {
         const old = document.querySelector('#global-nav-bar form');

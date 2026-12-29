@@ -3261,6 +3261,14 @@ html.tess #tess-np .tn-pill.tess-liquid { position: absolute; }
 html.tess #global-nav-bar form[role="search"].tess-liquid::before {
   display: none;
 }
+/* The search field sits behind the opaque full-screen player. Keep the glass throughout
+   the 340 ms opening fade and restore it as soon as the player starts closing. */
+@supports (transition-behavior: allow-discrete) {
+  html.tess.tess-np-open #global-nav-bar form[role="search"].tess-liquid {
+    backdrop-filter: none !important;
+    transition: backdrop-filter 0s 380ms allow-discrete;
+  }
+}
 /* Spotify 1.3.9's (hidden) player row paints a solid band along the bottom; keep it clear */
 html.tess [data-tess-bar-host] {
   background: transparent !important;

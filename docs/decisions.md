@@ -1853,3 +1853,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   skip writing history only if the current array was saved successfully and the stored text still matches.
   This lets a failed save retry and restores a missing or changed copy on the next turn. With 400 entries,
   60 wheel events in the test made 300 storage reads in place of 300 writes and 10.6 million serialized characters.
+- **D-273 · 29 Dec 2026 · Search glass under the full-screen player (#58)** — The player covers the search
+  field. Drop its lens after 380 ms so the 340 ms fade has time to finish. Restore it at the start of closing.
+  Browsers without delayed discrete transitions keep the lens. This saved GPU time in the Vinyl test while
+  leaving the record, word fills and visible glass alone. Lyrics without Vinyl showed little change.
