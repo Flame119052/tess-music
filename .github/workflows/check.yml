@@ -100,7 +100,7 @@ jobs:
           # Rescue builds a separate verifier in its own sandbox and spends time
           # waiting for child processes. It can overlap the patcher tests.
           run_bg rescue node tools/test-rescue.mjs
-          run_bg updater node tools/test-updater.mjs
+          run_bg updater node tools/test-updater.mjs --updates
           run_bg cycle bash -c '
             set -euo pipefail
             node tools/test-upgrade.mjs
@@ -119,18 +119,6 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Identify the Mini test toolchain
-        id: mini
-        run: |
-          set -euo pipefail
-          toolchain=$({ sw_vers; xcrun swiftc --version; xcrun --show-sdk-version; echo "${ImageVersion:-}"; } | shasum -a 256 | cut -d' ' -f1)
-          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "TESS_MINI_TEST_DIR=$RUNNER_TEMP/mini-tests" >> "$GITHUB_ENV"
-      - name: Reuse the compiled Mini tests
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/mini-tests
-          key: mini-tests-v1-${{ runner.arch }}-${{ steps.mini.outputs.toolchain }}-${{ hashFiles('mini/*.swift', 'tools/*mini*.mjs', '.github/workflows/check.yml') }}
       - run: node tools/build.mjs
       - name: Mini, WebGL, permission and wake tests
         env:
@@ -217,6 +205,7 @@ jobs:
             echo "Installer fixtures unchanged"
             exit 0
           fi
+          run_bg locks node tools/test-updater.mjs --locks
           run_bg install bash -c '
             set -euo pipefail
             node tools/test-install.mjs
@@ -232,7 +221,7 @@ jobs:
             node tools/test-uninstall.mjs
           '
           fail=0
-          for g in install shell; do wait_bg "$g" || fail=1; done
+          for g in install shell locks; do wait_bg "$g" || fail=1; done
           exit "$fail"
 
   unit:
