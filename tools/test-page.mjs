@@ -5266,37 +5266,6 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     })),
-    // Spotify's own bar links the song's names and has the song menu on right-click; Tess's bar had neither.
-    it('the song\u2019s names open their pages and right-click asks Spotify for its song menu', 'normal', async (page) => {
-      const { click } = hands(page);
-      const pushes = () => page.run(`(__fake.logs || []).filter((l) => l.startsWith('push'))`);
-      const titleBefore = await page.run(title);
-      await page.run('__fake.logs = []');
-      await click('#tess-bar .tb-sub a');
-      assert.deepEqual(await pushes(), ['push /artist/artt1']);
-      await click('#tess-bar .tb-title a');
-      assert.deepEqual((await pushes()).slice(1), ['push /album/albt1']);
-      assert.equal(await page.run(title), titleBefore, 'the words are the same');
-      await click('#tess-bar .tb-lyrics');
-      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 2000));
-      await settle(page, 700);
-      await click('#tess-np .tn-text p a');
-      assert.ok(await page.until('!document.getElementById("tess-np").classList.contains("open")', 2000), 'the player makes way for the page');
-      assert.deepEqual((await pushes()).slice(2), ['push /artist/artt1']);
-      const rightClick = `document.querySelector('#tess-bar .tb-title').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 500 }))`;
-      await page.run(`(() => { const w = document.querySelector('[data-testid^="now-playing-widget"]');
-        window.__asked = 0;
-        w.addEventListener('contextmenu', (e) => { e.preventDefault(); __asked++; document.body.insertAdjacentHTML('beforeend', '<div id="context-menu">Spotify menu</div>'); }); })()`);
-      await page.run(rightClick);
-      await wait(400);
-      assert.equal(await page.run('__asked'), 1, 'Spotify is asked for its menu');
-      assert.equal(await page.run('document.getElementById("tess-menu").hidden'), true, 'and Tess adds none of its own');
-      // a Spotify that does not answer leaves Tess's small menu
-      await page.run(`document.getElementById('context-menu').remove(); document.querySelector('[data-testid^="now-playing-widget"]').remove()`);
-      await page.run(rightClick);
-      assert.ok(await page.until('!document.getElementById("tess-menu").hidden', 2000));
-      assert.ok(await page.run('[...document.querySelectorAll("#tess-menu button")].some((b) => b.textContent === "Add to queue")'));
-    }),
     // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
     ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -5687,6 +5656,37 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(m.edge > 0 && !m.cut, 'the resting fade ends between words');
       assert.ok(Math.abs(m.offset) <= 1, `after 2.5s it still rests on the column's edge (${m.offset})`);
       assert.match(m.mask, /^linear-gradient\(90deg, (transparent|rgba\(0, 0, 0, 0\)).*(transparent|rgba\(0, 0, 0, 0\))[^,]*\)$/, 'both edges fade');
+    }),
+    // Spotify's own bar links the song's names and has the song menu on right-click; Tess's bar had neither.
+    it('the song\u2019s names open their pages and right-click asks Spotify for its song menu', 'normal', async (page) => {
+      const { click } = hands(page);
+      const pushes = () => page.run(`(__fake.logs || []).filter((l) => l.startsWith('push'))`);
+      const titleBefore = await page.run(title);
+      await page.run('__fake.logs = []');
+      await click('#tess-bar .tb-sub a');
+      assert.deepEqual(await pushes(), ['push /artist/artt1']);
+      await click('#tess-bar .tb-title a');
+      assert.deepEqual((await pushes()).slice(1), ['push /album/albt1']);
+      assert.equal(await page.run(title), titleBefore, 'the words are the same');
+      await click('#tess-bar .tb-lyrics');
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 2000));
+      await settle(page, 700);
+      await click('#tess-np .tn-text p a');
+      assert.ok(await page.until('!document.getElementById("tess-np").classList.contains("open")', 2000), 'the player makes way for the page');
+      assert.deepEqual((await pushes()).slice(2), ['push /artist/artt1']);
+      const rightClick = `document.querySelector('#tess-bar .tb-title').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 500 }))`;
+      await page.run(`(() => { const w = document.querySelector('[data-testid^="now-playing-widget"]');
+        window.__asked = 0;
+        w.addEventListener('contextmenu', (e) => { e.preventDefault(); __asked++; document.body.insertAdjacentHTML('beforeend', '<div id="context-menu">Spotify menu</div>'); }); })()`);
+      await page.run(rightClick);
+      await wait(400);
+      assert.equal(await page.run('__asked'), 1, 'Spotify is asked for its menu');
+      assert.equal(await page.run('document.getElementById("tess-menu").hidden'), true, 'and Tess adds none of its own');
+      // a Spotify that does not answer leaves Tess's small menu
+      await page.run(`document.getElementById('context-menu').remove(); document.querySelector('[data-testid^="now-playing-widget"]').remove()`);
+      await page.run(rightClick);
+      assert.ok(await page.until('!document.getElementById("tess-menu").hidden', 2000));
+      assert.ok(await page.run('[...document.querySelectorAll("#tess-menu button")].some((b) => b.textContent === "Add to queue")'));
     }),
     // ---------- artwork is shown as it is: nothing drawn over the still cover (#268, the owner's word) ----------
     it('the bar, playlist header and full-screen covers show the source picture pixel for pixel', 'layout', async (page) => {
