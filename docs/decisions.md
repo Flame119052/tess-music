@@ -621,6 +621,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   because older ones promised a switch macOS may not list. `tess status` shows the latest release seen, the installed
   theme files and the running release separately, "unknown" without fresh proof. Considered and cut: rechecking on a
   timer, a status file between card and helper, and a banner inside Spotify. (#28)
+- **D-286 · 29 Dec 2026 · Agent** — In ⌘K, Shift+Return or Shift-click queues the song and keeps search open, with
+  a hint beside the others. The words "settings" and "update", and only those whole words, offer Tess's settings and
+  the update check. *Songs with those words in their names must still search as before.* (#394)
 
 ## Releases and process
 

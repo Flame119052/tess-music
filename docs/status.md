@@ -68,6 +68,10 @@ window's own buttons over side A, side B on the real pages, a real song's video,
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
 Home (D-229, D-230). Checked on the stand-in page only. Still to judge in real Spotify: the look and the cost.
+## Queue from search, 29 Dec 2026
+
+In review: ⌘K queues a song with Shift+Return and finds settings and updates (#394). Checked on the stand-in page only.
+
 ## Buttons that did the wrong thing (27 Dec 2026, in review)
 
 The plus could press Spotify's "Hide in this playlist" and skip the song; full-screen Shuffle and Repeat never looked

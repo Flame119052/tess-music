@@ -5716,6 +5716,27 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       }
       if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== colour\n${report.join('\n')}\n`);
     }),
+    it('search adds a song to the queue with Shift+Return and finds settings and updates', 'normal', async (page) => {
+      const type = async (words, row) => {
+        await page.run(`(() => { const i = document.querySelector('#tess-spot input'); i.value = '${words}'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        assert.ok(await page.until(`[...document.querySelectorAll('#tess-spot .ts-row')].some((r) => r.dataset.name === '${row}')`, 3000), row);
+      };
+      const press = (more) => page.run(`document.querySelector('#tess-spot input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ${more} }))`);
+      const added = () => page.run('(__fake.logs || []).filter((l) => /addToQueue/.test(l)).length');
+      await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))');
+      await type('test', 'Test Album One');
+      await press('shiftKey: true');
+      await wait(300);
+      assert.equal(await added(), 0, 'an album is not queued');
+      await type('midnight', 'Midnight City Lights');
+      await press('shiftKey: true');
+      assert.ok(await page.until('(__fake.logs || []).some((l) => /addToQueue/.test(l))', 3000), 'the song is added');
+      assert.equal(await page.run('document.getElementById("tess-spot").hidden'), false, 'and the search stays open');
+      await type('update', 'Check for updates');
+      await type('settings', 'Tess Music settings');
+      await press('');
+      assert.ok(await page.until('(__fake.logs || []).some((l) => l === "push /preferences")', 3000), 'settings open');
+    }),
     // ---------- the second round of review (#268) ----------
     ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`panel, bar, greeting and Dial at ${width}`, 'layout', async (page) => {
       await size(page, width);

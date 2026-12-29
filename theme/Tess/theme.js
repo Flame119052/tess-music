@@ -11646,7 +11646,7 @@ Object.defineProperty(window, 'TessTour', {
       <div class="ts-panel" role="dialog" aria-label="Search">
         <label class="ts-field"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg><input placeholder="Search songs, artists, albums, playlists" aria-label="Search"><kbd>esc</kbd></label>
         <div class="ts-results" role="listbox"></div>
-        <div class="ts-foot"><span><kbd>\u2191</kbd><kbd>\u2193</kbd> move</span><span><kbd>\u21b5</kbd> play song / open</span><span><kbd>${window.__tessWin ? 'Ctrl' : '\u2318'}</kbd><kbd>\u21b5</kbd> play</span></div>
+        <div class="ts-foot"><span><kbd>\u2191</kbd><kbd>\u2193</kbd> move</span><span><kbd>\u21b5</kbd> play song / open</span><span><kbd>${window.__tessWin ? 'Ctrl' : '\u2318'}</kbd><kbd>\u21b5</kbd> play</span><span><kbd>\u21e7</kbd><kbd>\u21b5</kbd> add to queue</span></div>
       </div>
     </div>`));
   const spotInput = q(spot, 'input');
@@ -11674,7 +11674,7 @@ Object.defineProperty(window, 'TessTour', {
       q(row, 'small').textContent = it.sub;
       q(row, '.ts-kind').textContent = it.kind;
       row.onmouseenter = () => { spotSel = i; spotList.querySelectorAll('.ts-row').forEach((r, k) => r.setAttribute('aria-selected', String(k === i))); };
-      row.onclick = (e) => actSpot(it, e.metaKey || e.ctrlKey);
+      row.onclick = (e) => (e.shiftKey ? queueSpot(it) : actSpot(it, e.metaKey || e.ctrlKey));
       return row;
     }));
     if (!spotItems.length && spotInput.value.trim()) spotList.appendChild(el('<p class="ts-empty">No results</p>'));
@@ -11709,10 +11709,20 @@ Object.defineProperty(window, 'TessTour', {
     if (/^(tess|tour|welcome|help|side [ab]|what.?s new)/i.test(term.trim())) spotItems.unshift(
       { uri: '', name: 'Show me around Tess', sub: 'Side B: a walk round the real controls', kind: 'Tess', img: '', act: guide },
       { uri: '', name: 'Play with Tess', sub: 'Side A: the welcome, again', kind: 'Tess', img: '', act: () => whatsNew(true) });
+    // settings and updates without the trip through the account menu; whole words only, or a song could not be searched
+    if (/^(tess( music)?( settings)?|settings|preferences)$/i.test(term.trim())) spotItems.unshift({ uri: '', name: 'Tess Music settings', sub: 'Looks, updates and help', kind: 'Tess', img: '', act: openSettings });
+    if (/^(check for )?updates?$/i.test(term.trim())) spotItems.unshift({ uri: '', name: 'Check for updates', sub: `Tess ${window.__tessVersion || 'dev'}`, kind: 'Tess', img: '', act: () => checkForUpdates(document.createElement('button')) });
     // last row: Spotify's full search page for everything else (songs lists, podcasts, profiles, genres)
     if (term.trim()) spotItems.push({ uri: '', name: `See all results for \u201c${term.trim()}\u201d`, sub: 'Opens Spotify search', kind: '', img: '', all: term.trim() });
     spotSel = 0;
     drawSpot();
+  }
+  // the search stays open, so several songs can be lined up one after another
+  async function queueSpot(it) {
+    if (!/^spotify:(track|episode):/.test(it?.uri || '')) return;
+    const added = await window.TessLink?.queue.add([{ uri: it.uri }]);
+    window.TessLink?.ui.notify(added ? `Added to queue: ${it.name}` : 'Couldn\u2019t add that to the queue.');
+    spotInput.focus();
   }
   function actSpot(it, playNow) {
     if (!it) return;
@@ -11732,7 +11742,11 @@ Object.defineProperty(window, 'TessTour', {
       spotSel = (spotSel + (e.key === 'ArrowDown' ? 1 : -1) + spotItems.length) % spotItems.length;
       drawSpot();
       spotList.children[spotSel]?.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter') { e.preventDefault(); actSpot(spotItems[spotSel], e.metaKey || e.ctrlKey); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (e.shiftKey) queueSpot(spotItems[spotSel]);
+      else actSpot(spotItems[spotSel], e.metaKey || e.ctrlKey);
+    }
     else if (e.key === 'Escape') { e.preventDefault(); closeSpot(); }
   });
   listen(spot, 'pointerdown', (e) => { if (e.target === spot) closeSpot(); });
