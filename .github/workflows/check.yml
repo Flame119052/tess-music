@@ -39,6 +39,18 @@ jobs:
           cache-dependency-path: patcher/go.sum
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Identify the Mini test toolchain
+        id: mini
+        run: |
+          set -euo pipefail
+          toolchain=$({ sw_vers; xcrun swiftc --version; xcrun --show-sdk-version; echo "${ImageVersion:-}"; } | shasum -a 256 | cut -d' ' -f1)
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+          echo "TESS_MINI_TEST_DIR=$RUNNER_TEMP/mini-tests" >> "$GITHUB_ENV"
+      - name: Reuse the compiled Mini tests
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mini-tests
+          key: mini-tests-v1-${{ runner.arch }}-${{ steps.mini.outputs.toolchain }}-${{ hashFiles('mini/*.swift', 'tools/*mini*.mjs', '.github/workflows/check.yml') }}
       - name: Fetch the stable channel (a notice if it has no installer yet, not a failure)
         run: git fetch --depth=1 origin stable:refs/remotes/origin/stable || true
       - name: Build theme, verify loader perf budget, and warm Go build cache
@@ -48,7 +60,7 @@ jobs:
           # Run the 5 ms loader perf budget check alone before background streams start.
           node tools/test-loader-perf.mjs
           (cd patcher && go build . ./tessverify)
-      - name: Safety gate, verifier, patcher, updater, rescue and upgrade tests
+      - name: Safety gate, verifier, patcher, installer, updater, rescue, Mini and WebGL tests
         env:
           PR_BASE: ${{ !github.event.created && github.event.before || '' }}
         run: |
@@ -77,8 +89,12 @@ jobs:
             ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
             ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
           then
-            tools/check-safety.sh
-            exit 0
+            run_bg safety tools/check-safety.sh
+            run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
+            run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
+            fail=0
+            for g in safety webgl mini; do wait_bg "$g" || fail=1; done
+            exit "$fail"
           fi
 
           run_bg safety bash -c '
@@ -94,6 +110,7 @@ jobs:
               [ "$(shasum -a 256 "$RUNNER_TEMP/tess-verify" | cut -d" " -f1)" = "$pin" ] || { echo "installer/verify/<sha> is stale; rebuild it, commit it under its hash, and update VERIFY_SHA"; exit 1; }
               go build ./... && go vet ./src/cmd/ && go test ./...
             )
+            WEBGL_ONLY=1 node tools/test-page.mjs
             node tools/test-rescue.mjs
           '
           run_bg updater node tools/test-updater.mjs
@@ -103,72 +120,12 @@ jobs:
             node tools/test-login-cycle.mjs
             node tools/test-swap-recovery.mjs
           '
-          fail=0
-          for g in safety updater cycle; do wait_bg "$g" || fail=1; done
-          exit "$fail"
-
-  sandboxes:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - name: Identify the Mini test toolchain
-        id: mini
-        run: |
-          set -euo pipefail
-          toolchain=$({ sw_vers; xcrun swiftc --version; xcrun --show-sdk-version; echo "${ImageVersion:-}"; } | shasum -a 256 | cut -d' ' -f1)
-          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "TESS_MINI_TEST_DIR=$RUNNER_TEMP/mini-tests" >> "$GITHUB_ENV"
-      - name: Reuse the compiled Mini tests
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/mini-tests
-          key: mini-tests-v1-${{ runner.arch }}-${{ steps.mini.outputs.toolchain }}-${{ hashFiles('mini/*.swift', 'tools/*mini*.mjs', '.github/workflows/check.yml') }}
-      - run: node tools/build.mjs
-      - name: Browser, Mini, permissions and installer fixtures
-        env:
-          PR_BASE: ${{ !github.event.created && github.event.before || '' }}
-        run: |
-          set -euo pipefail
-          run_bg() {
-            local name=$1; shift
-            local log="$RUNNER_TEMP/$name.log"
-            ( started=$SECONDS; rc=0; "$@" || rc=$?; echo "$name took $((SECONDS-started))s"; exit "$rc" ) >"$log" 2>&1 &
-            eval "pid_$name=$!"
-          }
-          wait_bg() {
-            local name=$1 rc=0
-            eval "wait \$pid_$name" || rc=$?
-            echo "=== $name (exit $rc) ==="
-            cat "$RUNNER_TEMP/$name.log"
-            return $rc
-          }
-
-          run_bg webgl env WEBGL_ONLY=1 node tools/test-page.mjs
-          run_bg mini bash -e -c 'node tools/test-mini-gate.mjs; node tools/test-mini-playback.mjs'
-          # These PRs change only theme inputs, page tests or notes. The installer
-          # sandboxes use their own fake theme. Run everything on main, mixed changes
-          # or a missing base. Check both sides of renames out of a sensitive path.
-          if [[ -n "$PR_BASE" ]] && git diff --quiet --no-renames "$PR_BASE" HEAD -- . \
-            ':(exclude,glob)docs/**/*.md' ':(exclude)DESIGN.md' ':(exclude)AGENTS.md' \
-            ':(exclude,glob)theme/Tess/src/*.js' ':(exclude,glob)theme/Tess/src/*.css' \
-            ':(exclude)theme/Tess/theme.js' ':(exclude)theme/Tess/user.css' \
-            ':(exclude)theme/Tess/login.css' ':(exclude)theme/notes.json' \
-            ':(exclude)tools/test-page.mjs' ':(exclude)tools/page/spotify.js' ':(exclude)tools/page/browser.mjs'
-          then
-            fail=0
-            for g in webgl mini; do wait_bg "$g" || fail=1; done
-            exit "$fail"
-          fi
-          run_bg install node tools/test-install.mjs
           run_bg perm bash -c '
             set -euo pipefail
             node tools/test-permission.mjs
             node tools/test-wake.mjs
             node tools/test-rescue-control.mjs
+            node tools/test-install.mjs
           '
           run_bg shell bash -c '
             set -euo pipefail
@@ -179,10 +136,12 @@ jobs:
             node tools/test-forwarder-gate.mjs
             node tools/test-uninstall.mjs
             node --test --test-concurrency=4 tools/test-install-failures.mjs
+            node tools/test-mini-gate.mjs
+            node tools/test-mini-playback.mjs
           '
           fail=0
-          for g in webgl mini install perm shell; do wait_bg "$g" || fail=1; done
-          exit "$fail"
+          for g in safety updater cycle perm shell; do wait_bg "$g" || fail=1; done
+          exit $fail
 
   unit:
     runs-on: ubuntu-latest
@@ -229,7 +188,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     if: always()
-    needs: [macos, sandboxes, unit, page]
+    needs: [macos, unit, page]
     steps:
       - name: Require every check job to pass
         env:
