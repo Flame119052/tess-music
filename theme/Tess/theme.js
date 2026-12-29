@@ -5214,6 +5214,9 @@ Object.defineProperty(window, 'TessTour', {
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   const later = (ms, fn) => setTimeout(() => { if (!disposed) fn(); }, ms);
   const idle = (fn) => requestIdleCallback(() => { if (!disposed) fn(); }, { timeout: 2000 });
+  const calmMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // a jump to a section glides, unless the Mac asks for less motion: an asked-for 'smooth' outranks the CSS rule
+  const glide = () => (calmMotion() ? 'auto' : 'smooth');
   // Some of Spotify's services can accept a question and never answer it.
   const within = (ms, answer) => {
     let timer;
@@ -5915,7 +5918,7 @@ Object.defineProperty(window, 'TessTour', {
     section.querySelector('h2').after(meta);
     sections[0].before(section);
     onDispose(() => section.remove());
-    if (pendingThemeScroll) { pendingThemeScroll = false; section.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (pendingThemeScroll) { pendingThemeScroll = false; section.scrollIntoView({ behavior: glide(), block: 'start' }); }
   }
   // Installs from 0.1.0 have a loader that can only update the look, not Tess's other parts. They need the install
   // line once more; after that every part updates itself.
@@ -5930,7 +5933,7 @@ Object.defineProperty(window, 'TessTour', {
     pendingThemeScroll = true;
     hooks.closeNP();
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
-    else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); pendingThemeScroll = false; }
+    else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: glide(), block: 'start' }); pendingThemeScroll = false; }
   }
   onDraw(buildThemeSection, { roots: ['[data-settings-row]'], selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
 
@@ -6653,7 +6656,7 @@ Object.defineProperty(window, 'TessTour', {
     for (const g of groups) {
       const b = el(`<button><span class="ico" style="--c:${g.colour}">${settingsIcons()[g.icon]}</span><span></span></button>`);
       b.lastChild.textContent = g.name;
-      b.onclick = () => g.first.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      b.onclick = () => g.first.scrollIntoView({ behavior: glide(), block: 'start' });
       g.button = b;
       nav.appendChild(b);
     }
@@ -11302,23 +11305,50 @@ Object.defineProperty(window, 'TessTour', {
   let lastMarkSig = '';
   onDraw(placeTimeline, { roots: ['#Desktop_LeftSidebar_Id'] });
   placeTimeline();
+  // A view transition covers the window with pictures of itself, so a press during one lands on none of the
+  // controls and was lost (#378). The press ends the animation and goes to the control that was under it.
+  let morphing = null;
+  function morph(update) {
+    const vt = document.startViewTransition(update);
+    morphing = vt;
+    vt.ready.catch(() => {});
+    vt.finished.catch(() => {}).finally(() => { if (morphing === vt) morphing = null; });
+    return vt;
+  }
+  const controlAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('button, a[href], [role="button"], [role="menuitem"], [role="tab"], [role="switch"], [role="radio"], input[type="checkbox"], label');
+  listen(window, 'pointerdown', (e) => {
+    if (!morphing || e.button !== 0 || e.target !== html) return;
+    morphing.skipTransition();
+    morphing = null;
+    const pressed = controlAt(e);
+    if (!pressed) return;
+    const press = new AbortController();
+    const once = { capture: true, once: true, signal: press.signal };
+    let clicked = false;
+    pressed.addEventListener('click', () => { clicked = true; }, once);
+    window.addEventListener('pointercancel', () => press.abort(), once);
+    window.addEventListener('pointerup', (up) => {
+      const same = controlAt(up) === pressed;
+      // a browser that sends its own click has done so by the next turn
+      setTimeout(() => { if (same && !clicked) pressed.click(); press.abort(); }, 0);
+    }, once);
+  }, true);
   // Expand / minimise / collapse the library as one morph (View Transitions) instead of a jump.
   let libMorphing = false;
   listen(document, 'click', (e) => {
     const btn = e.target instanceof Element && e.target.closest('#Desktop_LeftSidebar_Id button, #Desktop_LeftSidebar_Id ~ * button');
     const label = btn?.getAttribute('aria-label') || '';
-    if (!/^(Expand|Minimize|Collapse|Open) Your Library$/.test(label) || libMorphing || !document.startViewTransition || document.hidden) return;
+    if (!/^(Expand|Minimize|Collapse|Open) Your Library$/.test(label) || libMorphing || !document.startViewTransition || document.hidden || calmMotion()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     libMorphing = true;
     const lib = document.getElementById('Desktop_LeftSidebar_Id');
     const before = lib?.getBoundingClientRect().width;
-    const vt = document.startViewTransition(async () => {
+    const vt = morph(async () => {
       btn.click();
       await waitFor(() => lib && Math.abs(lib.getBoundingClientRect().width - before) > 20, 400);
       placeTimeline();
     });
-    vt.ready.catch(() => {});
     vt.finished.catch(() => {}).finally(() => { libMorphing = false; });
     // if the window hides mid-morph, finished can stall forever \u2014 never leave the latch stuck
     setTimeout(() => { libMorphing = false; }, 1500);
@@ -11721,19 +11751,18 @@ Object.defineProperty(window, 'TessTour', {
     const path = typeof to === 'string' ? to : to?.pathname || '';
     const cover = pendingCover && performance.now() - pendingCover.at < 1200 ? pendingCover.node : null;
     pendingCover = null;
-    if (!cover || !document.startViewTransition || document.hidden || !/^\/(album|playlist|collection)\b/.test(path) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!cover || !document.startViewTransition || document.hidden || !/^\/(album|playlist|collection)\b/.test(path) || calmMotion()) {
       return originalPush.call(this, to, ...rest);
     }
     let dest = null;
     cover.style.viewTransitionName = 'tess-cover';
-    const vt = document.startViewTransition(async () => {
+    const vt = morph(async () => {
       cover.style.viewTransitionName = '';
       originalPush.call(this, to, ...rest);
       // the screen is frozen while this waits, so never long: if the new page isn't drawn quickly, just cross-fade
       dest = await waitFor(() => document.querySelector('.main-entityHeader-imageContainer img, .main-entityHeader-image'), 220);
       if (dest) dest.style.viewTransitionName = 'tess-cover';
     });
-    vt.ready.catch(() => {});
     vt.finished.catch(() => {}).finally(() => { if (dest) dest.style.viewTransitionName = ''; cover.style.viewTransitionName = ''; });
   };
   onDispose(() => { History.push = originalPush; });

@@ -402,6 +402,34 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(result, [1, 'Paper Planes', false]);
     }),
+    it('a press during a cover or library animation reaches its control (#378)', 'normal', async (page) => {
+      const { box } = hands(page);
+      const at = await box('#tess-bar .tb-play');
+      const toggles = () => page.run('(__fake.logs || []).filter((l) => /^(play|pause|togglePlay|toggle)\\b/.test(l)).length');
+      const press = async () => {
+        for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+        await settle(page, 100);
+      };
+      await press();
+      const once = await toggles();
+      assert.ok(once > 0, 'a press on Play is heard');
+      // held still, so the press lands during the animation however slow the machine is
+      const running = 'document.getAnimations().filter((a) => a.effect.pseudoElement?.startsWith("::view-transition"))';
+      await page.run(`document.querySelector('#Desktop_LeftSidebar_Id button[aria-label*="Your Library"]').click()`);
+      assert.ok(await page.until(`${running}.length`, 3000), 'the library morphs');
+      await page.run(`${running}.forEach((a) => a.pause())`);
+      await press();
+      assert.equal(await toggles() - once, once, 'the press during the morph reached Play, once');
+      assert.equal(await page.run(`${running}.length`), 0, 'and ended the animation');
+    }),
+
+    it('with less motion asked for, the library changes size at once (#378)', 'normal', async (page) => {
+      await page.run(`window.__morphs = 0; const start = document.startViewTransition.bind(document); document.startViewTransition = (f) => { __morphs++; return start(f); }`);
+      await page.run(`document.querySelector('#Desktop_LeftSidebar_Id button[aria-label*="Your Library"]').click()`);
+      await settle(page, 300);
+      assert.equal(await page.run('__morphs'), 0);
+    }, { reduced: true }),
+
     it('Home: visits never add a scroll listener', 'normal', async page => {
       const { result } = await page.send('Runtime.evaluate', {
         expression: 'document.querySelector(".main-view-container__scroll-node")',

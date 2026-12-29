@@ -1849,3 +1849,7 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-282 · 29 Dec 2026 · Animations never swallow a click (#378)** — During a view transition a press lands on the
+  transition's picture. It now ends the animation and clicks the control under the pointer. The animations look and
+  last as before when nothing is pressed. Letting presses through instead would have meant dropping the page
+  cross-fade, which changes the look. With less motion asked for, the library does not morph and jumps do not glide.
