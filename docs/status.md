@@ -2,6 +2,15 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Bulk library feedback, 29 Dec 2026
+
+In review: a library save, unsave or remove event records its feedback once in order instead of rewriting the
+stored taste record for every URI. On the stand-in page at 4x CPU, 500 unique URIs fell from 44.6 to 1.2 ms for
+unsave and 38.9 to 0.4 ms for save, with one write in place of 500 and no network; a 5,000-URI unsave took 0.9 ms
+at 1x. A failed bulk write retries once synchronously; persistent denial or quota leaves any prior snapshot
+untouched and recovers on the next successful event. Real Spotify still needs checking; local Node and headless
+Chrome numbers are in D-295.
+
 ## Library month headings, 29 Dec 2026
 
 For #355, grouping 2,000 fresh plays from earlier months this year took 15 ms instead of 435 ms

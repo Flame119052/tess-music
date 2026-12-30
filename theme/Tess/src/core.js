@@ -6283,7 +6283,10 @@
     if (name === 'operation_complete') {
       const type = { save: 'save', unsave: 'unsave', remove: 'unsave' }[d?.operation];
       if (type && window.TessTaste?.feedback) {
-        for (const uri of urisIn(d)) safe(() => window.TessTaste.feedback({ type, uri }));
+        const events = urisIn(d).map((uri) => ({ type, uri }));
+        // One bulk operation can name hundreds of URIs; record them all in order and write once.
+        if (typeof window.TessTaste.feedbackMany === 'function') safe(() => window.TessTaste.feedbackMany(events));
+        else for (const e of events) safe(() => window.TessTaste.feedback(e));
       }
       if (applyLibOperation(d)) return;
     }

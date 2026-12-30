@@ -321,20 +321,30 @@
       } catch {}
       members = new Set([...hides.values()].flat());
     }
-    function save() {
-      try { storage?.setItem(key, JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] })); } catch {}
+    function save(retry = false) {
+      if (!storage) return;
+      let text;
+      try { text = JSON.stringify({ hides: [...hides], events, trials:[...trials.values()] }); } catch { return; }
+      try { storage.setItem(key, text); } catch {
+        if (!retry) return;
+        // One synchronous retry finishes a bulk event after a transient failure. Persistent
+        // denial or quota keeps the prior snapshot untouched; no truncated fallback is written.
+        try { storage.setItem(key, text); } catch {}
+      }
+    }
+    function syncHides() {
+      members = new Set([...hides.values()].flat());
+      why.clear();
     }
     function hide(key, uris = []) {
       if (closed || !valid(key)) return;
       hides.set(key, uris.filter(valid).slice(0, 100));
-      changed();
+      syncHides();
+      save();
     }
     function unhide(key) {
-      if (!closed && hides.delete(key)) changed();
-    }
-    function changed() {
-      members = new Set([...hides.values()].flat());
-      why.clear();
+      if (closed || !hides.delete(key)) return;
+      syncHides();
       save();
     }
     function hidden(item) {
@@ -344,11 +354,19 @@
         hides.has(item.source) || hides.has(item.shelf) || hides.has(item.album) ||
         (members.has(item.uri) && item.source !== 'dj');
     }
-    function feedback(e) {
-      if (closed || !valid(e?.uri)) return;
-      if (e.type === 'hide') return hide(e.uri);
-      if (e.type === 'unhide') return unhide(e.uri);
-      if (!['save', 'unsave', 'queue', 'skip', 'finish'].includes(e.type)) return;
+    function record(e) {
+      if (closed || !valid(e?.uri)) return false;
+      if (e.type === 'hide') {
+        hides.set(e.uri, []);
+        syncHides();
+        return true;
+      }
+      if (e.type === 'unhide') {
+        if (!hides.delete(e.uri)) return false;
+        syncHides();
+        return true;
+      }
+      if (!['save', 'unsave', 'queue', 'skip', 'finish'].includes(e.type)) return false;
       const at = Number.isFinite(e.at) ? e.at : now();
       const prior = trials.get(e.uri);
       if (prior && (e.type === 'save' || e.type === 'unsave')) prior.saved = e.type === 'save';
@@ -363,7 +381,20 @@
         artist: e.artist, genre: e.genre, album: e.album });
       if (events.length > 400) events.shift();
       model = null;
-      save();
+      return true;
+    }
+    function feedback(e) {
+      if (record(e)) save();
+    }
+    // A bulk library operation changes many URIs in one go. Record each event in order exactly
+    // as feedback() would (trials, timestamps and the 400 cap), then write the stored state once.
+    function feedbackMany(list) {
+      if (closed || !Array.isArray(list)) return;
+      let changed = false;
+      for (const e of list) {
+        try { if (record(e)) changed = true; } catch {}
+      }
+      if (changed) save(true);
     }
     // Hides are choices, not history: clearing what was heard must not bring back what the listener sent away.
     function erase() {
@@ -566,7 +597,7 @@
         const time = now();
         return closed ? [] : [...trials.values()].filter(row => due(row,time)).map(row => ({ ...row }));
       },
-      order, session, feedback, hide, unhide, hidden, hides: () => [...hides.keys()],
+      order, session, feedback, feedbackMany, hide, unhide, hidden, hides: () => [...hides.keys()],
       explain: uri => why.get(uri) || '', refreshSidebar: () => sidebar.clear(), erase,
       dispose() { closed = true; off?.(); model = null; sidebar.clear(); why.clear(); },
     };
@@ -588,7 +619,7 @@
   }
   window.TessTaste?.dispose?.();
   const api = { create, dispose() { current?.dispose(); current = bound = null; } };
-  for (const name of ['order', 'session', 'rediscover', 'feedback', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
+  for (const name of ['order', 'session', 'rediscover', 'feedback', 'feedbackMany', 'hide', 'unhide', 'hidden', 'hides', 'explain', 'erase', 'refreshSidebar'])
     api[name] = (...args) => active()[name](...args);
   window.TessTaste = api;
 })();

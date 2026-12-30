@@ -1936,3 +1936,16 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   persistent URI set across operations (more places to keep in sync); building a Set of all library URIs for
   every batch (slower for 100 items). The separate TessTaste.feedback loop for operation_complete "save"
   events still runs per URI (about 20 ms for 500 items in the stand-in page) and is outside this change.
+- **D-295 · 29 Dec 2026 · Agent** — Bulk library events record every feedback in order, then persist that account
+  once. `core.js` passes all `operation_complete` save/unsave/remove URIs to `TessTaste.feedbackMany`, and
+  `taste.js` applies each event exactly as `feedback()` would (ordered events, trials, timestamps and the 400
+  cap) before one synchronous write. Single-item `feedback()` and an older `TessTaste` with only `feedback`
+  keep their old behavior, account isolation is unchanged, and storage failures stay non-fatal. A failed bulk
+  write retries once synchronously with the same full snapshot, so a transient first-write error still persists
+  the event now. Persistent denial or quota stops after that one retry, leaves any prior snapshot untouched and
+  keeps the full state in memory for the next successful write; no truncated fallback is written, since that
+  could drop durable hides or trials (an empty account under quota stays empty until the next success). On 500
+  unique URIs in Node, unsave fell from 44.3 ms and 9.87 MB across 500 writes to about 0.2 ms and 32.8 KB in one
+  write; in the stand-in Chrome page at 4x CPU, unsave fell from 44.6 to under 1 ms and save from 38.9 to about
+  0.6 ms, with one write instead of 500 and no network. Considered: saving on a timer (loses immediate durability)
+  and touching the library add path (#407).

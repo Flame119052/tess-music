@@ -3859,6 +3859,69 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
     }),
 
+    it('library events: bulk save, unsave and remove feedback record in order with one write, and the older API path still works', 'normal', async (page) => {
+      assert.ok(await page.until('window.__tessListening?.account && typeof TessTaste.feedbackMany === "function"', 6000));
+      const result = await page.run(`(() => {
+        const key = 'tess:taste:1:' + __tessListening.account;
+        const originalSet = Storage.prototype.setItem;
+        const writes = [];
+        Storage.prototype.setItem = function (k, v) {
+          if (String(k) === key) writes.push(String(v));
+          return originalSet.apply(this, arguments);
+        };
+        const uris = n => Array.from({ length: n }, (_, i) => 'spotify:track:bulk' + String(i).padStart(4, '0') + 'Xy9'.repeat(5));
+        const reset = () => {
+          writes.length = 0;
+          try { localStorage.removeItem(key); } catch {}
+          TessTaste.dispose();
+        };
+        try {
+          reset();
+          const all = uris(500);
+          __fake.emitLibEvent('operation_complete', { operation: 'unsave', uris: all });
+          const unsaved = JSON.parse(writes[0]);
+          const unsave = { writes: writes.length, events: unsaved.events.length,
+            ordered: unsaved.events.every((e, i) => e.type === 'unsave' && e.uri === all[100 + i] &&
+              Number.isFinite(e.at)) };
+          reset();
+          __fake.emitLibEvent('operation_complete', { operation: 'save', uris: uris(3), uri: uris(3)[1] });
+          const saved = JSON.parse(writes[0]);
+          const save = { writes: writes.length, events: saved.events.map(e => [e.type, e.uri]) };
+          reset();
+          const two = uris(2);
+          __fake.emitLibEvent('operation_complete', { operation: 'remove', items: [{ uri: two[0] }, { uri: two[0] }], uris: [two[1]] });
+          const removed = JSON.parse(writes[0]);
+          const remove = { writes: writes.length, events: removed.events.map(e => [e.type, e.uri]) };
+          reset();
+          const real = TessTaste;
+          let calls = 0;
+          window.TessTaste = { feedback(e) { calls++; real.feedback(e); } };
+          __fake.emitLibEvent('operation_complete', { operation: 'unsave', uris: uris(3) });
+          window.TessTaste = real;
+          const legacy = { calls, writes: writes.length,
+            events: JSON.parse(localStorage.getItem(key)).events.length };
+          reset();
+          __fake.emitLibEvent('operation_complete', { operation: 'save', uri: uris(1)[0] });
+          const one = { writes: writes.length, event: JSON.parse(writes[0]).events.map(e => [e.type, e.uri]) };
+          return { unsave, save, remove, legacy, one };
+        } finally {
+          Storage.prototype.setItem = originalSet;
+        }
+      })()`);
+      const uris = n => Array.from({ length: n }, (_, i) => 'spotify:track:bulk' + String(i).padStart(4, '0') + 'Xy9'.repeat(5));
+      assert.equal(result.unsave.writes, 1, '500 URIs write the taste record once');
+      assert.equal(result.unsave.events, 400, 'the 400 cap stays');
+      assert.equal(result.unsave.ordered, true, 'the newest 400 events stay in arrival order with timestamps');
+      assert.deepEqual(result.save, { writes: 1, events: uris(3).map(uri => ['save', uri]) },
+        'a save event records each unique URI once in order');
+      assert.deepEqual(result.remove, { writes: 1, events: [['unsave', uris(2)[1]], ['unsave', uris(2)[0]]] },
+        'remove maps to unsave and mixed duplicates fold before recording');
+      assert.deepEqual(result.legacy, { calls: 3, writes: 3, events: 3 },
+        'an older TessTaste with feedback() only still receives every URI');
+      assert.deepEqual(result.one, { writes: 1, event: [['save', uris(1)[0]]] },
+        'a one-URI library event still writes once immediately');
+    }),
+
     it('a superseded library refresh stops after the page already in flight', 'big-library', async (page) => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007', 15000));
       // Home also reads offset zero. Hold the next page, which only the library requests.
