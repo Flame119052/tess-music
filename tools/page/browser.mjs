@@ -2,7 +2,8 @@
 // local file server, Chrome, and its DevTools protocol. Set CHROME to use a particular browser.
 import { spawn } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import http from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -209,15 +210,50 @@ export async function openBrowser(chromePath) {
   const chrome = spawn(chromePath, ['--headless=new', ...awake, ...software, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const address = await new Promise((resolve, reject) => {
-    let said = '';
-    const late = setTimeout(() => reject(new Error('Chrome did not start: ' + said.slice(-500))), 30000);
-    chrome.stderr.on('data', (d) => {
-      said += d;
-      const at = said.match(/ws:\/\/([\d.:]+)\//);
-      if (at) { clearTimeout(late); resolve(at[1]); }
+  // Subscribe before startup. The browser may already have exited by the time we clean up.
+  const gone = new Promise((done) => chrome.once('exit', done));
+  async function close(signal) {
+    // A failed spawn has no pid and emits no exit. A helper can keep stderr open after Chrome exits.
+    if (chrome.pid) {
+      if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill(signal);
+      await gone;
+    }
+    chrome.stderr.destroy();
+    server.close();
+    server.closeAllConnections();
+    // A Chrome helper can still write to Default on exit. On Node 22 rmSync can spend all
+    // 5.5 seconds retrying and still leave it behind. Await recursive cleanup before returning.
+    try { await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
+  }
+
+  let address;
+  try {
+    address = await new Promise((resolve, reject) => {
+      let said = '';
+      const late = setTimeout(() => fail('timed out'), 30000);
+      function fail(reason) {
+        clearTimeout(late);
+        reject(new Error(`Chrome did not start (${reason}): ${said}`));
+      }
+      chrome.once('error', (error) => fail(error.message));
+      const exited = (code, signal) => fail(signal || `exit ${code}`);
+      chrome.once('exit', exited);
+      const onData = (d) => {
+        const text = said + d;
+        const at = text.match(/ws:\/\/([\d.:]+)\//);
+        said = text.slice(-500);
+        if (!at) return;
+        clearTimeout(late);
+        chrome.off('exit', exited);
+        chrome.stderr.off('data', onData);
+        resolve(at[1]);
+      };
+      chrome.stderr.on('data', onData);
     });
-  });
+  } catch (error) {
+    await close('SIGKILL');
+    throw error;
+  }
 
   let pages = 0;
   return {
@@ -245,16 +281,7 @@ export async function openBrowser(chromePath) {
       await loaded;
       return page;
     },
-    async close() {
-      const gone = new Promise((done) => chrome.once('exit', done));
-      chrome.kill();
-      await gone;
-      server.close();
-      server.closeAllConnections();
-      // Chrome's helpers can still be writing here for a moment after it has gone. What is left is only a temporary folder,
-      // so it must not fail tests that passed.
-      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
-    },
+    close: () => close('SIGTERM'),
   };
 }
 

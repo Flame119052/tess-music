@@ -127,7 +127,13 @@ taken from that day's most played cover and darkened like dyed vinyl.
   "Playing now", why the song was picked, what is next; Start/Stop and Next. At rest the record is tucked in and
   nothing moves. Starting a set slides the record out and dissolves one sleeve into the next; stopping reverses it. The
   record turns twice per song, never longer.
-- **Settings**: a section list on the left, every section a quiet group, Tess's first.
+- **Settings** (`settings.js`): one place for Spotify's settings and Tess's. A few plain groups on the left (above the
+  page when it is narrow), one shown at a time; Tess's rows sit in the group they belong to, never in one of their own.
+  A row is a name, one short line and **one** control at the end: a switch, a menu or a neutral pill. No row of buttons.
+  Spotify's own controls are restyled where they stand, never moved, copied or rebuilt. A section Tess does not know
+  shows under "Other". Spotify's search field finds both kinds of row.
+- **Switches**: 40 × 24, grey when off; on, the track is the accent and the knob is near black, because the accent can
+  be white.
 - **Account menu**: glass card with you on top, grouped items with icons.
 - **Labels**: no eyebrow/kicker label above a heading. State or reason goes in the line under the title
   ("Playing now · Song · Artist").

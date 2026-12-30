@@ -50,7 +50,7 @@ this, so allow it if asked.
 - Library: a timeline in the sidebar, **Glass Shelves** when expanded
 - Artist pages with a full-height looping video; playlist pages with a cover wall and who's-in-it
 - ⌘K search, Spotify's real right-click menus, Liquid-Glass surfaces, a window that takes the music's colours
-- Settings → Theme for every option
+- Settings: Spotify's and Tess's in one place, in a few plain groups, with one search
 
 ## Credits and licence
 

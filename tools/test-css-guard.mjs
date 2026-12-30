@@ -1,7 +1,16 @@
 // What the build refuses in the stylesheets, in any letter case (#293, D-200). Run: node tools/test-css-guard.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { deepClassRules, loginUnsafe } from './css-guard.mjs';
+import { deepClassRules, desktopCss, loginUnsafe } from './css-guard.mjs';
+
+assert.equal(desktopCss('/* one */\n  /* two\n     lines */\na{}'), '\n\n\na{}');
+assert.equal(desktopCss('a{}\r\n/* two\r\nlines */\r\nb{}'), 'a{}\r\n\r\n\r\nb{}');
+for (const css of [
+  '/*! keep */', '/* Copyright 2026 */', '/* @license MIT */', '/*# sourceMappingURL=a */',
+  'a/* note */b{}', 'a{content:"/* words */"}', 'a{background:url("data:text/plain,/* x */")}',
+  'a{content:"first\\\n/* literal */\\\nlast"}', 'a{} /* inline\n/* also inline */\nb{}',
+  'a{content:"first\\\r\n/* literal */\r\nb{}', 'a{content:"first\\\n/* literal */\nb{}',
+]) assert.equal(desktopCss(css), css);
 
 const refused = [
   '.a{background:url(https://example.invalid/a.png)}', '.a{background:URL(https://example.invalid/a.png)}', '.a{background:Url("a.png")}',

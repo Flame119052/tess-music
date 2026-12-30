@@ -54,30 +54,29 @@ window.TessSidebar = (() => {
     return check;
   }
 
-  function settings(section, el) {
-    const action = el('<button class="tess-set-link tw-erase">Erase my listening record</button>');
-    const confirm = el(`<dialog class="tw-confirm" aria-labelledby="tw-question">
+  // the button in Settings that erases the record, and the question it asks first
+  function eraseRecord(el, say) {
+    const button = el('<button type="button" class="tess-set-link tw-erase">Erase\u2026</button>');
+    const dialog = el(`<dialog class="tw-confirm" aria-labelledby="tw-question">
       <h3 id="tw-question">Erase my listening record?</h3>
       <p>This permanently removes all weeks for this account on this ${window.__tessWin ? 'PC' : 'Mac'}. New listening will start a fresh record.</p>
       <form method="dialog"><button autofocus>Cancel</button><button value="erase">Erase</button></form>
     </dialog>`);
-    const status = el('<span class="tw-status" role="status"></span>');
-    action.onclick = () => {
+    button.onclick = () => {
       const current = window.__tessListening;
-      if (!current) { status.textContent = ' Sign in to manage your listening record.'; return; }
-      confirm.returnValue = '';
-      confirm.onclose = async () => {
-        if (confirm.returnValue !== 'erase' || window.__tessListening !== current) return;
-        action.disabled = true;
+      if (!current) return say('Sign in to manage your listening record.');
+      dialog.returnValue = '';
+      dialog.onclose = async () => {
+        if (dialog.returnValue !== 'erase' || window.__tessListening !== current) return;
+        button.disabled = true;
         let erased = false;
         try { erased = await current.store.erase(); } catch {}
-        action.disabled = false;
-        if (window.__tessListening === current) status.textContent = erased
-          ? ' Listening record erased.' : ' Couldn’t erase the saved record. Try again.';
+        button.disabled = false;
+        if (window.__tessListening === current) say(erased ? 'Listening record erased.' : 'Couldn\u2019t erase the saved record. Try again.');
       };
-      confirm.showModal();
+      dialog.showModal();
     };
-    section.append(action, status, confirm);
+    return { button, dialog };
   }
 
   // Only keep the visible items and a little on either side. The spacers
@@ -671,7 +670,7 @@ window.TessSidebar = (() => {
           mini.paint(week, week.segments.at(-1)?.cover);
         }
       }
-    }, { rootMargin: '240px' });
+    }, { root: document, rootMargin: '240px' });
     function clearHistory() {
       seen.disconnect();
       for (const mini of miniatures.values()) mini.dispose();
@@ -805,8 +804,8 @@ window.TessSidebar = (() => {
       detailList?.dispose();
       press.clear();
     });
-    return (items, expanded, collapsed) => {
-      library = new Map(items.map(item => [item.uri, item]));
+    return (byUri, expanded, collapsed) => {
+      library = byUri;
       const changed = wide !== expanded || rail !== collapsed;
       wide = expanded;
       rail = collapsed;
@@ -1038,7 +1037,7 @@ window.TessSidebar = (() => {
       },
     });
     let rendering = false;
-    function render(items, filtered, expanded, collapsed) {
+    function render(byUri, filtered, expanded, collapsed) {
       const mode = expanded !== wide || collapsed !== rail;
       const reset = mode || needle !== filter.value;
       needle = filter.value;
@@ -1056,7 +1055,7 @@ window.TessSidebar = (() => {
         compact = !wide && !rail ? viewport(list, false, update, { release: releaseRow, coverOf }) : null;
       }
       rendering = true;
-      try { showWeek(items, wide, rail); } finally { rendering = false; }
+      try { showWeek(byUri, wide, rail); } finally { rendering = false; }
       renderRows(reset);
     }
     function markPlaying() {
@@ -1069,5 +1068,5 @@ window.TessSidebar = (() => {
     return { render, markPlaying };
   }
 
-  return { connect, settings, library };
+  return { connect, eraseRecord, library };
 })();
