@@ -2,6 +2,23 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Library month headings, 29 Dec 2026
+
+For #355, grouping 2,000 fresh plays from earlier months this year took 15 ms instead of 435 ms
+in a Node test (median of seven runs). This measures grouping alone. Real Spotify remains untested.
+
+## Settings in one place, 29 Dec 2026
+
+In review (#413): Spotify's settings and Tess's share six groups, one search and one kind of row. Checked in Spotify
+1.3.14 on a Mac by hot-loading it: all 45 of Spotify's rows are in a named group, and search, the keyboard and a link to
+one row work. Spotify's older layout and Windows were checked on the stand-in page only.
+
+## Closing the queue, 29 Dec 2026
+
+Across eight opens and closes on the stand-in page in Chrome, 108 cancelled animations still pointed at queue
+covers just after cancellation. With the change for #396, none of 108 did. Chrome could release the old covers
+on a later frame. The effect on memory in Spotify on a Mac is still unmeasured.
+
 ## Full-screen Vinyl, 29 Dec 2026
 
 In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
@@ -112,8 +129,7 @@ Spotify: the Mac build of the sign-in app, the real fonts and a real sign-in are
 playlist page, the calm library and the 3D record in full screen (D-184, D-193 to D-201). It also removes the style rule that made
 Spotify restyle everything on each small change (D-200, [#294](https://github.com/Flame119052/tess-music/pull/294)
 carries that fix alone). It has been looked at in the real app once, by hot-loading it. Open: a before and after of the
-speed on a real Mac, Tess's section in Spotify's Settings, which does not appear in the real app, and a full pass over
-the dialogs. Not merged, not released.
+speed on a real Mac and a full pass over the dialogs. Not merged, not released.
 
 ## Listening record in the library, 26 Dec 2026
 

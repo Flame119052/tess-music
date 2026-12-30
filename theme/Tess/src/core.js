@@ -696,7 +696,7 @@
   const settings = (() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('tess:settings') || '{}') }; } catch { return { ...DEFAULTS }; }
   })();
-  const saveSettings = () => { try { localStorage.setItem('tess:settings', JSON.stringify(settings)); } catch {} };
+  const saveSettings = () => { try { localStorage.setItem('tess:settings', JSON.stringify(settings)); } catch {} settingsPage?.sync(); };
 
   const html = document.documentElement;
   // Spicetify's helper waits for parts of Spotify's old layout (history buttons, the old bottom bar) by searching the
@@ -720,16 +720,6 @@
     html.classList.toggle('tess-side-lyrics-off', !settings.sideLyrics);
   };
 
-  // Tess's options live in Spotify's own Settings page, in a "Theme" section built from Spotify's row markup.
-  const THEME_ROWS = [
-    ['coverVideo', 'Animated artwork in the full-screen player', 'Plays the song’s looping Canvas video in place of the album art when it has one.'],
-    ['panelVideo', 'Animated artwork in the Now Playing panel', 'Loops the Canvas inside the square cover in the right-hand panel.'],
-    ['artistVideo', 'Moving video on artist pages', 'Fills the top of an artist’s page with a Canvas from their top songs; it blurs as you scroll.'],
-    ['sideLyrics', 'Live lyrics in the Now Playing panel', 'Synced lyrics that follow the song. Off shows Spotify’s preview card.'],
-    ['videoFullscreen', 'Music videos open full screen', 'Switch to video fills the screen with the video; Switch to audio brings you back to the Tess player.'],
-    ['circadian', 'Dimmer at night', 'The window gets a little darker after 8 pm.'],
-    ['updateNotes', 'Show what changed after updates', 'A small card says what is new. Updates install either way.'],
-  ];
   // Hooks bound by initRest() after the bar's first paint, allowing V8 to lazily pre-parse the ~3,000 lines
   // of post-paint UI until after Spotify's bar and Tess's bar have painted together (#200).
   const earlyClicks = [];
@@ -737,90 +727,39 @@
     openNP: (mode) => earlyClicks.push(() => hooks.openNP(mode)),
     openMini: () => earlyClicks.push(() => hooks.openMini()),
     closeNP: () => {}, applyNpStyle: () => {},
-    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, guide: () => {}, fitMarqueeBox: () => {},
+    syncTrack: () => {}, syncState: () => {}, onRoute: () => {}, onboarding: () => {}, whatsNew: () => {}, guide: () => {}, checkForUpdates: async () => {}, fitMarqueeBox: () => {},
   };
   const settingChanged = () => { saveSettings(); applySettings(); hooks.applyNpStyle(); hooks.syncTrack(); hooks.onRoute(); window.dispatchEvent(new Event('tess:settings')); };
-  function buildThemeSection() {
-
-    if (!route().startsWith('/preferences') || document.getElementById('tess-theme-settings')) return;
-    const sections = [...document.querySelectorAll('#main-view h2')].map((h) => h.parentElement).filter((sct) => sct.querySelector('[data-settings-row]'));
-    const template = sections.find((sct) => sct.querySelector('[data-settings-row] input[type="checkbox"]'));
-    if (!template || sections.length < 2) return;
-    const section = template.cloneNode(true);
-    section.id = 'tess-theme-settings';
-    section.querySelector('h2').textContent = 'Tess Music';
-    const rowTemplate = section.querySelector('[data-settings-row]:has(input[type="checkbox"])');
-    section.querySelectorAll('[data-settings-row]').forEach((r) => r.remove());
-    const divider = section.querySelector('hr');
-    for (const [key, title, hint] of THEME_ROWS) {
-      const row = rowTemplate.cloneNode(true);
-      const id = 'tess.settings.' + key;
-      // Spotify 1.3.14's rows have no label[for]; their first text is the title either way
-      const textBox = row.querySelector('label[for], label[data-encore-id="text"]').parentElement;
-      textBox.innerHTML = '';
-      const label = el('<label class="e-101040-text encore-text-body-small encore-internal-color-text-base" data-encore-id="text"></label>');
-      label.htmlFor = id;
-      label.id = id + '.label';
-      label.textContent = title;
-      const sub = el('<span class="e-101040-text encore-text-marginal encore-internal-color-text-subdued tess-set-hint" data-encore-id="text"></span>');
-      sub.textContent = hint;
-      textBox.append(label, sub);
-      const input = row.querySelector('input[type="checkbox"]');
-      input.id = id;
-      input.setAttribute('aria-labelledby', label.id);
-      input.checked = !!settings[key];
-      input.onchange = () => { settings[key] = input.checked; settingChanged(); };
-      divider ? divider.before(row) : section.appendChild(row);
-    }
-    // version, update channel and the welcome again
-    const meta = el('<p class="tess-set-meta"><span class="tess-set-version"></span></p>');
-    const chName = { beta: 'Beta updates', dev: 'Internal dev builds' }[settings.channel] || 'Stable updates';
-    meta.firstChild.textContent = `Tess ${window.__tessVersion || 'dev'} · ${chName}`;
-    const ch = el('<button class="tess-set-link"></button>');
-    ch.textContent = settings.channel === 'beta' || settings.channel === 'dev' ? 'Switch to stable' : 'Get beta updates';
-    // the loader reads the channel when Spotify starts; reloading the page here would break Spicetify, so ask for a restart
-    ch.onclick = () => {
-      settings.channel = settings.channel === 'beta' || settings.channel === 'dev' ? 'stable' : 'beta'; saveSettings();
-      ch.textContent = settings.channel === 'beta' ? 'Beta updates from the next Spotify start' : 'Stable updates from the next Spotify start';
-      ch.disabled = true;
-      window.TessLink?.ui.notify('Quit and reopen Spotify to switch update channel.');
-    };
-    const again = el('<button class="tess-set-link">Show welcome</button>');
-    again.onclick = () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); };
-    const news = el('<button class="tess-set-link">What\u2019s new</button>');
-    news.onclick = () => hooks.whatsNew(true);
-    const around = el('<button class="tess-set-link">Show me around</button>');
-    around.onclick = () => hooks.guide();
-    const look = el('<button class="tess-set-link">Check for updates</button>');
-    look.onclick = () => checkForUpdates(look);
-    meta.append(look, ch, again, news, around);
-    window.TessSidebar.settings(meta, el);
-    if (oldInstall) {
-      const fix = el('<button class="tess-set-link">Finish updating Tess (copies the install line)</button>');
-      fix.onclick = () => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); window.TessLink?.ui.notify('Copied. Paste it in Terminal and press Return.'); };
-      meta.append(fix);
-    }
-    section.querySelector('h2').after(meta);
-    sections[0].before(section);
-    onDispose(() => section.remove());
-    if (pendingThemeScroll) { pendingThemeScroll = false; section.scrollIntoView({ behavior: glide(), block: 'start' }); }
-  }
   // Installs from 0.1.0 have a loader that can only update the look, not Tess's other parts. They need the install
   // line once more; after that every part updates itself.
   const INSTALL_LINE = 'curl -fsSL https://raw.githubusercontent.com/Flame119052/tess-music/main/installer/install.sh | sh';
   const oldInstall = !!window.__tessVersion && window.__tessVersion !== 'dev' && window.__tessLoader !== 2;
   if (oldInstall && !localStorage.getItem('tess:oldInstallNoted')) {
     try { localStorage.setItem('tess:oldInstallNoted', '1'); } catch {}
-    later(8000, () => window.TessLink?.ui.notify('Tess: run the install line once more to finish updating (Settings → Tess).'));
+    later(8000, () => window.TessLink?.ui.notify('Tess: run the install line once more to finish updating (Settings → App and updates).'));
   }
-  let pendingThemeScroll = false;
+  let settingsPage = null;
+  function connectSettings() {
+    settingsPage = window.TessSettings.connect({
+      el, safe, settings, onDispose, changed: settingChanged, icons: settingsIcons,
+      erase: window.TessSidebar.eraseRecord,
+      version: window.__tessVersion || 'dev',
+      update: { check: (say) => hooks.checkForUpdates(say), offer: () => window.__tessUpdate?.offer },
+      copyInstall: oldInstall && (() => { Spicetify.Platform.ClipboardAPI?.copy?.(INSTALL_LINE); window.TessLink?.ui.notify('Copied. Paste it in Terminal and press Return.'); }),
+      news: () => hooks.whatsNew(true),
+      guide: () => hooks.guide(),
+      welcome: () => { try { localStorage.removeItem('tess:onboarded'); } catch {} hooks.onboarding(); },
+    });
+    return settingsPage;
+  }
   function openSettings() {
-    pendingThemeScroll = true;
     hooks.closeNP();
+    (settingsPage || connectSettings()).pick('display');
     if (!route().startsWith('/preferences')) Spicetify.Platform.History.push('/preferences');
-    else { document.getElementById('tess-theme-settings')?.scrollIntoView({ behavior: glide(), block: 'start' }); pendingThemeScroll = false; }
   }
-  onDraw(buildThemeSection, { roots: ['[data-settings-row]'], selectors: ['#main-view h2', '[data-settings-row]', '#tess-theme-settings'] });
+  // nothing of it is made before the page is first opened
+  const placeSettings = () => { if (settingsPage || route().startsWith('/preferences')) (settingsPage || connectSettings()).place(); };
+  onDraw(placeSettings, { roots: ['[data-testid="settings-page"]', '[data-tess-set]'], selectors: ['[data-testid="settings-page"]', '#main-view h2', '[data-settings-row]'] });
 
   // ---------------- marks instead of :has() ----------------
   // Some of Tess's styling targets "the element that holds X" (the box around an image, the row around a link).
@@ -1500,73 +1439,11 @@
   onDraw(markHomeCards, { roots: ['[data-testid="home-page"] [data-encore-id="card"]'], selectors: ['[data-encore-id="card"] img', '[data-encore-id="card"] a[href^="/artist/"]'] });
   onDraw(queueScrollHints, { selectors: ['[data-testid="component-shelf"]', '[data-tess-carousel]'] });
 
-  // ---------------- Settings: Apple-style, a section list on the left and every section a card ----------------
-  // Spotify's Settings is one long page. Tess groups its sections, puts a list of the groups on the left (it follows
-  // where you are and jumps on click), and turns each section into a rounded glass card.
-  const SET_GROUPS = [
-    ['Tess Music', 'sparkle', '#e0457b', ['Tess Music']],
-    ['General', 'gear', '#8e8e93', ['Account', 'Language', 'Explicit content', 'Content preferences', 'Parental controls', 'Autoplay']],
-    ['Playback', 'play', '#ff9f0a', ['Audio output', 'Audio quality', 'Playback', 'Shuffle', 'Crossfade', 'Volume controls', 'Listening controls', 'Track transitions']],
-    ['Library & display', 'stack', '#0a84ff', ['Display preferences', 'Library preferences', 'Your Library', 'Show songs from', 'Display', 'Videos and Canvas', 'Video and Canvas', 'Zoom level']],
-    ['Privacy & social', 'hand', '#30b158', ['Listening activity and insights', 'Listening visibility', 'Profile visibility', 'Social', 'Privacy']],
-    [window.__tessWin ? 'PC & storage' : 'Mac & storage', 'laptop', '#5e5ce6', ['Startup and window behaviour', 'Storage', 'Proxy Settings', 'Proxy settings', 'Compatibility', 'Local Files']],
-  ];
-  let setNav = null;
-  function buildSettingsNav() {
-    if (!route().startsWith('/preferences')) return;
-    const page = document.querySelector('[data-testid="settings-page"]');
-    if (!page || !document.getElementById('tess-theme-settings')) return;
-    // a section is the largest block around its heading that holds no other heading (Spotify nests some deeper)
-    const sectionOf = (h) => {
-      let n = h.parentElement;
-      while (n.parentElement && n.parentElement !== page && n.parentElement.querySelectorAll('h2').length === 1) n = n.parentElement;
-      return n;
-    };
-    const secs = [...new Set([...page.querySelectorAll('h2')].map(sectionOf))]
-      .filter((sct) => sct !== page && !sct.closest('.tess-set-nav'));
-    secs.forEach((sct) => sct.classList.add('tess-set-card'));
-    if (page.querySelector('.tess-set-nav')) return;
-    const groups = [];
-    const placed = new Set();
-    // Spotify mixes these sections, so a group starts at whichever of its sections comes first on the page
-    for (const [name, icon, colour, titles] of SET_GROUPS) {
-      const items = secs.filter((sct) => titles.includes(sct.querySelector('h2').textContent.trim()));
-      if (!items.length) continue;
-      items.forEach((sct) => placed.add(sct));
-      groups.push({ name, icon, colour, first: items[0], items });
-    }
-    const rest = secs.filter((sct) => !placed.has(sct));
-    if (rest.length) groups.push({ name: 'More', icon: 'more', colour: '#636366', first: rest[0], items: rest });
-    const nav = el('<nav class="tess-set-nav" aria-label="Settings sections"></nav>');
-    for (const g of groups) {
-      const b = el(`<button><span class="ico" style="--c:${g.colour}">${settingsIcons()[g.icon]}</span><span></span></button>`);
-      b.lastChild.textContent = g.name;
-      b.onclick = () => g.first.scrollIntoView({ behavior: glide(), block: 'start' });
-      g.button = b;
-      nav.appendChild(b);
-    }
-    page.prepend(nav);
-    page.setAttribute('data-tess-set', '');
-    setNav = groups;
-    markSettingsNav();
-    onDispose(() => { nav.remove(); page.removeAttribute('data-tess-set'); });
-  }
-  // the group you're looking at is highlighted
-  function markSettingsNav() {
-    if (!setNav || !setNav[0].button.isConnected) return;
-    const top = (document.querySelector('.main-topBar-container')?.getBoundingClientRect().bottom || 64) + 40;
-    let current = setNav[0];
-    for (const g of setNav) if (g.first.getBoundingClientRect().top <= top) current = g;
-    for (const g of setNav) g.button.classList.toggle('on', g === current);
-  }
-  onDraw(buildSettingsNav, { roots: ['[data-testid="settings-page"]'] });
-
   // ---------------- the account menu: a glass card with who you are on top and the items in tidy groups ----------
   // Spotify owns these items, so Tess never moves them in the page: it orders them with CSS (flex order), adds
   // icons, and puts a small header with your picture and name at the top that opens your profile.
   const MENU_ITEMS = {
-    'Tess Music settings': [1, 'sparkle', true],
-    Settings: [2, 'gear'],
+    Settings: [2, 'gear', true],
     Recents: [10, 'clock', true],
     'Private session': [11, 'eyeoff'],
     Account: [12, 'person'],
@@ -1598,19 +1475,15 @@
   }
   onDraw(dressAccountMenu, { roots: ['.main-contextMenu-menu'] });
   const addMenuItem = () => {
-    const menuItem = new Spicetify.Menu.Item('Tess Music settings', false, openSettings);
-    menuItem.register();
-    // Tess's section in Spotify's Settings does not show up everywhere, so the walk has its own way back
     const walk = new Spicetify.Menu.Item('Show me around Tess', false, () => hooks.guide());
     walk.register();
-    onDispose(() => { menuItem.deregister(); walk.deregister(); });
+    onDispose(() => walk.deregister());
   };
 
   // small glyphs for Settings and the account menu, same family as the player's icons
   const sico = (body) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   let icons;
   const settingsIcons = () => icons ||= {
-    sparkle: sico('<path d="M12 3.5l1.9 5.2 5.1 1.9-5.1 1.9L12 17.7l-1.9-5.2L5 10.6l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
     gear: sico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
     play: sico('<path d="M8 5.5v13l10-6.5z"/>'),
     stack: sico('<rect x="4" y="9" width="16" height="11" rx="2"/><path d="M6.5 6h11M9 3h6"/>'),
@@ -1977,7 +1850,7 @@
         <input class="tn-vol" type="range" min="0" max="1" step="0.01" aria-label="Volume">
         <span class="tn-volicon">${I.volume}</span>
         <div class="tn-look" role="radiogroup" aria-label="Full screen look"><button data-look="cover">Artwork</button><button data-look="canvas">Video</button><button data-look="vinyl">Vinyl</button></div>
-        <button class="tn-gear" aria-label="Tess Music settings">${I.gear}</button>
+        <button class="tn-gear" aria-label="Settings">${I.gear}</button>
       </div>
       <div class="tn-stage">
         <div class="tn-player">
@@ -2023,9 +1896,18 @@
   const travel = { duration: 520, easing: 'cubic-bezier(.22,.8,.24,1)' };
   const moves = new Map();
   let origin, openingFrame = 0, flowSleep = 0;
+  function endMove(node, animation) {
+    if (moves.get(node) === animation) moves.delete(node);
+    if (node.classList.contains('tn-card')) {
+      animation.onfinish = null;
+      if (animation.effect) animation.effect.target = null;
+    }
+  }
   function cancelMove(node) {
-    moves.get(node)?.cancel();
-    moves.delete(node);
+    const animation = moves.get(node);
+    if (!animation) return;
+    animation.cancel();
+    endMove(node, animation);
   }
   const discRect = () => (moves.has(npBody) ? npBody : npDisc).getBoundingClientRect();
   function travelTo(node, from, destination) {
@@ -2045,7 +1927,7 @@
     };
     const animation = node.animate([{ transform: relative(from) }, { transform: relative(destination || box) }], travel);
     moves.set(node, animation);
-    animation.onfinish = () => { if (moves.get(node) === animation) moves.delete(node); };
+    animation.onfinish = () => endMove(node, animation);
   }
   function changeStage(change) {
     if (!npOpen || openingFrame || reduced.matches) {
@@ -2807,9 +2689,15 @@
       }
     }
   }
+  // Chrome can keep a cancelled animation until its next frame, even after the queue has closed.
+  function cancelCover(a) {
+    if (!a) return;
+    a.cancel();
+    if (a.effect) a.effect.target = null;
+  }
   function finishEntry() {
-    for (const a of entry) a.cancel();
-    for (const [node, a] of moves) if (node.classList.contains('tn-card')) { a.cancel(); moves.delete(node); }
+    for (const a of entry) cancelCover(a);
+    for (const node of moves.keys()) if (node.classList.contains('tn-card')) cancelMove(node);
     entry = [];
   }
   // A cover's place depends only on how far it is from the middle of the window. That path is worked out once, and
@@ -2824,7 +2712,7 @@
     return `translateX(${-d * pitch}px) perspective(${lens}px) translate3d(${x}px,0px,${-depth}px) rotateY(${-side * 53}deg)`;
   };
   function unplace() {
-    for (const a of placed.values()) a.cancel();
+    for (const a of placed.values()) cancelCover(a);
     placed.clear();
   }
   function placeCard(c, d, size, pitch, reach) {
@@ -2890,7 +2778,7 @@
     }
     for (const c of visibleCards) if (!visible.has(c)) {
       c.style.visibility = c.style.contentVisibility = 'hidden';
-      placed.get(c)?.cancel();
+      cancelCover(placed.get(c));
       placed.delete(c);
       if (c === focusCard) { c.removeAttribute('data-centre'); c.tabIndex = -1; focusCard = null; }
     }
@@ -2959,7 +2847,8 @@
       q(c, 'b').textContent = t.name || t.metadata?.title || '';
       q(c, 'small').textContent = when === 'now' ? ['Playing now', who].filter(Boolean).join(' · ') : [who, t.djReason].filter(Boolean).join(' · ');
       c.title = [q(c, 'b').textContent, who, t.djReason].filter(Boolean).join(' — ');
-      c.onclick = () => playFromQueue(t, when, context);
+      // A single cover can outlive the row. Keep the rest of the buttons out of its click handler.
+      c.onclick = playFromQueue.bind(null, t, when, context);
       return c;
     });
     const nodes = [...cards];
@@ -3518,17 +3407,12 @@
     };
   }
 
-  async function checkForUpdates(button) {
-    const say = (text) => window.TessLink?.ui.notify(text);
+  async function checkForUpdates(say = (text) => window.TessLink?.ui.notify(text)) {
     const update = window.__tessUpdate;
     // an older loader cannot look while Spotify is open; a restart is how it gets the newest
     if (!update?.check) return say('Quit and reopen Spotify to get the newest Tess.');
-    button.disabled = true;
-    button.textContent = 'Checking\u2026';
     let ok = false;
     try { ok = await update.check(); } catch {}
-    button.disabled = false;
-    button.textContent = 'Check for updates';
     if (update.offer) updateCard(true);
     else say(ok ? `Tess ${window.__tessVersion || ''} is the newest. Spotify updates itself, and Tess follows.` : 'Couldn\u2019t check just now. Try again in a minute.');
   }
@@ -5865,12 +5749,15 @@
     return p;
   };
   // Today's group label depends on the date, not on every item; compute the day once per update and remember
-  // each item's group so a 1,000-row update does not parse 1,000 dates and call toLocaleDateString 1,000 times.
-  let libDayKey = 0, libTodayStart = 0;
+  // each item's group so a 1,000-row update does not parse and format 1,000 dates again.
+  let libDayKey = 0, libTodayStart = 0, libYear, libMonthFormat;
   const startLibraryDay = () => {
     const now = new Date();
-    libDayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
-    libTodayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    libYear = now.getFullYear();
+    // Share setup across fresh rows, but let the next render pick up locale or time zone changes.
+    libMonthFormat = undefined;
+    libDayKey = libYear * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+    libTodayStart = new Date(libYear, now.getMonth(), now.getDate()).getTime();
   };
   const forgetLibItem = (it) => { delete it._tessKind; delete it._tessGroup; delete it._tessGroupDay; delete it._tessPlayed; delete it._tessLibSig; };
   const groupOf = (it) => {
@@ -5887,7 +5774,12 @@
     else if (days === 1) g = 'Yesterday';
     else if (days < 7) g = 'This week';
     else if (days < 31) g = 'This month';
-    else g = then.getFullYear() === new Date(libTodayStart).getFullYear() ? then.toLocaleDateString(undefined, { month: 'long' }) : String(then.getFullYear());
+    else if (then.getFullYear() !== libYear) g = String(then.getFullYear());
+    else {
+      // A local calendar month can change partway through a Gregorian month.
+      libMonthFormat ??= new Intl.DateTimeFormat(undefined, { month: 'long' });
+      g = libMonthFormat.format(then);
+    }
     it._tessGroupDay = libDayKey;
     it._tessGroup = g;
     return g;
@@ -6596,8 +6488,8 @@
       { uri: '', name: 'Show me around Tess', sub: 'Side B: a walk round the real controls', kind: 'Tess', img: '', act: guide },
       { uri: '', name: 'Play with Tess', sub: 'Side A: the welcome, again', kind: 'Tess', img: '', act: () => whatsNew(true) });
     // settings and updates without the trip through the account menu; whole words only, or a song could not be searched
-    if (/^(tess( music)?( settings)?|settings|preferences)$/i.test(term.trim())) spotItems.unshift({ uri: '', name: 'Tess Music settings', sub: 'Looks, updates and help', kind: 'Tess', img: '', act: openSettings });
-    if (/^(check for )?updates?$/i.test(term.trim())) spotItems.unshift({ uri: '', name: 'Check for updates', sub: `Tess ${window.__tessVersion || 'dev'}`, kind: 'Tess', img: '', act: () => checkForUpdates(document.createElement('button')) });
+    if (/^(tess( music)?( settings)?|settings|preferences)$/i.test(term.trim())) spotItems.unshift({ uri: '', name: 'Settings', sub: 'Spotify and Tess', kind: 'Tess', img: '', act: openSettings });
+    if (/^(check for )?updates?$/i.test(term.trim())) spotItems.unshift({ uri: '', name: 'Check for updates', sub: `Tess ${window.__tessVersion || 'dev'}`, kind: 'Tess', img: '', act: () => checkForUpdates() });
     // last row: Spotify's full search page for everything else (songs lists, podcasts, profiles, genres)
     if (term.trim()) spotItems.push({ uri: '', name: `See all results for “${term.trim()}”`, sub: 'Opens Spotify search', kind: '', img: '', all: term.trim() });
     spotSel = 0;
@@ -7098,7 +6990,6 @@
       bandTitle(target);
     }
     scrollTargets.clear();
-    if (setNav) markSettingsNav();
   };
   listen(document, 'scroll', (e) => {
     const t = e.target;
@@ -7122,7 +7013,7 @@
       onRoute();
     });
   });
-  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, guide, fitMarqueeBox });
+  Object.assign(hooks, { cue: cueRecords, afterSeek: () => { syncProgress(); if (!npOpen) placeSideArm(true); animateBarProgress(); syncState(); }, openNP, closeNP, openMini, applyNpStyle, syncTrack, syncState, onRoute, onboarding, whatsNew, guide, checkForUpdates, fitMarqueeBox });
   // for checking things from DevTools: window.__tessDebug.artistCanvas(uri), .playCanvas(video, fileId)
   self.debug = { artistCanvas, playCanvas, trackCanvas, canvasCache: () => ({ entries: canvasDataCache.size, bytes: canvasDataBytes }), onRoute: () => onRoute(), place: () => runPlacers(), pending: () => ({ records: pendingRecords.length, full: pendingFull, queued: placeQueued, flushes }), watchers: () => styleWatchers.size, whatsNew: () => whatsNew(true), guide: () => guide(), npTick: () => syncProgress(), libState: () => ({ libMorphing, count: libItems.length, applies: libApplyCount, lastApplyMs: libLastApplyMs }), libItems: () => libItems.map((i) => ({ uri: i.uri, name: i.name, pinned: !!i.pinned, folder: i._tessFolder || null, image: libImage(i) })) };
   onDraw(applyGlass, { selectors: [GLASS], attrs: ['aria-label', 'role'] });
