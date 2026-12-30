@@ -440,16 +440,30 @@
   // account's cached ring, even for one paint.
   let history = [];
   const historyKey = () => window.__tessListening?.account && 'tess:dialHistory:' + window.__tessListening.account;
+  const savedHistory = new WeakMap();
   const readHistory = () => history;
   const writeHistory = h => {
     history = h.slice(-400);
     const key = historyKey();
-    if (key) safe(() => localStorage.setItem(key, JSON.stringify(history)));
+    if (key) safe(() => {
+      const raw = JSON.stringify(history);
+      localStorage.setItem(key, raw);
+      savedHistory.set(history, { key, raw });
+    });
   };
   function noteShown(list) {
     const h = readHistory();
     const day = new Date().toDateString();
-    for (const it of list) if (!h.some((e) => e.uri === it.uri && new Date(e.shownAt).toDateString() === day)) h.push({ uri: it.uri, shownAt: Date.now(), playedAt: null });
+    let added = 0;
+    for (const it of list) if (!h.some((e) => e.uri === it.uri && new Date(e.shownAt).toDateString() === day)) {
+      h.push({ uri: it.uri, shownAt: Date.now(), playedAt: null });
+      added++;
+    }
+    if (!added) {
+      const key = historyKey();
+      const saved = savedHistory.get(h);
+      if (key && saved && saved.key === key && safe(() => localStorage.getItem(key)) === saved.raw) return;
+    }
     writeHistory(h);
   }
   function notePlayed(uri) {
@@ -779,18 +793,23 @@
     const today = new Date();
     if (otdDay === today.toDateString()) return;
     otdDay = today.toDateString();
-    otdReads++;
+    const run = ++otdReads;
     const reader = signIns;
+    const superseded = () => gone || reader !== signIns || run !== otdReads;
     let all = [];
     try {
       for (let off = 0; off < 20000; off += 500) {
-        if (gone || reader !== signIns) return;
+        if (superseded()) return;
         const r = await within(8000, () => Spicetify.Platform.LibraryAPI.getTracks({ limit: 500, offset: off }));
+        if (superseded()) return;
         all = all.concat(r.items || []);
         if (!r.items || r.items.length < 500) break;
       }
-    } catch { otdDay = ''; otdDone = false; return; } // try again next time instead of hiding it until tomorrow
-    if (gone || reader !== signIns) return;
+    } catch {
+      if (!superseded()) { otdDay = ''; otdDone = false; }
+      return; // try again next time instead of hiding it until tomorrow
+    }
+    if (superseded()) return;
     const saves = new Set(all.map(t => t.uri));
     // Initial contents are evidence of a save, not evidence it happened
     // today. Only record a new action after a successful previous read.
@@ -979,7 +998,7 @@
   ro.observe(wheel);
   onDispose(() => ro.disconnect());
   // the record only spins while you can see it: scrolled away, every frame of it was still drawn
-  const seen = new IntersectionObserver((list) => list.forEach(e => e.target.classList.toggle('offscreen', !e.isIntersecting)));
+  const seen = new IntersectionObserver((list) => list.forEach(e => e.target.classList.toggle('offscreen', !e.isIntersecting)), { root: document });
   seen.observe(dial);
   seen.observe(djCard);
   onDispose(() => seen.disconnect());

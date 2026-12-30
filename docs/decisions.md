@@ -19,6 +19,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   selected item and its two neighbours; a play elsewhere makes the next Home visit pick a fresh ring.
   *Each fixes a documented weakness behind "what's playing isn't shown, picks feel off".* Owner asked for every open
   item to be finished; any of the three can be reversed.
+- **D-285 · 29 Dec 2026 · Agent** — The song and artist names in Tess's bar and full screen open their pages, and
+  right-click on the bar's song asks Spotify's hidden bar for its own song menu, with Tess's small menu if none
+  opens. *Spotify has both and Tess had dropped them.* Only the words already shown are links; further artists of a
+  song are not added. (#391)
 
 ## Architecture
 
@@ -617,6 +621,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   because older ones promised a switch macOS may not list. `tess status` shows the latest release seen, the installed
   theme files and the running release separately, "unknown" without fresh proof. Considered and cut: rechecking on a
   timer, a status file between card and helper, and a banner inside Spotify. (#28)
+- **D-286 · 29 Dec 2026 · Agent** — In ⌘K, Shift+Return or Shift-click queues the song and keeps search open, with
+  a hint beside the others. The words "settings" and "update", and only those whole words, offer Tess's settings and
+  the update check. *Songs with those words in their names must still search as before.* (#394)
 
 ## Releases and process
 
@@ -1564,6 +1571,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
   and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
   when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
+- **D-275 · 29 Dec 2026 · Desktop stylesheet (#381)** — Leave explanations in the five source files and
+  omit standalone notes in the generated desktop CSS. Keep their line breaks so DevTools still points to
+  the same lines. This saves 33,198 bytes without a minifier or a change to login CSS. Chrome parsed all
+  1,504 rules in the same order with identical text.
 - **D-215 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
   placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
   title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
@@ -1838,3 +1849,112 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
   without a size change. The grooves can look slightly softer during the drag. Drawing every intermediate size
   created 40 canvases in a 40-step test on Windows, compared with one at the end.
+- **D-274 · 29 Dec 2026 · Live updates (#334)** — Use the window's document as the visibility boundary for
+  records, Home, lyrics and video. With the default viewport, Chrome kept callbacks from disconnected observers
+  alive. Explicitly cancelling the old lyric fills also releases paused words on the document timeline. Both
+  changes were needed. A wrapper that clears each callback worked too, but added a second set of cleanup rules.
+- **D-270 · 29 Dec 2026 · Library refreshes (#360)** — A newer read owns the library as soon as it starts.
+  Let the old read finish its current page, then stop. This keeps the same fallback and display rules
+  while saving ten requests when two refreshes overlap in the 1,007-item test library.
+  In the regression test (#370), hold the second page because Home can request the first page independently.
+  Check the later page offsets and a renamed playlist to confirm the new read finishes and the old one stops.
+- **D-273 · 29 Dec 2026 · Library search (#374)** — Share the URI lookup between listening history, navigation
+  and library updates. Keep the last applied lookup for Home's change list, even if a search sees new items first.
+  Replacing the list rebuilds the lookup. Pinning and renaming keep the same objects. Rebuilding on every search
+  wrote 3,021 entries for three keystrokes in the test library. Category counts also stay put while typing.
+- **D-271 · 29 Dec 2026 · Queue history (#363)** — After each page of a playlist or Liked Songs, check that
+  the queue still owns the read. Reopening the same playlist starts a new read. A redraw keeps the current one.
+  Switching away during the first page of a 10,000-song list left one request in the test, down from 20.
+- **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
+  another try after a failure. A late reply from an old scan could make a new save look like an unsave.
+  Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
+- **D-287 · 29 Dec 2026 · Dial history (#398)** — When the three visible picks were already shown today,
+  skip writing history only if the current array was saved successfully and the stored text still matches.
+  This lets a failed save retry and restores a missing or changed copy on the next turn. With 400 entries,
+  60 wheel events in the test made 300 storage reads in place of 300 writes and 10.6 million serialized characters.
+- **D-288 · 29 Dec 2026 · Search glass under the full-screen player (#58)** — The player covers the search
+  field. Drop its lens after 380 ms so the 340 ms fade has time to finish. Restore it at the start of closing.
+  Browsers without delayed discrete transitions keep the lens. This saved GPU time in the Vinyl test while
+  leaving the record, word fills and visible glass alone. Lyrics without Vinyl showed little change.
+- **D-280 · 29 Dec 2026 · A pick shows at once (#376)** — A picked tab, chip or switch takes 160 ms like other
+  controls, also when a new song changes its colour, as Play on the Dial and the full-screen switch already did. The
+  shared 0.9 s ease left a near-black label on the dark surface while the highlight arrived. Keeping 0.9 s for the
+  song's colour alone, with a mark on the page, cost about 5 ms more style work per song change.
+- **D-281 · 29 Dec 2026 · Lyrics are already in place (#377)** — Rebuilt lines, and lines coming back to a screen
+  that did not have them, are placed without a transition. The glide is kept for following the song and for seeks.
+  Before, they were painted where the last view had scrolled to and swept from there. A hand scroll also ends with
+  the lines it was made on, so a new song is followed from its first line.
+- **D-282 · 29 Dec 2026 · Animations never swallow a click (#378)** — During a view transition a press lands on the
+  transition's picture. It now ends the animation and clicks the control under the pointer. The animations look and
+  last as before when nothing is pressed. Letting presses through instead would have meant dropping the page
+  cross-fade, which changes the look. With less motion asked for, the library does not morph and jumps do not glide.
+- **D-283 · 29 Dec 2026 · One press response (#379)** — Every Tess control shrinks to 0.96 while held, as DESIGN.md
+  already says, including the Dial's covers. On the Dial the picture shrinks inside its place: scaling the button
+  would also pull a side cover toward the middle. The older 0.86 and 0.88 presses are gone.
+- **D-284 · 29 Dec 2026 · Agent** — A player button pressed with the mouse gives the keyboard focus back, so Space
+  pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
+  in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
+  change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+- **D-289 · 29 Dec 2026 · Closing the queue (#396)** — Chrome can hold a cancelled animation until its next
+  frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
+  go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
+  The covers still move for the same length of time. The listener test keeps its original limits and waits.
+- **D-290 · 29 Dec 2026 · One Settings (#413)** — Spotify's settings and Tess's are one page of six groups, one shown at
+  a time, and Tess's rows sit beside Spotify's about the same thing. A section is recognised by the ids of its controls,
+  then by its heading's translation key, so language does not matter; what is not recognised shows under "Other".
+  Spotify's controls stay the real ones: Tess marks sections and hides the other groups, so an update to Spotify can
+  at worst put a section in "Other". Spotify's own search is kept and Tess's rows answer the same words, which gives
+  one search but means Spotify's rows are found only by their own words. *Tried and dropped:* one long page with a
+  list that follows the scroll (long, and the list was often wrong), a "Tess Music" group of its own (two places
+  to look for Canvas), coloured icon tiles (colour comes from the cover). The account menu's second item, "Tess Music
+  settings", is gone: "Settings" leads to the same place.
+  Spotify's links to one row (`?highlight=`) use words of their own, not control ids, so Tess keeps a list of the
+  seven it knows and opens that row's group once the row is there. *Dropped:* opening the group of whatever took the
+  focus first (a stray focus chose the wrong one). A word that is not on the list leaves every group in view.
+- **D-292 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
+  needs it. Keep formatting the original date because two plays in the same Gregorian month can fall in
+  different months on the listener’s calendar. Reuse the existing per-item result until the local day changes.
+- **D-293 · 29 Dec 2026 · Playlist artwork cache (#408)** — Both playlist shelves drop covers no song uses with one
+  linear pass: copy the cached URLs, clear each cover as the songs are walked once, stop when none remain, and leave
+  kept Image objects untouched. Empty caches return at once and one-cover caches skip the set. A changed song with
+  10,000 unique covers fell from 274 to 2.3 ms on the run shelf and 273 to 1.1 ms on the mix wave (1,118 to 11.8 ms
+  and 1,150 to 4.8 ms at 4x CPU). Considered: scanning every song for each cached cover (quadratic).
+- **D-294 · 29 Dec 2026 · Agent** — Bulk library saves (#407) mark the incoming URIs, scan the library once,
+  and prepend all new items in one copy instead of rescanning and copying the library for every item. The
+  single-item path keeps its early linear check and prepends with concat: spreading a 100,000-item array was
+  about twice as slow in Chrome (first add 2.6 to 1.1 ms, warm 0.9 to 0.6 ms; 2k first add 0.2 to 0.1 ms;
+  500 new on 2k unchanged). First occurrence still wins, new items keep their reverse prepend order,
+  tombstones still clear for every valid item, duplicate-only and malformed batches still return false, and
+  generation, signature and one coalesced apply are unchanged. The scan stops as soon as every incoming URI has
+  been seen (the whole incoming loop still runs to clear tombstones), so saving a few existing albums near the top
+  of a 100,000-item library does not walk the rest: adding 2 front items fell from 0.71 to 0.008 ms and 10 from
+  1.34 to 0.011 ms, while 100k single, 100k mixed and 10k 500-add cases stayed equal or faster (median of 31
+  paired Node runs after 9 warmups; base was 0.0003 and 0.001 ms for the front cases). On a 10,000-item stand-in library, 500 new
+  albums fell from 49.4 to 0.75 ms, 100 from 13.5 to 0.9 ms and 500 duplicates from 13.0 to 0.9 ms; a single
+  album stayed around 0.3 ms and a 9,993-item seed fell from 441 to 2 ms (median of three alternating rounds;
+  4x CPU: 173.8 to 1.6 ms for 500, 37.8 to 1.45 ms for 100, 55.1 to 2.2 ms for duplicates). Considered: a
+  persistent URI set across operations (more places to keep in sync); building a Set of all library URIs for
+  every batch (slower for 100 items). The separate TessTaste.feedback loop for operation_complete "save"
+  events still runs per URI (about 20 ms for 500 items in the stand-in page) and is outside this change.
+- **D-295 · 29 Dec 2026 · Agent** — Bulk library events record every feedback in order, then persist that account
+  once. `core.js` passes all `operation_complete` save/unsave/remove URIs to `TessTaste.feedbackMany`, and
+  `taste.js` applies each event exactly as `feedback()` would (ordered events, trials, timestamps and the 400
+  cap) before one synchronous write. Single-item `feedback()` and an older `TessTaste` with only `feedback`
+  keep their old behavior, account isolation is unchanged, and storage failures stay non-fatal. A failed bulk
+  write retries once synchronously with the same full snapshot, so a transient first-write error still persists
+  the event now. Persistent denial or quota stops after that one retry, leaves any prior snapshot untouched and
+  keeps the full state in memory for the next successful write; no truncated fallback is written, since that
+  could drop durable hides or trials (an empty account under quota stays empty until the next success). On 500
+  unique URIs in Node, unsave fell from 44.3 ms and 9.87 MB across 500 writes to about 0.2 ms and 32.8 KB in one
+  write; in the stand-in Chrome page at 4x CPU, unsave fell from 44.6 to under 1 ms and save from 38.9 to about
+  0.6 ms, with one write instead of 500 and no network. Considered: saving on a timer (loses immediate durability)
+  and touching the library add path (#407).
+- **D-291 · 29 Dec 2026 · Library refresh merge (#420)** — A library refresh with route-added playlists looks up
+  each kept row's fresh rootlist item through the existing `order` URI-to-index map (`list[order.get(it.uri)] || it`)
+  instead of a linear `list.find` per kept row, which made the merge cost kept rows × rootlist size. `readRootlist`
+  dedupes by URI (first wins), so the index finds the same first item. With 2,000 albums, 10,000 distinct rootlist
+  playlists and 500 route-added playlists, the merge fell from 30.9 to 1.3 ms in Node and from 31 to 0.9 ms in
+  headless Chrome on macOS (116.5 to 3.3 ms at 4x CPU); 100 fell from 5.8 to 0.9 ms in Chrome and the full reload
+  from 38.6 to 4.6 ms (115 to 9.5 ms at 4x). Order, fresh names, nested duplicates, slow/failed rootlist fallback,
+  deletion and tombstones stay unchanged. Considered keeping a URI map across loads (more state to keep in sync);
+  the linear find in `syncRoutePlaylist` stays (paid once per opened link). (#420)
