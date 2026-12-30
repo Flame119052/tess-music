@@ -1911,3 +1911,6 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   Spotify's links to one row (`?highlight=`) use words of their own, not control ids, so Tess keeps a list of the
   seven it knows and opens that row's group once the row is there. *Dropped:* opening the group of whatever took the
   focus first (a stray focus chose the wrong one). A word that is not on the list leaves every group in view.
+- **D-292 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
+  needs it. Keep formatting the original date because two plays in the same Gregorian month can fall in
+  different months on the listener’s calendar. Reuse the existing per-item result until the local day changes.

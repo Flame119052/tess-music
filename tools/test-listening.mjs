@@ -1,5 +1,6 @@
 // node tools/test-listening.mjs — no Spotify, browser, network or real user data.
 import assert from 'node:assert/strict';
+import './test-library-groups.mjs'; // CI lists its unit tests by name, so the library's last-played groups run from here
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { serialize } from 'node:v8';
