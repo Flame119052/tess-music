@@ -1253,6 +1253,119 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector("#tess-shelf") && !document.querySelector("#tess-mix")'), 'an ordinary playlist gets the shelf');
     }),
 
+    it('playlist shelves prune stale covers in one pass and keep retained cover images', 'normal', async page => {
+      await page.run(`__fake.setPath('/playlist/pl1')`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "run" && __tessPlaylist.debug.shelf().songs === 3', 5000), 'ordinary playlist shelf is up');
+      await page.run(`(() => {
+        const RealImage = window.Image;
+        window.__images = [];
+        window.Image = function (...args) {
+          const img = new RealImage(...args);
+          window.__images.push(img);
+          return img;
+        };
+        window.Image.prototype = RealImage.prototype;
+        window.__art = (name) => location.origin + '/art/' + name + '.svg';
+        window.__imgCount = (url) => window.__images.filter((img) => (img.getAttribute('src') || '') === url).length;
+        window.__items = (covers, tag) => covers.map((name, i) => ({
+          type: 'track', uri: 'spotify:track:' + tag + i, uid: tag + i, name: 'Song ' + tag + i,
+          artists: [{ name: 'Artist ' + i }],
+          album: { uri: 'spotify:album:' + tag + i, name: 'Album', images: name ? [{ url: window.__art(name) }] : [] },
+          duration: { milliseconds: 180000 },
+        }));
+        window.__pcList = [];
+        window.__updateShelf = async (items, countSome = false) => {
+          window.__pcList = items;
+          const stage = document.querySelector('#tess-shelf .sh-stage, #tess-mix .mx-stage');
+          let someCalls = 0;
+          const realSome = Array.prototype.some;
+          if (countSome) {
+            Array.prototype.some = function (...args) {
+              if (Array.isArray(this) && this.length === items.length && this[0] && 'cover' in this[0] && 'ms' in this[0]) someCalls++;
+              return realSome.apply(this, args);
+            };
+          }
+          try {
+            const done = new Promise((resolve, reject) => {
+              const obs = new MutationObserver(() => {
+                if (window.__tessPlaylist.debug.shelf()?.songs === items.length) { obs.disconnect(); resolve(); }
+              });
+              obs.observe(stage, { attributes: true, attributeFilter: ['aria-valuemax'] });
+              setTimeout(() => { obs.disconnect(); reject(new Error('shelf did not update')); }, 3000);
+            });
+            __fake.emitPlaylistEvent('update', { uri: 'spotify:playlist:' + Spicetify.Platform.History.location.pathname.split('/')[2] });
+            await done;
+          } finally { if (countSome) Array.prototype.some = realSome; }
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return someCalls;
+        };
+        const api = Spicetify.Platform.PlaylistAPI;
+        api.getMetadata = async () => ({ formatListData: { attributes: { mix: window.__pcMix ? 'true' : 'false' } } });
+        api.getContents = async (uri, options = {}) => ({ items: options.offset ? [] : window.__pcList, totalLength: window.__pcList.length });
+      })()`);
+      const run = await page.run(`(async () => {
+        const art = window.__art;
+        const counts = () => ({ a: __imgCount(art('a')), b: __imgCount(art('b')), c: __imgCount(art('c')), d: __imgCount(art('d')), e: __imgCount(art('e')), empty: __images.filter((img) => !img.getAttribute('src')).length });
+        const c1 = await __updateShelf(__items(['a', 'a', 'b', ''], 'a1'), true);
+        await new Promise((resolve) => {
+          const end = performance.now() + 3000;
+          const tick = () => {
+            if ((__imgCount(art('a')) > 0 && __imgCount(art('b')) > 0) || performance.now() >= end) resolve();
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+        const afterA = counts();
+        const c2 = await __updateShelf(__items(['a', 'c', 'c', 'a', ''], 'b1'), true);
+        const afterB = counts();
+        const c3 = await __updateShelf(__items(['b', 'a', 'b', 'c', '', 'b'], 'c1'), true);
+        const afterC = counts();
+        await __updateShelf(__items(['d', 'd', 'd', 'd'], 'd1'));
+        const afterD = counts();
+        await __updateShelf(__items(['e', 'e', 'e', 'e', 'e'], 'e1'));
+        const afterE = counts();
+        await __updateShelf(__items(['d', 'd', 'd', 'd'], 'f1'));
+        const afterF = counts();
+        const c7 = await __updateShelf(__items(['d', 'd', 'd', 'd', 'd', 'd'], 'g1'), true);
+        const afterG = counts();
+        window.__pcList = __items(['d', 'd', 'd', 'd', 'd', 'd'], 'g1');
+        __fake.emitPlaylistEvent('update', { uri: 'spotify:playlist:pl1' });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const afterRepeat = counts();
+        return { some: [c1, c2, c3, c7], afterA, afterB, afterC, afterD, afterE, afterF, afterG, afterRepeat };
+      })()`);
+      assert.deepEqual(run.afterA, { a: 1, b: 1, c: 0, d: 0, e: 0, empty: 0 }, 'repeated covers share one image and an empty cover loads none');
+      assert.deepEqual(run.afterB, { a: 1, b: 1, c: 1, d: 0, e: 0, empty: 0 }, 'kept covers stay as the same image while the removed cover is pruned');
+      assert.deepEqual(run.afterC, { a: 1, b: 2, c: 1, d: 0, e: 0, empty: 0 }, 'a pruned cover loads again when it returns, while kept covers do not');
+      assert.deepEqual(run.afterD, { a: 1, b: 2, c: 1, d: 1, e: 0, empty: 0 }, 'moving to a single cover keeps the old images out of use');
+      assert.deepEqual(run.afterE, { a: 1, b: 2, c: 1, d: 1, e: 1, empty: 0 }, 'a one-cover cache swaps to the new cover');
+      assert.deepEqual(run.afterF, { a: 1, b: 2, c: 1, d: 2, e: 1, empty: 0 }, 'the replaced single cover loads fresh when it comes back');
+      assert.deepEqual(run.afterG, { a: 1, b: 2, c: 1, d: 2, e: 1, empty: 0 }, 'a retained single cover is not loaded again');
+      assert.deepEqual(run.afterRepeat, run.afterG, 'a repeated identical list changes no covers');
+      assert.ok(run.some.every((n) => n <= 1), 'multi-cover updates do not scan the songs once per cached cover: ' + run.some.join());
+      await page.run(`(() => {
+        window.__pcMix = true;
+        window.__pcList = window.__items(['m0', 'm1', 'm2', 'm3'], 'mix0');
+        __fake.setPath('/playlist/pl2');
+      })()`);
+      assert.ok(await page.until('window.__tessPlaylist?.debug.shelf()?.mode === "mix" && __tessPlaylist.debug.shelf().width > 100 && __tessPlaylist.debug.shelf().songs === 4', 6000), 'mixed playlist wave is up');
+      const mix = await page.run(`(async () => {
+        const art = window.__art;
+        const counts = () => ({ m0: __imgCount(art('m0')), m1: __imgCount(art('m1')), m2: __imgCount(art('m2')), m3: __imgCount(art('m3')), m4: __imgCount(art('m4')), empty: __images.filter((img) => !img.getAttribute('src')).length });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const filled = counts();
+        const c1 = await __updateShelf(__items(['m0', 'm2', 'm3', 'm4', ''], 'mix1'), true);
+        const afterA = counts();
+        const c2 = await __updateShelf(__items(['m0', 'm1', 'm1', 'm2', 'm3', 'm4'], 'mix2'), true);
+        const afterB = counts();
+        return { filled, some: [c1, c2], afterA, afterB };
+      })()`);
+      assert.deepEqual(mix.filled, { m0: 1, m1: 1, m2: 1, m3: 1, m4: 0, empty: 0 }, 'the mix wave loads each cover once');
+      assert.deepEqual(mix.afterA, { m0: 1, m1: 1, m2: 1, m3: 1, m4: 1, empty: 0 }, 'pruning one mix cover keeps the rest as the same images and an empty cover loads none');
+      assert.deepEqual(mix.afterB, { m0: 1, m1: 2, m2: 1, m3: 1, m4: 1, empty: 0 }, 'a removed mix cover loads fresh when it returns');
+      assert.ok(mix.some.every((n) => n <= 1), 'mix updates do not scan the songs once per cached cover: ' + mix.some.join());
+    }),
+
     it('listening record: nothing draws while the window is hidden, and the new total lands on return', 'layout', async page => {
       assert.ok(await page.until('window.__tessListening && document.querySelector(".tw-line span")?.textContent.includes("Play a song")'));
       assert.ok(await page.run('document.getElementById("tess-timeline").classList.contains("tw-new")'), 'a library with no record gives each name the whole row');

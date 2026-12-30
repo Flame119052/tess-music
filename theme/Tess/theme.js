@@ -14874,6 +14874,21 @@ Object.defineProperty(window, 'TessDialPick', {
   // Spotify serves every cover at 640, 300 and 64 points
   const sized = (url, size) => url.replace(/(scdn\.co\/image\/ab67616d)0000[0-9a-f]{4}/, '$1' + (size === 64 ? '00004851' : '00001e02'));
   const RUN = 72;
+  // Keep only the covers still in the list. Scanning every song once per cached cover was quadratic: one changed
+  // song took about 1 s with 10,000 covers at 4x CPU. Copy the cached URLs, clear each cover while walking the songs
+  // once, and stop early when none are left; kept Image objects stay untouched, so nothing reloads or recolours.
+  function pruneArts(arts, songs) {
+    if (!arts.size) return;
+    if (!songs.length) { arts.clear(); return; }
+    if (arts.size === 1) {
+      const url = arts.keys().next().value;
+      if (!songs.some((s) => s.cover === url)) arts.delete(url);
+      return;
+    }
+    const stale = new Set(arts.keys());
+    for (const s of songs) if (stale.delete(s.cover) && !stale.size) return;
+    for (const url of stale) arts.delete(url);
+  }
   const clockText = (ms) => { const min = Math.floor(ms / 60000), h = Math.floor(min / 60); return h ? `${h} h ${min % 60} min` : `${min} min`; };
 
   function buildRun() {
@@ -15012,7 +15027,7 @@ Object.defineProperty(window, 'TessDialPick', {
         total = from;
         most = Math.max(1, ...count.values());
         artists = count.size;
-        for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
+        pruneArts(arts, songs);
         stage.setAttribute('aria-valuemax', String(songs.length));
         const regulars = [...count].filter(([name, n]) => name && n > 1).sort((a, b) => b[1] - a[1]).slice(0, 4);
         cast.replaceChildren(...regulars.map(([name, n]) => {
@@ -15268,7 +15283,7 @@ Object.defineProperty(window, 'TessDialPick', {
         total = songs.reduce((n, s) => n + s.ms, 0);
         const min = Math.round(total / 60000), h = Math.floor(min / 60);
         summary = `${songs.length} songs mixed into one, ${h ? h + ' h ' : ''}${min % 60} min`;
-        for (const url of arts.keys()) if (!songs.some((s) => s.cover === url)) arts.delete(url);
+        pruneArts(arts, songs);
         stage.setAttribute('aria-valuemax', String(songs.length));
         at = -1; now = -1;
         lay(); tell(); follow();

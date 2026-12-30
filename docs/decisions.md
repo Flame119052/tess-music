@@ -1914,3 +1914,8 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
 - **D-292 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
   needs it. Keep formatting the original date because two plays in the same Gregorian month can fall in
   different months on the listener’s calendar. Reuse the existing per-item result until the local day changes.
+- **D-293 · 29 Dec 2026 · Playlist artwork cache (#408)** — Both playlist shelves drop covers no song uses with one
+  linear pass: copy the cached URLs, clear each cover as the songs are walked once, stop when none remain, and leave
+  kept Image objects untouched. Empty caches return at once and one-cover caches skip the set. A changed song with
+  10,000 unique covers fell from 274 to 2.3 ms on the run shelf and 273 to 1.1 ms on the mix wave (1,118 to 11.8 ms
+  and 1,150 to 4.8 ms at 4x CPU). Considered: scanning every song for each cached cover (quadratic).
