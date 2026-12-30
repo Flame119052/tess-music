@@ -1895,8 +1895,26 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
   in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
   change was tried and dropped: artist video counts on pages changing underneath it. (#383)
-
-- **D-289 · 29 Dec 2026 · Playlist artwork cache (#408)** — Both playlist shelves drop covers no song uses with one
+- **D-289 · 29 Dec 2026 · Closing the queue (#396)** — Chrome can hold a cancelled animation until its next
+  frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
+  go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
+  The covers still move for the same length of time. The listener test keeps its original limits and waits.
+- **D-290 · 29 Dec 2026 · One Settings (#413)** — Spotify's settings and Tess's are one page of six groups, one shown at
+  a time, and Tess's rows sit beside Spotify's about the same thing. A section is recognised by the ids of its controls,
+  then by its heading's translation key, so language does not matter; what is not recognised shows under "Other".
+  Spotify's controls stay the real ones: Tess marks sections and hides the other groups, so an update to Spotify can
+  at worst put a section in "Other". Spotify's own search is kept and Tess's rows answer the same words, which gives
+  one search but means Spotify's rows are found only by their own words. *Tried and dropped:* one long page with a
+  list that follows the scroll (long, and the list was often wrong), a "Tess Music" group of its own (two places
+  to look for Canvas), coloured icon tiles (colour comes from the cover). The account menu's second item, "Tess Music
+  settings", is gone: "Settings" leads to the same place.
+  Spotify's links to one row (`?highlight=`) use words of their own, not control ids, so Tess keeps a list of the
+  seven it knows and opens that row's group once the row is there. *Dropped:* opening the group of whatever took the
+  focus first (a stray focus chose the wrong one). A word that is not on the list leaves every group in view.
+- **D-292 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
+  needs it. Keep formatting the original date because two plays in the same Gregorian month can fall in
+  different months on the listener’s calendar. Reuse the existing per-item result until the local day changes.
+- **D-293 · 29 Dec 2026 · Playlist artwork cache (#408)** — Both playlist shelves drop covers no song uses with one
   linear pass: copy the cached URLs, clear each cover as the songs are walked once, stop when none remain, and leave
   kept Image objects untouched. Empty caches return at once and one-cover caches skip the set. A changed song with
   10,000 unique covers fell from 274 to 2.3 ms on the run shelf and 273 to 1.1 ms on the mix wave (1,118 to 11.8 ms
