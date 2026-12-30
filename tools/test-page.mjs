@@ -3906,6 +3906,196 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until(`document.querySelector('.tt-list .tt-item b')?.textContent === 'Burst 199'`));
     }),
 
+    it('bulk save: new items prepend in reverse, first duplicate wins, one update, and a tombstone clears', 'normal', async (page) => {
+      assert.ok(await page.until('__tess.debug.libState().count === 7', 10000), 'the library is loaded');
+      await page.run(`__fake.setPath('/search')`);
+      await page.run(oneFrame); await page.run(oneFrame);
+      const reads = () => page.run(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length`);
+      const beforeDeleteReads = await reads();
+      await page.run(`__fake.emitLibEvent('operation_complete', { operation: 'delete', items: [{ uri: 'spotify:show:sh1' }] })`);
+      assert.ok(await page.until(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length > ${beforeDeleteReads}`, 3000), 'the delete asks for a fresh read');
+      await page.run(oneFrame); await page.run(oneFrame);
+      assert.equal(await page.run(`__tess.debug.libItems().some(i => i.uri === 'spotify:show:sh1')`), false, 'the deleted show is gone');
+      const beforeSaveReads = await reads();
+      const result = await page.run(`(async () => {
+        const items = [
+          { uri: 'spotify:show:sh1', name: 'First Name', type: 'show' },
+          { uri: 'spotify:album:n1', name: 'N1', type: 'album' },
+          { uri: 'spotify:show:sh1', name: 'Second Name', type: 'show' },
+          { uri: 'spotify:artist:n2', name: 'N2', type: 'artist' },
+          { uri: 'spotify:album:n1', name: 'N1 Again', type: 'album' },
+        ];
+        const before = __tess.debug.libState().applies;
+        __fake.emitLibEvent('operation_complete', { operation: 'save', items });
+        const immediate = __tess.debug.libItems().map(i => i.uri + '|' + i.name);
+        for (let i = 0; i < 60 && __tess.debug.libState().applies <= before; i++) await new Promise(r => requestAnimationFrame(r));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { immediate, applies: __tess.debug.libState().applies - before, count: __tess.debug.libState().count,
+          dom: { n2: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:artist:n2"] b')?.textContent,
+                 sh1: document.querySelector('#tess-timeline .tt-item[data-uri="spotify:show:sh1"] b')?.textContent } };
+      })()`);
+      const expected = ['spotify:artist:n2|N2', 'spotify:album:n1|N1', 'spotify:show:sh1|First Name',
+        'spotify:playlist:pl1|Test Playlist', 'spotify:playlist:pl2|Saved Mix', 'spotify:album:alb1|Test Album One',
+        'spotify:artist:art1|The Testers', 'spotify:playlist:37i9dQZF1EJblend|Blend', 'spotify:local-files|Local Files'];
+      assert.deepEqual(result.immediate, expected, 'new items are prepended in reverse and first duplicate wins');
+      assert.equal(result.count, 9);
+      assert.equal(result.applies, 1, 'the whole batch is one coalesced update');
+      assert.deepEqual(result.dom, { n2: 'N2', sh1: 'First Name' }, 'the rows show the new items');
+      assert.equal(await reads(), beforeSaveReads, 'a successful save does not ask for a full reload');
+      // The show was tombstoned by the delete; the explicit save cleared that tombstone, so a normal
+      // library read can bring it back. The fake library still holds the original seven items.
+      await page.run(`__fake.emitLibEvent('update', { list: 'shows' })`);
+      assert.ok(await page.until('__tess.debug.libState().count === 7 && __tess.debug.libItems().some(i => i.uri === "spotify:show:sh1")', 3000), 'the tombstone is cleared and the show returns on a read');
+      const ops = await page.run(`(async () => {
+        const out = [];
+        for (const [operation, items] of [['follow', [{ uri: 'spotify:artist:f1', name: 'F1' }, { uri: 'spotify:artist:f2', name: 'F2' }]],
+          ['add', [{ uri: 'spotify:album:a1', name: 'A1' }]]]) {
+          const before = __tess.debug.libState().applies;
+          __fake.emitLibEvent('operation_complete', { operation, items });
+          for (let i = 0; i < 60 && __tess.debug.libState().applies <= before; i++) await new Promise(r => requestAnimationFrame(r));
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          out.push({ operation, front: __tess.debug.libItems().slice(0, 3).map(i => i.uri), applies: __tess.debug.libState().applies - before });
+        }
+        return out;
+      })()`);
+      assert.deepEqual(ops, [
+        { operation: 'follow', front: ['spotify:artist:f2', 'spotify:artist:f1', 'spotify:playlist:pl1'], applies: 1 },
+        { operation: 'add', front: ['spotify:album:a1', 'spotify:artist:f2', 'spotify:artist:f1'], applies: 1 },
+      ], 'follow and add take the same bulk path and prepend reversed');
+    }),
+
+    it('bulk save: duplicate-only and malformed batches report no change, keep tombstones, and reload', 'normal', async (page) => {
+      assert.ok(await page.until('__tess.debug.libState().count === 7', 10000), 'the library is loaded');
+      await page.run(`__fake.setPath('/search')`);
+      await page.run(oneFrame); await page.run(oneFrame);
+      const reads = () => page.run(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length`);
+      const initial = await page.run(`__tess.debug.libItems().map(i => i.uri)`);
+      const applies0 = await page.run(`__tess.debug.libState().applies`);
+      const read0 = await reads();
+      // Every URI is already in the library: false (which falls through to a normal reload), nothing added
+      // or moved, and no render pass.
+      const duplicate = await page.run(`(async () => {
+        const before = __tess.debug.libState().applies;
+        __fake.emitLibEvent('operation_complete', { operation: 'save', items: [
+          { uri: 'spotify:playlist:pl1', name: 'New Name' },
+          { uri: 'spotify:album:alb1', name: 'Other' },
+          { uri: 'spotify:playlist:pl1', name: 'Third' },
+        ] });
+        const immediate = __tess.debug.libItems().map(i => i.uri + '|' + i.name);
+        return { immediate, appliesNow: __tess.debug.libState().applies - before };
+      })()`);
+      assert.deepEqual(duplicate.immediate, await page.run(`__tess.debug.libItems().map(i => i.uri + '|' + i.name)`));
+      assert.equal(duplicate.immediate[0], 'spotify:playlist:pl1|Test Playlist', 'a duplicate never renames or moves an item');
+      assert.ok(await page.until(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length > ${read0}`, 3000), 'false falls through to a reload');
+      await page.run(oneFrame); await page.run(oneFrame);
+      assert.deepEqual(await page.run(`__tess.debug.libItems().map(i => i.uri)`), initial, 'the library stays in the same order');
+      assert.equal(await page.run(`__tess.debug.libState().applies`), applies0, 'a duplicate-only batch does not render again');
+      // Malformed payloads: null, empty, non-array items, entries without a uri, and a valid entry mixed
+      // with one missing its name. None adds anything.
+      for (const [label, payload] of [['null', 'null'], ['no items', '{}'], ['string items', "{ operation: 'save', items: 'nope' }"],
+        ['only invalid entries', "{ operation: 'save', items: [null, {}, { uri: '', name: 'x' }, { name: 'No URI' }] }"],
+        ['one missing name', "{ operation: 'save', items: [{ uri: 'spotify:album:bad1', name: 'Bad1' }, { uri: 'spotify:show:sh1', name: '' }] }"]]) {
+        const readBefore = await reads();
+        const result = await page.run(`(() => { __fake.emitLibEvent('operation_complete', ${payload}); return __tess.debug.libState().count; })()`);
+        assert.equal(result, 7, `${label}: nothing was added`);
+        assert.ok(await page.until(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length > ${readBefore}`, 3000), `${label}: false asks for a reload`);
+        await page.run(oneFrame); await page.run(oneFrame);
+        assert.equal(await page.run(`__tess.debug.libItems().some(i => i.uri.startsWith('spotify:album:bad1'))`), false);
+      }
+      // A malformed batch must not clear a tombstone. Delete a show, then send a malformed save that names it.
+      const read1 = await reads();
+      await page.run(`__fake.emitLibEvent('operation_complete', { operation: 'delete', items: [{ uri: 'spotify:show:sh1' }] })`);
+      assert.ok(await page.until(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length > ${read1}`, 3000), 'delete reloads');
+      await page.run(oneFrame); await page.run(oneFrame);
+      assert.equal(await page.run(`__tess.debug.libState().count`), 6);
+      const read2 = await reads();
+      await page.run(`__fake.emitLibEvent('operation_complete', { operation: 'save', items: [{ uri: 'spotify:album:bad2', name: 'Bad2' }, { uri: 'spotify:show:sh1' }] })`);
+      assert.ok(await page.until(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length > ${read2}`, 3000), 'malformed save reloads');
+      await page.run(oneFrame); await page.run(oneFrame);
+      assert.equal(await page.run(`__tess.debug.libItems().some(i => i.uri === 'spotify:show:sh1' || i.uri === 'spotify:album:bad2')`), false, 'the malformed save neither added bad2 nor cleared sh1 tombstone');
+      // Entries without a uri are ignored, while valid entries in the same batch still add once.
+      const before = await page.run(`__tess.debug.libState().applies`);
+      await page.run(`__fake.emitLibEvent('operation_complete', { operation: 'save', items: [
+        { uri: 'spotify:album:ok1', name: 'Ok1' }, null, {}, { uri: '', name: 'Empty' }, { name: 'No Uri' }, { uri: 'spotify:album:ok1', name: 'Dup' },
+      ] })`);
+      assert.ok(await page.until(`__tess.debug.libState().applies > ${before}`, 2000), 'the valid entry renders');
+      await page.run(oneFrame); await page.run(oneFrame);
+      const after = await page.run(`({ count: __tess.debug.libState().count, front: __tess.debug.libItems()[0] })`);
+      assert.equal(after.count, 7);
+      assert.deepEqual({ uri: after.front.uri, name: after.front.name }, { uri: 'spotify:album:ok1', name: 'Ok1' });
+    }),
+
+    it('bulk save: a new batch survives an older held library refresh', 'normal', async (page) => {
+      assert.ok(await page.until('__tess.debug.libState().count === 7', 10000), 'the library is loaded');
+      await page.run(`__fake.setPath('/search')`);
+      await page.run(oneFrame); await page.run(oneFrame);
+      const reads = await page.run(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).length`);
+      await page.run(`__fake.holdLibAt = 0; __fake.holdLib = 1; __fake.emitLibEvent('update', { list: 'albums' })`);
+      assert.ok(await page.until('__fake.waiting() > 0', 2000), 'the older library read is held');
+      const saved = await page.run(`(async () => {
+        const items = [{ uri: 'spotify:album:new1', name: 'New 1' }, { uri: 'spotify:album:new2', name: 'New 2' }, { uri: 'spotify:album:new3', name: 'New 3' }];
+        const before = __tess.debug.libState().applies;
+        __fake.emitLibEvent('operation_complete', { operation: 'save', items });
+        const immediate = __tess.debug.libItems().slice(0, 4).map(i => i.uri);
+        for (let i = 0; i < 60 && __tess.debug.libState().applies <= before; i++) await new Promise(r => requestAnimationFrame(r));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { immediate, count: __tess.debug.libState().count, applies: __tess.debug.libState().applies - before };
+      })()`);
+      assert.deepEqual(saved, { immediate: ['spotify:album:new3', 'spotify:album:new2', 'spotify:album:new1', 'spotify:playlist:pl1'], count: 10, applies: 1 });
+      // Let the older read answer: its generation is stale, so it must stop and leave the new batch alone.
+      const afterAnswer = await page.run(`(async () => {
+        __fake.answer();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        return { count: __tess.debug.libState().count, front: __tess.debug.libItems().slice(0, 3).map(i => i.uri) };
+      })()`);
+      assert.deepEqual(afterAnswer, { count: 10, front: ['spotify:album:new3', 'spotify:album:new2', 'spotify:album:new1'] }, 'the stale answer is dropped');
+      const lines = await page.run(`__fake.logs.filter(l => l.startsWith('LibraryAPI.getContents')).slice(${reads})`);
+      assert.deepEqual(lines, ['LibraryAPI.getContents 0'], 'the stale read stops after its page in flight');
+    }),
+
+    it('bulk save: 500 new albums on 10,000 stay under a frame and coalesce to one update', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/search')`);
+      await page.run(oneFrame); await page.run(oneFrame);
+      const seeded = await page.run(`(async () => {
+        const items = Array.from({ length: 9993 }, (_, i) => ({
+          uri: 'spotify:album:seed' + i, name: 'Seed Album ' + i, type: 'album',
+          artists: [{ name: 'Seed Artist' }], images: [{ url: location.origin + '/art/alb1.svg' }],
+          lastPlayedAt: new Date(Date.now() - (i + 1) * 60000).toISOString(), pinned: false,
+        }));
+        __fake.saveItems(items, 'albums', { event: false });
+        const before = __tess.debug.libState().applies;
+        __fake.emitLibEvent('operation_complete', { operation: 'add', items });
+        for (let i = 0; i < 120 && __tess.debug.libState().applies <= before; i++) await new Promise(r => requestAnimationFrame(r));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return __tess.debug.libState().count;
+      })()`);
+      assert.equal(seeded, 10000, 'ten thousand items are loaded');
+      const res = await page.run(`(async () => {
+        const items = Array.from({ length: 500 }, (_, i) => ({
+          uri: 'spotify:album:batch' + i, name: 'Batch Album ' + i, type: 'album',
+          artists: [{ name: 'Batch Artist' }], images: [{ url: location.origin + '/art/alb1.svg' }],
+          lastPlayedAt: new Date(Date.now() - (i + 1) * 1000).toISOString(), pinned: false,
+        }));
+        __fake.saveItems(items, 'albums', { event: false });
+        const before = __tess.debug.libState();
+        const t0 = performance.now();
+        __fake.emitLibEvent('operation_complete', { operation: 'add', items });
+        const ms = performance.now() - t0;
+        const immediate = { count: __tess.debug.libState().count, front: __tess.debug.libItems().slice(0, 502).map(i => i.uri) };
+        for (let i = 0; i < 120 && __tess.debug.libState().applies <= before.applies; i++) await new Promise(r => requestAnimationFrame(r));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { ms, immediate, applies: __tess.debug.libState().applies - before.applies, count: __tess.debug.libState().count };
+      })()`);
+      assert.ok(res.ms < 25, `500 new albums on 10,000 stay under 25 ms (${res.ms.toFixed(2)} ms)`);
+      assert.equal(res.immediate.count, 10500);
+      assert.equal(res.immediate.front[0], 'spotify:album:batch499', 'the last new album comes first');
+      assert.equal(res.immediate.front[499], 'spotify:album:batch0', 'the first new album comes last among the new items');
+      assert.equal(res.immediate.front[500], 'spotify:album:seed9992', 'the existing library follows the new items');
+      assert.equal(res.applies, 1, 'the whole batch is one coalesced update');
+      assert.equal(res.count, 10500);
+    }),
+
     it('missed events correct themselves from the slow backup', 'normal', async (page) => {
       assert.ok(await page.until(`${rows} > 3`));
       await page.run(`__fake.setPath('/playlist/pl1')`);

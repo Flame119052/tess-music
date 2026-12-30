@@ -172,6 +172,17 @@
       if (!libItems.some((i) => i.uri === item.uri)) libItems.unshift({ ...item, lastPlayedAt: new Date().toISOString(), pinned: !!item.pinned });
       if (event) window.__fake.emitLibEvent('update', { list });
     },
+    saveItems(items, list = 'albums', { event = true } = {}) {
+      const have = new Set(libItems.map((i) => i.uri));
+      const fresh = [];
+      for (const item of items) {
+        if (!item?.uri || have.has(item.uri)) continue;
+        have.add(item.uri);
+        fresh.push({ ...item, lastPlayedAt: item.lastPlayedAt || new Date().toISOString(), pinned: !!item.pinned });
+      }
+      if (fresh.length) libItems.unshift(...fresh);
+      if (event) window.__fake.emitLibEvent('update', { list });
+    },
     removeItem(uri, list = 'albums') {
       const i = libItems.findIndex((x) => x.uri === uri);
       if (i >= 0) libItems.splice(i, 1);
