@@ -2,12 +2,66 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Library refresh merge, 29 Dec 2026
+
+On the stand-in page in headless Chrome on macOS, with 2,000 library albums, a 10,000-item rootlist and 500
+route-added owned playlists, the refresh merge fell from 31 to 0.9 ms (116.5 to 3.3 ms at 4x CPU); the full
+reload fell from 38.6 to 4.6 ms (115 to 9.5 ms at 4x). Route-added rows were created through real playlist
+routes beyond the 2,000-item library cap. Checked on the stand-in page only; real Spotify still needs checking.
+
+## Bulk library feedback, 29 Dec 2026
+
+In review: a library save, unsave or remove event records its feedback once in order instead of rewriting the
+stored taste record for every URI. On the stand-in page at 4x CPU, 500 unique URIs fell from 44.6 to 1.2 ms for
+unsave and 38.9 to 0.4 ms for save, with one write in place of 500 and no network; a 5,000-URI unsave took 0.9 ms
+at 1x. A failed bulk write retries once synchronously; persistent denial or quota leaves any prior snapshot
+untouched and recovers on the next successful event. Real Spotify still needs checking; local Node and headless
+Chrome numbers are in D-295.
+
+## Library month headings, 29 Dec 2026
+
+For #355, grouping 2,000 fresh plays from earlier months this year took 15 ms instead of 435 ms
+in a Node test (median of seven runs). This measures grouping alone. Real Spotify remains untested.
+
+## Settings in one place, 29 Dec 2026
+
+In review (#413): Spotify's settings and Tess's share six groups, one search and one kind of row. Checked in Spotify
+1.3.14 on a Mac by hot-loading it: all 45 of Spotify's rows are in a named group, and search, the keyboard and a link to
+one row work. Spotify's older layout and Windows were checked on the stand-in page only.
+
+## Closing the queue, 29 Dec 2026
+
+Across eight opens and closes on the stand-in page in Chrome, 108 cancelled animations still pointed at queue
+covers just after cancellation. With the change for #396, none of 108 did. Chrome could release the old covers
+on a later frame. The effect on memory in Spotify on a Mac is still unmeasured.
+
+## Full-screen Vinyl, 29 Dec 2026
+
+In four alternating runs per version on the stand-in page at 4480 × 2520, skipping the covered search
+filter cut median GPU time from 101 to 70 ms per second and CPU from 30.2% to 27.0% of one core.
+Lyrics without Vinyl showed little change. The effect in Spotify during playback still needs checking (#58).
+## Memory after live updates, 29 Dec 2026
+
+On the offline test page, five live updates left 4.43 MB of extra JavaScript memory before the fix for #334 and
+0.48 MB after it (medians of three runs per build in Chrome on Linux). All five old players and Home views were
+collected. A repeat in Spotify on a Mac is still due.
+## Space and full screen, 29 Dec 2026
+
+In review: Space pauses after the player's buttons and in full screen (#383). Checked on the stand-in page only;
+still to check that real Spotify's own Space handling agrees.
+
 ## Player startup, 29 Dec 2026
 
 In 20 alternating warm runs per build on the stand-in page on macOS, the bar appeared 1.1 ms after the page
 mounted in both builds. Median time from that mount until Tess finished setup fell from 61 to 34 ms. The
 page kept about 2 MB less JavaScript data after startup. The glass images matched at all nine sizes checked.
 These are local test results for #58. Real Spotify launch time, playback costs and Windows still need checking.
+
+## Library search, 29 Dec 2026
+
+With 1,007 test items, handling 100 search inputs took 55.5 ms in place of 81.1 ms in Chrome on Linux (#374).
+This measures the search handler before painting. The results, filters and live library changes were checked
+on the offline page. Real Spotify still needs checking.
 
 ## Windows, 28 Dec 2026
 ## Windows, 29 Dec 2026
@@ -26,6 +80,11 @@ three runs per build on the stand-in page alternated between 3.1.2 and the chang
 main-thread work during the drag fell from 746 to 311 ms in the full-screen player and from 1,102 to 939 ms
 when dragging the queue panel on Home. A live comparison with stock Spotify is still due.
 
+## Links on the playing song, 29 Dec 2026
+
+In review: the names open their pages and right-click gives the song menu (#391). Checked on the stand-in page only;
+Spotify's own menu needs one look on a real Mac.
+
 ## macOS permission guidance, 28 Dec 2026
 
 A pull request for #28 asks on a schedule when macOS blocks Tess, covers theme updates, and makes `tess status` show
@@ -42,6 +101,10 @@ window's own buttons over side A, side B on the real pages, a real song's video,
 
 The playing song owns the window's light and the Dial only tints itself while browsed; Tess DJ has its own card on
 Home (D-229, D-230). Checked on the stand-in page only. Still to judge in real Spotify: the look and the cost.
+## Queue from search, 29 Dec 2026
+
+In review: ⌘K queues a song with Shift+Return and finds settings and updates (#394). Checked on the stand-in page only.
+
 ## Buttons that did the wrong thing (27 Dec 2026, in review)
 
 The plus could press Spotify's "Hide in this playlist" and skip the song; full-screen Shuffle and Repeat never looked
@@ -82,8 +145,7 @@ Spotify: the Mac build of the sign-in app, the real fonts and a real sign-in are
 playlist page, the calm library and the 3D record in full screen (D-184, D-193 to D-201). It also removes the style rule that made
 Spotify restyle everything on each small change (D-200, [#294](https://github.com/Flame119052/tess-music/pull/294)
 carries that fix alone). It has been looked at in the real app once, by hot-loading it. Open: a before and after of the
-speed on a real Mac, Tess's section in Spotify's Settings, which does not appear in the real app, and a full pass over
-the dialogs. Not merged, not released.
+speed on a real Mac and a full pass over the dialogs. Not merged, not released.
 
 ## Listening record in the library, 26 Dec 2026
 
