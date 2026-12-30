@@ -4,7 +4,7 @@
 // SLOW=6 to slow the page down to about the speed of GitHub's machines, ONLY='<words|words>' to run just those tests)
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -246,6 +246,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
   };
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
+  // where the n-th letter of a line made of several text pieces is, as a Range wants it
+  const letterAt = `((line, n) => { const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT); let node; while ((node = walk.nextNode()) && n > node.length) n -= node.length; return [node, n]; })`;
   const rows = 'document.querySelectorAll("#tess-timeline .tt-item").length';
   const homeRead = '__tessHome.debug.reads().dial !== "pending"';
   const windows = { first: "Object.defineProperty(navigator, 'platform', { value: 'Win32' })" };
@@ -290,6 +292,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
     await Promise.resolve(); await Promise.resolve();
     return __tess.debug.pending().queued;
   })()`;
+  const openSettings = async (page) => {
+    await page.run('__fake.setPath("/preferences")');
+    assert.ok(await page.until('document.querySelector("[data-tess-set] > .tess-set-nav [aria-current]")', 3000), 'Settings is up');
+  };
   const size = (page, width) => page.send('Emulation.setDeviceMetricsOverride', { width, height: { 1920: 1080, 1440: 900, 1100: 750, 800: 600 }[width], deviceScaleFactor: 1, mobile: false });
   // the colour of the page at named points, read from a screenshot
   const sample = async (page, points) => {
@@ -402,6 +408,100 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       })()`);
       assert.deepEqual(result, [1, 'Paper Planes', false]);
     }),
+    it('a picked tab is lit at once (#376)', 'normal', async (page) => {
+      const tab = 'document.querySelector("#t376")';
+      await page.run(`document.querySelector('.Root__right-sidebar-peek').insertAdjacentHTML('afterbegin', '<button id="t376" data-encore-id="tabItem" aria-selected="false">Queue</button>')`);
+      await page.run(`getComputedStyle(${tab}).backgroundColor; ${tab}.setAttribute('aria-selected', 'true')`);
+      // where the change stands after 170 ms of its own time, however busy the machine is
+      const seen = await page.run(`(() => { const n = ${tab}; getComputedStyle(n).backgroundColor; for (const a of n.getAnimations()) { a.pause(); a.currentTime = 170; } return getComputedStyle(n).backgroundColor; })()`);
+      const lit = await page.run(`(() => { const n = ${tab}; for (const a of n.getAnimations()) a.finish(); return getComputedStyle(n).backgroundColor; })()`);
+      assert.equal(seen, lit);
+    }),
+    it('new and returning lyrics are already in place, and only following the song glides (#377)', 'normal', async (page) => {
+      // where the lines are in the first frames after a change, and once everything has stopped
+      const place = (act) => page.run(`(async () => {
+        const L = document.querySelector('#tess-np .tn-lines');
+        const y = () => Math.round(new DOMMatrix(getComputedStyle(L).transform).m42);
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        ${act};
+        await frame(); await frame();
+        const first = y();
+        for (const a of L.getAnimations()) a.finish();
+        return { first, settled: y() };
+      })()`);
+      const later = 'Spicetify.Player.seek(61000)';
+      await page.run(later);
+      await openPlayer(page);
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-line.on")', 3000));
+      await settle(page, 300);
+      const followed = await place('Spicetify.Player.seek(1000); await new Promise((r) => setTimeout(r, 250))');
+      assert.notEqual(followed.first, followed.settled, 'a seek still glides');
+      await page.run(later);
+      await settle(page, 1200);
+      const changed = await place(`__fake.setTrack(__fake.tracks.t2); for (let i = 0; i < 100 && !document.querySelector('#tess-np .tn-line.on, #tess-np .tn-line'); i++) await frame()`);
+      assert.equal(changed.first, changed.settled, 'a new song');
+      for (const [away, back, how] of [
+        ['.tn-close', '#tess-bar .tb-lyrics', 'reopened'],
+        ['#tess-np .tn-q', '#tess-np .tn-lyr', 'back from the queue'],
+      ]) {
+        await page.run(later);
+        await settle(page, 1200);
+        await page.run(`document.querySelector('${away}').click()`);
+        await settle(page, 900);
+        await page.run('Spicetify.Player.seek(1000)');
+        await settle(page, 900);
+        const seen = await place(`document.querySelector('${back}').click()`);
+        assert.equal(seen.first, seen.settled, how);
+      }
+    }),
+
+    it('a press during a cover or library animation reaches its control (#378)', 'normal', async (page) => {
+      const { box } = hands(page);
+      const at = await box('#tess-bar .tb-play');
+      const toggles = () => page.run('(__fake.logs || []).filter((l) => /^(play|pause|togglePlay|toggle)\\b/.test(l)).length');
+      const press = async () => {
+        for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+        await settle(page, 100);
+      };
+      await press();
+      const once = await toggles();
+      assert.ok(once > 0, 'a press on Play is heard');
+      // held still, so the press lands during the animation however slow the machine is
+      const running = 'document.getAnimations().filter((a) => a.effect.pseudoElement?.startsWith("::view-transition"))';
+      await page.run(`document.querySelector('#Desktop_LeftSidebar_Id button[aria-label*="Your Library"]').click()`);
+      assert.ok(await page.until(`${running}.length`, 3000), 'the library morphs');
+      await page.run(`${running}.forEach((a) => a.pause())`);
+      await press();
+      assert.equal(await toggles() - once, once, 'the press during the morph reached Play, once');
+      assert.equal(await page.run(`${running}.length`), 0, 'and ended the animation');
+    }),
+
+    it('with less motion asked for, the library changes size at once (#378)', 'normal', async (page) => {
+      await page.run(`window.__morphs = 0; const start = document.startViewTransition.bind(document); document.startViewTransition = (f) => { __morphs++; return start(f); }`);
+      await page.run(`document.querySelector('#Desktop_LeftSidebar_Id button[aria-label*="Your Library"]').click()`);
+      await settle(page, 300);
+      assert.equal(await page.run('__morphs'), 0);
+    }, { reduced: true }),
+
+    it('every control answers a press the same way (#379)', 'normal', async (page) => {
+      await page.send('DOM.enable');
+      await page.send('CSS.enable');
+      const pressed = async (selector, on = selector) => {
+        const { root } = await page.send('DOM.getDocument', { depth: 0 });
+        const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        assert.ok(nodeId, selector);
+        await page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['active'] });
+        const size = await page.run(`(() => { const n = document.querySelector(${JSON.stringify(on)}); getComputedStyle(n).transform; for (const a of n.getAnimations()) a.finish(); const s = getComputedStyle(n); return s.scale !== 'none' ? Number(s.scale) : Math.round(new DOMMatrix(s.transform).a * 100) / 100; })()`);
+        await page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+        return size;
+      };
+      assert.ok(await page.until('document.querySelector("#tess-dial .td-cover.on img") && document.querySelector(".tsl-open")', 6000));
+      assert.equal(await pressed('#tess-dial .td-cover.on', '#tess-dial .td-cover.on img'), 0.96, 'the front cover of the Dial');
+      for (const s of ['.tsl-open', '.tess-side-mini', '#tess-bar .tb-play']) assert.equal(await pressed(s), 0.96, s);
+      await openPlayer(page);
+      assert.equal(await pressed('#tess-np .tn-sync button[data-d]'), 0.96, 'the lyric timing buttons');
+    }),
+
     it('Home: visits never add a scroll listener', 'normal', async page => {
       const { result } = await page.send('Runtime.evaluate', {
         expression: 'document.querySelector(".main-view-container__scroll-node")',
@@ -445,7 +545,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         return {clean:__clean, end:__shelf.hasAttribute('data-at-end'), start:__shelf.hasAttribute('data-at-start')};
       })()`), {clean:true, end:true, start:false});
     }),
-    it('live updates: reloading Tess keeps one set of Spotify listeners', 'normal', async page => {
+    it('live updates: reloading Tess releases old views and keeps one set of Spotify listeners', 'normal', async page => {
       const counts = () => page.run(`(() => {
         const s = __fake.state;
         return [s.historyListeners.size, ...[Object.values(Spicetify.Player.eventListeners),
@@ -453,8 +553,11 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
           .map(lists => [...lists].reduce((sum, list) => sum + list.length, 0))];
       })()`);
       const before = await counts();
-      for (let i = 0; i < 2; i++) {
+      const filling = 'document.querySelector(".tess-side-lyrics .tn-line.on .tn-word")?.getAnimations().length';
+      for (let i = 0; i < 5; i++) {
+        assert.ok(await page.until(filling), 'the current copy animates the words');
         await page.run(`{
+          (window.oldViews ??= []).push(new WeakRef(__tess), new WeakRef(__tessHome));
           window.__tessReady = false;
           const script = document.createElement('script');
           script.onload = () => script.remove();
@@ -464,6 +567,18 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         assert.ok(await page.until('window.__tessReady', 14000));
         assert.deepEqual(await counts(), before);
       }
+      assert.ok(await page.until(filling), 'the replacement still animates the words');
+      // Give one-shot timers from the last copy time to finish, then check reachability directly.
+      await wait(2000);
+      await page.send('HeapProfiler.collectGarbage');
+      assert.equal(await page.run('oldViews.filter(ref => ref.deref()).length'), 0, 'old player and Home copies were collected');
+      await page.run('__fake.setTrack(__fake.tracks.t2, { paused: true })');
+      assert.ok(await page.until(`${title} === "Paper Planes"`));
+      await page.run('__fake.save("NewAlbum")');
+      const saved = `document.querySelector('.tt-item[data-uri="spotify:album:NewAlbum"]')`;
+      assert.ok(await page.until(saved), 'the new library follows saves');
+      await page.run(`${saved}.click()`);
+      assert.ok(await page.until(`${saved}?.classList.contains('here')`), 'the new library follows navigation');
     }),
     it('library: changing one playing title checks only its row', 'normal', async page => {
       const result = await page.run(`(async () => {
@@ -1035,6 +1150,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelector(".tw-confirm") && document.querySelector(".tw-line b").textContent.includes("2")'));
       await page.run(`document.querySelector('.tw-erase').click()`);
       assert.ok(await page.run('document.querySelector(".tw-confirm").open'));
+      assert.match(await page.run('getComputedStyle(document.querySelector(".tw-confirm")).backgroundColor'), /^rgb\(/, 'the question hides the rows under it');
       await page.press('Escape');
       assert.ok(await page.until('!document.querySelector(".tw-confirm").open'));
       assert.equal(await page.run('__tessListening.store.week().totalMs'), 7200000);
@@ -1422,10 +1538,10 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('document.querySelectorAll("#tess-dial img").length > 0', 12000), 'the dial fills from what did answer');
       assert.equal(await page.run('__tessHome.debug.reads().dial'), 'incomplete');
     }),
-    it('late Menu: Tess Music settings joins the account menu when it arrives', 'late-menu', async (page) => {
+    it('late Menu: the walk joins the account menu when it arrives', 'late-menu', async (page) => {
       assert.equal(await page.run('(Spicetify.__menuItems || []).length'), 0, 'Tess started before the menu was there');
       await page.run('__fake.arrive()');
-      assert.ok(await page.until('(Spicetify.__menuItems || []).length === 2', 4000), 'settings and the walk are each added once');
+      assert.ok(await page.until('(Spicetify.__menuItems || []).length === 1', 4000), 'the walk is added once; Settings is already Spotify\u2019s own item');
       await page.run('__tess.dispose()');
       assert.equal(await page.run('Spicetify.__menuItems.length'), 0, 'and goes away with Tess');
     }),
@@ -1970,6 +2086,19 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         await settle(page, 700);
         await page.send('Animation.setPlaybackRate', { playbackRate: 0 });
       }
+    }),
+    it('closing the queue releases the covers held by its animations', 'long-queue', async (page) => {
+      await openPlayer(page);
+      const count = await page.run(`(() => {
+        const player = document.getElementById('tess-np');
+        player.querySelector('.tn-q').click();
+        window.__coverMoves = [...player.querySelectorAll('.tn-card')].flatMap(c => c.getAnimations()).filter(a => a.constructor === Animation);
+        player.querySelector('.tn-lyr').click();
+        return __coverMoves.length;
+      })()`);
+      assert.ok(count > 0, 'caught the animations while the queue was opening');
+      assert.ok(await page.until('!document.querySelector("#tess-np .tn-card")', 4000), 'the covers left the player');
+      assert.equal(await page.run('__coverMoves.filter(a => a.effect?.target || a.onfinish).length'), 0, 'discarded animations release their targets and callbacks');
     }),
     it('opening and closing the player over and over leaves no canvas, drawing context, timer frame or listener behind', 'long-queue', async (page) => {
       const lap = `(async () => {
@@ -2592,36 +2721,212 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run('document.querySelector("#test-popup .main-contextMenu-menu").classList.contains("tess-account-menu")'), true);
       assert.equal(await page.run('!!document.querySelector("#test-popup .main-contextMenu-menu .tess-mi-head")'), true);
     }),
-    it('settings: the Theme section is built from #main-view headings by the next frame', 'normal', async (page) => {
-      await page.run(`(() => {
-        __fake.setPath('/preferences');
-        document.querySelector('[data-testid="settings-page"]')?.removeAttribute('data-testid');
+    // ---------- Settings: Spotify's and Tess's in one place ----------
+    ...['settings', 'settings-foreign', 'settings-before'].map((scenario) => it(`settings: every one of Spotify's controls is in a group you can open (${scenario})`, scenario, async (page) => {
+      await openSettings(page);
+      const seen = await page.run(`(async () => {
+        const mine = () => [...document.querySelectorAll('[data-settings-row] :is(input, select, button)')];
+        const all = mine(), found = new Map(), groups = {};
+        for (const b of document.querySelectorAll('.tess-set-nav button')) {
+          if (!b.checkVisibility()) continue;
+          b.click();
+          groups[b.dataset.group] = [...document.querySelectorAll('[data-tess-set] h2')].filter((h) => h.checkVisibility()).map((h) => h.textContent);
+          for (const n of all) if (n.closest('[data-settings-row]').checkVisibility()) found.set(n, (found.get(n) || 0) + 1);
+        }
+        return { all: all.length, once: all.filter((n) => found.get(n) === 1).length, same: mine().every((n, i) => n === all[i]), groups,
+          changed: __fake.logs.filter((l) => /^setting/.test(l)) };
       })()`);
-      await page.run(oneFrame);
-      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), true);
+      assert.ok(seen.all >= 8);
+      assert.equal(seen.once, seen.all, 'each control shows in exactly one group');
+      assert.ok(seen.same, 'they are the controls Spotify made, where Spotify put them');
+      assert.deepEqual(seen.changed, [], 'and no value was touched');
+      const count = Object.fromEntries(Object.entries(seen.groups).map(([id, titles]) => [id, titles.length]));
+      assert.deepEqual(count, scenario === 'settings-before'
+        ? { display: 3, playback: 2, library: 1, privacy: 2, account: 1, app: 3 }
+        : { display: 3, playback: 4, library: 2, privacy: 3, account: 2, app: 4, other: 1 }, JSON.stringify(seen.groups));
+    })),
+    it('settings: a section that names itself late leaves Other, and one nobody knows stays in it', 'settings', async (page) => {
+      await openSettings(page);
+      await page.run(`(() => {
+        const s = document.createElement('div'); s.id = 'late';
+        s.innerHTML = '<h2>Something</h2><div data-settings-row="true"><div><label>Row</label></div><div></div></div>';
+        document.querySelector('[data-tess-set]').append(s);
+      })()`);
+      const group = 'document.getElementById("late").dataset.tessPane';
+      assert.ok(await page.until(`${group} === 'other'`, 2000), 'nothing to know it by yet');
+      await page.run(`document.querySelector('#late [data-settings-row] > :last-child').innerHTML = '<select id="desktop.settings.downloadQuality2"></select>'`);
+      assert.ok(await page.until(`${group} === 'playback'`, 2000), 'its control says what it is');
     }),
-    it('settings: a checkbox added inside a retained row builds the Theme section by the next frame', 'normal', async (page) => {
-      await page.run(`(() => {
-        __fake.setPath('/preferences');
-        const old = document.querySelector('[data-testid="settings-page"]');
-        const pageEl = document.createElement('div'); pageEl.setAttribute('data-testid', 'settings-page');
-        const sec = (title, id) => {
-          const s = document.createElement('section');
-          s.innerHTML = '<h2>' + title + '</h2><hr><div data-settings-row><div><label for="' + id + '">' + title + '</label><span>Desc</span></div><div class="wrap"></div></div>';
-          return s;
-        };
-        pageEl.append(sec('Account', 'acc1'), sec('Playback', 'pb1'));
-        old.replaceWith(pageEl);
+    it('settings: a box that held one section and then two hides neither', 'settings', async (page) => {
+      await openSettings(page);
+      const section = (id, control) => `<div id="${id}"><h2>${id}</h2><div data-settings-row="true"><div><label>Row</label></div><div>${control}</div></div></div>`;
+      await page.run(`document.querySelector('[data-tess-set]').insertAdjacentHTML('beforeend', '<div id="box">' + ${JSON.stringify(section('sound', '<select id="desktop.settings.downloadQuality2"></select>'))} + '</div>')`);
+      assert.ok(await page.until('document.getElementById("box").dataset.tessPane === "playback" && document.getElementById("box").hasAttribute("data-tess-away")', 2000), 'alone, the box is the section');
+      await page.run(`document.getElementById('box').insertAdjacentHTML('beforeend', ${JSON.stringify(section('unknown', '<button type="button">Open</button>'))})`);
+      assert.ok(await page.until('document.getElementById("unknown").dataset.tessPane === "other"', 2000));
+      const seen = () => page.run(`(() => {
+        const out = {};
+        for (const b of document.querySelectorAll('.tess-set-nav button')) {
+          b.click();
+          for (const id of ['sound', 'unknown']) if (document.getElementById(id)?.checkVisibility()) (out[id] ??= []).push(b.dataset.group);
+        }
+        return out;
       })()`);
-      await page.run(oneFrame);
-      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), false, 'not built without a checkbox yet');
-      await page.run(`(() => {
-        const input = document.createElement('input'); input.type = 'checkbox'; input.id = 'pb1';
-        document.querySelector('[data-testid="settings-page"] section:nth-child(2) [data-settings-row] .wrap').appendChild(input);
-      })()`);
-      await page.run(oneFrame);
-      assert.equal(await page.run('!!document.getElementById("tess-theme-settings")'), true);
+      assert.deepEqual(await seen(), { sound: ['playback'], unknown: ['other'] });
+      await page.run('document.getElementById("unknown").remove()');
+      assert.ok(await page.until('document.getElementById("box").dataset.tessPane === "playback" && !document.querySelector("#box [data-tess-pane]")', 2000), 'alone again, it is one section, marked once');
+      assert.deepEqual(await seen(), { sound: ['playback'] });
     }),
+    it('settings: a page an older Tess had marked is grouped all the same', 'settings', async (page) => {
+      // up to 3.1.9 Tess put this class on Spotify's sections and left it there; an update can arrive with Settings open
+      await page.run(`__fake.setPath('/preferences'); for (const h of document.querySelectorAll('[data-testid="settings-page"] h2')) h.parentElement.classList.add('tess-set-card')`);
+      await page.run(oneFrame);
+      assert.equal(await page.run('[...document.querySelectorAll("[data-settings-row]")].every((n) => n.closest("[data-tess-pane]"))'), true);
+      assert.equal(await page.run('[...document.querySelectorAll(".tess-set-nav button")].filter((b) => b.checkVisibility()).length'), 7);
+    }),
+    it('settings: works on a page that has lost its test name', 'normal', async (page) => {
+      await page.run(`__fake.setPath('/preferences'); document.querySelector('[data-testid="settings-page"]').removeAttribute('data-testid')`);
+      await page.run(oneFrame);
+      assert.ok(await page.run('!!document.querySelector("[data-tess-set] > .tess-set-nav") && !!document.querySelector(".tess-set-own")'));
+    }),
+    it('settings: one search finds Spotify\u2019s rows and Tess\u2019s, and a group clears it', 'settings', async (page) => {
+      await openSettings(page);
+      const search = (words) => page.run(`(() => { const i = document.querySelector('[role="search"] input'); i.focus(); i.value = ${JSON.stringify(words)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      const lines = 'JSON.stringify([...document.querySelectorAll("[data-tess-set] :is([data-settings-row] label[data-encore-id], .tess-set-title)")].filter((n) => n.checkVisibility()).map((n) => n.textContent).sort())';
+      const finds = async (words, expected, why) => { await search(words); assert.ok(await page.until(`${lines} === ${JSON.stringify(JSON.stringify(expected.sort()))}`, 2000), `${why}: ${await page.run(lines)}`); };
+      await finds('canvas', ['Canvas', 'Moving artwork in full screen', 'Moving artwork in the side panel', 'Moving picture on artist pages'], 'both kinds, from any group');
+      assert.equal(await page.run('document.querySelectorAll(".tess-set-nav [aria-current]").length'), 0, 'no group is the one shown');
+      await finds('dimmer', ['Dimmer at night'], 'only Tess has it');
+      assert.equal(await page.run('document.querySelector(\'[data-testid="no-filter-matches"]\').checkVisibility()'), false, 'so it does not say there is nothing');
+      await finds('permanently', [], 'the words of a question not asked yet are not found');
+      await finds('zzz', [], 'nobody has it');
+      assert.deepEqual(await page.run('[...document.querySelectorAll("[data-tess-set] h2")].filter((h) => h.checkVisibility()).map((h) => h.textContent)'), ['No results'], 'and no emptied section is left standing');
+      assert.equal(await page.run('document.querySelector(\'[data-testid="no-filter-matches"]\').checkVisibility()'), true);
+      await finds('dreams', ['Record dreams'], 'a section nobody knows is found too');
+      await page.run('document.querySelector(\'.tess-set-nav [data-group="library"]\').click()');
+      assert.ok(await page.until(`${lines} === ${JSON.stringify(JSON.stringify(['Bring music over', 'Offline songs folder', 'Show local files']))}`, 2000), `the rows Spotify made again are in their group: ${await page.run(lines)}`);
+      assert.equal(await page.run('document.querySelector(\'[role="search"] input\').value'), '');
+    }),
+    it('settings: a link to one row opens its group with the row in focus', 'settings', async (page) => {
+      await page.run(`__fake.setPath('/preferences?highlight=publish_listening_activity')`);
+      const current = 'document.querySelector(".tess-set-nav [aria-current]")?.dataset.group';
+      assert.ok(await page.until(`document.activeElement.id === 'desktop.settings.shareListeningActivityInChats' && ${current} === 'privacy'`, 3000));
+      assert.equal(await page.run('document.activeElement.closest("[data-settings-row]").checkVisibility()'), true);
+      await page.run(`__fake.setPath('/preferences?highlight=gone.next.year')`);
+      await wait(400);
+      assert.equal(await page.run('[...document.querySelectorAll("[data-settings-row]")].every((n) => n.checkVisibility())'), true, 'a row Tess cannot find hides nothing');
+      await page.run(`__fake.setPath('/home'); __fake.setPath('/preferences')`);
+      assert.ok(await page.until(`${current} === 'display'`, 2000), 'and the next visit starts at the top');
+    }),
+    it('settings: a link opens the group it names, whatever else takes the focus', 'settings', async (page) => {
+      const current = 'document.querySelector(".tess-set-nav [aria-current]")?.dataset.group';
+      const wander = 'document.getElementById("tess.settings.coverVideo").focus()';
+      await page.run(`__fake.setPath('/preferences?highlight=publish_listening_activity')`);
+      assert.ok(await page.until('document.getElementById("tess.settings.coverVideo")', 2000));
+      await page.run(wander);
+      assert.ok(await page.until(`document.activeElement.id === 'desktop.settings.shareListeningActivityInChats' && ${current} === 'privacy'`, 2000), 'the row Spotify focuses later is there to take it');
+      assert.equal(await page.run('document.activeElement.checkVisibility()'), true);
+
+      await page.run(`__fake.setPath('/preferences?highlight=crossfade')`);
+      assert.ok(await page.until('document.getElementById("tess.settings.coverVideo")?.checkVisibility()', 2000));
+      await page.run(wander);
+      await wait(300);
+      assert.equal(await page.run(`${current} || ''`), '', 'the row is not made yet: nothing is chosen and nothing hidden');
+      await page.run(`(() => {
+        const row = document.createElement('div'); row.setAttribute('data-settings-row', 'true');
+        row.innerHTML = '<div><label>Crossfade</label></div><div><input type="checkbox" id="desktop.settings.crossfadeTracks"></div>';
+        document.getElementById('desktop.settings.gapless').closest('[data-settings-row]').after(row);
+      })()`);
+      assert.ok(await page.until(`${current} === 'playback'`, 2000), 'then its group opens');
+
+      await page.run(`__fake.setPath('/preferences?highlight=publish_new_playlists')`);
+      assert.ok(await page.until(`${current} === 'privacy' && document.getElementById('desktop.settings.newPlaylistsPublic').checkVisibility()`, 2000), 'also for the row Spotify never focuses');
+    }),
+    it('settings: a link with a word JavaScript itself knows hides nothing', 'settings', async (page) => {
+      for (const word of ['constructor', 'toString', '__proto__']) {
+        await openSettings(page);
+        await page.run('document.querySelector(\'.tess-set-nav [data-group="privacy"]\').click()');
+        // the page is kept while the address changes, so only Tess's own answer to the link is seen
+        const seen = await page.run(`(() => {
+          const { History } = Spicetify.Platform, kept = document.querySelector('[data-tess-set]');
+          __fake.keepPage = true;
+          try { History.push('/preferences?highlight=${word}'); } finally { __fake.keepPage = false; }
+          return { same: document.querySelector('[data-tess-set]') === kept, away: kept.querySelectorAll('[data-tess-pane][data-tess-away]').length };
+        })()`);
+        assert.deepEqual(seen, { same: true, away: 0 }, word);
+        await page.run('__fake.setPath("/home")');
+      }
+    }),
+    it('settings: closing it lets go of its controls', 'settings', async (page) => {
+      await openSettings(page);
+      await page.run('window.__old = ["tess.settings.coverVideo", "tess.settings.early"].map((id) => new WeakRef(document.getElementById(id))); __fake.setPath("/home")');
+      assert.ok(await page.until('!document.querySelector(".tess-set-own")', 2000));
+      let held;
+      for (let i = 0; i < 20; i++) {
+        await wait(50);
+        await page.send('HeapProfiler.collectGarbage');
+        held = await page.run('__old.filter((ref) => ref.deref()).length');
+        if (!held) break;
+      }
+      assert.equal(held, 0);
+      await openSettings(page);
+      assert.equal(await page.run('document.getElementById("tess.settings.panelVideo").checked'), true, 'and the next visit has them again');
+    }),
+    it('settings: all of it by keyboard', 'settings', async (page) => {
+      await openSettings(page);
+      const at = () => page.run('document.activeElement.dataset.group || document.activeElement.id');
+      await page.run('document.querySelector(".tess-set-nav button").focus()');
+      await page.press('ArrowDown');
+      assert.equal(await at(), 'playback');
+      assert.equal(await page.run('document.getElementById("desktop.settings.normalize").checkVisibility({ opacityProperty: false })'), true, 'the arrow opens the group');
+      await page.press('ArrowUp');
+      await page.press('ArrowUp');
+      assert.equal(await at(), 'other', 'and goes round');
+      await page.press('ArrowDown');
+      for (let i = 0; i < 7; i++) await page.press('Tab');
+      assert.equal(await at(), 'tess.settings.coverVideo', 'then Tab reaches the rows');
+      const on = () => page.run('document.activeElement.checked');
+      const was = await on();
+      await page.press('Enter');
+      assert.equal(await on(), !was, 'Return turns a switch');
+      assert.equal(await page.run('JSON.parse(localStorage.getItem("tess:settings") || "{}").coverVideo'), !was, 'and it is kept');
+      assert.ok(await page.run(`(() => { const a = document.activeElement; return document.getElementById(a.getAttribute('aria-labelledby')).textContent + '|' + document.getElementById(a.getAttribute('aria-describedby')).textContent; })()`), 'it says its name and what it does');
+      // the player bar is not drawn here, so Tab must not stop in it
+      assert.ok(await page.until('[...document.querySelectorAll("#tess-bar button")].every((b) => !b.checkVisibility({ visibilityProperty: true }))', 2000));
+    }),
+    it('settings: a link at the end of a row is a button, one inside a sentence is not', 'settings', async (page) => {
+      await openSettings(page);
+      await page.run('document.querySelector(\'.tess-set-nav [data-group="library"]\').click()');
+      const look = (n) => page.run(`(() => { const s = getComputedStyle(document.querySelector('[data-tess-pane="library"] ${n}')); return [s.paddingLeft, s.backgroundColor !== 'rgba(0, 0, 0, 0)']; })()`);
+      assert.deepEqual(await look('#library-import\\\\.settings\\\\.title'), ['14px', true]);
+      assert.deepEqual(await look('span > a'), ['0px', false]);
+    }),
+    it('settings: leaving Tess leaves Spotify\u2019s page as it was', 'settings', async (page) => {
+      await openSettings(page);
+      await page.run('document.querySelector(\'.tess-set-nav [data-group="app"]\').click()');
+      await page.run('__tess.dispose()');
+      assert.deepEqual(await page.run(`({ mine: document.querySelectorAll('.tess-set-nav, .tess-set-own, [data-tess-pane], [data-tess-away], [data-tess-set], [data-tess-set-head], [data-tess-wide]').length,
+        shown: [...document.querySelectorAll('[data-settings-row]')].every((n) => n.checkVisibility()) })`), { mine: 0, shown: true });
+    }),
+    ...[1440, 1100, 800].map((width) => it(`settings: nothing is cut or overlaps at ${width}`, 'layout', async (page) => {
+      await size(page, width);
+      await openSettings(page);
+      await settle(page, 300);
+      const wrong = await page.run(`(() => {
+        const out = [];
+        for (const b of document.querySelectorAll('.tess-set-nav button')) {
+          b.click();
+          const box = document.querySelector('[data-tess-set]').getBoundingClientRect();
+          for (const row of document.querySelectorAll('[data-tess-set] :is([data-settings-row], .tess-set-row)')) {
+            if (!row.checkVisibility() || row.hasAttribute('data-tess-wide')) continue;
+            const [text, control] = [...row.children].map((n) => n.getBoundingClientRect());
+            if (control.width && (control.right > box.right + 1 || text.right > control.left + 1)) out.push(b.dataset.group + ': ' + row.textContent);
+          }
+        }
+        return out;
+      })()`);
+      assert.deepEqual(wrong, []);
+    })),
     it('glass: completing a filter does not schedule another layout pass', 'normal', async (page) => {
       assert.ok(await page.until(`!!document.querySelector('filter[id^="tess-glass-"]')`));
       const queued = await page.run(`(async () => {
@@ -2637,6 +2942,15 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         return [added, __tess.debug.pending().queued];
       })()`);
       assert.deepEqual(queued, [false, false], 'adding and evicting lens maps are internal to the glass');
+    }),
+    it('glass: search loses its filter only behind the opaque player and gets it back on close', 'normal', async (page) => {
+      const filter = 'getComputedStyle(document.querySelector("#global-nav-bar form[role=search]")).backdropFilter';
+      assert.ok(await page.until(`${filter}.startsWith("url")`), 'the search lens is ready');
+      assert.match(await page.run(`(document.querySelector("#tess-bar .tb-lyrics").click(), ${filter})`), /^url/, 'the lens stays during opening');
+      assert.ok(await page.until(`${filter} === "none"`, 2000), 'the hidden lens stops drawing');
+      assert.equal(await page.run('getComputedStyle(document.querySelector(".tn-bg")).opacity'), '1');
+      await page.run('document.querySelector("#tess-np .tn-close").click()');
+      assert.match(await page.run(filter), /^url/, 'the lens is back before the closing fade');
     }),
     it('glass: a search form in the top nav that gains role="search" is dressed by the next frame', 'normal', async (page) => {
       await page.run(`(() => {
@@ -3312,6 +3626,45 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(after.mutations, 0, 'no DOM churn while idle');
     }),
 
+    it('1000 playlists: search reuses the library index and keeps filters and saves current', 'big-library', async page => {
+      assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000));
+      const work = await page.run(`(() => {
+        const search = document.querySelector('.tt-search input');
+        const chips = new MutationObserver(() => {});
+        chips.observe(document.querySelector('.tt-chips'), { subtree: true, attributes: true, childList: true });
+        const set = Map.prototype.set;
+        let indexed = 0;
+        Map.prototype.set = function (key, value) {
+          if (typeof key === 'string' && key.startsWith('spotify:') && value?.uri === key) indexed++;
+          return set.call(this, key, value);
+        };
+        try {
+          for (const term of ['Big Playlist 9', 'Big Playlist 99', 'Big Playlist 999']) {
+            search.value = term;
+            search.dispatchEvent(new Event('input'));
+          }
+          return { indexed, changes: chips.takeRecords().length };
+        } finally { Map.prototype.set = set; chips.disconnect(); }
+      })()`);
+      assert.deepEqual(work, { indexed: 0, changes: 0 });
+      assert.equal(await page.run(`${rows} === 1 && document.querySelector('.tt-item b').textContent`), 'Big Playlist 999');
+      await page.run('document.querySelector(".tt-none").click()');
+      assert.equal(await page.run(rows), 0);
+      await page.run('document.querySelector(".tt-all").click()');
+      assert.equal(await page.run(rows), 1);
+      const albumCount = `[...document.querySelectorAll('.tt-chip')].find(n => n.textContent.startsWith('Albums')).querySelector('small').textContent`;
+      await page.run(`window.changes = [];
+        window.addEventListener('tess:library-change', e => changes.push(e.detail.uris));
+        __fake.saveItem({ uri: 'spotify:album:extra', type: 'album', name: 'Big Playlist 999 album' })`);
+      assert.ok(await page.until(`${rows} === 2 && ${albumCount} === '2'`));
+      await page.run('__fake.removeItem("spotify:album:extra")');
+      assert.ok(await page.until(`${rows} === 1 && ${albumCount} === '1'`));
+      assert.deepEqual(await page.run('changes'), [['spotify:album:extra'], ['spotify:album:extra']]);
+      await page.run('__fake.renamePlaylist("big0999", "Renamed")');
+      assert.ok(await page.until(`${rows} === 0`));
+      assert.deepEqual(await page.run('changes.at(-1)'), [], 'a rename still notifies Home without adding a URI');
+    }),
+
     it('1000 playlists: scrolling one row inserts just one row and keeps focus', 'big-library', async page => {
       assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000));
       await page.run(`(() => {
@@ -3418,7 +3771,8 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(await page.until('__tess.debug.libState().count === 1007 && document.querySelector(".tt-item")', 15000), 'all playlists are loaded');
       assert.ok(await page.run(`${rows} < 50`), 'offscreen items have no DOM cost');
       await settle(page, 300);
-      await page.run(`window.__keep = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0001"]'); window.__applies = __tess.debug.libState().applies;`);
+      await page.run(`window.__keep = document.querySelector('#tess-timeline .tt-item[data-uri="spotify:playlist:big0001"]'); window.__applies = __tess.debug.libState().applies;
+        window.addEventListener('tess:library-change', e => window.__added = e.detail.uris, { once: true });`);
       const action = `(() => {
         const items = [];
         for (let i = 0; i < 200; i++) {
@@ -3434,6 +3788,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(state.applies, (await page.run('window.__applies')) + 1, 'all 200 changes are one update');
       assert.equal(state.same, true, 'unaffected rows keep their nodes');
       assert.equal(state.count, 1207, 'all rows are present');
+      assert.equal(await page.run('new Set(__added).size'), 200, 'Home hears about every new playlist');
       await page.run(`(() => { const input = document.querySelector('.tt-search input'); input.value = 'Burst 199'; input.dispatchEvent(new Event('input')); })()`);
       assert.ok(await page.until(`document.querySelector('.tt-list .tt-item b')?.textContent === 'Burst 199'`));
     }),
@@ -5270,6 +5625,60 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.equal(await page.run(onPage), '', 'nothing comes back');
       assert.deepEqual(await page.run('__fake.logs.filter((l) => l.startsWith("LibraryAPI"))'), [], 'and it asks Spotify nothing more');
     })),
+    // A button clicked with the mouse kept the focus: Space after Next skipped again, and did nothing in full screen.
+    it('Space pauses after the player\u2019s buttons, and a page chosen in search leaves full screen', 'long-queue', async (page) => {
+      const { click } = hands(page);
+      const key = async (key, code, vk, text) => {
+        for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) });
+        await wait(150);
+      };
+      const space = () => key(' ', 'Space', 32, ' ');
+      const heard = () => page.run(`(__fake.logs || []).filter((l) => /^(next|togglePlay)/.test(l)).map((l) => l.split(' ')[0])`);
+      const fresh = () => page.run('__fake.logs = []');
+      const open = 'document.getElementById("tess-np").classList.contains("open")';
+      const focus = 'document.activeElement.className || document.activeElement.tagName';
+      await fresh();
+      await click('#tess-bar .tb-next');
+      await space();
+      assert.deepEqual(await heard(), ['next'], 'Space does not press Next again');
+      await click('#tess-bar .tb-lyrics');
+      assert.ok(await page.until(open, 2000));
+      await settle(page, 700);
+      await fresh();
+      await space();
+      assert.deepEqual(await heard(), ['togglePlay'], 'Space pauses in full screen');
+      await click('#tess-np .tn-next');
+      await fresh();
+      await space();
+      assert.deepEqual(await heard(), ['togglePlay']);
+      await click('#tess-np .tn-q');
+      assert.ok(await page.until('document.querySelector("#tess-np .tn-card[data-when=now]")?.checkVisibility()', 3000));
+      await settle(page, 900);
+      await click('#tess-np .tn-card[data-when=now]');
+      await wait(300);
+      await fresh();
+      await space();
+      assert.deepEqual(await heard(), ['togglePlay'], 'after a queue card too');
+      await key('ArrowRight', 'ArrowRight', 39);
+      assert.equal(await page.run(focus), 'tn-card', 'the arrows still move along the queue');
+      await page.press('Escape');
+      await settle(page, 900);
+      // from the keyboard the focus comes into the player and goes back
+      await page.run('document.querySelector("#tess-bar .tb-lyrics").focus()');
+      await key('Enter', 'Enter', 13, '\r');
+      assert.ok(await page.until(`${open} && document.activeElement.classList.contains('tn-play')`, 2000), 'Play has the focus');
+      await page.press('Escape');
+      assert.equal(await page.run(focus), 'tb-lyrics');
+      await click('#tess-bar .tb-art');
+      assert.ok(await page.until(open, 2000));
+      await settle(page, 700);
+      await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))');
+      await page.run(`(() => { const i = document.querySelector('#tess-spot input'); i.value = 'test'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      const all = '[...document.querySelectorAll("#tess-spot .ts-row")].find((r) => r.dataset.name.startsWith("See all results"))';
+      assert.ok(await page.until(`!!${all}`, 3000), 'the all-results row');
+      await page.run(`${all}.click()`);
+      assert.ok(await page.until(`!${open}`, 2000), 'the page chosen is not left behind the player');
+    }),
     // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
     ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -5501,6 +5910,27 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       }
       if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `== colour\n${report.join('\n')}\n`);
     }),
+    it('search adds a song to the queue with Shift+Return and finds settings and updates', 'normal', async (page) => {
+      const type = async (words, row) => {
+        await page.run(`(() => { const i = document.querySelector('#tess-spot input'); i.value = '${words}'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        assert.ok(await page.until(`[...document.querySelectorAll('#tess-spot .ts-row')].some((r) => r.dataset.name === '${row}')`, 3000), row);
+      };
+      const press = (more) => page.run(`document.querySelector('#tess-spot input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ${more} }))`);
+      const added = () => page.run('(__fake.logs || []).filter((l) => /addToQueue/.test(l)).length');
+      await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))');
+      await type('test', 'Test Album One');
+      await press('shiftKey: true');
+      await wait(300);
+      assert.equal(await added(), 0, 'an album is not queued');
+      await type('midnight', 'Midnight City Lights');
+      await press('shiftKey: true');
+      assert.ok(await page.until('(__fake.logs || []).some((l) => /addToQueue/.test(l))', 3000), 'the song is added');
+      assert.equal(await page.run('document.getElementById("tess-spot").hidden'), false, 'and the search stays open');
+      await type('update', 'Check for updates');
+      await type('settings', 'Settings');
+      await press('');
+      assert.ok(await page.until('(__fake.logs || []).some((l) => l === "push /preferences")', 3000), 'settings open');
+    }),
     // ---------- the second round of review (#268) ----------
     ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`panel, bar, greeting and Dial at ${width}`, 'layout', async (page) => {
       await size(page, width);
@@ -5613,9 +6043,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.deepEqual(await page.run(`[...document.querySelectorAll('.ts-heading')].map(h => h.querySelector('h3').textContent)`), ['Playlists', 'Blends', 'Albums', 'Artists', 'Podcasts & books']);
       assert.notEqual(shelf.title, shelf.paint);
       await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width','288'); __fake.setPath('/preferences')`);
-      assert.ok(await page.until('document.querySelector(".tess-set-nav") && document.querySelector(".tess-set-card")', 6000));
+      assert.ok(await page.until('document.querySelector(".tess-set-nav") && document.querySelector(".tess-set-own")', 6000));
       await settle(page, 500);
-      const offsets = await page.run(`['.tess-set-nav','.tess-set-card'].map(s => document.querySelector(s).getBoundingClientRect().top)`);
+      const offsets = await page.run(`['.tess-set-nav','.tess-set-own'].map(s => document.querySelector(s).getBoundingClientRect().top)`);
       assert.ok(Math.abs(offsets[0] - offsets[1]) <= 1, `Settings start together (${offsets})`);
     }),
     it('the resting artist line stays between words after the opening zoom finishes', 'layout', async (page) => {
@@ -5627,9 +6057,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         const animation = span.getAnimations()[0];
         animation.pause(); animation.currentTime = 2500;
         const edge = p.getBoundingClientRect().left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge'));
-        const range = document.createRange(), text = span.firstChild;
-        return [...text.textContent.matchAll(/\\S+/g)].map(({ index, 0: word }) => {
-          range.setStart(text, index); range.setEnd(text, index + word.length);
+        const range = document.createRange(), at = ${letterAt};
+        return [...span.textContent.matchAll(/\\S+/g)].map(({ index, 0: word }) => {
+          range.setStart(...at(span, index)); range.setEnd(...at(span, index + word.length));
           const r = range.getBoundingClientRect();
           return r.right <= edge ? 'whole' : r.left >= edge ? 'hidden' : 'cut';
         });
@@ -5650,9 +6080,9 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
         // The text ranges and the mask must be compared at the same point in the opening animation.
         const bounds = p.getBoundingClientRect();
         const edge = bounds.left + parseFloat(getComputedStyle(p).getPropertyValue('--tess-word-edge')) * bounds.width / p.offsetWidth;
-        const range = document.createRange(), text = span.firstChild;
-        const cut = [...text.textContent.matchAll(/\\S+/g)].some(({ index, 0: word }) => {
-          range.setStart(text, index); range.setEnd(text, index + word.length);
+        const range = document.createRange(), at = ${letterAt};
+        const cut = [...span.textContent.matchAll(/\\S+/g)].some(({ index, 0: word }) => {
+          range.setStart(...at(span, index)); range.setEnd(...at(span, index + word.length));
           const r = range.getBoundingClientRect();
           return r.left < edge && r.right > edge;
         });
@@ -5660,6 +6090,37 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       assert.ok(m.edge > 0 && !m.cut, 'the resting fade ends between words');
       assert.ok(Math.abs(m.offset) <= 1, `after 2.5s it still rests on the column's edge (${m.offset})`);
       assert.match(m.mask, /^linear-gradient\(90deg, (transparent|rgba\(0, 0, 0, 0\)).*(transparent|rgba\(0, 0, 0, 0\))[^,]*\)$/, 'both edges fade');
+    }),
+    // Spotify's own bar links the song's names and has the song menu on right-click; Tess's bar had neither.
+    it('the song\u2019s names open their pages and right-click asks Spotify for its song menu', 'normal', async (page) => {
+      const { click } = hands(page);
+      const pushes = () => page.run(`(__fake.logs || []).filter((l) => l.startsWith('push'))`);
+      const titleBefore = await page.run(title);
+      await page.run('__fake.logs = []');
+      await click('#tess-bar .tb-sub a');
+      assert.deepEqual(await pushes(), ['push /artist/artt1']);
+      await click('#tess-bar .tb-title a');
+      assert.deepEqual((await pushes()).slice(1), ['push /album/albt1']);
+      assert.equal(await page.run(title), titleBefore, 'the words are the same');
+      await click('#tess-bar .tb-lyrics');
+      assert.ok(await page.until('document.getElementById("tess-np").classList.contains("open")', 2000));
+      await settle(page, 700);
+      await click('#tess-np .tn-text p a');
+      assert.ok(await page.until('!document.getElementById("tess-np").classList.contains("open")', 2000), 'the player makes way for the page');
+      assert.deepEqual((await pushes()).slice(2), ['push /artist/artt1']);
+      const rightClick = `document.querySelector('#tess-bar .tb-title').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 400, clientY: 500 }))`;
+      await page.run(`(() => { const w = document.querySelector('[data-testid^="now-playing-widget"]');
+        window.__asked = 0;
+        w.addEventListener('contextmenu', (e) => { e.preventDefault(); __asked++; document.body.insertAdjacentHTML('beforeend', '<div id="context-menu">Spotify menu</div>'); }); })()`);
+      await page.run(rightClick);
+      await wait(400);
+      assert.equal(await page.run('__asked'), 1, 'Spotify is asked for its menu');
+      assert.equal(await page.run('document.getElementById("tess-menu").hidden'), true, 'and Tess adds none of its own');
+      // a Spotify that does not answer leaves Tess's small menu
+      await page.run(`document.getElementById('context-menu').remove(); document.querySelector('[data-testid^="now-playing-widget"]').remove()`);
+      await page.run(rightClick);
+      assert.ok(await page.until('!document.getElementById("tess-menu").hidden', 2000));
+      assert.ok(await page.run('[...document.querySelectorAll("#tess-menu button")].some((b) => b.textContent === "Add to queue")'));
     }),
     // ---------- artwork is shown as it is: nothing drawn over the still cover (#268, the owner's word) ----------
     it('the bar, playlist header and full-screen covers show the source picture pixel for pixel', 'layout', async (page) => {
@@ -5977,7 +6438,7 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       if (await shows('#tess-np .tn-flow-now')) await job('#tess-np .tn-flow-now');
       await job('#tess-np .tn-gear', ['push']);
       await settle(page, 900);
-      for (const sel of await page.run(`[...document.querySelectorAll('#tess-theme-settings button')].map((b, i) => (b.dataset.sweep = i, b.matches('.tw-erase, .tess-set-link') ? null : '#tess-theme-settings button[data-sweep="' + i + '"]')).filter(Boolean)`)) {
+      for (const sel of await page.run(`[...document.querySelectorAll('.tess-set-nav button, .tess-set-switch')].map((b, i) => (b.dataset.sweep = i, '[data-sweep="' + i + '"]'))`)) {
         if (!await shows(sel)) continue;
         await page.run(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: 'center' })`);
         await job(sel);
@@ -6156,6 +6617,58 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`window.__tessUpdate = { offer: null }; window.dispatchEvent(new Event('tess:update'))`);
       assert.equal(await page.run('document.getElementById("tess-update")'), null);
     }, { first: 'window.__tessVersion = "9.0.1";' }),
+    it('Home skips unchanged Dial history writes and retries a failed save', 'normal', async (page) => {
+      assert.ok(await page.until('window.__tessListening?.account && __tessHome.debug.reads().dial === "done" && document.querySelectorAll("#tess-dial .td-cover").length > 3', 10000));
+      const result = await page.run(`(() => {
+        const key = 'tess:dialHistory:' + __tessListening.account;
+        const wheel = document.querySelector('#tess-dial .td-wheel');
+        const turn = (steps) => wheel.dispatchEvent(new WheelEvent('wheel', { deltaX: steps * 60, cancelable: true }));
+        const count = wheel.querySelectorAll('.td-cover').length;
+        turn(count);
+        const saved = localStorage.getItem(key);
+        const set = Storage.prototype.setItem;
+        let writes = 0, blocked = false;
+        Storage.prototype.setItem = function (k, v) {
+          if (k === key) {
+            writes++;
+            if (blocked) throw new DOMException('full', 'QuotaExceededError');
+          }
+          return set.call(this, k, v);
+        };
+        try {
+          turn(count);
+          const repeat = writes;
+          set.call(localStorage, key, '[]');
+          blocked = true;
+          turn(1);
+          blocked = false;
+          turn(1);
+          turn(1);
+          return { count, repeat, writes, restored: !!saved && saved !== '[]' && localStorage.getItem(key) === saved };
+        } finally { Storage.prototype.setItem = set; }
+      })()`);
+      assert.ok(result.count > 3);
+      assert.equal(result.repeat, 0, 'a second rotation writes nothing');
+      assert.equal(result.writes, 2, 'one failed write and one retry');
+      assert.ok(result.restored, 'the retry restores the externally changed history');
+    }),
+    it('the smaller desktop stylesheet keeps every rule in source order', 'normal', async page => {
+      const read = file => readFileSync(new URL('../theme/Tess/' + file, import.meta.url), 'utf8');
+      const source = ['core', 'tour', 'sidebar', 'home', 'playlist'].map(name => read('src/' + name + '.css')).join('\n');
+      const built = read('user.css');
+      const rules = css => page.run(`(() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(${JSON.stringify(css)});
+        return Array.from(sheet.cssRules, rule => rule.cssText);
+      })()`);
+      const expected = await rules(source);
+      assert.ok(expected.length > 0);
+      const actual = await rules(built);
+      assert.equal(actual.length, expected.length);
+      expected.forEach((rule, i) => assert.equal(actual[i], rule, 'rule ' + (i + 1)));
+      assert.equal(built.split('\n').length, source.split('\n').length + 1, 'one extra line for the banner');
+      assert.ok(Buffer.byteLength(built) < Buffer.byteLength(source), 'smaller even with the banner and ASCII escapes');
+    }),
   ]);
   if (webglOnly) assert.ok(ran > 0, 'WEBGL_ONLY ran at least one WebGL test');
 });

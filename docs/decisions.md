@@ -19,6 +19,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   selected item and its two neighbours; a play elsewhere makes the next Home visit pick a fresh ring.
   *Each fixes a documented weakness behind "what's playing isn't shown, picks feel off".* Owner asked for every open
   item to be finished; any of the three can be reversed.
+- **D-285 · 29 Dec 2026 · Agent** — The song and artist names in Tess's bar and full screen open their pages, and
+  right-click on the bar's song asks Spotify's hidden bar for its own song menu, with Tess's small menu if none
+  opens. *Spotify has both and Tess had dropped them.* Only the words already shown are links; further artists of a
+  song are not added. (#391)
 
 ## Architecture
 
@@ -617,6 +621,9 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   because older ones promised a switch macOS may not list. `tess status` shows the latest release seen, the installed
   theme files and the running release separately, "unknown" without fresh proof. Considered and cut: rechecking on a
   timer, a status file between card and helper, and a banner inside Spotify. (#28)
+- **D-286 · 29 Dec 2026 · Agent** — In ⌘K, Shift+Return or Shift-click queues the song and keeps search open, with
+  a hint beside the others. The words "settings" and "update", and only those whole words, offer Tess's settings and
+  the update check. *Songs with those words in their names must still search as before.* (#394)
 
 ## Releases and process
 
@@ -1564,6 +1571,10 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   readable and load optional APIs on first use. Let Spotify take turns between parsing, encoding, verification
   and mounting. Check the revision floor again after yielding. Reuse a successful check only in this launch
   when the entire stored string, envelope and signatures still match. Keep the existing crash recovery.
+- **D-275 · 29 Dec 2026 · Desktop stylesheet (#381)** — Leave explanations in the five source files and
+  omit standalone notes in the generated desktop CSS. Keep their line breaks so DevTools still points to
+  the same lines. This saves 33,198 bytes without a minifier or a change to login CSS. Chrome parsed all
+  1,504 rules in the same order with identical text.
 - **D-215 · 27 Dec 2026 · Agent** — Combine player notifications from the same turn (#279). Remember which
   placement steps a mutation needs until the next frame and check only the affected library rows. Narrow
   title changes on scroll to the header so the whole playlist keeps its styles. Keep the shared fallback
@@ -1838,18 +1849,68 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   grooves scale with the record while the label and light keep moving. Redraw at full resolution after 120 ms
   without a size change. The grooves can look slightly softer during the drag. Drawing every intermediate size
   created 40 canvases in a 40-step test on Windows, compared with one at the end.
+- **D-274 · 29 Dec 2026 · Live updates (#334)** — Use the window's document as the visibility boundary for
+  records, Home, lyrics and video. With the default viewport, Chrome kept callbacks from disconnected observers
+  alive. Explicitly cancelling the old lyric fills also releases paused words on the document timeline. Both
+  changes were needed. A wrapper that clears each callback worked too, but added a second set of cleanup rules.
 - **D-270 · 29 Dec 2026 · Library refreshes (#360)** — A newer read owns the library as soon as it starts.
   Let the old read finish its current page, then stop. This keeps the same fallback and display rules
   while saving ten requests when two refreshes overlap in the 1,007-item test library.
   In the regression test (#370), hold the second page because Home can request the first page independently.
   Check the later page offsets and a renamed playlist to confirm the new read finishes and the old one stops.
+- **D-273 · 29 Dec 2026 · Library search (#374)** — Share the URI lookup between listening history, navigation
+  and library updates. Keep the last applied lookup for Home's change list, even if a search sees new items first.
+  Replacing the list rebuilds the lookup. Pinning and renaming keep the same objects. Rebuilding on every search
+  wrote 3,021 entries for three keystrokes in the test library. Category counts also stay put while typing.
 - **D-271 · 29 Dec 2026 · Queue history (#363)** — After each page of a playlist or Liked Songs, check that
   the queue still owns the read. Reopening the same playlist starts a new read. A redraw keeps the current one.
   Switching away during the first page of a 10,000-song list left one request in the test, down from 20.
 - **D-272 · 29 Dec 2026 · Liked Songs on Home (#367)** — Only the newest scan can update Home or schedule
   another try after a failure. A late reply from an old scan could make a new save look like an unsave.
   Two overlapping scans at the 20,000-song limit made 41 requests in the test, down from 80.
-
-- **D-273 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
+- **D-287 · 29 Dec 2026 · Dial history (#398)** — When the three visible picks were already shown today,
+  skip writing history only if the current array was saved successfully and the stored text still matches.
+  This lets a failed save retry and restores a missing or changed copy on the next turn. With 400 entries,
+  60 wheel events in the test made 300 storage reads in place of 300 writes and 10.6 million serialized characters.
+- **D-288 · 29 Dec 2026 · Search glass under the full-screen player (#58)** — The player covers the search
+  field. Drop its lens after 380 ms so the 340 ms fade has time to finish. Restore it at the start of closing.
+  Browsers without delayed discrete transitions keep the lens. This saved GPU time in the Vinyl test while
+  leaving the record, word fills and visible glass alone. Lyrics without Vinyl showed little change.
+- **D-280 · 29 Dec 2026 · A pick shows at once (#376)** — A picked tab, chip or switch takes 160 ms like other
+  controls, also when a new song changes its colour, as Play on the Dial and the full-screen switch already did. The
+  shared 0.9 s ease left a near-black label on the dark surface while the highlight arrived. Keeping 0.9 s for the
+  song's colour alone, with a mark on the page, cost about 5 ms more style work per song change.
+- **D-281 · 29 Dec 2026 · Lyrics are already in place (#377)** — Rebuilt lines, and lines coming back to a screen
+  that did not have them, are placed without a transition. The glide is kept for following the song and for seeks.
+  Before, they were painted where the last view had scrolled to and swept from there. A hand scroll also ends with
+  the lines it was made on, so a new song is followed from its first line.
+- **D-282 · 29 Dec 2026 · Animations never swallow a click (#378)** — During a view transition a press lands on the
+  transition's picture. It now ends the animation and clicks the control under the pointer. The animations look and
+  last as before when nothing is pressed. Letting presses through instead would have meant dropping the page
+  cross-fade, which changes the look. With less motion asked for, the library does not morph and jumps do not glide.
+- **D-283 · 29 Dec 2026 · One press response (#379)** — Every Tess control shrinks to 0.96 while held, as DESIGN.md
+  already says, including the Dial's covers. On the Dial the picture shrinks inside its place: scaling the button
+  would also pull a side cover toward the middle. The older 0.86 and 0.88 presses are gone.
+- **D-284 · 29 Dec 2026 · Agent** — A player button pressed with the mouse gives the keyboard focus back, so Space
+  pauses instead of pressing it again; from the keyboard the focus follows into full screen and back. A page chosen
+  in ⌘K closes the full-screen player. *Space after Next skipped a second song.* Closing the player on every page
+  change was tried and dropped: artist video counts on pages changing underneath it. (#383)
+- **D-289 · 29 Dec 2026 · Closing the queue (#396)** — Chrome can hold a cancelled animation until its next
+  frame. One cover could keep the whole row alive through its click handler. A discarded animation now lets
+  go of its cover and any finish callback, and each click handler keeps only what it needs to play the song.
+  The covers still move for the same length of time. The listener test keeps its original limits and waits.
+- **D-290 · 29 Dec 2026 · One Settings (#413)** — Spotify's settings and Tess's are one page of six groups, one shown at
+  a time, and Tess's rows sit beside Spotify's about the same thing. A section is recognised by the ids of its controls,
+  then by its heading's translation key, so language does not matter; what is not recognised shows under "Other".
+  Spotify's controls stay the real ones: Tess marks sections and hides the other groups, so an update to Spotify can
+  at worst put a section in "Other". Spotify's own search is kept and Tess's rows answer the same words, which gives
+  one search but means Spotify's rows are found only by their own words. *Tried and dropped:* one long page with a
+  list that follows the scroll (long, and the list was often wrong), a "Tess Music" group of its own (two places
+  to look for Canvas), coloured icon tiles (colour comes from the cover). The account menu's second item, "Tess Music
+  settings", is gone: "Settings" leads to the same place.
+  Spotify's links to one row (`?highlight=`) use words of their own, not control ids, so Tess keeps a list of the
+  seven it knows and opens that row's group once the row is there. *Dropped:* opening the group of whatever took the
+  focus first (a stray focus chose the wrong one). A word that is not on the list leaves every group in view.
+- **D-292 · 29 Dec 2026 · Library month headings (#355)** — Create one month formatter when a render first
   needs it. Keep formatting the original date because two plays in the same Gregorian month can fall in
   different months on the listener’s calendar. Reuse the existing per-item result until the local day changes.
