@@ -172,6 +172,17 @@
       if (!libItems.some((i) => i.uri === item.uri)) libItems.unshift({ ...item, lastPlayedAt: new Date().toISOString(), pinned: !!item.pinned });
       if (event) window.__fake.emitLibEvent('update', { list });
     },
+    saveItems(items, list = 'albums', { event = true } = {}) {
+      const have = new Set(libItems.map((i) => i.uri));
+      const fresh = [];
+      for (const item of items) {
+        if (!item?.uri || have.has(item.uri)) continue;
+        have.add(item.uri);
+        fresh.push({ ...item, lastPlayedAt: item.lastPlayedAt || new Date().toISOString(), pinned: !!item.pinned });
+      }
+      if (fresh.length) libItems.unshift(...fresh);
+      if (event) window.__fake.emitLibEvent('update', { list });
+    },
     removeItem(uri, list = 'albums') {
       const i = libItems.findIndex((x) => x.uri === uri);
       if (i >= 0) libItems.splice(i, 1);
@@ -573,14 +584,15 @@
   if (isLayout) for (let i = 1; i <= 8; i++) recents.push({ uri: `spotify:playlist:ring${i}`, name: `Ring Mix ${i}`, type: 'playlist', images: [{ url: art(`ring${i}`) }], timestampMs: Date.now() - (3 + i) * 86400000 });
   // ---------- Platform ----------
   const History = {
-    location: { pathname: state.path },
+    location: { pathname: state.path, search: '', key: 'first' },
     push(to) {
       const path = typeof to === 'string' ? to : to?.pathname || '/';
-      state.path = path;
-      History.location.pathname = path;
+      const [pathname, search] = path.split('?');
+      state.path = pathname;
+      Object.assign(History.location, { pathname, search: search ? `?${search}` : '', key: `k${state.history.length}` });
       state.history.push(path);
       log('push', path);
-      renderRoute(path);
+      if (!window.__fake.keepPage) renderRoute(path); // Spotify keeps the page when only the words after ? change
       for (const fn of [...state.historyListeners]) { try { fn(); } catch {} }
     },
     replace(to) { History.push(to); },
@@ -890,7 +902,7 @@
   };
   const Locale = scenario === 'dj-queue'
     ? { get: (key) => (key === 'web-player.your-dj.npv.queue.title' ? 'Der DJ hat keine Warteschlange' : key) }
-    : undefined;
+    : scenario.startsWith('settings') ? { get: (key) => foreign(SETTINGS.find((s) => s[0] === key)?.[1] || '') || key } : undefined;
   const legacyQueue = {
     nextTracks: [
       { contextTrack: { uri: 'spotify:track:q1', uid: 'q1', metadata: { title: 'Queued Song', artist_name: 'Queue Artist', image_url: art('2') } } },
@@ -1342,13 +1354,7 @@
         <div class="artist-body" style="height:2000px"></div>
       </div>`;
     }
-    if (path.startsWith('/preferences')) {
-      const row = (id, title) => `<div data-settings-row><div><label for="${id}">${title}</label><span>Desc</span></div><input id="${id}" type="checkbox"></div>`;
-      return `<div data-testid="settings-page">
-        <section><h2>Account</h2><hr>${row('acc1', 'Account')}${row('acc2', 'Language')}</section>
-        <section><h2>Playback</h2><hr>${row('pb1', 'Playback')}</section>
-      </div>`;
-    }
+    if (path.startsWith('/preferences')) return '<div data-testid="settings-page"></div>';
     if (path.startsWith('/search')) {
       return `<div data-testid="search-page"><h1>Search</h1><p>Results</p></div>`;
     }
@@ -1449,7 +1455,7 @@
   const photo = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700'%3E%3Crect width='1200' height='700' fill='%232f6f68'/%3E%3Ccircle cx='600' cy='300' r='190' fill='%238fb8b0'/%3E%3Crect x='330' y='500' width='540' height='200' rx='100' fill='%231d4a45'/%3E%3C/svg%3E";
   const rowIcons = `<button data-testid="watch-feed-entity-button" aria-label="Explore">${icon}</button>${btn('Enable Shuffle')}`;
   function layoutPage(path) {
-    if (path.startsWith('/preferences')) return `<div class="contentSpacing"><h1>Settings</h1>${pageHTML(path)}</div>`;
+    if (path.startsWith('/preferences')) return `<div class="contentSpacing">${pageHTML(path)}</div>`;
     if (path.startsWith('/album/')) {
       return `<div data-testid="album-page"><div class="main-entityHeader-container"><div class="main-entityHeader-contentWrapper contentSpacing" style="display:flex;align-items:end;gap:24px;padding-top:24px"><div class="main-entityHeader-imageContainer"><img src="${art('alb1')}"></div><div class="main-entityHeader-headerText"><h1>Test Album One</h1></div></div></div>
         ${layoutRow('Play', `${rowIcons}${btn('Download')}${btn('More options for Test Album One')}`)}<div class="tracks">${['Midnight City Lights', 'Paper Planes', 'Long Song'].map((t, i) => `<div><span>${i + 1}</span><span>${t}</span></div>`).join('')}</div></div>`;
@@ -1552,6 +1558,93 @@
     });
   }
 
+  // ---------- Settings ----------
+  // Spotify has two layouts of this page. A row is [id, label, kind]; '' is a control Spotify gives no id.
+  const SETTINGS = {
+    now: [
+      ['web-player.settings.account', 'Account', [['web-player.settings.edit-login-methods-button', 'Edit ways to log in', 'button']]],
+      ['web-player.settings.display-preferences.title', 'Display preferences', [['desktop.settings.selectLanguage', 'Language', 'select'], ['', 'Zoom', 'none'], ['', 'Zoom picture', 'zoom'], ['settings.npv', 'Open the panel on play', 'switch']]],
+      ['desktop.settings.musicQuality', 'Audio quality', [['desktop.settings.streamingQuality', 'Streaming quality', 'select'], ['desktop.settings.downloadQuality', 'Download quality', 'select']]],
+      ['web-player.settings.volume-controls.title', 'Volume controls', [['desktop.settings.normalize', 'Same volume for every song', 'switch'], ['settings.equalizer', 'Equaliser', 'switch'], ['', 'Equaliser picture', 'equaliser']]],
+      ['web-player.settings.library-preferences.title', 'Library preferences', [['settings.showLocalFiles', 'Show local files', 'switch'], ['library-import.settings.title', 'Bring music over', 'link']]],
+      ['web-player.settings.content-preferences', 'Content preferences', [['desktop.settings.explicitContentFilter', 'Allow explicit songs', 'switch']]],
+      ['web-player.settings.video-and-canvas.title', 'Video and Canvas', [['settings.videos-and-canvas.canvas', 'Canvas', 'switch']]],
+      ['web-player.settings.profile-visibility.title-short', 'Profile visibility', [['desktop.settings.newPlaylistsPublic', 'Public playlists', 'switch']]],
+      ['web-player.settings.listening-visibility.title', 'Listening visibility', [['desktop.settings.privateSession', 'Private session', 'switch'], ['desktop.settings.shareListeningActivityInChats', 'Listening activity', 'switch']]],
+      ['web-player.settings.listening-controls.title', 'Listening controls', [['desktop.settings.autoplay', 'Autoplay', 'switch'], ['settings.brandNew', 'A row from next year', 'switch']]],
+      ['web-player.settings.track-transitions.title', 'Track transitions', [['desktop.settings.gapless', 'Gapless', 'switch']]],
+      ['desktop.settings.startupAndWindowBehavior', 'Startup', [['desktop.settings.autostart', 'Open at login', 'select']]],
+      ['desktop.settings.storage', 'Storage', [['', 'Offline songs folder', 'button']]],
+      ['desktop.settings.proxy.title-v2', 'Proxy', [['network.proxy.mode', 'Proxy type', 'select']]],
+      ['settings.dreams', 'Dreams', [['settings.dreams.record', 'Record dreams', 'switch']]],
+    ],
+    before: [
+      ['web-player.settings.account', 'Account', [['web-player.settings.edit-login-methods-button', 'Edit ways to log in', 'button']]],
+      ['desktop.settings.language', 'Language', [['desktop.settings.selectLanguage', 'Language', 'select']]],
+      ['desktop.settings.musicQuality', 'Audio quality', [['desktop.settings.streamingQuality', 'Streaming quality', 'select']]],
+      ['settings.library', 'Your Library', [['settings.showLocalFiles', 'Show local files', 'switch']]],
+      ['settings.display', 'Display', [['settings.npv', 'Open the panel on play', 'switch'], ['settings.showFriendActivity', 'Friend activity', 'switch']]],
+      ['desktop.settings.social', 'Social', [['desktop.settings.privateSession', 'Private session', 'switch']]],
+      ['desktop.settings.playback', 'Playback', [['desktop.settings.crossfadeTracks', 'Crossfade', 'switch']]],
+      ['desktop.settings.compatibility', 'Compatibility', [['desktop.settings.enableHardwareAcceleration', 'Hardware acceleration', 'switch']]],
+    ],
+  }[scenario === 'settings-before' ? 'before' : 'now'];
+  // another language: the same words, none of them the same letters
+  const foreign = (text) => (scenario === 'settings-foreign' ? [...text].reverse().join('') : text);
+  function settingRow([id, label, kind], at) {
+    const name = foreign(label), ref = id ? `id="${id}"` : '';
+    const on = state.settings[id || label];
+    const control = {
+      switch: `<label><input type="checkbox" ${ref}${on ? ' checked' : ''}><span><span></span></span></label>`,
+      select: `<span><select ${ref}><option>One</option><option>Two</option></select></span>`,
+      button: `<button type="button" data-encore-id="buttonSecondary" ${ref}>Open</button>`,
+      link: `<a href="#" ${ref}>Open</a>`,
+      zoom: '<div role="radiogroup" aria-label="Zoom level"><label><input type="radio" name="zoom"><div>90%</div></label><label data-selected="true"><input type="radio" name="zoom" checked><div>100%</div></label></div>',
+      equaliser: '<canvas width="300" height="100"></canvas><input type="range" min="-12" max="12" value="0" aria-label="60Hz">',
+      none: '',
+    }[kind];
+    const picture = kind === 'zoom' || kind === 'equaliser';
+    const row = html(`<div data-settings-row="true"><div style="display:flex;flex-direction:column">${picture ? control : `<label data-encore-id="text"${id ? ` for="${id}"` : ''}>${name}</label><span data-encore-id="text">${foreign('About')} ${at} <a href="#">${foreign('Learn more')}</a></span>`}</div>${picture ? '' : `<div>${control}</div>`}</div>`);
+    row.addEventListener('change', (e) => { state.settings[id || label] = e.target.checked; log('setting', id || label); });
+    row.addEventListener('click', (e) => { if (e.target.closest('button')) log('setting-button', id || label); });
+    return row;
+  }
+  function wireSettings(box) {
+    state.settings ||= { 'settings.npv': true };
+    const head = html('<div><h1>Settings</h1><div><div role="search"><input role="searchbox" placeholder="Search settings" aria-label="Search settings"><div></div></div></div></div>');
+    box.append(head);
+    const field = head.querySelector('input'), over = field.nextElementSibling;
+    const nodes = SETTINGS.map(([, title]) => {
+      const section = html('<div class="set-section"><h2></h2><hr></div>');
+      section.querySelector('h2').textContent = foreign(title);
+      return scenario === 'settings-before' ? html('<div></div>').appendChild(section).parentElement : section;
+    });
+    // as Spotify does: rows that do not match are taken out and made anew when they are back, their section is hidden by a
+    // class, and the proxy's row stays in its hidden section
+    const draw = () => {
+      const words = field.value.trim().toLowerCase();
+      over.innerHTML = words ? '<button type="button" aria-label="Clear">x</button>' : '';
+      let any = false;
+      SETTINGS.forEach(([, title, rows], at) => {
+        const outer = nodes[at], section = outer.querySelector('h2').parentElement;
+        const match = rows.filter(([, label]) => !words || `${foreign(title)} ${foreign(label)}`.toLowerCase().includes(words));
+        for (const row of section.querySelectorAll('[data-settings-row]')) row.remove();
+        section.className = match.length ? 'set-section' : 'set-section set-gone';
+        section.querySelector('hr').before(...(match.length || title !== 'Proxy' ? match : rows).map(settingRow));
+        any ||= !!match.length;
+      });
+      box.querySelector('[data-testid="no-filter-matches"]')?.remove();
+      if (!any) box.append(html('<div data-testid="no-filter-matches"><h2>No results</h2></div>'));
+    };
+    box.append(html('<style>.set-section { display: grid; gap: 8px; } .set-gone { display: none; } [data-settings-row] { display: grid; }</style>'), ...nodes);
+    draw();
+    field.addEventListener('input', () => setTimeout(draw));
+    over.addEventListener('click', () => { field.value = ''; draw(); field.focus(); });
+    // Spotify's links name a row by a word of their own, not by its control's id; `publish_new_playlists` it never focuses
+    const wanted = { publish_listening_activity: 'desktop.settings.shareListeningActivityInChats', audio_quality_streaming: 'desktop.settings.streamingQuality' }[/highlight=([^&]+)/.exec(History.location.search)?.[1]];
+    if (wanted) setTimeout(() => document.getElementById(wanted)?.focus(), 150);
+  }
+
   function renderRoute(path) {
     const mv = document.getElementById('main-view');
     if (!mv) return;
@@ -1560,7 +1653,7 @@
       mv.querySelector('.main-view-container__scroll-node-child').innerHTML = layoutPage(path);
     } else mv.innerHTML = pageHTML(path);
     wirePlaylistPage();
-    // settings nav needs scrollable; nothing extra
+    if (path.startsWith('/preferences')) wireSettings(mv.querySelector('[data-testid="settings-page"]'));
   }
 
   function syncNpv() {
