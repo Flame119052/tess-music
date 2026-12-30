@@ -1,5 +1,5 @@
 patcher b8eb3ebebe3f68bb9a7befa36f83f7d587aa4e10a1f64c766379d9e3880b8731 https://github.com/Flame119052/tess-music/releases/download/v3.1.0/tess-patcher-windows.tar.gz 01f0f6de961bf406e73e2f412437a7364425d29c
 theme c927c49e5be4d1538fbb5fa3e6b017c6cee0ee32faf3f271f9ce15db69c5fc3c https://github.com/Flame119052/tess-music/releases/download/v3.1.4/tess-theme.tar.gz 2bcbd3c4f4b1a2e31f9119decfe2d225e3520effe67e43829925b24b4b9591ec
 script 30682b71580b9743d243172ebe12f767153bc2185552038bfda0eeb4f454b512 https://github.com/Flame119052/tess-music/releases/download/v3.1.0/tess-windows.ps1 30682b71580b9743d243172ebe12f767153bc2185552038bfda0eeb4f454b512
-version 3.1.14
-rev 83
+version 3.1.15
+rev 84
