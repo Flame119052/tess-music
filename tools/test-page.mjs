@@ -3227,6 +3227,48 @@ test('the theme on a stand-in Spotify', { skip, concurrency: pagesAtOnce }, asyn
       await page.run(`__fake.deletePlaylist('new7', { event: true })`);
       assert.ok(await page.until('!document.querySelector(\'#tess-timeline .tt-item[data-uri="spotify:playlist:new7"]\')', 4000), 'the deleted row leaves');
     }),
+    it('a library reload keeps route playlists in rootlist order with fresh names and first duplicates, and keeps them when the rootlist read fails', 'new-playlist', async (page) => {
+      assert.ok(await page.until(`${rows} > 3`));
+      assert.ok(await page.until(homeRead, 10000), 'the home page has finished its own library read');
+      await page.run(`(() => {
+        __fake.addRootFolder('df', ['Dup First', 'Dup Second']);
+        __fake.addRootPlaylist('r1', 'Order One');
+        __fake.addRootPlaylist('r2', 'Order Two');
+        __fake.addRootPlaylist('r3', 'Order Three');
+        __fake.addRootPlaylist('df-0', 'Root Duplicate');
+        // a route-added row for a URI that also appears nested in the folder
+        __fake.emitRootEvent('operation_complete', { operation: 'add', items: [{ uri: 'spotify:playlist:df-0', name: 'Root Duplicate', type: 'playlist', isOwnedBySelf: true, owner: { name: 'Alex Test' }, images: [] }] });
+      })()`);
+      for (const id of ['r3', 'r2', 'r1']) {
+        await page.run(`__fake.setPath('/playlist/${id}')`);
+        assert.ok(await page.until(`__tess.debug.libItems().some((i) => i.uri === 'spotify:playlist:${id}')`, 3000), `${id} joins from its route`);
+      }
+      await page.run(`__fake.findRootItem('r2').name = 'Fresh Order Two'`);
+      const rowsOf = `(() => {
+        const want = ['spotify:playlist:df-0', 'spotify:playlist:r1', 'spotify:playlist:r2', 'spotify:playlist:r3'];
+        return __tess.debug.libItems().filter((i) => want.includes(i.uri)).map((i) => i.uri + '=' + i.name);
+      })()`;
+      const reload = () => page.run(`(async () => {
+        const reads = __fake.logs.filter((l) => l.startsWith('LibraryAPI.getContents')).length;
+        __fake.emitLibEvent('update', { list: 'playlists' });
+        const end = performance.now() + 5000;
+        while (performance.now() < end && __fake.logs.filter((l) => l.startsWith('LibraryAPI.getContents')).length < reads + 1) await new Promise((r) => setTimeout(r, 5));
+        await new Promise((r) => setTimeout(r, 50));
+      })()`);
+      const sorted = [
+        'spotify:playlist:df-0=Root Duplicate',
+        'spotify:playlist:r3=Order Three',
+        'spotify:playlist:r2=Fresh Order Two',
+        'spotify:playlist:r1=Order One',
+      ];
+      await reload();
+      assert.deepEqual(await page.run(rowsOf), sorted, 'rootlist order, fresh name and first duplicate win');
+      assert.equal(await page.run(`__tess.debug.libItems().some((i) => i.uri === 'spotify:playlist:df-1')`), false, 'a folder-only playlist is not added');
+      await page.run('__fake.rootFail = 1');
+      await reload();
+      assert.ok(await page.run('__fake.logs.includes("RootlistAPI.fail")'), 'the rootlist read fails');
+      assert.deepEqual(await page.run(rowsOf), sorted, 'a failed rootlist read keeps route rows in order');
+    }),
     it('a playlist omitted from the account playlists leaves the fallback list', 'library-down', async (page) => {
       await page.run(`__fake.rootsBack = true; __fake.emitLibEvent('update')`);
       assert.ok(await page.until(`${rows} > 3`, 4000), 'the account playlists stand in');

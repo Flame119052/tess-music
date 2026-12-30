@@ -2,6 +2,13 @@
 
 What's true right now, what's open, and what's waiting on whom. Update this when something user-visible changes.
 
+## Library refresh merge, 29 Dec 2026
+
+On the stand-in page in headless Chrome on macOS, with 2,000 library albums, a 10,000-item rootlist and 500
+route-added owned playlists, the refresh merge fell from 31 to 0.9 ms (116.5 to 3.3 ms at 4x CPU); the full
+reload fell from 38.6 to 4.6 ms (115 to 9.5 ms at 4x). Route-added rows were created through real playlist
+routes beyond the 2,000-item library cap. Checked on the stand-in page only; real Spotify still needs checking.
+
 ## Bulk library feedback, 29 Dec 2026
 
 In review: a library save, unsave or remove event records its feedback once in order instead of rewriting the

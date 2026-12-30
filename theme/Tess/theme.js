@@ -11482,7 +11482,8 @@ window.TessSettings = (() => {
             const keep = libItems.filter((i) => i._tessRoot && rootListSeen.has(i.uri) && !gone.has(i.uri) && !have.has(i.uri));
             const order = new Map(list.map((it, idx) => [it.uri, idx]));
             keep.sort((a, b) => (order.get(a.uri) ?? 0) - (order.get(b.uri) ?? 0));
-            all = keep.map((it) => ({ ...(list.find((x) => x.uri === it.uri) || it), _tessRoot: true })).concat(all);
+            // order already maps each URI to its index in list; a linear find per kept row was keep \u00d7 list.
+            all = keep.map((it) => ({ ...(list[order.get(it.uri)] || it), _tessRoot: true })).concat(all);
           } else {
             // an empty answer can mean Spotify has not synced yet; only believe it when one playlist was left to delete
             if (!list.length && libItems.length > 1 && libItems.some((i) => i._tessFallback)) return;
