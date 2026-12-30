@@ -10,38 +10,50 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker, workerData, parentPort } from 'node:worker_threads';
 import { zip } from './spa.mjs';
 import { writeThemePart } from './theme-part.mjs';
 import { writeWindowsPackage } from './windows-package.mjs';
 
 if (process.platform !== 'win32') { console.log('test-windows: skipped (needs Windows)'); process.exit(0); }
 const root = fileURLToPath(new URL('..', import.meta.url));
-const box = mkdtempSync(join(tmpdir(), 'tess-win-'));
+const box = workerData ? join(workerData.parentBox, workerData.group) : mkdtempSync(join(tmpdir(), 'tess-win-'));
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
-const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
 const signFile = (file, sigFile) => writeFileSync(sigFile, sign(null, readFileSync(file), privateKey).toString('base64') + '\n');
 const powershell = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
 const ask = (command) => execFileSync('powershell.exe', [...powershell, '-Command', command], { encoding: 'utf8' }).trim();
 let passed = 0;
-const check = async (name, body) => { process.stdout.write(`${name} ... `); await body(); passed++; console.log('ok'); };
+const check = async (name, body) => {
+  try { await body(); } catch (error) { throw new Error(name, { cause: error }); }
+  passed++;
+  console.log(`${name} ... ok`);
+};
 
 // --- the release ---------------------------------------------------------------------------------------------------
-const build = `${box}/build/`;
-mkdirSync(build, { recursive: true });
-const pkg = writeWindowsPackage({ root, build, publicKey: pub });
-const verifier = join(build, 'windows', 'tess-verify.exe');
-execFileSync('node', [join(root, 'tools/build.mjs')], { stdio: 'inherit' });
-const loader = readFileSync(join(root, 'theme/loader/loader.js'), 'utf8').replace('__TESS_PUBLIC_KEY__', pub);
-const css = readFileSync(join(root, 'theme/Tess/user.css'), 'utf8');
-const themeTar = (name, js) => {
-  const dir = `${box}/theme-${name}/`;
-  writeThemePart({ root, build: dir, loader, stamped: js, css });
-  if (name === 'broken') writeFileSync(`${dir}Tess/theme.js`, '// no baseline\n');
-  execFileSync('tar', ['-czf', '../' + name + '.tar.gz', 'Tess'], { cwd: dir });
-  return join(box, `${name}.tar.gz`);
-};
-const themes = { one: themeTar('one', '// release one'), two: themeTar('two', '// release two'), broken: themeTar('broken', '') };
+// Build once. Workers read the same packages but publish into separate channels.
+function buildFixtures() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
+  const build = `${box}/build/`;
+  mkdirSync(build, { recursive: true });
+  const pkg = writeWindowsPackage({ root, build, publicKey: pub });
+  const verifier = join(build, 'windows', 'tess-verify.exe');
+  execFileSync('node', [join(root, 'tools/build.mjs')], { stdio: 'inherit' });
+  const loader = readFileSync(join(root, 'theme/loader/loader.js'), 'utf8').replace('__TESS_PUBLIC_KEY__', pub);
+  const css = readFileSync(join(root, 'theme/Tess/user.css'), 'utf8');
+  const themeTar = (name, js) => {
+    const dir = `${box}/theme-${name}/`;
+    writeThemePart({ root, build: dir, loader, stamped: js, css });
+    if (name === 'broken') writeFileSync(`${dir}Tess/theme.js`, '// no baseline\n');
+    execFileSync('tar', ['-czf', '../' + name + '.tar.gz', 'Tess'], { cwd: dir });
+    return join(box, `${name}.tar.gz`);
+  };
+  const themes = { one: themeTar('one', '// release one'), two: themeTar('two', '// release two'), broken: themeTar('broken', '') };
+  return { privateKey, pkg, verifier, themes, systemRoot: process.env.SystemRoot };
+}
+
+const fixtures = workerData?.fixtures ?? buildFixtures();
+const { privateKey, pkg, verifier, themes, systemRoot } = fixtures;
 const dist = join(box, 'dist');
 const channel = join(dist, 'dev', 'dist');
 mkdirSync(channel, { recursive: true });
@@ -70,7 +82,7 @@ function sandbox() {
   mkdirSync(s.apps, { recursive: true });
   for (const [name, bytes] of Object.entries(s.files)) writeFileSync(join(s.apps, name), bytes);
   // any program with a version number stands in for Spotify.exe
-  cpSync(join(process.env.SystemRoot, 'System32', 'notepad.exe'), join(s.spotify, 'Spotify.exe'));
+  cpSync(join(systemRoot, 'System32', 'notepad.exe'), join(s.spotify, 'Spotify.exe'));
   const version = ask(`$v=(Get-Item -LiteralPath '${join(s.spotify, 'Spotify.exe').replaceAll("'", "''")}').VersionInfo; '{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart`);
   s.version = version;
   writeFileSync(join(s.spotify, 'prefs'), `app.last-launched-version="${version}.g0abc123"\n`);
@@ -108,30 +120,15 @@ async function hold(file) {
   return async () => { const gone = new Promise((r) => child.on('exit', r)); child.kill(); await gone; };
 }
 
-try {
-  publish(1, themes.one);
-  if (process.argv[2] === '--copy') {
-    const source = process.argv[3];
-    const s = sandbox();
-    rmSync(s.spotify, { recursive: true, force: true });
-    mkdirSync(s.apps, { recursive: true });
-    // Only the program and its interface: no account data, no caches. Of prefs, only the version line.
-    for (const name of readdirSync(source)) if (/^(spotify\.(exe|dll)|v8_context_snapshot.*\.bin)$/i.test(name)) cpSync(join(source, name), join(s.spotify, name));
-    for (const name of readdirSync(join(source, 'Apps'))) if (name.endsWith('.spa')) cpSync(join(source, 'Apps', name), join(s.apps, name));
-    const line = readFileSync(join(source, 'prefs'), 'utf8').split(/\r?\n/).find((l) => l.startsWith('app.last-launched-version='));
-    writeFileSync(join(s.spotify, 'prefs'), `${line}\n`);
-    s.files = Object.fromEntries(readdirSync(s.apps).map((n) => [n, readFileSync(join(s.apps, n))]));
-    await check(`copy of a real Spotify (${line}): install`, () => { s.ok('install'); assertTess(s, 'one'); });
-    await check('copy of a real Spotify: uninstall gives back its files byte for byte', () => { s.ok('uninstall'); assertStock(s, 'uninstall'); });
-    console.log(`test-windows: ${passed} checks passed on the copy`);
-  } else {
-  const stub = readFileSync(join(root, 'installer/install.ps1'), 'utf8');
-  const pin = /^ {2}\$pin = '([0-9a-f]{64})'/m.exec(stub)[1];
-  // The install line as people run it: the script's text piped to iex.
-  const line = (s, extra) => {
-    const r = spawnSync('powershell.exe', [...powershell, '-Command', `Get-Content -LiteralPath '${join(root, 'installer/install.ps1')}' -Raw | Invoke-Expression`], { env: { ...s.env, ...extra }, encoding: 'utf8' });
-    return r.stdout + r.stderr;
-  };
+const stub = readFileSync(join(root, 'installer/install.ps1'), 'utf8');
+const pin = /^ {2}\$pin = '([0-9a-f]{64})'/m.exec(stub)[1];
+// The install line as people run it: the script's text piped to iex.
+const line = (s, extra) => {
+  const r = spawnSync('powershell.exe', [...powershell, '-Command', `Get-Content -LiteralPath '${join(root, 'installer/install.ps1')}' -Raw | Invoke-Expression`], { env: { ...s.env, ...extra }, encoding: 'utf8' });
+  return r.stdout + r.stderr;
+};
+
+async function refusals() {
   await check('install line: the pinned checker refuses an installer signed with another key', () => {
     const s = sandbox();
     const out = line(s, { TESS_TEST_VERIFIER: join(root, 'installer/verify', pin), TESS_TEST_PIN: pin });
@@ -169,7 +166,9 @@ try {
     assert.match(r.out, /changed by Spicetify or another tool/);
     assert.equal(readFileSync(join(s.apps, 'xpui', 'index.html'), 'utf8'), 'someone else');
   });
+}
 
+async function lifecycle() {
   const pc = sandbox();
   await check('install line: a whole install', () => {
     const out = line(pc, { TESS_TEST_VERIFIER: verifier, TESS_TEST_PIN: sha(verifier) });
@@ -253,7 +252,9 @@ try {
     assert.equal(existsSync(join(pc.appdata, 'tess-patcher')), false);
     assert.equal(readFileSync(pc.sentinel, 'utf8'), 'mine');
   });
+}
 
+async function interruptedInstalls() {
   publish(5, themes.one);
   await check('install: a blocked write changes nothing', () => {
     const s = sandbox();
@@ -299,6 +300,9 @@ try {
     assert.equal(run.status, 1);
     assert.match(run.stdout, /git checkout/);
   });
+}
+
+async function scheduledTasks() {
   await check('scheduled task: a failed first install leaves none behind', () => {
     publish(8, themes.broken);
     const s = sandbox();
@@ -328,7 +332,48 @@ try {
       assert.equal(registered(), false);
     } finally { ask(`Unregister-ScheduledTask -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue; 'done'`); }
   });
-  console.log(`test-windows: ${passed} checks passed`);
+}
+
+const groups = { refusals, lifecycle, interruptedInstalls, scheduledTasks };
+function runGroup(group) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { group, parentBox: box, fixtures } });
+    let count;
+    worker.once('message', n => { count = n; });
+    worker.once('error', reject);
+    worker.once('exit', code => {
+      if (code === 0 && count > 0) resolve(count);
+      else reject(new Error(`${group} exited with code ${code}, completed checks: ${count}`));
+    });
+  });
+}
+
+try {
+  if (process.argv[2] === '--copy') {
+    publish(1, themes.one);
+    const source = process.argv[3];
+    const s = sandbox();
+    rmSync(s.spotify, { recursive: true, force: true });
+    mkdirSync(s.apps, { recursive: true });
+    // Only the program and its interface: no account data, no caches. Of prefs, only the version line.
+    for (const name of readdirSync(source)) if (/^(spotify\.(exe|dll)|v8_context_snapshot.*\.bin)$/i.test(name)) cpSync(join(source, name), join(s.spotify, name));
+    for (const name of readdirSync(join(source, 'Apps'))) if (name.endsWith('.spa')) cpSync(join(source, 'Apps', name), join(s.apps, name));
+    const line = readFileSync(join(source, 'prefs'), 'utf8').split(/\r?\n/).find((l) => l.startsWith('app.last-launched-version='));
+    writeFileSync(join(s.spotify, 'prefs'), `${line}\n`);
+    s.files = Object.fromEntries(readdirSync(s.apps).map((n) => [n, readFileSync(join(s.apps, n))]));
+    await check(`copy of a real Spotify (${line}): install`, () => { s.ok('install'); assertTess(s, 'one'); });
+    await check('copy of a real Spotify: uninstall gives back its files byte for byte', () => { s.ok('uninstall'); assertStock(s, 'uninstall'); });
+    console.log(`test-windows: ${passed} checks passed on the copy`);
+  } else if (workerData) {
+    publish(1, themes.one);
+    await groups[workerData.group]();
+    parentPort.postMessage(passed);
+  } else {
+    // Let every group clean up its files and scheduled tasks before removing the shared packages.
+    const results = await Promise.allSettled(Object.keys(groups).map(runGroup));
+    const failed = results.filter(r => r.status === 'rejected');
+    if (failed.length) throw new AggregateError(failed.map(r => r.reason), 'Windows checks failed');
+    console.log(`test-windows: ${results.reduce((n, r) => n + r.value, 0)} checks passed`);
   }
 } finally {
   try { rmSync(box, { recursive: true, force: true }); } catch {}
