@@ -207,24 +207,19 @@ jobs:
       - name: Theme build, JS unit tests, inbox, privacy filter, hosting, manifests and tool syntax
         run: |
           set -euo pipefail
-          node tools/build.mjs && node --check theme/Tess/theme.js && node --check theme/loader/loader.js
-          node tools/test-css-guard.mjs
-          node tools/test-live-player.mjs
+          node tools/build.mjs
+          node --check theme/Tess/theme.js
+          node --check theme/loader/loader.js
+          # Measure pick latency before the other tests compete for CPU.
           node tools/test-dial-pick.mjs
-          node tools/test-theme-part.mjs
-          node tools/test-dj.mjs
-          node tools/test-taste.mjs
-          node tools/test-link.mjs
-          node tools/test-listening.mjs
-          node tools/test-inbox.mjs
-          node tools/test-inbox-support.mjs
-          node tools/test-redact.mjs
-          node tools/test-reports.mjs
-          node --test hosting/hosting.test.mjs
-          node tools/test-loader.mjs
-          node tools/test-release-revs.mjs
-          node tools/test-spicetify-upstream.mjs
-          for f in tools/*.mjs; do node --check "$f"; done
+          node --test --test-concurrency=4 \
+            tools/test-live-player.mjs tools/test-listening.mjs tools/test-link.mjs \
+            tools/test-css-guard.mjs tools/test-theme-part.mjs tools/test-dj.mjs \
+            tools/test-taste.mjs tools/test-inbox.mjs tools/test-inbox-support.mjs \
+            tools/test-redact.mjs tools/test-reports.mjs hosting/hosting.test.mjs \
+            tools/test-loader.mjs tools/test-release-revs.mjs \
+            tools/test-spicetify-upstream.mjs
+          printf '%s\0' tools/*.mjs | xargs -0 -P 4 -n 1 node --check
 
   page:
     runs-on: ubuntu-latest
