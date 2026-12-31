@@ -227,6 +227,12 @@ function pageTests() {
     const ok = needs && (!webgl || process.platform !== 'linux' || !!process.env.SWIFTSHADER);
     return { name, scenario, run, errors, first, reduced, ok };
   };
+  // A shard starts its slow cases first, while its other tabs still have work.
+  const slow = (...args) => {
+    const slowCase = it(...args);
+    if (slowCase) slowCase.slow = true;
+    return slowCase;
+  };
 
   const title = 'document.querySelector("#tess-bar .tb-title span").textContent';
   // where the n-th letter of a line made of several text pieces is, as a Range wants it
@@ -1488,7 +1494,7 @@ function pageTests() {
       assert.ok(await page.until('__fake.logs.includes("push /collection/local-files")', 1500));
     }),
 
-    ...[false, true].map((reduced) => it(`moving along the shelf opens every item once${reduced ? ', with less motion too' : ''}`, 'normal', async (page) => {
+    ...[false, true].map((reduced) => slow(`moving along the shelf opens every item once${reduced ? ', with less motion too' : ''}`, 'normal', async (page) => {
       await page.run('document.getElementById("Desktop_LeftSidebar_Id").style.width = "820px"; document.getElementById("main").style.left = "820px"');
       assert.ok(await page.until('document.documentElement.classList.contains("tess-lib-wide") && document.querySelectorAll(".ts-shelfrow .ts-sleeve").length >= 3', 4000), 'the full-size shelf shows');
       await settle(page, 500);
@@ -1801,7 +1807,7 @@ function pageTests() {
         assert.ok(await page.until(`document.documentElement.style.getPropertyValue('--tess-accent').startsWith('rgb')`, 4000), 'the next cover still gives its colour');
       } finally { server.close(); }
     }),
-    it('a lavender cover with skin and dark hair gives lavender everywhere, never royal blue or brown, and a cover of several colours keeps them in full screen', 'normal', async (page) => {
+    slow('a lavender cover with skin and dark hair gives lavender everywhere, never royal blue or brown, and a cover of several colours keeps them in full screen', 'normal', async (page) => {
       // the shares of a portrait on a coloured ground: what the owner saw go blue and brown in full screen, and black elsewhere
       const portrait = (ground) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${ground}"/><ellipse cx="150" cy="130" rx="55" ry="85" fill="#2b211f"/><ellipse cx="150" cy="120" rx="30" ry="42" fill="#d9a88a"/><rect x="85" y="200" width="130" height="100" fill="#cf9c7c"/><rect x="110" y="280" width="80" height="20" fill="#4c9aa8"/></svg>`)}`;
       // hue and strength as the eye sees them (OKLCH), and how the quietest words of each place read
@@ -2083,7 +2089,7 @@ function pageTests() {
     }),
     // Everything a person can do to the player, one on top of the other before the last one has finished. What is on
     // screen just before each press must be exactly where it is just after it, and the player must end up at rest.
-    it('interrupting the player never makes the record jump, and it always settles', 'long-queue', async (page) => {
+    slow('interrupting the player never makes the record jump, and it always settles', 'long-queue', async (page) => {
       await page.run(`(() => {
         const np = document.getElementById('tess-np'), $ = (s) => np.querySelector(s);
         const tap = (s) => () => $(s).click();
@@ -6072,7 +6078,7 @@ function pageTests() {
       assert.ok(await page.until(`!${open}`, 2000), 'the page chosen is not left behind the player');
     }),
     // ---------- sizes and spacing (#268), on a copy of Spotify's own frame ----------
-    ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
+    ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => slow(`sizes and spacing at ${width}: every control, gap and margin follows the rules`, 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       // at this width Spotify itself folds the library into its 72px rail
       await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${library}')`);
@@ -6232,7 +6238,7 @@ function pageTests() {
       }
     }),
     // ---------- colour: the window takes its light from the cover, and small grey words always read on it ----------
-    it('every cover lights the window in its own colour, dark enough to read on', 'layout', async (page) => {
+    slow('every cover lights the window in its own colour, dark enough to read on', 'layout', async (page) => {
       await size(page, 1440);
       // no page content under the bar: what shows through glass is measured separately
       await page.run(`(() => { const s = document.createElement('style'); s.textContent = '*, *::before, *::after { transition: none !important; } .main-view-container__scroll-node, .before-scroll-node { visibility: hidden; }'; document.head.appendChild(s); })()`);
@@ -6324,7 +6330,7 @@ function pageTests() {
       assert.ok(await page.until('(__fake.logs || []).some((l) => l === "push /preferences")', 3000), 'settings open');
     }),
     // ---------- the second round of review (#268) ----------
-    ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => it(`panel, bar, greeting and Dial at ${width}`, 'layout', async (page) => {
+    ...[[1440, 900, 288], [1100, 750, 288], [800, 600, 72]].map(([width, height, library]) => slow(`panel, bar, greeting and Dial at ${width}`, 'layout', async (page) => {
       await size(page, width);
       await page.run(`document.querySelector('.Root__nav-bar').style.setProperty('--left-sidebar-width', '${library}')`);
       assert.ok(await page.until('document.querySelector("#tess-dial .td-cover.on")', 8000));
@@ -6515,7 +6521,7 @@ function pageTests() {
       assert.ok(await page.run('[...document.querySelectorAll("#tess-menu button")].some((b) => b.textContent === "Add to queue")'));
     }),
     // ---------- artwork is shown as it is: nothing drawn over the still cover (#268, the owner's word) ----------
-    it('the bar, playlist header and full-screen covers show the source picture pixel for pixel', 'layout', async (page) => {
+    slow('the bar, playlist header and full-screen covers show the source picture pixel for pixel', 'layout', async (page) => {
       await size(page, 1440);
       await settle(page, 1500);
       // flat quarters in mid tones, so any sheen, tint, edge line or filter moves a number
@@ -6684,7 +6690,7 @@ function pageTests() {
       await page.run(`document.querySelector('[data-testid="add-button"]').setAttribute('aria-checked', 'true'); __fake.setTrack(__fake.tracks.t2)`);
       assert.ok(await page.until(`document.querySelector('#tess-bar .tb-heart').classList.contains('active')`, 4000));
     }),
-    ...[[1920, 1080], [1440, 900], [1100, 750], [800, 600]].map(([width, height]) => it(`bar and full-screen controls at ${width}: none is covered, and each does only its own job`, 'layout', async (page) => {
+    ...[[1920, 1080], [1440, 900], [1100, 750], [800, 600]].map(([width, height]) => slow(`bar and full-screen controls at ${width}: none is covered, and each does only its own job`, 'layout', async (page) => {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       await spotifyCorner(page);
       await page.run(`(() => {
@@ -6795,7 +6801,7 @@ function pageTests() {
       await wait(400);
       assert.equal(await played(), 1, 'a double click on one cover still plays it');
     }),
-    it('the panel, library tools, settings and full-screen queue and words: nothing moves the music unasked', 'normal', async (page) => {
+    slow('the panel, library tools, settings and full-screen queue and words: nothing moves the music unasked', 'normal', async (page) => {
       const wrong = [];
       const job = async (selector, may = []) => {
         const did = await pressed(page, selector);
@@ -7076,12 +7082,17 @@ if (process.argv.includes('--list')) {
   const { findChrome, openBrowser } = await import('./page/browser.mjs');
   const chrome = findChrome();
   const skip = !chrome && !process.env.CI && 'no Chrome on this Mac; set CHROME to its program file';
-  const concurrency = Math.max(1, Math.min(6, availableParallelism()));
+  // Overlap animation waits on the four-core Linux runners. Keep local and unsharded runs unchanged.
+  const cores = availableParallelism();
+  const concurrency = process.env.GITHUB_ACTIONS && shard && cores === 4 ? 5 : Math.max(1, Math.min(6, cores));
+  // The shard keeps the same cases. Only the order they start in changes, never the order --list prints.
+  const order = shard ? [...cases].sort((a, b) => !!b.slow - !!a.slow) : cases;
   test('the theme on a stand-in Spotify', { skip, concurrency }, async (t) => {
     assert.ok(chrome, 'Chrome is installed');
+    if (shard) t.diagnostic(`Running up to ${concurrency} pages at once on ${cores} available CPUs`);
     const browser = await openBrowser(chrome);
     t.after(() => browser.close());
-    await Promise.all(cases.map(({ name, scenario, run, errors, first, reduced, ok }) =>
+    await Promise.all(order.map(({ name, scenario, run, errors, first, reduced, ok }) =>
       t.test(name, { skip: !ok && 'needs WebGL: SWIFTSHADER=1' }, async () => {
         const page = await browser.open(scenario, { first, reduced, slow: Number(process.env.SLOW) || 1 });
         try {
