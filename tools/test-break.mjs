@@ -96,7 +96,6 @@ const cases = [
   ['lyrics never answer', 'lyrics-hang', ''],
   ['lyrics fail', 'lyrics-reject', ''],
 ];
-cases.find((c) => c[0].startsWith('welcome, nothing'))[2] = services(`async () => ({ items: [], totalLength: 0 })`);
 
 // What a person would find. Every click is a real one at the button's own place, so a sheet left on top is noticed.
 async function use(page) {

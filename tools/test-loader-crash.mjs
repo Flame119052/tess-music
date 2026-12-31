@@ -125,10 +125,16 @@ async function openTab(url) {
     waiting.set(++last, { resolve, reject });
     ws.send(JSON.stringify({ id: last, method, params }));
   });
-  const evalWithTimeout = (expression, ms = 3000) => Promise.race([
-    send('Runtime.evaluate', { expression, returnByValue: true }).then((r) => r.result?.value),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('tab-frozen')), ms)),
-  ]);
+  const evalWithTimeout = async (expression, ms = 3000) => {
+    let timer;
+    try {
+      const result = await Promise.race([
+        send('Runtime.evaluate', { expression, returnByValue: true }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('tab-frozen')), ms); }),
+      ]);
+      return result.result?.value;
+    } finally { clearTimeout(timer); }
+  };
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Page.navigate', { url });

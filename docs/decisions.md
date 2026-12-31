@@ -659,6 +659,14 @@ Format: **D-NN · date · who** — decision. *Why.* Trade-off / revisit when.
   exhausted quota window, and retries the next configured provider only when the CLI reports a usage limit.
   *This makes later release-note ranges exact and keeps model fallback deterministic without a network usage query.*
   Trade-off: the first declaration's range is time-based because old beta branches did not record their source.
+- **D-296 · 31 Dec 2026 · Agent · Test coverage and check layout (#356, #397)** — Keep the tests that caught
+  regressions in playback, library updates, the Dial, installer recovery and verification. Exercise the current
+  unknown-route behaviour once per service. Drop checks for retired routes and the manifest fixture that only
+  tested itself. Measure each library operation by its median across five runs on the shared runner. Keep the
+  10 ms budget and check frame delivery, scroll and row identity on every run.
+  Run the checks on three Macs: one with Go, one for permissions, Mini and WebGL, one for the installer. A pull
+  request that only touches the theme skips the installer and updater sandboxes. `main` always runs everything.
+  Revisit the split if waiting for a Mac takes longer than it saves.
 
 ## Design and performance
 

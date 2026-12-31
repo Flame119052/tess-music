@@ -118,11 +118,12 @@ exit 0
   chmodSync(join(dir, 'tess-verify'), 0o755);
 }
 
-function themeArchive(dir, name, marker) {
+function themeArchive(dir, name, marker, { signIn = false } = {}) {
   const theme = join(dir, 'theme-src', 'Tess');
   mkdirSync(theme, { recursive: true });
   writeFileSync(join(theme, 'theme.js'), `function TESS_BASELINE(){}\n/* ${marker} */\n`);
   writeFileSync(join(theme, 'user.css'), `/* ${marker} */\n`);
+  if (signIn) writeFileSync(join(theme, 'login.css'), '/* sign in */\n');
   const archive = join(dir, name);
   execFileSync('tar', ['-czf', archive, '-C', join(dir, 'theme-src'), 'Tess']);
   return archive;
@@ -342,6 +343,11 @@ try {
 
   // 3. The sign-in screen on an upgrade from 0.2.22 (#293), with both downloads succeeding and with the patcher's failing
   // at first. The old updater refreshes live Spotify, which leaves sign-in alone, so the new one stages the theme once.
+  const nextPatcher = join(box, 'next-patcher');
+  writePatcher(nextPatcher, verifyBin, true);
+  const nextArchive = join(box, 'next-patcher.tgz');
+  execFileSync('tar', ['-czf', nextArchive, '-C', nextPatcher, '.']);
+  const theme = themeArchive(box, 'late-theme.tgz', NEW_MARKER, { signIn: true });
   for (const late of [false, true]) {
     const home = mkdtempSync(join(box, late ? 'late-patcher-' : 'sign-in-'));
     const spotify = fakeSpotify(home);
@@ -357,14 +363,7 @@ try {
     writeFileSync(join(apps, 'login/index.html'), '<html><head></head><body><script src="/login.js"></script></body></html>');
     writeFileSync(join(apps, 'login/login.js'), '// sign in');
 
-    const nextPatcher = join(home, 'next-patcher');
-    writePatcher(nextPatcher, verifyBin, true);
-    const nextArchive = join(home, 'patcher.tgz');
-    execFileSync('tar', ['-czf', nextArchive, '-C', nextPatcher, '.']);
     const lateDist = join(home, 'dist');
-    const theme = themeArchive(box, 'late-theme.tgz', NEW_MARKER);
-    writeFileSync(join(box, 'theme-src/Tess/login.css'), '/* sign in */\n');
-    execFileSync('tar', ['-czf', theme, '-C', join(box, 'theme-src'), 'Tess']);
     writeDist(lateDist, {
       sig,
       version: NEW_VERSION,

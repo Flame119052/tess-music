@@ -206,8 +206,11 @@ export async function openBrowser(chromePath) {
   const awake = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
   // A machine with no graphics card has no WebGL unless Chrome is told to draw it in software.
   const software = process.env.SWIFTSHADER ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+  // On CI the WebGL-only test can spend seconds starting the GPU compositor.
+  // Composite in software for that run. The test still requires a real WebGL context.
+  const compositor = process.env.CI && process.env.WEBGL_ONLY ? ['--disable-gpu-compositing'] : [];
   // --use-mock-keychain: Chrome otherwise asks for the person's keychain and stops everything while it is locked.
-  const chrome = spawn(chromePath, ['--headless=new', ...awake, ...software, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+  const chrome = spawn(chromePath, ['--headless=new', ...awake, ...software, ...compositor, '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE *.localhost, EXCLUDE 127.0.0.1', '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   // Subscribe before startup. The browser may already have exited by the time we clean up.

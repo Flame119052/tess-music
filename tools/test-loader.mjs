@@ -50,7 +50,7 @@ async function runLoader({ served, cdnServed = served, mirror, githubPart, store
     // the loader's 3 s fetch race would also resolve instantly if every timer did: give it real time (crypto is async),
     // while the 500 ms "wait for Spotify" loops are instant
     // the update poll (minutes apart) is kept for the test to run by hand
-    setTimeout: (fn, ms) => (ms >= 60000 ? polls.push({ fn, ms }) : setTimeout(fn, ms === 10000 ? 500 : ms >= 1000 ? 500 : ms === 750 ? 150 : 0)),
+    setTimeout: (fn, ms) => (ms >= 60000 ? polls.push({ fn, ms }) : setTimeout(fn, ms >= 1000 ? 500 : ms === 750 ? 150 : 0)),
     clearTimeout,
     AbortController,
     atob, btoa,
@@ -585,22 +585,25 @@ console.log('loader mirror tests passed (12 cases)');
   const [a, b, c] = [await themed(3, '3.0'), await themed(4, '4.0'), await themed(5, '5.0', { ready: false })];
   const served = { ...(await serve(a)) };
   const publish = async (rel) => Object.assign(served, await serve(rel));
-  const settle = () => new Promise((r) => setTimeout(r, 200));
+  // The loader schedules its first poll after reading any stored offer.
+  const started = async (options) => {
+    const run = await runLoader(options);
+    const deadline = Date.now() + 2000;
+    while (!run.polls.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(run.polls.length, 1, 'one update timer after startup');
+    return run;
+  };
   const stored = (run, key) => JSON.parse(run.saved.get(key) || 'null');
   const poll = async (run) => { assert.equal(run.polls.length, 1, 'one timer'); const p = run.polls.shift(); await p.fn(); return run.polls[0].ms; };
 
-  const off = await runLoader({ served, store: { 'tess:live-apply': 0 } });
-  await settle();
+  const off = await started({ served, store: { 'tess:live-apply': 0 } });
   assert.equal(off.window.__tessUpdate.offer, null, 'nothing newer, nothing offered');
-  const warm = await runLoader({ served, store: toStore(off.saved) });
-  await settle();
+  const warm = await started({ served, store: toStore(off.saved) });
   assert.deepEqual(warm.checks, { verify: 4, digest: 2 }, 'starting the update timer does not recheck an identical release');
   assert.equal(warm.window.__tessUpdate.offer, null);
-  assert.equal(warm.polls.length, 1, 'a cache hit still starts the update timer');
   assert.equal(await off.window.__tessUpdate.check(), true, 'asking by hand reports that the check worked');
   await publish(b);
-  const staged = await runLoader({ served, store: { ...toStore(off.saved), 'tess:live-apply': 1 } });
-  await settle();
+  const staged = await started({ served, store: { ...toStore(off.saved), 'tess:live-apply': 1 } });
   assert.equal(staged.window.__tessVersion, '3.0', 'a cached start runs immediately');
   assert.equal(staged.window.__tessUpdate.offer?.version, '4.0', 'a background update during startup still gets offered');
   assert.equal(await staged.window.__tessUpdate.apply('4.0'), true, 'the offer still applies after startup cleanup');
@@ -614,8 +617,7 @@ console.log('loader mirror tests passed (12 cases)');
   assert.equal(await poll(off), 300000, 'and recovers');
 
   await publish(a);
-  const on = await runLoader({ served, store: { 'tess:live-apply': 1 } });
-  await settle();
+  const on = await started({ served, store: { 'tess:live-apply': 1 } });
   await publish(b);
   await poll(on);
   assert.equal(await on.window.__tessUpdate.apply('9.9'), false, 'only the version on offer');
@@ -635,8 +637,7 @@ console.log('loader mirror tests passed (12 cases)');
 
   // B cannot be saved as last-good: the floor stays, so A is still runnable offline after C fails
   await publish(a);
-  const unsaved = await runLoader({ served, store: { 'tess:live-apply': 1 }, full: (k, v) => k === 'tess:good' && v.includes('4.0 notes') });
-  await settle();
+  const unsaved = await started({ served, store: { 'tess:live-apply': 1 }, full: (k, v) => k === 'tess:good' && v.includes('4.0 notes') });
   await publish(b);
   await poll(unsaved);
   assert.equal(await unsaved.window.__tessUpdate.apply('4.0'), true);
@@ -649,8 +650,7 @@ console.log('loader mirror tests passed (12 cases)');
 
   // full storage: nothing is offered that could not be stored, and the poll backs off
   await publish(a);
-  const full = await runLoader({ served, full: (k, v) => k === 'tess:bundle' && v.includes('4.0 notes') });
-  await settle();
+  const full = await started({ served, full: (k, v) => k === 'tess:bundle' && v.includes('4.0 notes') });
   await publish(b);
   assert.equal(await poll(full), 600000);
   assert.equal(full.window.__tessUpdate.offer, null);

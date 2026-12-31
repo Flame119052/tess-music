@@ -1,4 +1,4 @@
-// Exercise the retired routes and the retained Support purge without a Cloudflare account.
+// Exercise the invite fallback for older clients and the scheduled purge without a Cloudflare account.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import worker from '../inbox/worker.js';
 
 const inaccessible = new Proxy({}, {
-  get(_env, binding) { assert.fail(`retired route accessed binding ${String(binding)}`); },
+  get(_env, binding) { assert.fail(`unexpected access to binding ${String(binding)}`); },
 });
 const route = (method, path, body) =>
   worker.fetch(new Request(`https://inbox.test${path}`, { method, body }), inaccessible);
@@ -19,17 +19,7 @@ for (const body of ['{"install":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', 'not JSON'
   assert.deepEqual(await response.json(), { invited: false });
 }
 
-for (const [method, path] of [
-  ['POST', '/v1/support/chat/completions'],
-  ['GET', '/v1/support/chat/completions'],
-  ['POST', '/v1/support/invite/claim'],
-  ['POST', '/v1/support'],
-  ['PATCH', '/v1/support/1'],
-  ['PUT', '/v1/support/recording/1'],
-  ['GET', '/v1/issues'],
-]) {
-  assert.equal((await route(method, path)).status, 404, `${method} ${path} is retired`);
-}
+assert.equal((await route('POST', '/unknown')).status, 404);
 
 const box = mkdtempSync(join(tmpdir(), 'tess-support-retention-'));
 try {
@@ -68,4 +58,4 @@ try {
   rmSync(box, { recursive: true, force: true });
 }
 
-console.log('Retired Support routes use no bindings, and stored data still expires on schedule.');
+console.log('The invite fallback needs no bindings and stored data expires on schedule.');
