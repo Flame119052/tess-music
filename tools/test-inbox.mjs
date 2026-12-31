@@ -3,17 +3,7 @@
 // bytes, and cannot be pushed past a limit by requests that arrive together.
 // Run: node tools/test-inbox.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-const box = mkdtempSync(join(tmpdir(), 'tess-inbox-test-'));
-
-// The Worker is loaded where it lives: it imports the shared privacy rules by a relative path, which a copy elsewhere
-// would break. Node reads its ES module syntax without a "type": "module" package.
-const worker = (await import(pathToFileURL(join(root, 'inbox', 'worker.js')).href)).default;
+import worker from '../inbox/worker.js';
 
 // The statements the Worker runs, and nothing else: an unexpected query fails the test instead of passing silently.
 function database({ blankPlayerColumn = true } = {}) {
@@ -89,7 +79,7 @@ const post = (payload, { env, ip = IP, contentType = 'application/json', length 
   return worker.fetch(new Request('https://inbox.test/v1/report', { method: 'POST', headers, body }), env);
 };
 
-try {
+async function testInbox() {
   // 1. the health-report path still works: one report in, one row stored
   {
     const db = database();
@@ -300,6 +290,6 @@ try {
   }
 
   console.log('inbox tests passed (health report stores; no salt 503; bytes counted; bidi and zero-width stripped; 30 of 40 concurrent; shape checks; rescue and wake)');
-} finally {
-  rmSync(box, { recursive: true, force: true });
 }
+
+await testInbox();

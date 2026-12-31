@@ -69,11 +69,11 @@ function themed() {
 }
 
 function prompts() {
-  // 1. Now, a day later, three days after that, then never again by itself, and no probing in between.
+  // 1–2. Now, a day later, three days after that, then never again by itself, and no probing in between.
   {
     const s = box({ stock: true });
-    s.at(T0);
-    assert.equal(s.shown(), 1, 'asked at once');
+    s.at(T0, { TESS_PLAYING: '1', TESS_TEST_SPOTIFY_RUNNING: '1' });
+    assert.equal(s.shown(), 1, 'asked at once, even while music plays');
     assert.equal(read(join(s.apps, 'xpui.spa')), 'stock Spotify interface\n', 'Spotify is untouched');
     s.at(T0 + 60);
     s.at(T0 + DAY - 1);
@@ -89,13 +89,6 @@ function prompts() {
     s.at(T0 + 80 * DAY);
     assert.equal(s.shown(), 3, 'then it stops');
     assert.equal(lines(s.probes).length, probed, 'and nothing automatic touches Spotify, so macOS posts no more notices');
-  }
-
-  // 2. Music playing does not hide the question.
-  {
-    const s = box({ stock: true });
-    s.at(T0, { TESS_PLAYING: '1', TESS_TEST_SPOTIFY_RUNNING: '1' });
-    assert.equal(s.shown(), 1, 'asked while music plays');
   }
 
   // 3. The third prompt, access granted while music plays: the helper exits, and the first run after a pause finishes.

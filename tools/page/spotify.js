@@ -949,10 +949,9 @@
       }
     }
     if (u.startsWith(location.origin) || u.startsWith('data:') || u.startsWith('blob:')) return realFetch(url, opts);
-    if (scenario === 'support-invited' && u.startsWith('http://127.0.0.1:38411/')) {
+    if (scenario === 'mini-connected' && u.startsWith('http://127.0.0.1:38411/')) {
       log('mini.fetch', u);
       if (u.includes('/token')) return Promise.resolve(Response.json({ k: 'test' }));
-      if (u.includes('/support?')) return hold(Response.json({ state: 'invited', asked: false }));
       if (u.includes('/toggle?')) return Promise.resolve(new Response(null, { status: 204 }));
     }
     if (scenario === 'late-cosmos-lyrics' && u.startsWith('https://lrclib.net/api/get')) {

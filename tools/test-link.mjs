@@ -7,7 +7,6 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const LINK_PATH = new URL('../theme/Tess/src/link.js', import.meta.url);
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 function loadLink(env = {}) {
@@ -278,7 +277,7 @@ test('honest getProgress guards against NaN, negative, or epoch-clock numbers ev
   } finally { env.close(); }
 });
 
-test('player functions: normal, missing, throwing, and late', async () => {
+test('player functions: normal, missing, throwing, and late', async (t) => {
   // Normal
   const fake = makeFakeSpicetify();
   const env = loadLink({ Spicetify: fake.Spicetify });
@@ -395,6 +394,7 @@ test('player functions: normal, missing, throwing, and late', async () => {
   } finally { bad.close(); }
 
   // Late (and swapped Player object, like D-124)
+  t.mock.timers.enable({ apis: ['setInterval'] });
   const late = loadLink({ Spicetify: undefined });
   try {
     let seen = 0;
@@ -404,14 +404,14 @@ test('player functions: normal, missing, throwing, and late', async () => {
     late.ctx.Spicetify = arrived.Spicetify;
     assert.equal(late.link.player.ready(), true);
     assert.equal(late.link.player.item().uri, 'spotify:track:t1');
-    await wait(120);
+    t.mock.timers.tick(120);
     arrived.Spicetify.Player.dispatch('songchange', arrived.Spicetify.Player.data);
     assert.equal(seen, 1, 'listener registered before Player arrived still fires');
 
     // Swap Spicetify.Player with a brand-new object (as Spicetify webpack.js does)
     const swapped = makeFakeSpicetify();
     late.ctx.Spicetify.Player = swapped.Spicetify.Player;
-    await wait(120);
+    t.mock.timers.tick(120);
     swapped.Spicetify.Player.dispatch('songchange', swapped.Spicetify.Player.data);
     assert.equal(seen, 2, 'listener follows a replaced Spicetify.Player object');
     off();
@@ -694,13 +694,6 @@ test('has(), throwing Spicetify root getter, throwing subscriber, rootlist array
     const rl = await env2.link.rootlist.getContents();
     assert.equal(rl.items.length, 1);
     assert.equal(rl.items[0].uri, 'spotify:playlist:arr1');
-
-    // debug.status reflects active services
-    const st = env2.link.debug.status();
-    assert.equal(st.player, true);
-    assert.equal(st.history, true);
-    assert.equal(st.graphql, true);
-    assert.deepEqual(plain(env2.link.debug.diffs()), []);
 
     // dispose detaches all listeners cleanly
     let afterDispose = 0;

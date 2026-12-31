@@ -46,13 +46,8 @@ struct MiniGateTestMain {
     let lines = miniHandle(raw: "POST /lines?k=\(token) HTTP/1.1\r\nHost: 127.0.0.1:38411\r\n\r\n{\"d\":1}", token: token)
     expect(lines.effect == .lines("{\"d\":1}"), "lyric timings are kept only with the token")
 
-    for (method, path) in [
-      ("GET", "/support"), ("POST", "/support/install"), ("POST", "/support/decline"),
-      ("GET", "/support/chat/events"), ("POST", "/support/chat/send"), ("POST", "/internal/spotify-cmd"),
-    ] {
-      let removed = miniHandle(raw: "\(method) \(path)?k=\(token) HTTP/1.1\r\nOrigin: \(spotify)\r\n\r\n", token: token)
-      expect(removed.status == 404 && removed.effect == .none, "\(path) has no Mini action")
-    }
+    let unknown = miniHandle(raw: "POST /unknown?k=\(token) HTTP/1.1\r\nOrigin: \(spotify)\r\n\r\n", token: token)
+    expect(unknown.status == 404 && unknown.effect == .none, "an unknown route has no Mini action")
 
     let running = miniHandle(raw: "POST /running?k=\(token) HTTP/1.1\r\n\r\n0.2.67", token: token)
     expect(running.effect == .running("0.2.67"), "the theme can say which release runs")

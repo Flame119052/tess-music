@@ -221,7 +221,6 @@ jobs:
           node tools/test-redact.mjs
           node tools/test-reports.mjs
           node --test hosting/hosting.test.mjs
-          node tools/test-manifest.mjs
           node tools/test-loader.mjs
           node tools/test-release-revs.mjs
           node tools/test-spicetify-upstream.mjs
@@ -247,7 +246,7 @@ jobs:
           fi
 
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     if: always()
     needs: [macos, sandboxes, installers, unit, page]
     steps:

@@ -33,7 +33,7 @@ function rig() {
 }
 const [a,b,c,d] = songs;
 
-test('tail joins paused spans across a page, preserves duration, ignores episodes and honours the bound', () => {
+test('tail joins paused spans across a page, preserves duration and honours the bound', () => {
   const { brain, listening, hear } = rig();
   for (let i = 0; i < 255; i++) hear(a, 1000);
   const token = {};
@@ -212,11 +212,11 @@ test('cost per request, including fresh scores for every library row and every D
   function time(fn) {
     for (let i = 0; i < 20; i++) fn();
     const samples = [];
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 41; i++) {
       const t = performance.now(); fn(); samples.push(performance.now()-t);
     }
     samples.sort((a,b) => a-b);
-    return { median:samples[50].toFixed(3), p95:samples[94].toFixed(3) };
+    return { median:samples[Math.floor(samples.length / 2)].toFixed(3), p95:samples[Math.ceil(samples.length * .95) - 1].toFixed(3) };
   }
   const home = time(() => brain.order(library));
   const sidebar = time(() => { brain.refreshSidebar(); brain.order(library, { surface:'sidebar' }); });

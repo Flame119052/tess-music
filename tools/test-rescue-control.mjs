@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { running as alive } from './rescue-test-process.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const installer = readFileSync(join(root, 'installer', 'tess-install.sh'), 'utf8');
@@ -90,15 +91,16 @@ esac
   };
   const run = (...args) => execFileSync('/bin/sh', [join(tess, 'tess'), ...args], { env, encoding: 'utf8' });
   const fingerprint = createHash('sha256').update('test rescue verifier\n').digest('hex');
-  // A process this test started stays a zombie until Node reaps it, and `kill -0` still succeeds on a zombie, so
-  // liveness is read from ps: an empty stat or a "Z" one is gone.
-  const alive = (pid) => {
-    try {
-      const stat = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
-      return stat !== '' && !stat.startsWith('Z');
-    } catch { return false; }
-  };
   const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  // The shell creates the file before echo writes the child PID.
+  const waitForPid = (file) => {
+    for (let i = 0; i < 40; i++) {
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+      if (/^\d+\n$/.test(text) && Number(text) > 1) return Number(text);
+      pause(50);
+    }
+    assert.fail(`no child PID in ${file}`);
+  };
   const gone = (pid) => { for (let i = 0; i < 40 && alive(pid); i++) pause(50); return !alive(pid); };
 
   let out = run('status');
@@ -242,8 +244,7 @@ esac
   chmodSync(orderScript, 0o755);
   const order = spawn('/bin/sh', [orderScript], { detached: true, stdio: 'ignore' });
   kids.push(order);
-  for (let i = 0; i < 40 && !existsSync(childPidFile); i++) pause(50);
-  const childPid = Number(readFileSync(childPidFile, 'utf8').trim());
+  const childPid = waitForPid(childPidFile);
   writeOrderPid(order.pid, 'Thu Jan  1 00:00:00 1970');
   const offStale = run('rescue', 'off');
   assert.ok(alive(order.pid), 'a pid whose start time does not match is not signalled');
@@ -264,8 +265,7 @@ esac
   rmSync(childPidFile, { force: true });
   const deadOrder = spawn('/bin/sh', [orderScript], { detached: true, stdio: 'ignore' });
   kids.push(deadOrder);
-  for (let i = 0; i < 40 && !existsSync(childPidFile); i++) pause(50);
-  const deadChild = Number(readFileSync(childPidFile, 'utf8').trim());
+  const deadChild = waitForPid(childPidFile);
   writeOrderPid(deadOrder.pid);
   const deadStart = Date.now();
   const offDead = run('rescue', 'off');
@@ -288,8 +288,7 @@ esac
   kids.push(linger);
   // Reap the leader, so it is really gone from the process table while the child it started keeps its group.
   linger.on('exit', () => {});
-  for (let i = 0; i < 40 && !existsSync(lingerChildFile); i++) pause(50);
-  const lingeringPid = Number(readFileSync(lingerChildFile, 'utf8').trim());
+  const lingeringPid = waitForPid(lingerChildFile);
   writeOrderPid(linger.pid);
   assert.ok(gone(linger.pid), 'the group leader has exited');
   assert.ok(alive(lingeringPid), 'its child kept running');
@@ -312,8 +311,7 @@ esac
   chmodSync(reuseLeaderScript, 0o755);
   const reuseLeader = spawn('/bin/sh', [reuseLeaderScript], { detached: true, stdio: 'ignore' });
   kids.push(reuseLeader);
-  for (let i = 0; i < 40 && !existsSync(reuseChildFile); i++) pause(50);
-  const reuseChild = Number(readFileSync(reuseChildFile, 'utf8').trim());
+  const reuseChild = waitForPid(reuseChildFile);
   assert.ok(gone(reuseLeader.pid), 'the leader whose number the later readings reuse has exited');
   assert.ok(alive(reuseChild), 'its child kept running');
   assert.match(run('rescue', 'on'), /rescue line is on/i);

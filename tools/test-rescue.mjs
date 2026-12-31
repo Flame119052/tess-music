@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spa } from './spa.mjs';
+import { running } from './rescue-test-process.mjs';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -42,8 +43,6 @@ const serial = () => Number(readFileSync(join(R, 'serial'), 'utf8'));
 const log = () => (existsSync(join(R, 'rescue.log')) ? readFileSync(join(R, 'rescue.log'), 'utf8') : '');
 const marker = join(box, 'PWNED');
 const slowChild = join(box, 'slow-child.pid');
-// A pid that is gone cannot be signalled: the point of the timeout tests below is that this is false afterwards.
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const pidIn = (file) => { try { return Number(readFileSync(file, 'utf8').trim()); } catch { return 0; } };
 
 try {
@@ -154,7 +153,7 @@ exit 0
       assert.ok(short >= 3 && short < 30, `the runner stopped the group at its limit (took ${Math.round(short)}s)`);
       assert.equal(readFileSync(boundedStop, 'utf8').trim(), 'term', 'the group went away on TERM');
       assert.equal(readFileSync(boundedRc, 'utf8').trim(), '143', 'the action is reported as stopped, not as a success');
-      assert.equal(alive(heldPid), false, `the child the action started is gone when the runner returns (pid ${heldPid})`);
+      assert.equal(running(heldPid), false, `the child the action started is gone when the runner returns (pid ${heldPid})`);
     })(),
     (async () => {
       const stubborn = join(box, 'stubborn.pid'), stubbornStop = join(box, 'stubborn.stop'), boundedRc = join(box, 'stubborn.rc'), boundedLog = join(box, 'stubborn.log');
@@ -165,7 +164,7 @@ exit 0
       const held2 = Number(readFileSync(stubborn, 'utf8').trim());
       assert.ok((Date.now() - t1) / 1000 < 40, 'TERM, the grace period and KILL all finished');
       assert.equal(readFileSync(stubbornStop, 'utf8').trim(), 'kill', 'a process that ignores TERM is killed outright');
-      assert.equal(alive(held2), false, `the process that ignored TERM is gone (pid ${held2})`);
+      assert.equal(running(held2), false, `the process that ignored TERM is gone (pid ${held2})`);
     })(),
     (async () => {
       const groupPidFile = join(R, 'order.pid'), groupLog = join(box, 'group.log'), groupRc = join(box, 'group.rc'), groupStopFile = join(box, 'group.stop');
@@ -183,7 +182,7 @@ exit 0
         for (let i = 0; i < 100 && existsSync(groupPidFile); i++) await sleepAsync(50);
         assert.ok(!existsSync(groupPidFile), 'a stopped order leaves no number behind');
         assert.equal(readFileSync(groupStopFile, 'utf8').trim(), 'term', 'the action was stopped by the limit, not left running');
-        assert.equal(alive(groupPid), false, `the action's group is gone (pid ${groupPid})`);
+        assert.equal(running(groupPid), false, `the action's group is gone (pid ${groupPid})`);
       } finally {
         runnerJob.kill('SIGKILL');
       }
@@ -208,7 +207,7 @@ sleep 600
     assert.equal(serial(), s, 'a stopped order is still marked done');
     const child = Number(readFileSync(slowChild, 'utf8').trim());
     assert.ok(child > 1, 'the action recorded the child it started');
-    assert.equal(alive(child), false, `the child the action started was stopped too (pid ${child} still ran)`);
+    assert.equal(running(child), false, `the child the action started was stopped too (pid ${child} still ran)`);
   }
   // 12e. `tess rescue off` writes "off" before the signal, so the log and the report name what stopped the order.
   {
@@ -244,7 +243,7 @@ sleep 600
       }
       assert.match(offReport.status, /stopped by rescue off/);
       assert.match(offReport.body, /stopped by rescue off/);
-      assert.equal(alive(leader), false, 'rescue off stopped the order');
+      assert.equal(running(leader), false, 'rescue off stopped the order');
     } finally {
       try { offRescue.kill('SIGKILL'); } catch {}
       const leader = pidIn(offOrderPid);
@@ -260,12 +259,6 @@ sleep 600
     const lingerRc = join(box, 'linger.rc');
     const lingerPid = join(box, 'linger-order.pid');
     const lingerAction = join(box, 'linger-action.sh');
-    const running = (pid) => {
-      try {
-        const stat = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
-        return stat !== '' && !stat.startsWith('Z');
-      } catch { return false; }
-    };
     const signalGroup = (sig, pid) => execFileSync('/bin/sh', ['-c', 'kill -"$1" -- "-$2"', '_', sig, String(pid)]);
     writeFileSync(lingerAction, `#!/bin/sh
 /bin/sh -c 'trap "" TERM; echo $$ > "$1"; while :; do sleep 1; done' _ "$1" &
@@ -346,7 +339,7 @@ exit 0
       for (let i = 0; i < 40 && !log().includes(stoppedLine); i++) pause(250);
       assert.match(log(), new RegExp(stoppedLine), 'bootout did not kill rescue.sh before it logged the stop');
       const leader = Number(readFileSync(jobOrderPid, 'utf8').split('\n')[0]);
-      assert.equal(alive(leader), false, 'rescue off stopped the order');
+      assert.equal(running(leader), false, 'rescue off stopped the order');
     } finally {
       try { job.kill('SIGKILL'); } catch {}
       const leader = pidIn(jobOrderPid);

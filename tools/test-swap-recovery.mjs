@@ -3,7 +3,7 @@
 // Usage: node tools/test-swap-recovery.mjs
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,7 +111,7 @@ version=1.3.9.2055
   symlinkSync(join(box, 'no-such-file'), broken);
   assert.throws(() => patch('apply'), 'the unreadable overlay must stop apply');
   assert.deepEqual(readFileSync(join(apps, 'xpui.spa')), replacement, 'failed apply kept the original');
-  rmSync(broken);
+  unlinkSync(broken);
   // A nonempty HTML page or loader alone is insufficient. Neither case may
   // displace stock Spotify when the page cannot actually start the loader.
   writeFileSync(join(raw, 'index.html'), '<html><body>spicetifyWrapper');
