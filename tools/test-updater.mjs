@@ -1,6 +1,6 @@
 // Sandbox updater tests: signed part success, blocked/failed Spotify writes, rollback/no-retry, playing deferral,
 // and the signed `invite` part (`bin/tess-invite`, used for the macOS App Management permission card).
-// Usage: node tools/test-updater.mjs
+// Usage: node tools/test-updater.mjs [--locks|--updates|--components|--themes]
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ const waitFor = (file, what) => {
 
 const launchLog = (s) => (existsSync(join(s.box, 'launchctl.log')) ? readFileSync(join(s.box, 'launchctl.log'), 'utf8') : '');
 
-try {
+async function locks() {
   for (const loseOwnership of [false, true]) {
     const s = sandbox({ realDoctor: true });
     const pause = join(s.box, 'curl-pause');
@@ -393,6 +393,14 @@ try {
     assert.ok(existsSync(pause + '.done'), 'the swap finished although the update was told to stop');
     assert.ok(!existsSync(join(s.tess, '.installing')), 'and the stopped update left no marker behind');
   }
+}
+
+const doctorCalls = (s) => {
+  const file = join(s.box, 'doctor.log');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+};
+
+function components() {
   {
     const s = sandbox({ realDoctor: true });
     s.run();
@@ -488,10 +496,6 @@ try {
     s.run({ TESS_APPLY_FAIL: '1' });
     assert.equal(readFileSync(patcherLog, 'utf8'), 'apply\n', 'a genuine failure does not retry again');
   }
-  const doctorCalls = (s) => {
-    const file = join(s.box, 'doctor.log');
-    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
-  };
   {
     const s = sandbox({ realDoctor: true });
     s.run();
@@ -639,7 +643,9 @@ esac
     assert.equal(readFileSync(join(s.tess, 'installer.sh'), 'utf8'), installer, 'later parts use the new doctor as the baseline');
     assert.ok(!existsSync(join(s.state, `bad-installer-${sha(installer)}`)), 'a pre-existing doctor failure does not ban the next part');
   }
+}
 
+function themes() {
   {
     const s = sandbox();
     const src = join(s.tess, 'bin', 'patcher', 'rescue');
@@ -1029,8 +1035,18 @@ esac
     assert.match(release, /codesign\(`\$\{build\}tess-invite`, 'music\.tess\.invite'\)/, 'signs it as music.tess.invite');
     assert.match(release, /`\$\{build\}tess-invite`/, 'and uploads it as a release asset');
   }
+}
 
-  console.log('updater tests passed (success, fresh, blocked, failed swap, rollback/no-retry, playing/idle, list reports, theme swap with ditto denied, invite card part install/rollback, stale support marker tidy-up, one owner for installing, updating and removing)');
+// --updates still runs both non-lock groups. Only the theme cases build the real patcher.
+const group = process.argv[2];
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ['--locks', '--updates', '--components', '--themes'].includes(group)),
+  'usage: node tools/test-updater.mjs [--locks|--updates|--components|--themes]');
+try {
+  if (!group || group === '--locks') await locks();
+  if (!group || group === '--updates' || group === '--components') components();
+  if (!group || group === '--updates' || group === '--themes') themes();
 } finally {
   for (const box of boxes) rmSync(box, { recursive: true, force: true });
 }
+
+console.log('updater tests passed', group ?? '(locks and updates)');
